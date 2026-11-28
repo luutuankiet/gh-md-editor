@@ -1494,17 +1494,40 @@ const server = http.createServer(async (req, res) => {
 // large tree the client paints its first hits in tens of milliseconds instead
 // of waiting for the last file to be scanned.
 //
-//   GET /api/search?q=&path=&regex=1&word=1&case=1&glob=a,b&ignored=1
+//   GET /api/search?q=&path=&regex=1&word=1&case=1&glob=a&glob=b&ignored=1&ctx=N&limit=N
 //   → {t:'f',path}                      a file with hits begins
-//     {t:'m',line,text,cols:[[s,e]]}    one matching line (char offsets)
-//     {t:'c',line,text}                 a context line (only with ctx=N)
-//     {t:'done',matches,files,truncated}
-//     {t:'err',error}
+//     {t:'m',line,text,cols:[[s,e]],off?,len?,more?}
+//                                       one matching line (char offsets into
+//                                       the FULL line; see the cut note below)
+//     {t:'c',line,text,len?}            a context line (only with ctx=N)
+//     {t:'cut',path,max}                that file hit the per-file cap
+//     {t:'err',error}                   ripgrep failed (bad regex, bad glob)
+//     {t:'done',matches,files,truncated,timedOut,preempted,limit}
+//
+// Long lines are cut to a window around the first match: text is the window,
+// off is where it starts in the line, len the full line length. cols stay in
+// whole-line coordinates, so replace can address the file on disk; a client
+// subtracts off to draw them. more counts matches on that line not sent.
+// All three are absent on an uncut line.
 const SEARCH_CAP = 2000;
+const SEARCH_CAP_MAX = 20_000;
+const PER_FILE_CAP = 200;
+const PREVIEW_CHARS = 400;
+const PREVIEW_LEAD = 80;
+const MAX_COLS_PER_LINE = 100;
+const SEARCH_TIMEOUT_MS = 20_000;
+// Several tabs or windows typing at once must not stack scans without bound:
+// past this many, the oldest is stopped (it ends with preempted: true).
+const MAX_ACTIVE_SEARCHES = 4;
+const activeSearches = new Set();
+// Never every core: terminals and language servers share the machine.
+const SEARCH_THREADS = String(Math.max(2, Math.min(8, (os.availableParallelism?.() ?? os.cpus().length) - 1)));
 // ignored=1 lifts .gitignore everywhere, nested repos included, which opens up
 // trees like node_modules and build output. These bound what that can cost.
 const IGNORED_THREADS = '4';
 const IGNORED_TIMEOUT_MS = 30_000;
+// Still skipped with ignored=1 unless the include box names the folder.
+const IGNORED_HEAVY_DIRS = ['node_modules', '.venv', 'venv', '__pycache__', 'target', '.next', '.svelte-kit', '.cache', '.turbo'];
 
 // rg reports paths and lines as {text}, or {bytes: base64} for anything that
 // is not valid UTF-8.
@@ -1517,12 +1540,54 @@ function rgText(o) {
 
 // rg submatch offsets are BYTE offsets into the line; the client indexes a JS
 // string. Convert, or every highlight after a non-ASCII character is skewed.
+// One forward walk (submatches arrive sorted): re-decoding the line prefix per
+// submatch was quadratic and froze the server on minified files.
 function charCols(text, subs) {
-  const buf = Buffer.from(text, 'utf8');
-  return (subs ?? []).map((s) => [
-    buf.subarray(0, s.start).toString('utf8').length,
-    buf.subarray(0, s.end).toString('utf8').length,
-  ]);
+  const out = [];
+  let b = 0, c = 0;
+  const adv = (target) => {
+    while (b < target && c < text.length) {
+      const cp = text.codePointAt(c);
+      b += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      c += cp > 0xffff ? 2 : 1;
+    }
+    return c;
+  };
+  for (const s of subs ?? []) { const a = adv(s.start); out.push([a, adv(s.end)]); }
+  return out;
+}
+
+// --max-columns has no effect under --json, so a minified file would ship
+// whole megabyte lines; the cut happens here instead.
+function matchRecord(line, text, subs) {
+  const all = subs ?? [];
+  let cols = charCols(text, all.length > MAX_COLS_PER_LINE ? all.slice(0, MAX_COLS_PER_LINE) : all);
+  let more = all.length - cols.length;
+  const rec = { t: 'm', line, text, cols };
+  if (text.length > PREVIEW_CHARS) {
+    const off = Math.max(0, (cols[0]?.[0] ?? 0) - PREVIEW_LEAD);
+    const end = off + PREVIEW_CHARS;
+    const kept = cols.filter(([s]) => s < end);
+    more += cols.length - kept.length;
+    cols = kept;
+    Object.assign(rec, { text: text.slice(off, end), cols, off, len: text.length });
+  }
+  if (more > 0) rec.more = more;
+  return rec;
+}
+
+// A comma splits globs only outside braces, so *.{ts,svelte} stays one glob.
+// New clients send one glob per param; this keeps a comma-joined one working.
+function splitGlobList(s) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (const ch of s) {
+    if (ch === '{') depth++;
+    else if (ch === '}') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((g) => g.trim()).filter(Boolean);
 }
 
 // Go-to-definition without a language server. Ask ripgrep for the lines that
@@ -1735,15 +1800,24 @@ function apiSearch(req, res, params) {
   if (!query) return sendJson(res, 400, { error: 'empty query' });
   const dir = resolveSafe(params.get('path') ?? '.');
   if (!dir) return sendJson(res, 400, { error: 'path escapes root' });
+  // Absolute paths stay allowed (windows anchor outside the root), but a scan
+  // of the whole disk is never what a search box means.
+  if (dir === path.parse(dir).root) return sendJson(res, 400, { error: 'refusing to search the filesystem root' });
+  const cap = Math.min(SEARCH_CAP_MAX, Math.max(1, parseInt(params.get('limit') ?? '', 10) || SEARCH_CAP));
+  // Context lines count too, or ctx=10 could add ten lines per match unbounded.
+  const lineCap = cap * 6;
 
+  const ignored = params.get('ignored') === '1';
   const args = [
     '--json',
     '--no-messages',
     '--follow',
+    // Dotfiles (.github/, .env.example) are searched like VS Code does; .git
+    // itself is excluded by the globs pushed last below.
+    '--hidden',
     '--max-filesize', '2M',
-    '--max-count', '200',
-    '--max-columns', '400',
-    '--max-columns-preview',
+    '--max-count', String(PER_FILE_CAP),
+    '--threads', ignored ? IGNORED_THREADS : SEARCH_THREADS,
     params.get('case') === '1' ? '--case-sensitive' : '--ignore-case',
   ];
   // Literal by default, like the VS Code search box: the .* toggle opts into
@@ -1754,19 +1828,21 @@ function apiSearch(req, res, params) {
   // sidebar never sends it, so its stream is unchanged.
   const ctx = Math.min(10, Math.max(0, parseInt(params.get('ctx') ?? '0', 10) || 0));
   if (ctx > 0) args.push('--context', String(ctx));
-  const globs = (params.get('glob') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const globs = params.getAll('glob').flatMap(splitGlobList);
   for (const g of globs) args.push('--glob', g);
-  const ignored = params.get('ignored') === '1';
+  const includes = globs.filter((g) => !g.startsWith('!'));
+  const named = (s) => includes.some((g) => g.includes(s));
   if (ignored) {
     // --no-ignore-vcs, not --no-ignore: git rules are lifted (the root's and
     // every nested repo's), but .ignore / .rgignore still apply, so a folder
-    // can be kept out of search for good. .git itself stays skipped because
-    // hidden paths are never searched. node_modules is excluded unless the
-    // include box names it; the exclude goes last because rg lets the last
-    // matching glob win, so an include like *.js cannot pull it back in.
-    args.push('--no-ignore-vcs', '--threads', IGNORED_THREADS);
-    if (!globs.some((g) => g.includes('node_modules'))) args.push('--glob', '!**/node_modules/**');
+    // can be kept out of search for good. Heavy dirs and .env files stay out
+    // unless the include box names them; the excludes go last because rg lets
+    // the last matching glob win, so an include like *.js cannot pull them in.
+    args.push('--no-ignore-vcs');
+    for (const d of IGNORED_HEAVY_DIRS) if (!named(d)) args.push('--glob', `!**/${d}/**`);
+    if (!named('.env')) args.push('--glob', '!**/.env', '--glob', '!**/.env.*');
   }
+  args.push('--glob', '!**/.git/**', '--glob', '!.git');
   args.push('--', query, dir);
 
   const rg = spawn(rgBin || 'rg', args, { cwd: ROOT });
@@ -1779,27 +1855,56 @@ function apiSearch(req, res, params) {
     'x-accel-buffering': 'no',
   });
 
-  const send = (o) => res.write(JSON.stringify(o) + '\n');
+  let ended = false;
+  let paused = false;
+  // A slow connection must not make the server buffer the whole result: stop
+  // reading rg until the socket drains.
+  const send = (o) => {
+    if (ended) return;
+    if (!res.write(JSON.stringify(o) + '\n') && !paused) {
+      paused = true;
+      rg.stdout.pause();
+      res.once('drain', () => { paused = false; rg.stdout.resume(); });
+    }
+  };
   let pendingFile = null;
   // Context lines before a file's first match arrive while its header is still
   // held back; they wait here and go out right after it.
   let pendingCtx = [];
+  let curFile = null;
+  let fileMatches = 0;
   let matches = 0;
+  let lines = 0;
   let fileCount = 0;
   let truncated = false;
+  let timedOut = false;
+  let preempted = false;
+  let stderr = '';
   let tail = '';
+  const stop = () => { try { rg.kill('SIGKILL'); } catch {} };
+
+  const entry = { preempt: () => { preempted = true; truncated = true; stop(); } };
+  while (activeSearches.size >= MAX_ACTIVE_SEARCHES) {
+    const oldest = activeSearches.values().next().value;
+    activeSearches.delete(oldest);
+    oldest.preempt();
+  }
+  activeSearches.add(entry);
 
   rg.on('error', (e) => {
     send({ t: 'err', error: e.code === 'ENOENT' ? 'ripgrep (rg) not found on PATH' : String(e.message ?? e) });
+    ended = true;
     res.end();
   });
+
+  rg.stderr.on('data', (chunk) => { if (stderr.length < 4096) stderr = (stderr + chunk).slice(0, 4096); });
 
   rg.stdout.on('data', (chunk) => {
     if (truncated) return;
     tail += chunk;
-    const lines = tail.split('\n');
-    tail = lines.pop() ?? '';
-    for (const raw of lines) {
+    const rows = tail.split('\n');
+    tail = rows.pop() ?? '';
+    for (const raw of rows) {
       if (!raw) continue;
       let ev;
       try { ev = JSON.parse(raw); } catch { continue; }
@@ -1807,47 +1912,60 @@ function apiSearch(req, res, params) {
         // Held back until the first match actually lands, so the client never
         // renders an empty file header.
         pendingFile = toClientPath(path.resolve(ROOT, rgText(ev.data.path)));
+        curFile = pendingFile;
+        fileMatches = 0;
         pendingCtx = [];
       } else if (ev.type === 'context') {
-        const c = { t: 'c', line: ev.data.line_number ?? 0, text: rgText(ev.data.lines).replace(/\r?\n$/, '') };
+        const text = rgText(ev.data.lines).replace(/\r?\n$/, '');
+        const c = { t: 'c', line: ev.data.line_number ?? 0, text };
+        if (text.length > PREVIEW_CHARS) Object.assign(c, { text: text.slice(0, PREVIEW_CHARS), len: text.length });
         if (pendingFile !== null) pendingCtx.push(c);
-        else send(c);
+        else { send(c); lines++; }
       } else if (ev.type === 'match') {
         if (pendingFile !== null) {
           send({ t: 'f', path: pendingFile });
           pendingFile = null;
           fileCount++;
           for (const c of pendingCtx) send(c);
+          lines += pendingCtx.length;
           pendingCtx = [];
         }
-        const text = rgText(ev.data.lines).replace(/\r?\n$/, '');
-        send({ t: 'm', line: ev.data.line_number ?? 0, text, cols: charCols(text, ev.data.submatches) });
-        if (++matches >= SEARCH_CAP) {
+        send(matchRecord(ev.data.line_number ?? 0, rgText(ev.data.lines).replace(/\r?\n$/, ''), ev.data.submatches));
+        lines++;
+        // rg stops a file silently at --max-count; say so, or the file looks complete.
+        if (++fileMatches === PER_FILE_CAP) send({ t: 'cut', path: curFile, max: PER_FILE_CAP });
+        if (++matches >= cap || lines >= lineCap) {
           truncated = true;
-          try { rg.kill('SIGKILL'); } catch {}
+          stop();
           break;
         }
       }
     }
   });
 
-  // A wide-open scan that is still running after the timeout is stopped and
-  // reported as truncated, rather than holding disk and CPU indefinitely.
-  const timeout = ignored ? setTimeout(() => {
+  // Every scan has a deadline: a slow mount or a huge absolute path is stopped
+  // and reported, rather than holding disk and CPU indefinitely.
+  const timeout = setTimeout(() => {
+    timedOut = true;
     truncated = true;
-    try { rg.kill('SIGKILL'); } catch {}
-  }, IGNORED_TIMEOUT_MS) : null;
+    stop();
+  }, ignored ? IGNORED_TIMEOUT_MS : SEARCH_TIMEOUT_MS);
 
-  rg.on('close', () => {
-    if (timeout) clearTimeout(timeout);
-    send({ t: 'done', matches, files: fileCount, truncated });
+  rg.on('close', (code) => {
+    clearTimeout(timeout);
+    activeSearches.delete(entry);
+    // Exit 2 with no hits is a real failure (bad regex, bad glob); with hits
+    // it is only an unreadable file somewhere, which --no-messages hides.
+    if (code === 2 && matches === 0 && !truncated) send({ t: 'err', error: stderr.trim() || 'search failed' });
+    send({ t: 'done', matches, files: fileCount, truncated, timedOut, preempted, limit: cap });
+    ended = true;
     res.end();
   });
 
   // Retyping in the search box aborts the previous fetch. Without this the
   // orphaned rg keeps scanning the disk for a result nobody will read — the
   // same stray-process failure mode the terminal sessions had.
-  req.on('close', () => { try { rg.kill('SIGKILL'); } catch {} });
+  req.on('close', stop);
 }
 
 // --- search: replace -------------------------------------------------------

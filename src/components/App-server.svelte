@@ -18,7 +18,14 @@
     // 'media' is a read-only image or PDF preview. It holds no content: the
     // preview streams the bytes itself and follows the file's mtime.
     kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search';
+    // `pinned` predates pinned tabs and means "not a preview": a permanent tab
+    // the next single click will not recycle. It stays named so because the
+    // session snapshot stores it under that key.
     pinned: boolean;
+    // VS Code's Pin: the tab sits at the left of its strip, shows a pin, and
+    // survives Close Others, Close All and Close to the Right. Always also
+    // `pinned`, so a pinned tab is never a preview.
+    sticky?: boolean;
     content: string;
     savedContent: string;
     mtimeMs: number;
@@ -230,6 +237,8 @@
     { label: 'Open File…', run: () => { browse = { mode: 'file', action: 'same' }; } },
     { label: 'Close All Editor Tabs', run: closeAllTabs },
     { label: 'Close Other Editor Tabs', run: () => closeOtherTabs() },
+    { label: 'Pin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, true); } },
+    { label: 'Unpin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, false); } },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
     { label: 'Search Editor: Open New', hint: 'Ctrl+Alt+Shift+F', run: () => openSearchEditorFromContext() },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
@@ -1039,6 +1048,7 @@
           name: t.name,
           kind: t.kind,
           pinned: t.pinned,
+          sticky: t.sticky || undefined,
           git: t.git,
           // Which repository a graph tab is drawing. The restore below already
           // knew how to rebuild one and was never given the field to do it
@@ -1134,8 +1144,10 @@
             }
           } catch { continue; }
         }
+        if (tab && st.sticky) { tab.sticky = true; tab.pinned = true; }
         if (tab) grp.tabs.push(tab);
       }
+      settleSticky(grp);
       grp.activePath = grp.tabs.some((t) => t.path === g.activePath) ? g.activePath : (grp.tabs[0]?.path ?? null);
       if (grp.tabs.length) restored.push(grp);
     }
@@ -1820,8 +1832,37 @@
     for (const { g, t } of doomed) closeTab(g, t.path, true);
   }
 
+  // Pinned tabs survive every bulk close; only their own Close removes them.
   function closeAllTabs() {
-    closeTabsBulk(() => false);
+    closeTabsBulk((_g, t) => !!t.sticky);
+  }
+
+  function closeTabsToRight(groupId: number, path: string) {
+    const g = groups.find((x) => x.id === groupId);
+    const at = g ? g.tabs.findIndex((t) => t.path === path) : -1;
+    if (!g || at < 0) return;
+    const right = new Set(g.tabs.slice(at + 1).map((t) => t.path));
+    closeTabsBulk((x, t) => x.id !== groupId || !right.has(t.path) || !!t.sticky);
+  }
+
+  // Pinned tabs lead the strip. A stable partition rather than a targeted
+  // move: pinning lands a tab at the end of the pinned run, unpinning at the
+  // start of the rest, and a drag that crosses the boundary snaps back to its
+  // own side, all from the one rule.
+  function settleSticky(g: { tabs: Tab[] }) {
+    const firstLoose = g.tabs.findIndex((t) => !t.sticky);
+    if (firstLoose < 0 || !g.tabs.slice(firstLoose).some((t) => t.sticky)) return;
+    g.tabs = [...g.tabs.filter((t) => t.sticky), ...g.tabs.filter((t) => !t.sticky)];
+  }
+
+  function setSticky(groupId: number, path: string, on: boolean) {
+    const g = groups.find((x) => x.id === groupId);
+    const tab = g?.tabs.find((t) => t.path === path);
+    if (!g || !tab) return;
+    tab.sticky = on || undefined;
+    // Pinning a preview keeps it; unpinning leaves it permanent.
+    tab.pinned = true;
+    settleSticky(g);
   }
 
   // Keeps exactly one tab across the whole window, not per split group. From
@@ -1833,7 +1874,7 @@
       activeGroupId = g.id;
       g.activePath = keepPath;
     }
-    closeTabsBulk((x, t) => x.id === keepGroup && t.path === keepPath);
+    closeTabsBulk((x, t) => (x.id === keepGroup && t.path === keepPath) || !!t.sticky);
   }
 
   // A deleted file's tab has nothing left to save back to — drop it without the
@@ -1905,13 +1946,16 @@
   // Right-click menu on a tab. x is clamped so the menu never opens past the
   // right edge when the tab sits at the end of a row.
   let tabMenu = $state<{ x: number; y: number; groupId: number; path: string } | null>(null);
-  function tabMenuAct(act: 'close' | 'others' | 'all') {
+  const menuTab = $derived(tabMenu && groups.find((x) => x.id === tabMenu?.groupId)?.tabs.find((t) => t.path === tabMenu?.path));
+  function tabMenuAct(act: 'close' | 'others' | 'right' | 'all' | 'pin' | 'unpin') {
     const m = tabMenu;
     tabMenu = null;
     if (!m) return;
     const g = groups.find((x) => x.id === m.groupId);
     if (act === 'close') { if (g) closeTab(g, m.path); }
     else if (act === 'others') closeOtherTabs(m.groupId, m.path);
+    else if (act === 'right') closeTabsToRight(m.groupId, m.path);
+    else if (act === 'pin' || act === 'unpin') setSticky(m.groupId, m.path, act === 'pin');
     else closeAllTabs();
   }
 
@@ -2006,6 +2050,7 @@
         tab.pinned = true;
         srcGroup.tabs.splice(tabIdx, 1);
         srcGroup.tabs.splice(to, 0, tab);
+        settleSticky(srcGroup);
         srcGroup.activePath = tab.path;
         activeGroupId = targetId;
         return;
@@ -2015,6 +2060,7 @@
       // Landed on a strip: take that slot. Landed on the body: append.
       const at = idx === null ? targetGroup.tabs.length : Math.min(idx, targetGroup.tabs.length);
       targetGroup.tabs.splice(at, 0, tab);
+      settleSticky(targetGroup);
       targetGroup.activePath = tab.path;
       activeGroupId = targetId;
       if (srcGroup.tabs.length === 0) removeGroup(srcGroup.id);
@@ -2425,7 +2471,13 @@
           <div class="rw-menu tab-menu" style="left: {tabMenu.x}px; top: {tabMenu.y}px" role="menu">
             <button type="button" role="menuitem" onclick={() => tabMenuAct('close')}>Close</button>
             <button type="button" role="menuitem" onclick={() => tabMenuAct('others')}>Close Others</button>
+            <button type="button" role="menuitem" onclick={() => tabMenuAct('right')}>Close to the Right</button>
             <button type="button" role="menuitem" onclick={() => tabMenuAct('all')}>Close All</button>
+            {#if menuTab?.sticky}
+              <button type="button" role="menuitem" onclick={() => tabMenuAct('unpin')}>Unpin</button>
+            {:else}
+              <button type="button" role="menuitem" onclick={() => tabMenuAct('pin')}>Pin</button>
+            {/if}
           </div>
         {/if}
       <div class="groups">
@@ -2454,6 +2506,7 @@
                   class="tab"
                   class:active={tab.path === g.activePath}
                   class:preview={!tab.pinned}
+                  class:sticky={tab.sticky}
                   role="tab"
                   tabindex="0"
                   aria-selected={tab.path === g.activePath}
@@ -2471,6 +2524,19 @@
                   {#if dir}<span class="tab-dir">{dir}</span>{/if}
                   <!-- One fixed slot for both glyphs, so hovering never changes
                        the tab's width and the row never reflows under the pointer. -->
+                  {#if tab.sticky}
+                    <!-- A pinned tab trades its × for a pin that unpins, as in
+                         VS Code; middle click and the menu still close it. -->
+                    <button
+                      type="button"
+                      class="tab-close tab-pin"
+                      class:dirty={isDirty(tab)}
+                      aria-label="Unpin tab"
+                      title="Unpin"
+                      onclick={(e) => { e.stopPropagation(); setSticky(g.id, tab.path, false); }}
+                      ondblclick={(e) => e.stopPropagation()}
+                    ><span class="glyph-x"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M10.5 1.5 14.5 5.5 13.8 6.2 13 5.9 10.4 8.5 10.7 11.6 9.9 12.4 7.2 9.7 3.2 13.7 2.3 13.7 2.3 12.8 6.3 8.8 3.6 6.1 4.4 5.3 7.5 5.6 10.1 3 9.8 2.2Z"/></svg></span><span class="glyph-dot">●</span></button>
+                  {:else}
                   <button
                     type="button"
                     class="tab-close"
@@ -2479,6 +2545,7 @@
                     onclick={(e) => { e.stopPropagation(); closeTab(g, tab.path); }}
                     ondblclick={(e) => e.stopPropagation()}
                   ><span class="glyph-x">×</span><span class="glyph-dot">●</span></button>
+                  {/if}
                 </div>
               {/each}
               {#if dragSrc && dropTarget?.groupId === g.id && dropIndex === g.tabs.length}
@@ -3148,6 +3215,9 @@
   .tab:hover .tab-close.dirty .glyph-x { visibility: visible; }
   .tab:hover .tab-close.dirty .glyph-dot { visibility: hidden; }
   .tab-close:hover { background: #444444; }
+  /* The pin is a state, not a hover affordance: always shown. */
+  .tab-pin { visibility: visible; }
+  .tab-pin .glyph-x { display: grid; place-items: center; }
   .content {
     flex: 1 1 0;
     min-height: 0;

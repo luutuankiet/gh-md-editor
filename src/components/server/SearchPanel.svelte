@@ -295,11 +295,19 @@
   // and the match offsets shift with it or every highlight lands wrong.
   // A cut line's text is a window starting at off while cols address the
   // whole line, so cols shift by off first (replace still sends them unshifted).
+  // A match far into its line (minified code, the server's 80-char lead on a
+  // cut line) would sit past the panel's right edge, so the front is dropped
+  // to a few chars of context before the first match, as VS Code does.
+  const FRONT_KEEP = 8;
   function segs(h: Hit) {
     const off = h.off ?? 0;
-    const lead = off ? 0 : h.text.length - h.text.trimStart().length;
+    let lead = off ? 0 : h.text.length - h.text.trimStart().length;
+    const first = h.cols.length ? Math.max(0, h.cols[0][0] - off) : 0;
+    const trimmed = first - lead > FRONT_KEEP * 2;
+    if (trimmed) lead = first - FRONT_KEEP;
     const text = h.text.slice(lead);
-    const out: { t: string; hit: boolean; rep?: string | null }[] = [];
+    const out: { t: string; hit: boolean; rep?: string | null; cut?: boolean }[] = [];
+    if (off || trimmed) out.push({ t: '…', hit: false, cut: true });
     const opts = { matchCase: !!ranWith?.matchCase, word: !!ranWith?.word, regex: !!ranWith?.regex, preserveCase: keepCase };
     let i = 0;
     for (const [c0, c1] of h.cols) {
@@ -763,7 +771,7 @@
               <li>
                 <button type="button" class="shit" tabindex="-1" class:current={cursor?.path === f.path && cursor.hi === hi} onclick={() => { cursor = { path: f.path, hi }; onOpen(f.path, h.line, h.cols[0]); }} oncontextmenu={(e) => openMenu(e, f.path, hi)}>
                   <span class="shit-ln">{h.line}</span>
-                  <span class="shit-text">{#if h.off}<span class="scut">…</span>{/if}{#each segs(h) as s}{#if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}{#if h.len && (h.off ?? 0) + h.text.length < h.len}<span class="scut">…</span>{/if}</span>
+                  <span class="shit-text">{#each segs(h) as s}{#if s.cut}<span class="scut">{s.t}</span>{:else if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}{#if h.len && (h.off ?? 0) + h.text.length < h.len}<span class="scut">…</span>{/if}</span>
                   {#if h.more}<span class="shit-more" title="Matches on this line past the shown part; open the file to see them">+{h.more} more on this line</span>{/if}
                 </button>
                 {#if !running}

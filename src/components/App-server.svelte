@@ -41,7 +41,7 @@
     // `word` is the identifier a navigation resolved to. The destination
     // editor finds and selects it, so a jump ends looking at the symbol rather
     // than at a line number that happens to contain it.
-    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string };
+    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string; col?: [number, number] };
     // A file as it stood at a commit: real content, no path to write back to.
     ro?: boolean;
     // The bare file name, for when `name` carries a decoration the editor must
@@ -1292,14 +1292,14 @@
     }
   });
 
-  async function openFile(path: string, opts: { pinned: boolean; line?: number; word?: string }) {
+  async function openFile(path: string, opts: { pinned: boolean; line?: number; word?: string; col?: [number, number] }) {
     // If open in ANY group, focus it there — duplicating a file across groups
     // would fork its content buffer and make saves ambiguous.
     for (const g of groups) {
       const existing = g.tabs.find((t) => t.path === path);
       if (existing) {
         if (opts.pinned) existing.pinned = true;
-        if (opts.line || opts.word) existing.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word };
+        if (opts.line || opts.word) existing.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word, col: opts.col };
         activeGroupId = g.id;
         g.activePath = path;
         noteRecentFile(path);
@@ -1341,7 +1341,7 @@
     // VS Code preview-tab semantics: an unpinned preview tab is replaced by the
     // next preview open. A dirty preview is treated as pinned so edits are not
     // silently discarded.
-    if (opts.line || opts.word) tab.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word };
+    if (opts.line || opts.word) tab.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word, col: opts.col };
 
     const home = groups.includes(target) ? target : groups[0];
     const previewIdx = previewIdxIn(home, tab.kind);
@@ -2164,6 +2164,19 @@
         // Ctrl+Alt is AltGr and some layouts type a character with it.
         e.preventDefault();
         openSearchEditorFromContext();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyH') {
+        // Sidebar search with replace open, seeded with a one-line selection
+        // (VS Code's Replace in Files). Ctrl+Shift+F stays quick open.
+        e.preventDefault();
+        const sel = (window.getSelection?.()?.toString() ?? '').trim();
+        layout.showLeft = true;
+        sideView = 'search';
+        window.dispatchEvent(new CustomEvent('gmd:focus-search', { detail: { seed: sel.includes('\n') ? '' : sel, replace: true } }));
+      } else if (e.key === 'F4' && !e.ctrlKey && !e.metaKey && !e.altKey && activeTab?.kind !== 'search') {
+        // Next / previous sidebar result from anywhere; a focused search
+        // editor tab steps its own results instead.
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('gmd:search-step', { detail: e.shiftKey ? -1 : 1 }));
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyF') {
         // Quick open (user-chosen binding — find-in-files moved to the
         // activity-bar icon).
@@ -2448,7 +2461,7 @@
         {/if}
       </div>
       <div class="side-view" class:hidden={sideView !== 'search'}>
-        <SearchPanel {folder} onOpen={(p, line) => openFile(p, { pinned: false, line })} onOpenEditor={(o) => openSearchEditor(o)} />
+        <SearchPanel {folder} onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })} onOpenEditor={(o) => openSearchEditor(o)} />
       </div>
       <div class="side-view" class:hidden={sideView !== 'compare'}>
         <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
@@ -2592,7 +2605,7 @@
                       {folder}
                       viewKey={at.path}
                       onChange={(next) => { at.search = next; at.name = searchTabName(next.q); }}
-                      onOpen={(p, line) => openFile(p, { pinned: false, line })}
+                      onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />
                   {:else if at.kind === 'graph' && at.graph}
                     <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />

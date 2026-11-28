@@ -579,7 +579,7 @@
     // lands on the symbol itself rather than on the start of whatever line the
     // resolver happened to report — and an import-resolved jump has no line at
     // all, only a name.
-    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string } | null;
+    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string; col?: [number, number] } | null;
     // Regions the host wants tinted — conflict blocks, in the merge view.
     // Purely decorative: nothing here changes the document.
     marks?: { from: number; to: number; cls: string }[];
@@ -1919,6 +1919,13 @@
     const found = r.word ? findSymbol(v.state, r.word, r.line) : null;
     if (found) {
       landOn(v, found);
+    } else if (r.col) {
+      // A search hit: select the match itself. Columns are UTF-16 offsets
+      // into the line, the unit CodeMirror counts in.
+      const ln = doc.line(Math.min(Math.max(1, r.line), doc.lines));
+      const from = Math.min(ln.from + Math.max(0, r.col[0]), ln.to);
+      const to = Math.min(ln.from + Math.max(r.col[0], r.col[1]), ln.to);
+      v.dispatch({ selection: EditorSelection.single(from, to), effects: EditorView.scrollIntoView(from, { y: 'center' }) });
     } else if (r.select) {
       // Clamp: the outline is pushed asynchronously, so its offsets can
       // describe a document that has since shrunk.

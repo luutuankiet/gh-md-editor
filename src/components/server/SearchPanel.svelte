@@ -1,6 +1,8 @@
 <script lang="ts">
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { replaceRegex, replacementAt } from '../../lib/search-replace';
+  import { makeHistory } from '../../lib/search-history';
+  import { tick } from 'svelte';
   // Workspace search, VS Code layout, backed by the streamed /api/search
   // ripgrep endpoint. Results are rendered as they arrive rather than after
   // the scan completes — the reason the endpoint streams at all.
@@ -9,7 +11,7 @@
     onOpen,
     onOpenEditor,
     folder = '',
-  }: { onOpen: (path: string, line: number) => void; onOpenEditor?: (o: SearchOpts) => void; folder?: string } = $props();
+  }: { onOpen: (path: string, line: number, col?: [number, number]) => void; onOpenEditor?: (o: SearchOpts) => void; folder?: string } = $props();
 
   // off/len/more describe a long line cut to a window; see HitExtra.
   type Hit = { line: number; text: string; cols: [number, number][]; off?: number; len?: number; more?: number };
@@ -83,7 +85,11 @@
   });
 
   $effect(() => {
-    const onFocus = () => {
+    const onFocus = (e: Event) => {
+      const d = (e as CustomEvent).detail as { seed?: string; replace?: boolean; include?: string } | undefined;
+      if (d?.seed) query = d.seed;
+      if (d?.replace && !replaceOpen) { replaceOpen = true; saveFlag(REPLACE_KEY, true); }
+      if (d?.include != null) { include = d.include; filtersOpen = true; }
       input?.focus();
       input?.select();
     };
@@ -123,6 +129,7 @@
 
   async function run(keepNotice = false) {
     if (!keepNotice) notice = null;
+    cursor = null;
     // Abort first: the server kills its rg on request close, so a fast typist
     // never leaves a pile of scans running behind the current one.
     ctrl?.abort();
@@ -195,6 +202,9 @@
         flush(true);
         truncated = d.truncated;
         done = d;
+        // Logged once a search settles, not per keystroke of search-on-type.
+        if (histTimer) clearTimeout(histTimer);
+        histTimer = setTimeout(() => qHist.push(q), 1000);
       },
       onError: (msg) => { error = msg; },
     }, c.signal);
@@ -382,6 +392,93 @@
     foldedDirs = fd;
   }
 
+  // Result cursor: F4 / Shift+F4 and the arrow keys in the list move it. Keyed
+  // by path and hit index so it survives a re-render.
+  let cursor = $state<{ path: string; hi: number } | null>(null);
+  let resultsEl: HTMLDivElement | null = null;
+  const qHist = makeHistory('query');
+  let histTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Every hit in on-screen order: tree order (folders, then files, as
+  // dirTree renders) or the flat list.
+  function flat(): { f: FileHits; hi: number }[] {
+    const out: { f: FileHits; hi: number }[] = [];
+    const add = (f: FileHits) => { for (let i = 0; i < f.hits.length; i++) out.push({ f, hi: i }); };
+    const walk = (n: DirNode) => { for (const k of n.kids) walk(k); for (const f of n.items) add(f); };
+    if (asTree) walk(tree); else for (const f of files) add(f);
+    return out;
+  }
+
+  // Move the cursor, unfolding whatever hides the row it lands on.
+  async function move(dir: 1 | -1, open: boolean, keepFocus = false) {
+    const all = flat();
+    if (!all.length) return;
+    let i = cursor ? all.findIndex((x) => x.f.path === cursor!.path && x.hi === cursor!.hi) : -1;
+    i = i < 0 ? (dir > 0 ? 0 : all.length - 1) : (i + dir + all.length) % all.length;
+    const { f, hi } = all[i];
+    cursor = { path: f.path, hi };
+    if (collapsed[f.path]) collapsed[f.path] = false;
+    const fd = { ...foldedDirs };
+    let changed = false;
+    for (const d of Object.keys(fd)) if (fd[d] && f.path.startsWith(d + '/')) { fd[d] = false; changed = true; }
+    if (changed) foldedDirs = fd;
+    await tick();
+    resultsEl?.querySelector('.shit.current')?.scrollIntoView({ block: 'nearest' });
+    if (open) openCursor(keepFocus);
+  }
+
+  function openCursor(keepFocus: boolean) {
+    if (!cursor) return;
+    const f = files.find((x) => x.path === cursor!.path);
+    const h = f?.hits[cursor.hi];
+    if (!f || !h) return;
+    onOpen(f.path, h.line, h.cols[0]);
+    // The editor takes focus when it lands; Space (preview) wants it back.
+    if (keepFocus) setTimeout(() => resultsEl?.focus(), 80);
+  }
+
+  $effect(() => {
+    const onStep = (e: Event) => { move((e as CustomEvent).detail === -1 ? -1 : 1, true); };
+    window.addEventListener('gmd:search-step', onStep);
+    return () => window.removeEventListener('gmd:search-step', onStep);
+  });
+
+  function onResultsKey(e: KeyboardEvent) {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1, false); }
+    else if (e.key === 'Enter' && cursor) { e.preventDefault(); openCursor(false); }
+    else if (e.key === ' ' && cursor) { e.preventDefault(); openCursor(true); }
+    else if (e.key === 'Delete' && cursor) { e.preventDefault(); dismissHit(cursor.path, cursor.hi); }
+  }
+
+  function onQueryKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); run(); return; }
+    if (e.key === 'ArrowDown' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); resultsEl?.focus(); move(1, false); return; }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const v = e.key === 'ArrowUp' ? qHist.prev(query) : qHist.next();
+    if (v == null) return;
+    e.preventDefault();
+    query = v;
+  }
+
+  // Dismiss drops a hit or a whole file from the set, so replace-all then
+  // applies to exactly what is left (VS Code's X on a result row).
+  function dismissFile(path: string) {
+    const f = files.find((x) => x.path === path);
+    if (!f) return;
+    files = files.filter((x) => x !== f);
+    total -= f.hits.length;
+    if (cursor?.path === path) cursor = null;
+  }
+  function dismissHit(path: string, hi: number) {
+    const f = files.find((x) => x.path === path);
+    if (!f) return;
+    if (f.hits.length === 1) { dismissFile(path); return; }
+    files = files.map((x) => (x === f ? { ...f, hits: f.hits.filter((_, i) => i !== hi) } : x));
+    total -= 1;
+    if (cursor?.path === path && cursor.hi >= f.hits.length - 1) cursor = { path, hi: f.hits.length - 2 };
+  }
+
   function clearSearch() {
     query = '';
     files = [];
@@ -423,7 +520,9 @@
         placeholder="Search"
         spellcheck="false"
         autocomplete="off"
-        onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } }}
+        onkeydown={onQueryKey}
+        oninput={() => qHist.reset()}
+        title="Up / Down: search history. Ctrl+Down: jump to results"
       />
       <span class="sopts">
         <button type="button" class:on={matchCase} title="Match case" onclick={() => (matchCase = !matchCase)}>Aa</button>
@@ -516,7 +615,8 @@
       </button>
     </div>
   {/if}
-  <div class="sresults">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="sresults" bind:this={resultsEl} tabindex="0" role="tree" aria-label="Search results" onkeydown={onResultsKey}>
     {#if error}
       <div class="smsg err">{error}</div>
     {:else if query.trim() && !running && files.length === 0}
@@ -531,6 +631,11 @@
           {#if showDir}<span class="sfile-dir">{dirOf(f.path)}</span>{/if}
           <span class="sfile-count" title={f.cut ? 'Only the first ' + f.hits.length + ' matches in this file are shown' : undefined}>{f.hits.length}{f.cut ? '+' : ''}</span>
         </button>
+        {#if !running}
+          <button type="button" class="srep-one sdismiss" title="Dismiss" aria-label="Dismiss" onclick={() => dismissFile(f.path)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+          </button>
+        {/if}
         {#if replaceOpen && ranWith}
           <button type="button" class="srep-one" title="Replace all in this file" aria-label="Replace all in this file" disabled={replacing || running} onclick={() => doReplace([f], false)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h5v4h-5z" /><path d="M8.5 9.5h5v4h-5z" /><path d="M10 3.5h3.5V7" /><path d="M12 5.5l1.5 1.5L15 5.5" /></svg>
@@ -540,11 +645,16 @@
           <ul class="shits" style="padding-left: {10 + depth * 10}px">
             {#each f.hits as h, hi (hi)}
               <li>
-                <button type="button" class="shit" onclick={() => onOpen(f.path, h.line)}>
+                <button type="button" class="shit" tabindex="-1" class:current={cursor?.path === f.path && cursor.hi === hi} onclick={() => { cursor = { path: f.path, hi }; onOpen(f.path, h.line, h.cols[0]); }}>
                   <span class="shit-ln">{h.line}</span>
                   <span class="shit-text">{#if h.off}<span class="scut">…</span>{/if}{#each segs(h) as s}{#if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}{#if h.len && (h.off ?? 0) + h.text.length < h.len}<span class="scut">…</span>{/if}</span>
                   {#if h.more}<span class="shit-more" title="Matches on this line past the shown part; open the file to see them">+{h.more} more on this line</span>{/if}
                 </button>
+                {#if !running}
+                  <button type="button" class="srep-one sdismiss" title="Dismiss (Delete)" aria-label="Dismiss" onclick={() => dismissHit(f.path, hi)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+                  </button>
+                {/if}
                 {#if replaceOpen && ranWith}
                   <button type="button" class="srep-one" title="Replace" aria-label="Replace" disabled={replacing || running} onclick={() => doReplace([{ path: f.path, hits: [h] }], false)}>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h5v4h-5z" /><path d="M8.5 9.5h5v4h-5z" /><path d="M10 3.5h3.5V7" /><path d="M12 5.5l1.5 1.5L15 5.5" /></svg>
@@ -781,6 +891,13 @@
     cursor: pointer;
   }
   .shit:hover { background: #272727; color: #c5c8c6; }
+  .shit.current { background: #04395e; color: #e0e0e0; }
+  .sresults:focus { outline: none; }
+  .sresults:focus .shit.current { box-shadow: inset 0 0 0 1px #007fd4; }
+  /* Dismiss sits right of the replace button, which shifts left when shown. */
+  .srep-one.sdismiss { right: 6px; }
+  .sfile > .srep-one:not(.sdismiss) { right: 50px; }
+  .shits li > .srep-one:not(.sdismiss) { right: 28px; }
   .shit-ln {
     flex: 0 0 auto;
     min-width: 26px;

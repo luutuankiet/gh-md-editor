@@ -98,20 +98,22 @@
     return out;
   };
 
+  // F4 / Shift+F4 select the next / previous match inside this editor and
+  // leave the file closed, as VS Code's search editor does; Enter, F12 or a
+  // double-click then opens it. Opening on every step put the file in front
+  // of this tab, so the following F4 never reached it.
   function step(v: EditorView, dir: 1 | -1): boolean {
-    const n = v.state.doc.lines;
-    const cur = v.state.doc.lineAt(v.state.selection.main.head).number;
-    for (let k = 1; k <= n; k++) {
-      const ln = ((cur - 1 + dir * k) % n + n) % n + 1;
-      const hit = lineMap[ln];
-      if (!hit?.col) continue;
-      const pos = v.state.doc.line(ln).from;
-      v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'nearest' }) });
-      onOpen(hit.path, hit.line, hit.col);
-      // Opening focuses the file; stepping wants to stay here.
-      setTimeout(() => v.focus(), 80);
-      return true;
-    }
+    const set = v.state.field(decoField, false);
+    if (!set) return true;
+    const ranges: [number, number][] = [];
+    set.between(0, v.state.doc.length, (from, to, d) => { if (d.spec.class === 'cm-se-match') ranges.push([from, to]); });
+    if (!ranges.length) return true;
+    ranges.sort((a, b) => a[0] - b[0]);
+    const sel = v.state.selection.main;
+    const pick = dir > 0
+      ? ranges.find(([from]) => from > sel.from) ?? ranges[0]
+      : [...ranges].reverse().find(([from]) => from < sel.from) ?? ranges[ranges.length - 1];
+    v.dispatch({ selection: { anchor: pick[0], head: pick[1] }, effects: EditorView.scrollIntoView(pick[0], { y: 'center' }) });
     return true;
   }
 
@@ -359,7 +361,7 @@
           keymap.of([
             { key: 'Enter', run: (v) => openAt(v.state.selection.main.head) },
             { key: 'F12', run: (v) => openAt(v.state.selection.main.head) },
-            // VS Code's search editor keys: F4 steps matches (context lines
+            // VS Code's search editor keys: F4 selects matches (context lines
             // skipped), Ctrl+Shift+R searches again, Alt+L toggles context.
             { key: 'F4', run: (v) => step(v, 1), shift: (v) => step(v, -1) },
             { key: 'Mod-Shift-r', run: () => { run(); return true; } },

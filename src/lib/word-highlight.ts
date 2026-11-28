@@ -6,7 +6,7 @@
 // Imports stay inside the vite ONE-CM-CORE dedupe graph.
 import { EditorView, Decoration, ViewPlugin } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
-import type { EditorState } from '@codemirror/state';
+import type { EditorState, Text } from '@codemirror/state';
 
 const MAX_MATCHES = 2000;
 
@@ -20,6 +20,10 @@ export function wordMatchRanges(state: EditorState): { from: number; to: number 
   if (!word || word.from !== sel.from || word.to !== sel.to) return [];
   const text = state.sliceDoc(sel.from, sel.to);
   if (!text || /\s/.test(text)) return [];
+  // Both the decoration plugin and the scrollbar ticks ask on every update;
+  // the whole-document scan runs once per document and word.
+  const hit = cache.get(state.doc);
+  if (hit && hit.text === text) return hit.ranges;
   const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`\\b${escaped}\\b`, 'g');
   const doc = state.doc.toString();
@@ -28,8 +32,10 @@ export function wordMatchRanges(state: EditorState): { from: number; to: number 
     ranges.push({ from: m.index, to: m.index + text.length });
     if (ranges.length >= MAX_MATCHES) break;
   }
+  cache.set(state.doc, { text, ranges });
   return ranges;
 }
+const cache = new WeakMap<Text, { text: string; ranges: { from: number; to: number }[] }>();
 
 const mark = Decoration.mark({ class: 'cm-gmd-word' });
 

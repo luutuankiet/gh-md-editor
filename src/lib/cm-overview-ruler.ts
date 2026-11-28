@@ -10,14 +10,15 @@
 //     not one editor's: the side-by-side diff scrolls `.cm-mergeView`, which
 //     holds two editors. The caller collects both panes' marks with `viewMarks`.
 //
-// The native scrollbar has to go for the track to be exactly 14px wide:
-// Firefox only offers `scrollbar-width: auto | thin`, and Chrome 121+ ignores
-// `::-webkit-scrollbar` on any element that also sets `scrollbar-width`.
+// The native vertical scrollbar has to go for the track to be exactly 14px
+// wide. Chrome hides it alone with `::-webkit-scrollbar:vertical`; Firefox
+// can only hide both bars together, so there the thin native bars stay and
+// the opaque track covers the vertical one (see server/web/scrollbars.css).
 
 import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
-import { Facet, type EditorState, type Extension } from '@codemirror/state';
+import { Facet, type EditorState, type Extension, type Text } from '@codemirror/state';
 import { getChunks } from '@codemirror/merge';
-import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
+import { getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
 
 export type RulerLane = 'left' | 'center' | 'right' | 'full' | 'leftHalf' | 'rightHalf';
@@ -29,6 +30,8 @@ export interface RulerMark {
   lane: RulerLane;
   color: string;
   hollow?: boolean;
+  // A cursor: drawn 2px high instead of the 6px minimum of other ticks.
+  thin?: boolean;
 }
 
 // A mark already placed: fractions of the scroller's full scroll height.
@@ -38,6 +41,8 @@ export interface PlacedMark {
   lane: RulerLane;
   color: string;
   hollow?: boolean;
+  // A cursor: drawn 2px high instead of the 6px minimum of other ticks.
+  thin?: boolean;
 }
 
 export type RulerSource = (state: EditorState) => RulerMark[];
@@ -92,17 +97,33 @@ const gitSource: RulerSource = (state) => {
 // Gated on the find panel, not just the query: CodeMirror drops its inline
 // match marks when the panel closes but keeps the query, so ticks keyed off
 // the query alone would outlive the box that made them.
-const searchSource: RulerSource = (state) => {
-  if (!searchPanelOpen(state)) return [];
+// The scan of a whole document for one query, kept until either changes. A
+// 50k-line file takes hundreds of milliseconds to scan, and a cursor move or a
+// re-measure must not pay that again: only the current-match tick moves.
+export function cachedSearchMatches(state: EditorState): { from: number; to: number }[] {
   const q = getSearchQuery(state);
   if (!q.search || !q.valid) return [];
-  const out: RulerMark[] = [];
-  const head = state.selection.main.head;
-  let current: RulerMark | null = null;
+  const hit = searchCache.get(state.doc);
+  if (hit && hit.query.eq(q)) return hit.matches;
+  const matches: { from: number; to: number }[] = [];
   const cur = q.getCursor(state.doc);
-  for (let n = 0, r = cur.next(); !r.done && n < MAX_PER_SOURCE; n++, r = cur.next()) {
-    const m: RulerMark = { from: r.value.from, lane: 'center', color: RULER_COLORS.match };
-    if (!current && r.value.to >= head) current = m;
+  for (let r = cur.next(); !r.done && matches.length < MAX_PER_SOURCE; r = cur.next()) {
+    matches.push({ from: r.value.from, to: r.value.to });
+  }
+  searchCache.set(state.doc, { query: q, matches });
+  return matches;
+}
+const searchCache = new WeakMap<Text, { query: SearchQuery; matches: { from: number; to: number }[] }>();
+
+const searchSource: RulerSource = (state) => {
+  if (!searchPanelOpen(state)) return [];
+  const matches = cachedSearchMatches(state);
+  const head = state.selection.main.head;
+  const out: RulerMark[] = [];
+  let current: RulerMark | null = null;
+  for (const r of matches) {
+    const m: RulerMark = { from: r.from, lane: 'center', color: RULER_COLORS.match };
+    if (!current && r.to >= head) current = m;
     out.push(m);
   }
   if (current) out.push({ ...current, color: RULER_COLORS.matchCurrent });
@@ -110,7 +131,7 @@ const searchSource: RulerSource = (state) => {
 };
 
 const selectionSource: RulerSource = (state) =>
-  state.selection.ranges.map((r) => ({ from: r.from, to: r.empty ? undefined : r.to, lane: 'full', color: RULER_COLORS.cursor }));
+  state.selection.ranges.map((r) => ({ from: r.from, to: r.empty ? undefined : r.to, lane: 'full', color: RULER_COLORS.cursor, thin: r.empty }));
 
 const diagnosticSource: RulerSource = (state) => {
   const out: RulerMark[] = [];
@@ -135,15 +156,13 @@ export function viewMarks(view: EditorView, scroller: HTMLElement, marks: RulerM
   const offset = view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
   const len = view.state.doc.length;
   const out: PlacedMark[] = [];
+  // Every mark spans its lines' band, like VS Code; `paint` gives a band
+  // thinner than the minimum tick height a centred tick instead.
   for (const m of marks) {
     const from = Math.min(Math.max(0, m.from), len);
-    const top = (offset + view.lineBlockAt(from).top) / sh;
-    let bottom: number | undefined;
-    if (m.to != null && m.to > m.from) {
-      const b = view.lineBlockAt(Math.min(m.to, len));
-      bottom = (offset + b.bottom) / sh;
-    }
-    out.push({ top, bottom, lane: m.lane, color: m.color, hollow: m.hollow });
+    const a = view.lineBlockAt(from);
+    const b = m.to != null && m.to > m.from ? view.lineBlockAt(Math.min(m.to, len)) : a;
+    out.push({ top: (offset + a.top) / sh, bottom: (offset + b.bottom) / sh, lane: m.lane, color: m.color, hollow: m.hollow, thin: m.thin });
   }
   return out;
 }
@@ -168,9 +187,20 @@ export interface RulerHandle {
   destroy(): void;
 }
 
+// VS Code's ScrollbarState minimum: a thinner slider is too small to grab.
+const MIN_SLIDER = 20;
+// VS Code's decorationsOverviewRuler minimum tick height; a cursor stays 2px.
+const MIN_TICK = 6;
+const MIN_CURSOR = 2;
+
+export interface RulerOptions {
+  // Pixels per line for a wheel that reports lines (Firefox mouse wheels).
+  lineHeight?: () => number;
+}
+
 // `host` must be positioned and contain `scroller`; the track is laid over
 // the host's right edge, and the scroller gives up that strip.
-export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () => PlacedMark[]): RulerHandle {
+export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () => PlacedMark[], opts: RulerOptions = {}): RulerHandle {
   host.classList.add('gmd-ruler-host');
   scroller.classList.add('gmd-ruler-scroller');
   const track = document.createElement('div');
@@ -184,16 +214,43 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
   let frame = 0;
   let paintMarks = true;
 
-  function placeSlider() {
+  // The track covers the scroller's visible box only, so it stops above a
+  // horizontal scrollbar and below a find panel, as VS Code's does.
+  function placeTrack() {
+    const hr = host.getBoundingClientRect();
+    const sr = scroller.getBoundingClientRect();
+    const top = Math.max(0, Math.round(sr.top - hr.top + scroller.clientTop));
+    track.style.top = `${top}px`;
+    track.style.bottom = 'auto';
+    track.style.height = `${scroller.clientHeight}px`;
+    // Firefox only (scrollbars.css): the track must be opaque to cover the
+    // native bar under it, in whatever colour the editor is painted.
+    for (let el: HTMLElement | null = scroller; el; el = el.parentElement) {
+      const c = getComputedStyle(el).backgroundColor;
+      if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') { track.style.setProperty('--gmd-ruler-bg', c); break; }
+    }
+  }
+
+  // Slider geometry. Below MIN_SLIDER the slider is drawn taller than the
+  // viewport's share of the track, and its top runs over the track minus its
+  // own height: top = p * (th - h), p the scroll fraction. With no minimum
+  // in play that equals scrollTop / scrollHeight * th, the ticks' mapping, so
+  // a tick at the first visible line sits on the slider's top edge. With the
+  // minimum, the slider starts up to (h - true height) * p above that tick and
+  // still covers every visible line's tick: VS Code accepts the same skew.
+  function geometry() {
     const th = track.clientHeight;
     const sh = scroller.scrollHeight;
     const ch = scroller.clientHeight;
+    const h = Math.min(th, Math.max(MIN_SLIDER, (ch / sh) * th));
+    return { th, sh, ch, h, range: Math.max(1, sh - ch), room: Math.max(1, th - h) };
+  }
+
+  function placeSlider() {
+    const { th, sh, ch, h, range, room } = geometry();
     if (!th || sh <= ch + 1) { slider.style.display = 'none'; return; }
     slider.style.display = '';
-    // Same mapping as the ticks: a fraction of the full scroll height times
-    // the track height, so the slider covers exactly the ticks in view.
-    const h = Math.max(4, (ch / sh) * th);
-    const top = Math.min(th - h, (scroller.scrollTop / sh) * th);
+    const top = Math.min(th - h, (scroller.scrollTop / range) * room);
     slider.style.height = `${h}px`;
     slider.style.transform = `translateY(${top}px)`;
   }
@@ -214,17 +271,38 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
     g.clearRect(0, 0, w, h);
     let list: PlacedMark[] = [];
     try { list = marks(); } catch { /* ticks are non-critical */ }
+    const snap = (y: number) => Math.round(y * dpr) / dpr;
+    // Pixel ranges per lane, colour and style; overlapping or touching ranges
+    // merge into one before filling, so a dense stretch of translucent ticks
+    // reads the same as a single one instead of stacking alpha.
+    const groups = new Map<string, { m: PlacedMark; ys: [number, number][] }>();
     for (const m of list) {
+      let y1 = m.top * h;
+      let y2 = (m.bottom ?? m.top) * h;
+      const min = m.thin ? MIN_CURSOR : MIN_TICK;
+      if (y2 - y1 < min) { const mid = (y1 + y2) / 2; y1 = mid - min / 2; y2 = mid + min / 2; }
+      if (y1 < 0) { y2 -= y1; y1 = 0; }
+      if (y2 > h) { y1 = Math.max(0, y1 - (y2 - h)); y2 = h; }
+      const key = `${m.lane}|${m.color}|${m.hollow ? 1 : 0}|${m.thin ? 1 : 0}`;
+      let grp = groups.get(key);
+      if (!grp) groups.set(key, (grp = { m, ys: [] }));
+      grp.ys.push([snap(y1), snap(y2)]);
+    }
+    for (const { m, ys } of groups.values()) {
       const [x, lw] = laneX(m.lane, w);
-      const y = Math.max(0, Math.min(h - 2, m.top * h));
-      const mh = m.bottom != null ? Math.max(2, (m.bottom - m.top) * h) : 2;
-      if (m.hollow) {
-        g.strokeStyle = m.color;
-        g.lineWidth = 1;
-        g.strokeRect(x + 0.5, y + 0.5, lw - 1, Math.max(2, mh) - 1);
-      } else {
-        g.fillStyle = m.color;
-        g.fillRect(x, y, lw, mh);
+      ys.sort((p, q) => p[0] - q[0]);
+      const merged: [number, number][] = [];
+      for (const r of ys) {
+        const last = merged[merged.length - 1];
+        // Hollow boxes stay separate: each one stands for its own folded match.
+        if (last && !m.hollow && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+        else merged.push([r[0], r[1]]);
+      }
+      if (m.hollow) { g.strokeStyle = m.color; g.lineWidth = 1; }
+      else g.fillStyle = m.color;
+      for (const [y1, y2] of merged) {
+        if (m.hollow) g.strokeRect(x + 0.5, y1 + 0.5, lw - 1, Math.max(1, y2 - y1 - 1));
+        else g.fillRect(x, y1, lw, y2 - y1);
       }
     }
   }
@@ -234,6 +312,7 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      if (paintMarks) placeTrack();
       placeSlider();
       if (paintMarks) paint();
       paintMarks = false;
@@ -246,20 +325,32 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
   ro.observe(host);
   ro.observe(scroller);
 
-  // Drag the slider; click the track to centre the viewport on that point.
-  let drag: { y: number; top: number } | null = null;
-  slider.addEventListener('pointerdown', (e) => {
+  // The track is a sibling of the scroller, not inside it, so a wheel over it
+  // would reach no scrollable element and do nothing.
+  track.addEventListener('wheel', (e) => {
+    const k = e.deltaMode === 1 ? (opts.lineHeight?.() || 16) : e.deltaMode === 2 ? scroller.clientHeight : 1;
+    scroller.scrollBy({ top: e.deltaY * k, left: e.deltaX * k });
     e.preventDefault();
-    e.stopPropagation();
+  }, { passive: false });
+
+  // Drag the slider; click the track to centre the slider on that point, and
+  // keep the press going as a drag from there, as VS Code does.
+  let drag: { y: number; top: number } | null = null;
+  const startDrag = (e: PointerEvent) => {
     drag = { y: e.clientY, top: scroller.scrollTop };
     slider.setPointerCapture(e.pointerId);
     slider.classList.add('active');
+  };
+  slider.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startDrag(e);
   });
   slider.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const th = track.clientHeight;
+    const { th, range, room } = geometry();
     if (!th) return;
-    scroller.scrollTop = drag.top + ((e.clientY - drag.y) * scroller.scrollHeight) / th;
+    scroller.scrollTop = drag.top + ((e.clientY - drag.y) * range) / room;
   });
   const endDrag = (e: PointerEvent) => {
     if (!drag) return;
@@ -273,8 +364,9 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
     if (e.target === slider) return;
     e.preventDefault();
     const r = track.getBoundingClientRect();
-    const frac = (e.clientY - r.top) / Math.max(1, r.height);
-    scroller.scrollTop = frac * scroller.scrollHeight - scroller.clientHeight / 2;
+    const { h, range, room } = geometry();
+    scroller.scrollTop = ((e.clientY - r.top - h / 2) * range) / room;
+    startDrag(e);
   });
 
   schedule(true);
@@ -294,23 +386,36 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
 // ---------------------------------------------------------------------------
 // The extension form, for a view that is its own scroller.
 
+// What makes the ticks stale. A plain scroll is not on the list: it only
+// moves the slider, which the scroll listener does on its own. Rescanning on
+// every viewport change cost half a second a frame on a 50k-line file.
+export function rulerNeedsRefresh(u: ViewUpdate): boolean {
+  return u.docChanged || u.selectionSet || u.heightChanged || u.geometryChanged || u.transactions.some((t) => t.effects.length > 0);
+}
+
 export function overviewRuler(extra: RulerSource[] = []): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
       handle: RulerHandle;
+      // Each source's last output, reused while the state is the same one.
+      cache = new Map<RulerSource, { state: EditorState; marks: RulerMark[] }>();
       constructor(readonly view: EditorView) {
         this.handle = mountRuler(view.dom, view.scrollDOM, () => {
           const marks: RulerMark[] = [];
           for (const src of view.state.facet(overviewRulerSource)) {
-            try { marks.push(...src(view.state)); } catch { /* one bad source never blanks the rest */ }
+            const hit = this.cache.get(src);
+            if (hit && hit.state === view.state) { marks.push(...hit.marks); continue; }
+            try {
+              const out = src(view.state);
+              this.cache.set(src, { state: view.state, marks: out });
+              marks.push(...out);
+            } catch { /* one bad source never blanks the rest */ }
           }
           return viewMarks(view, view.scrollDOM, marks);
-        });
+        }, { lineHeight: () => view.defaultLineHeight });
       }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged || u.transactions.some((t) => t.effects.length)) {
-          this.handle.refresh();
-        }
+        if (rulerNeedsRefresh(u)) this.handle.refresh();
       }
       destroy() { this.handle.destroy(); }
     },

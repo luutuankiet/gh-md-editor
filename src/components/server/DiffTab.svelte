@@ -42,7 +42,7 @@
   import { EditorState } from '@codemirror/state';
   import type { Extension } from '@codemirror/state';
   import { MergeView, unifiedMergeView, getChunks } from '@codemirror/merge';
-  import { mountRuler, viewMarks, chunkMarks, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerLane, type RulerMark } from '../../lib/cm-overview-ruler';
+  import { mountRuler, viewMarks, chunkMarks, cachedSearchMatches, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerLane, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
   import { isCollapsedAt, revealSearchMatch, revealAllMatches } from '../../lib/cm-merge-reveal';
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
@@ -512,7 +512,7 @@
     if (!sc || !host || !panes.length) { rulerMarks = []; ruler?.refresh(); return; }
     if (rulerOn !== sc) {
       ruler?.destroy();
-      ruler = mountRuler(host, sc, () => rulerMarks);
+      ruler = mountRuler(host, sc, () => rulerMarks, { lineHeight: () => (uv ?? mv?.b)?.defaultLineHeight ?? 16 });
       rulerOn = sc;
     }
     const split = panes.length > 1;
@@ -536,13 +536,10 @@
         const q = getSearchQuery(vw.state);
         if (q && q.search && q.valid) {
           const sel = vw.state.selection.main;
-          const cur = q.getCursor(vw.state.doc);
-          let safety = 5000;
-          let next = cur.next();
           const buried: number[] = [];
           let current: RulerMark | null = null;
-          while (!next.done && safety-- > 0) {
-            const r = next.value;
+          // The scan is cached per document and query; a cursor move reuses it.
+          for (const r of cachedSearchMatches(vw.state)) {
             // A match inside a collapsed region gets a hollow marker: every
             // match there shares the region's single y, and five hits would
             // otherwise read as one.
@@ -551,7 +548,6 @@
             marks.push(m);
             if (folded) buried.push(r.from);
             if (r.from === sel.from && r.to === sel.to) current = m;
-            next = cur.next();
           }
           if (current) marks.push({ ...current, color: RULER_COLORS.matchCurrent, hollow: false });
           // One character matches most of a file. Unfolding on it would blow every
@@ -561,7 +557,7 @@
         }
       }
       for (const r of vw.state.selection.ranges) {
-        marks.push({ from: r.from, lane: split ? half : 'full', color: RULER_COLORS.cursor });
+        marks.push({ from: r.from, lane: split ? half : 'full', color: RULER_COLORS.cursor, thin: true });
       }
       try { placed.push(...viewMarks(vw, sc, marks)); } catch { /* ticks are non-critical */ }
     }
@@ -628,10 +624,8 @@
       search({ top: true }),
       matchCountBadge,
       EditorView.updateListener.of((u) => {
-        if (
-          u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged ||
-          u.transactions.some((tr) => tr.effects.length > 0)
-        ) recomputeTicks();
+        // Not on a plain viewport change: scrolling only moves the slider.
+        if (rulerNeedsRefresh(u)) recomputeTicks();
         // Stepping through find can land on a line that is folded away, and a
         // block-replaced line draws nothing: the counter says "5 of 24" while
         // the screen shows a grey strip and no highlight anywhere. Unfold on

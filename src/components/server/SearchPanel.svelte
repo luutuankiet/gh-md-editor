@@ -4,15 +4,19 @@
   // Workspace search, VS Code layout, backed by the streamed /api/search
   // ripgrep endpoint. Results are rendered as they arrive rather than after
   // the scan completes — the reason the endpoint streams at all.
-  import type { SearchOpts } from '../../lib/search-stream';
+  import { IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
   let {
     onOpen,
     onOpenEditor,
     folder = '',
   }: { onOpen: (path: string, line: number) => void; onOpenEditor?: (o: SearchOpts) => void; folder?: string } = $props();
 
-  type Hit = { line: number; text: string; cols: [number, number][] };
-  type FileHits = { path: string; hits: Hit[] };
+  // off/len/more describe a long line cut to a window; see HitExtra.
+  type Hit = { line: number; text: string; cols: [number, number][]; off?: number; len?: number; more?: number };
+  // cut: the server stopped at its per-file cap; the file has more matches.
+  type FileHits = { path: string; hits: Hit[]; cut?: boolean };
+  const DEFAULT_LIMIT = 2000;
+  const MAX_LIMIT = 20000;
 
   let query = $state('');
   let include = $state('');
@@ -22,6 +26,7 @@
   // Persisted: the usual reason to want it (searching a gitignored tmp/ folder)
   // outlives a reload.
   const IGNORED_KEY = 'ghmd.searchIgnored';
+  const IGNORED_TIP = IGNORED_HELP;
   let includeIgnored = $state((typeof localStorage !== 'undefined' ? localStorage.getItem(IGNORED_KEY) : null) === '1');
   function setIgnored(on: boolean) {
     includeIgnored = on;
@@ -45,9 +50,16 @@
   let replacing = $state(false);
   let notice = $state<string | null>(null);
 
-  let files = $state<FileHits[]>([]);
+  // Raw: thousands of hits deep-proxied for nothing. run() publishes new
+  // objects for whatever changed.
+  let files = $state.raw<FileHits[]>([]);
   let total = $state(0);
   let truncated = $state(false);
+  let done = $state<SearchDone | null>(null);
+  // Result cap for the next run; 0 means the server default. Raised by the
+  // "search again showing up to" button, reset by any query or option change.
+  let limit = $state(0);
+  const nextLimit = $derived((done?.limit ?? DEFAULT_LIMIT) < 10000 ? 10000 : MAX_LIMIT);
   let running = $state(false);
   let error = $state<string | null>(null);
   let collapsed = $state<Record<string, boolean>>({});
@@ -66,6 +78,7 @@
     wholeWord;
     useRegex;
     includeIgnored;
+    limit = 0;
     schedule();
   });
 
@@ -117,6 +130,7 @@
     files = [];
     total = 0;
     truncated = false;
+    done = null;
     error = null;
     if (!q) {
       ranWith = null;
@@ -129,78 +143,64 @@
     running = true;
     ranWith = { q, matchCase, word: wholeWord, regex: useRegex };
 
-    const params = new URLSearchParams({ q });
-    // Scope the scan to the anchored workspace. The endpoint already accepts
-    // `path` and hands it to ripgrep positionally; without it a window opened
-    // on one folder still searched the entire served root.
-    if (folder) params.set('path', folder);
-    if (matchCase) params.set('case', '1');
-    if (wholeWord) params.set('word', '1');
-    if (useRegex) params.set('regex', '1');
-    // Excludes ride the same --glob list as '!' entries, after the includes:
-    // rg lets the last matching glob win, so an exclude always beats an include.
-    const globs = [
-      ...include.split(',').map((g) => g.trim()).filter(Boolean),
-      ...exclude.split(',').map((g) => g.trim()).filter(Boolean).map((g) => (g.startsWith('!') ? g : `!${g}`)),
-    ];
-    if (globs.length) params.set('glob', globs.join(','));
-    if (includeIgnored) params.set('ignored', '1');
+    const params = searchParams(
+      { q, matchCase, word: wholeWord, regex: useRegex, include, exclude, ignored: includeIgnored, limit: limit || undefined },
+      folder,
+    );
+    // A bigger cap means thousands of files; past the first 200 they start
+    // folded so the list stays scrollable.
+    const foldPast = limit > DEFAULT_LIMIT ? 200 : Infinity;
 
-    // Accumulated outside $state and copied on flush: mutating an object the
-    // proxy already wrapped would not signal, and copying every chunk without
-    // a throttle would thrash the DOM on a big result set.
-    const batch: FileHits[] = [];
+    // Results accumulate in plain objects. A flush publishes a new outer array
+    // but re-copies only the files that grew since the last one (in practice
+    // just the current file), so a 20,000-hit stream is not copied whole
+    // every 100 ms.
+    const acc: FileHits[] = [];
+    const shown: FileHits[] = [];
     let cur: FileHits | null = null;
+    let dirtyFrom = 0;
+    let fold: Record<string, boolean> | null = null;
+    let count = 0;
     let lastFlush = 0;
     const flush = (force: boolean) => {
       const now = performance.now();
       if (!force && now - lastFlush < 100) return;
       lastFlush = now;
-      files = batch.map((f) => ({ path: f.path, hits: f.hits.slice() }));
+      for (let i = dirtyFrom; i < acc.length; i++) shown[i] = { ...acc[i], hits: acc[i].hits.slice() };
+      dirtyFrom = Math.max(0, acc.length - 1);
+      files = shown.slice();
+      total = count;
+      if (fold) { collapsed = { ...collapsed, ...fold }; fold = null; }
     };
 
-    try {
-      const res = await fetch(`/api/search?${params}`, { signal: c.signal });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => ({}));
-        error = body?.error ?? `HTTP ${res.status}`;
-        return;
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let tail = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        tail += dec.decode(value, { stream: true });
-        const lines = tail.split('\n');
-        tail = lines.pop() ?? '';
-        for (const raw of lines) {
-          if (!raw) continue;
-          let ev: any;
-          try { ev = JSON.parse(raw); } catch { continue; }
-          if (ev.t === 'f') {
-            cur = { path: ev.path, hits: [] };
-            batch.push(cur);
-          } else if (ev.t === 'm' && cur) {
-            cur.hits.push({ line: ev.line, text: ev.text, cols: ev.cols ?? [] });
-            total++;
-          } else if (ev.t === 'done') {
-            truncated = !!ev.truncated;
-          } else if (ev.t === 'err') {
-            error = ev.error;
-          }
-        }
-        flush(false);
-      }
-      flush(true);
-    } catch (e) {
-      if ((e as Error)?.name !== 'AbortError') error = String((e as Error)?.message ?? e);
-    } finally {
-      if (ctrl === c) {
-        ctrl = null;
-        running = false;
-      }
+    await streamSearch(params, {
+      onFile: (path) => {
+        cur = { path, hits: [] };
+        acc.push(cur);
+        if (acc.length > foldPast) (fold ??= {})[path] = true;
+      },
+      onHit: (line, text, cols, x) => {
+        if (!cur) return;
+        cur.hits.push({ line, text, cols, off: x.off, len: x.len, more: x.more });
+        count++;
+      },
+      onCut: (path) => {
+        const i = acc.findIndex((f) => f.path === path);
+        if (i < 0) return;
+        acc[i].cut = true;
+        dirtyFrom = Math.min(dirtyFrom, i);
+      },
+      onChunk: () => flush(false),
+      onDone: (_t, d) => {
+        flush(true);
+        truncated = d.truncated;
+        done = d;
+      },
+      onError: (msg) => { error = msg; },
+    }, c.signal);
+    if (ctrl === c) {
+      ctrl = null;
+      running = false;
     }
   }
 
@@ -247,13 +247,19 @@
 
   // Leading indentation is dead width in a 200px sidebar, so it is trimmed —
   // and the match offsets shift with it or every highlight lands wrong.
+  // A cut line's text is a window starting at off while cols address the
+  // whole line, so cols shift by off first (replace still sends them unshifted).
   function segs(h: Hit) {
-    const lead = h.text.length - h.text.trimStart().length;
+    const off = h.off ?? 0;
+    const lead = off ? 0 : h.text.length - h.text.trimStart().length;
     const text = h.text.slice(lead);
     const out: { t: string; hit: boolean; rep?: string | null }[] = [];
     const opts = { matchCase: !!ranWith?.matchCase, word: !!ranWith?.word, regex: !!ranWith?.regex, preserveCase: keepCase };
     let i = 0;
-    for (const [s0, e0] of h.cols) {
+    for (const [c0, c1] of h.cols) {
+      const s0 = Math.max(0, c0 - off);
+      const e0 = Math.min(h.text.length, c1 - off);
+      if (e0 <= s0) continue;
       const s = Math.max(0, s0 - lead);
       const e = Math.max(0, e0 - lead);
       if (e <= i) continue;
@@ -471,9 +477,9 @@
     <input id="sglob-inc" class="sglob" bind:value={include} placeholder="e.g. *.ts, src/**/include" spellcheck="false" autocomplete="off" />
     <label class="sflabel" for="sglob-exc">files to exclude</label>
     <input id="sglob-exc" class="sglob" bind:value={exclude} placeholder="e.g. *.ts, src/**/exclude" spellcheck="false" autocomplete="off" />
-    <label class="signored" title="Also search files that .gitignore hides, including inside nested repositories (node_modules stays excluded unless named in files to include)">
+    <label class="signored" title={IGNORED_TIP}>
       <input type="checkbox" checked={includeIgnored} onchange={(e) => setIgnored(e.currentTarget.checked)} />
-      Include git-ignored files
+      Include ignored files (.gitignore)
     </label>
     {/if}
   </div>
@@ -523,7 +529,7 @@
           <img class="sicon" alt="" aria-hidden="true" src={fileIconUrl(baseOf(f.path))} />
           <span class="sfile-name">{baseOf(f.path)}</span>
           {#if showDir}<span class="sfile-dir">{dirOf(f.path)}</span>{/if}
-          <span class="sfile-count">{f.hits.length}</span>
+          <span class="sfile-count" title={f.cut ? 'Only the first ' + f.hits.length + ' matches in this file are shown' : undefined}>{f.hits.length}{f.cut ? '+' : ''}</span>
         </button>
         {#if replaceOpen && ranWith}
           <button type="button" class="srep-one" title="Replace all in this file" aria-label="Replace all in this file" disabled={replacing || running} onclick={() => doReplace([f], false)}>
@@ -536,7 +542,8 @@
               <li>
                 <button type="button" class="shit" onclick={() => onOpen(f.path, h.line)}>
                   <span class="shit-ln">{h.line}</span>
-                  <span class="shit-text">{#each segs(h) as s}{#if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}</span>
+                  <span class="shit-text">{#if h.off}<span class="scut">…</span>{/if}{#each segs(h) as s}{#if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}{#if h.len && (h.off ?? 0) + h.text.length < h.len}<span class="scut">…</span>{/if}</span>
+                  {#if h.more}<span class="shit-more" title="Matches on this line past the shown part; open the file to see them">+{h.more} more on this line</span>{/if}
                 </button>
                 {#if replaceOpen && ranWith}
                   <button type="button" class="srep-one" title="Replace" aria-label="Replace" disabled={replacing || running} onclick={() => doReplace([{ path: f.path, hits: [h] }], false)}>
@@ -577,8 +584,19 @@
     {:else}
       {#each files as f (f.path)}{@render fileGroup(f, true, 0)}{/each}
     {/if}
-    {#if truncated}
-      <div class="smsg">result cap reached — narrow the query</div>
+    {#if truncated && done && !running}
+      {#if done.timedOut}
+        <div class="smsg">Stopped at the time limit; narrow the folder or files to include.</div>
+      {:else if done.preempted}
+        <div class="smsg">Stopped because newer searches took its slot. <button type="button" class="slink" onclick={() => run()}>Search again</button></div>
+      {:else if done.limit < MAX_LIMIT}
+        <div class="smsg">
+          Showing the first {done.limit.toLocaleString()} results.
+          <button type="button" class="slink" onclick={() => { limit = nextLimit; run(); }}>Search again showing up to {nextLimit.toLocaleString()}</button>
+        </div>
+      {:else}
+        <div class="smsg">Showing the first {done.limit.toLocaleString()} results, the most a search returns; narrow the query.</div>
+      {/if}
     {/if}
   </div>
 </div>
@@ -682,7 +700,10 @@
     font-size: 12px;
     color: #949494;
   }
-  .smsg.err { color: #f85149; }
+  .smsg.err { color: #f85149; white-space: pre-wrap; font-family: var(--mono, monospace); }
+  .slink { background: none; border: 0; padding: 0; color: #4daafc; cursor: pointer; font: inherit; text-decoration: underline; }
+  .scut { opacity: 0.55; }
+  .shit-more { flex: 0 0 auto; margin-left: 6px; font-size: 11px; opacity: 0.6; white-space: nowrap; }
   .sfile-head {
     display: flex;
     align-items: center;

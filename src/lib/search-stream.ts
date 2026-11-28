@@ -47,6 +47,13 @@ export function normaliseGlob(g: string): string[] {
 
 export const DEFAULT_CONTEXT = 3;
 
+// Tooltip for the include-ignored toggle in both views. Mirrors what the
+// server's ignored=1 actually lifts and keeps out.
+export const IGNORED_HELP =
+  'Also search files and folders that .gitignore hides (tmp/, build output, nested repositories). ' +
+  'Still skipped: .git, node_modules, .venv, venv, __pycache__, target, .next, .svelte-kit, .cache, .turbo and .env files ' +
+  '(name one in files to include to search it), plus anything listed in .ignore or .rgignore.';
+
 export function searchParams(o: SearchOpts, folder: string, withContext = false): URLSearchParams {
   const params = new URLSearchParams({ q: o.q });
   if (withContext) {

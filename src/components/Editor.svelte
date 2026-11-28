@@ -18,6 +18,7 @@
   import { readScrollAnchor, applyScrollAnchor } from '../lib/cm-scroll-anchor';
   import type { EffectiveTheme, ThemeChoice } from '../lib/theme';
   import ThemeToggle from './ThemeToggle.svelte';
+  import { overviewRuler, RULER_COLORS, type RulerSource } from '../lib/cm-overview-ruler';
 
   // Fenced-code grammars resolved up front; see md-code-langs.ts for why.
   // Concat with the lazy descriptors from language-data so any OTHER language
@@ -35,6 +36,7 @@
     onZoomIn,
     onZoomOut,
     viewKey = '',
+    ruler = false,
   }: {
     value?: string;
     view?: EditorView | null;
@@ -49,7 +51,19 @@
     // tab strip. Empty in the standalone and extension builds, which have a
     // single document and therefore one app-wide wrap preference.
     viewKey?: string;
+    // The VS Code overview ruler in place of the native scrollbar and the old
+    // tick rail. Server mode only: its CSS lives in server/web/scrollbars.css,
+    // which the standalone and extension builds do not load.
+    ruler?: boolean;
   } = $props();
+
+  // Double-click word matches on the ruler, as in the code editor.
+  const rulerExtra: RulerSource[] = [
+    (st) => {
+      const ranges = wordMatchRanges(st);
+      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'center' as const, color: RULER_COLORS.word }));
+    },
+  ];
 
   let host: HTMLDivElement;
   let localView: EditorView | null = null;
@@ -370,6 +384,7 @@
         search({ top: true }),
         matchCountBadge,
         wordHighlight,
+        untrack(() => ruler) ? overviewRuler(rulerExtra) : [],
         // Theme + highlight (Compartment, swappable on per-pane toggle). The
         // returned Extension bundles the light/dark HighlightStyle plus the
         // defaultHighlightStyle fallback (covers fenced-code nested grammars
@@ -622,6 +637,7 @@
 
 <div class="editor-container theme-{effectiveTheme}">
   <div class="editor-host" bind:this={host}></div>
+  {#if !ruler}
   <div class="editor-tick-rail" aria-hidden="true">
     {#each wordTicks as y, i (i + ':eword')}
       <span class="tick word" style="top: {y}px"></span>
@@ -633,6 +649,7 @@
       <span class="tick current" style="top: {currentTickY}px"></span>
     {/if}
   </div>
+  {/if}
   {#if onThemeToggle}
     <div class="theme-toggle-slot">
       {#if onZoomOut}

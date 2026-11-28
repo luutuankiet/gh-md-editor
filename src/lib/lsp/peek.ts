@@ -19,6 +19,7 @@ import { shareDoc, liveText, tabOwns, saveViaTab, fromShare } from './doc-share'
 import { lspFor, type Conn } from './client';
 import { referencesLens } from './lens';
 import { lspDefinition, type LspLoc } from './actions';
+import { overviewRuler, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 
 export interface PeekHit { path: string; line: number; text: string; cols?: [number, number][] }
 
@@ -107,6 +108,15 @@ const innerTheme = EditorView.theme({
   '&': { height: '100%' },
   '.cm-scroller': { overflow: 'auto' },
 });
+
+// The target line on the peek's own overview ruler, beside the built-in lanes.
+const peekRulerSource: RulerSource = (state) => {
+  const out: ReturnType<RulerSource> = [];
+  state.field(markField, false)?.between(0, state.doc.length, (from) => {
+    out.push({ from, lane: 'center', color: RULER_COLORS.matchCurrent });
+  });
+  return out.slice(0, 1);
+};
 
 // Pixels of the box around the body: header, the resize grip, the borders.
 const CHROME = HEAD + GRIP + 4;
@@ -433,6 +443,7 @@ class Peek {
       innerTheme,
       lang,
       markField,
+      overviewRuler([peekRulerSource]),
       shareDoc(path, 'peek'),
       this.lspSlot.of([]),
       Prec.highest(keymap.of([

@@ -358,6 +358,7 @@
       {/if}
       <Editor
         {viewKey}
+        ruler
         bind:value={doc}
         bind:view={editorView}
         bind:topLine={editorTopLine}

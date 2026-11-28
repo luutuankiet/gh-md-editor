@@ -17,7 +17,6 @@ import {
 import { pathForUri, type Conn } from './client';
 import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRange } from './diag-store.svelte';
 import { lineHasDiagnostic } from './error-lens';
-import { overviewRuler } from './overview-ruler';
 import { liveText, setTabText, tabOwns } from './doc-share';
 
 type TextEdit = { range: LspRange; newText: string };
@@ -505,8 +504,9 @@ export function lspFeatures(serverId: string): LSPClientExtension {
     editorExtension: [
       storeSync(serverId),
       // Squiggles only; the hover card below replaces lint's own tooltip.
+      // Diagnostics reach the overview ruler through its own lint lane
+      // (lib/cm-overview-ruler.ts), on every editor that carries one.
       linter(null, { tooltipFilter: () => [] }),
-      overviewRuler,
       hoverCard,
       bulbGutter,
       theme,

@@ -1527,6 +1527,12 @@
     activeGroupId = home.id;
   }
 
+  // Two files from the explorer: the one selected for compare (or picked
+  // first) on the left, read-only; the clicked one on the right, editable.
+  function compareFiles(left: string, right: string) {
+    openCompare({ leftPath: left, leftLabel: relPath(left), rightPath: right, rightLabel: relPath(right) });
+  }
+
   // The parent of a repository's first commit. A diff of that commit has it as
   // the old side, and nothing has ever existed there.
   const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -2348,7 +2354,7 @@
           {/if}
         </div>
         <div class="stack-item grow">
-          <FileTree {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} />
+          <FileTree {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} onCompare={compareFiles} />
         </div>
         <!-- Outline: collapsed by default, expands into a draggable lower pane. -->
         {#if outlineOpen}

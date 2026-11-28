@@ -17,14 +17,36 @@
     children: TreeNode[] | null;
   }
 
-  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal }: {
+  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare }: {
     folder: string;
     rootInfo?: { root: string; sep: string } | null;
     activePath?: string;
     onOpen: (path: string, opts: { pinned: boolean }) => void;
     onOpenWorkspace: (path: string, how: 'same' | 'tab' | 'window') => void;
     onNewTerminal: (cwd: string) => void;
+    // Left is the file picked first (or remembered), right the one clicked.
+    onCompare?: (left: string, right: string) => void;
   } = $props();
+
+  // Select for Compare / Compare with Selected, as in VS Code's explorer. The
+  // remembered file outlives the menu and survives tree refreshes; it is just
+  // a path, and a file deleted since only makes the diff report the error.
+  let compareLeft = $state<string | null>(null);
+  function nodeAt(path: string, nodes: TreeNode[] = roots): TreeNode | null {
+    for (const n of nodes) {
+      if (n.path === path) return n;
+      if (n.children && path.startsWith(n.path)) {
+        const hit = nodeAt(path, n.children);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+  // Folders cannot be diffed as text; a link may point at either, and the
+  // compare reports it if it turns out to be a folder.
+  function comparable(path: string) {
+    return nodeAt(path)?.type !== 'dir';
+  }
 
   let roots = $state<TreeNode[]>([]);
   let rootError = $state('');
@@ -1241,6 +1263,33 @@
     >
       Paste{#if clip}&nbsp;({clip.paths.length}){/if}
     </button>
+    {#if onCompare && menu.paths.length === 1 && menu.type !== 'dir'}
+      <div class="ctx-sep"></div>
+      <button type="button" role="menuitem" class="ctx-item" onclick={() => { if (menu) compareLeft = menu.path; menu = null; }}>
+        Select for Compare
+      </button>
+      {#if compareLeft && compareLeft !== menu.path}
+        <button
+          type="button"
+          role="menuitem"
+          class="ctx-item"
+          title={`${compareLeft} ↔ ${menu.path}`}
+          onclick={() => { if (menu && compareLeft) onCompare?.(compareLeft, menu.path); menu = null; }}
+        >
+          Compare with Selected
+        </button>
+      {/if}
+    {:else if onCompare && menu.paths.length === 2 && menu.paths.every(comparable)}
+      <div class="ctx-sep"></div>
+      <button
+        type="button"
+        role="menuitem"
+        class="ctx-item"
+        onclick={() => { if (menu) onCompare?.(menu.paths[0], menu.paths[1]); menu = null; }}
+      >
+        Compare Selected
+      </button>
+    {/if}
     <div class="ctx-sep"></div>
     <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyAsContext(menu.paths)}>
       Copy as context{#if menu.paths.length > 1}&nbsp;({menu.paths.length}){/if}

@@ -15,18 +15,23 @@
 ::-webkit-scrollbar-thumb:hover { background: rgba(100,100,100,0.7); }
 ::-webkit-scrollbar-thumb:active { background: rgba(191,191,191,0.4); }
 
-/* Overview ruler. The scroller gives up the right strip to the track. In
-   Firefox the vertical bar can only be hidden with the horizontal one, so a
-   wide line there scrolls by Shift+wheel or the keyboard. */
+/* Overview ruler. The scroller gives up the right strip to the track, which
+   mountRuler sizes to the scroller's visible box (above a horizontal bar,
+   below a find panel). Chrome hides only the vertical bar. Firefox cannot
+   hide one bar without the other, so there the scroller keeps thin native
+   bars and runs under the track: the opaque track covers the 8px vertical
+   bar, and the content keeps 14px clear so no text sits beneath it. */
 .gmd-ruler-host { position: relative; }
 .gmd-ruler-scroller { margin-right: 14px; }
 .gmd-ruler-scroller::-webkit-scrollbar:vertical { width: 0; }
 @supports not selector(::-webkit-scrollbar) {
-  .gmd-ruler-scroller { scrollbar-width: none; }
+  .gmd-ruler-scroller { margin-right: 0; scrollbar-width: thin; }
+  .gmd-ruler-scroller .cm-content { padding-right: 14px; }
+  .gmd-ruler { background: var(--gmd-ruler-bg, #1e1e1e); }
 }
 .gmd-ruler {
   position: absolute; top: 0; right: 0; bottom: 0; width: 14px;
-  z-index: 6; background: transparent;
+  z-index: 6;
   box-shadow: inset 1px 0 0 rgba(127,127,127,0.12);
 }
 .gmd-ruler canvas { position: absolute; inset: 0; pointer-events: none; }

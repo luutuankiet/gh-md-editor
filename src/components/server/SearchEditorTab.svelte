@@ -31,7 +31,7 @@
     folder?: string;
     viewKey: string;
     onChange: (next: SearchOpts) => void;
-    onOpen: (path: string, line: number) => void;
+    onOpen: (path: string, line: number, col?: [number, number]) => void;
   } = $props();
 
   // Header fields are a local draft; Enter (or a toggle) commits them to the
@@ -52,7 +52,7 @@
   let gen = 0;
 
   // Doc line (1-based) -> what it points at. Header and blank lines map to null.
-  let lineMap: Array<{ path: string; line: number } | null> = [];
+  let lineMap: Array<{ path: string; line: number; col?: [number, number] } | null> = [];
 
   const addDecos = StateEffect.define<Range<Decoration>[]>();
   const clearDecos = StateEffect.define<null>();
@@ -98,12 +98,33 @@
     return out;
   };
 
+  function step(v: EditorView, dir: 1 | -1): boolean {
+    const n = v.state.doc.lines;
+    const cur = v.state.doc.lineAt(v.state.selection.main.head).number;
+    for (let k = 1; k <= n; k++) {
+      const ln = ((cur - 1 + dir * k) % n + n) % n + 1;
+      const hit = lineMap[ln];
+      if (!hit?.col) continue;
+      const pos = v.state.doc.line(ln).from;
+      v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'nearest' }) });
+      onOpen(hit.path, hit.line, hit.col);
+      // Opening focuses the file; stepping wants to stay here.
+      setTimeout(() => v.focus(), 80);
+      return true;
+    }
+    return true;
+  }
+
+  function toggleContext() {
+    commit({ context: (draft.context ?? DEFAULT_CONTEXT) ? 0 : DEFAULT_CONTEXT });
+  }
+
   function openAt(pos: number): boolean {
     if (!view) return false;
     const ln = view.state.doc.lineAt(pos).number;
     const hit = lineMap[ln];
     if (!hit) return false;
-    onOpen(hit.path, hit.line);
+    onOpen(hit.path, hit.line, hit.col);
     return true;
   }
 
@@ -136,7 +157,8 @@
   }
 
   // ctx marks a context line around a match: openable, never counted or ticked.
-  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean };
+  // at: the first match in whole-line columns, for selecting it on open.
+  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean; at?: [number, number] };
   // cut: the server stopped at its per-file cap; the file has more matches.
   type FileHits = { path: string; hits: Hit[]; cut?: number };
 
@@ -202,7 +224,7 @@
           add.push(pre + h.text);
           ln++;
           lns.push(ln);
-          lineMap.push({ path: f.path, line: h.line });
+          lineMap.push({ path: f.path, line: h.line, col: h.at });
           prefix.push(pre.length);
           const cols = h.cols;
           decos.push({
@@ -250,7 +272,7 @@
           if (off) t = '…' + t;
           if (x.len && off + text.length < x.len) t += '…';
           if (x.more) t += `  (+${x.more} more on this line)`;
-          f.hits.push({ line, text: t, cols: cut });
+          f.hits.push({ line, text: t, cols: cut, at: cols[0] });
           total++;
         },
         onCut: (path, max) => {
@@ -337,6 +359,11 @@
           keymap.of([
             { key: 'Enter', run: (v) => openAt(v.state.selection.main.head) },
             { key: 'F12', run: (v) => openAt(v.state.selection.main.head) },
+            // VS Code's search editor keys: F4 steps matches (context lines
+            // skipped), Ctrl+Shift+R searches again, Alt+L toggles context.
+            { key: 'F4', run: (v) => step(v, 1), shift: (v) => step(v, -1) },
+            { key: 'Mod-Shift-r', run: () => { run(); return true; } },
+            { key: 'Alt-l', run: () => { toggleContext(); return true; } },
             ...searchKeymap,
             ...defaultKeymap,
           ]),
@@ -380,23 +407,31 @@
     }
   });
 
+  // Search on type, same as the sidebar; Enter still commits at once.
+  let typeTimer: ReturnType<typeof setTimeout> | null = null;
+  function onTypeInput() {
+    if (typeTimer) clearTimeout(typeTimer);
+    typeTimer = setTimeout(() => { typeTimer = null; commit(); }, 300);
+  }
   function onKeyInput(e: KeyboardEvent) {
-    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (typeTimer) clearTimeout(typeTimer); commit(); }
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyR') { e.preventDefault(); commit(); run(); }
+    else if (e.altKey && !e.ctrlKey && e.code === 'KeyL') { e.preventDefault(); toggleContext(); }
   }
 </script>
 
 <div class="se">
   <div class="se-head">
     <div class="row">
-      <input class="q" placeholder="Search" bind:value={draft.q} onkeydown={onKeyInput} spellcheck="false" />
+      <input class="q" placeholder="Search" bind:value={draft.q} onkeydown={onKeyInput} oninput={onTypeInput} spellcheck="false" />
       <button class:on={draft.matchCase} title="Match Case" onclick={() => commit({ matchCase: !draft.matchCase })}>Aa</button>
       <button class:on={draft.word} title="Match Whole Word" onclick={() => commit({ word: !draft.word })}><u>ab</u></button>
       <button class:on={draft.regex} title="Use Regular Expression" onclick={() => commit({ regex: !draft.regex })}>.*</button>
       <button title="Search again" onclick={() => (search.q === draft.q ? run() : commit())}>&#x21bb;</button>
     </div>
     <div class="row">
-      <input placeholder="files to include" bind:value={draft.include} onkeydown={onKeyInput} spellcheck="false" />
-      <input placeholder="files to exclude" bind:value={draft.exclude} onkeydown={onKeyInput} spellcheck="false" />
+      <input placeholder="files to include" bind:value={draft.include} onkeydown={onKeyInput} oninput={onTypeInput} spellcheck="false" />
+      <input placeholder="files to exclude" bind:value={draft.exclude} onkeydown={onKeyInput} oninput={onTypeInput} spellcheck="false" />
       <button class:on={draft.ignored} title={'Include ignored files: ' + IGNORED_HELP} aria-label="Include ignored files" aria-pressed={draft.ignored} onclick={() => commit({ ignored: !draft.ignored })}>+ignored</button>
       <input
         class="ctx"

@@ -3,6 +3,7 @@
   import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
   import type { DecorationSet, ViewUpdate } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
+  import type { Range } from '@codemirror/state';
   import { unifiedMergeView, getChunks, getOriginalDoc, rejectChunk } from '@codemirror/merge';
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
   import {
@@ -15,7 +16,10 @@
     foldGutter,
     foldKeymap,
     foldService,
+    language,
+    highlightingFor,
   } from '@codemirror/language';
+  import { highlightTree } from '@lezer/highlight';
   import { indentFoldService } from '../../lib/fold-indent';
   import { TAB_DND_MIME, PATH_DND_MIME } from '../../lib/dnd';
   import { search, searchKeymap, getSearchQuery, searchPanelOpen } from '@codemirror/search';
@@ -118,54 +122,144 @@
     },
   });
 
+  // One side of a chunk as rows of highlighted code. The slice is parsed on
+  // its own with the editor's grammar, which is cheap at chunk size and close
+  // enough: a chunk that starts inside a string or comment can colour its
+  // first tokens wrongly, never the editor itself. Huge chunks stay plain.
+  function diffRows(state: EditorState, text: string, cls: string, sign: string): HTMLElement[] {
+    const lines = text.split('\n');
+    const rows = lines.map(() => {
+      const row = document.createElement('div');
+      row.className = `gmd-peek-line ${cls}`;
+      row.dataset.sign = sign;
+      return row;
+    });
+    const lang = state.facet(language);
+    if (!lang || text.length > 20000) {
+      lines.forEach((l, i) => { rows[i].textContent = l || '\u200b'; });
+      return rows;
+    }
+    // Line start offsets, so a highlighted span can be cut at line breaks.
+    const starts: number[] = [];
+    for (let i = 0, at = 0; i < lines.length; i++) { starts.push(at); at += lines[i].length + 1; }
+    const emit = (from: number, to: number, klass: string) => {
+      let li = 0;
+      while (li + 1 < starts.length && starts[li + 1] <= from) li++;
+      while (from < to && li < lines.length) {
+        const lineEnd = starts[li] + lines[li].length;
+        const end = Math.min(to, lineEnd);
+        if (end > from) {
+          const piece = text.slice(from, end);
+          if (klass) {
+            const span = rows[li].appendChild(document.createElement('span'));
+            span.className = klass;
+            span.textContent = piece;
+          } else rows[li].appendChild(document.createTextNode(piece));
+        }
+        from = lineEnd + 1;
+        li++;
+      }
+    };
+    let pos = 0;
+    const tree = lang.parser.parse(text);
+    highlightTree(tree, { style: (tags) => highlightingFor(state, tags) }, (from, to, klass) => {
+      if (from > pos) emit(pos, from, '');
+      emit(from, to, klass);
+      pos = to;
+    });
+    if (pos < text.length) emit(pos, text.length, '');
+    for (const r of rows) if (!r.firstChild) r.textContent = '\u200b';
+    return rows;
+  }
+
   class OriginalTextWidget extends WidgetType {
-    text: string;
+    // null, not '': a side that is one empty line still has a row to show.
+    text: string | null;
+    added: string | null;
     pos: number;
     label: string;
+    index: number;
+    count: number;
     // Written out rather than declared as constructor parameter properties:
     // Svelte parses TypeScript in a component without that extension and
     // rejects it outright.
-    constructor(text: string, pos: number, label: string) {
+    constructor(text: string | null, added: string | null, pos: number, label: string, index: number, count: number) {
       super();
       this.text = text;
+      this.added = added;
       this.pos = pos;
       this.label = label;
+      this.index = index;
+      this.count = count;
     }
     eq(other: OriginalTextWidget) {
-      return other.text === this.text && other.pos === this.pos && other.label === this.label;
+      return other.text === this.text && other.added === this.added && other.pos === this.pos &&
+        other.label === this.label && other.index === this.index && other.count === this.count;
     }
     toDOM(vw: EditorView) {
       const wrap = document.createElement('div');
-      wrap.className = 'gmd-peek';
+      const kind = this.text === null ? 'add' : this.added === null ? 'del' : 'mod';
+      wrap.className = `gmd-peek gmd-peek-${kind}`;
       const bar = wrap.appendChild(document.createElement('div'));
       bar.className = 'gmd-peek-bar';
       const label = bar.appendChild(document.createElement('span'));
       label.className = 'gmd-peek-label';
-      label.textContent = this.text ? `in ${this.label}` : `added — not in ${this.label}`;
-      const revert = bar.appendChild(document.createElement('button'));
-      revert.type = 'button';
-      revert.className = 'gmd-peek-btn';
-      revert.textContent = 'Revert';
-      revert.title = this.text ? 'Put this chunk back to the version shown' : 'Remove these added lines';
-      const close = bar.appendChild(document.createElement('button'));
-      close.type = 'button';
-      close.className = 'gmd-peek-btn';
-      close.textContent = 'Close';
-      // mousedown is how CodeMirror moves the selection into a widget; swallowing
-      // it leaves the cursor where the user left it.
-      for (const b of [revert, close]) b.addEventListener('mousedown', (e) => e.preventDefault());
+      label.textContent = `${this.index + 1} of ${this.count} changes, against ${this.label}`;
+      const button = (text: string, title: string, run: () => void) => {
+        const b = bar.appendChild(document.createElement('button'));
+        b.type = 'button';
+        b.className = 'gmd-peek-btn';
+        b.textContent = text;
+        b.title = title;
+        // mousedown is how CodeMirror moves the selection into a widget;
+        // swallowing it leaves the cursor where the user left it.
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', () => { run(); vw.focus(); });
+        return b;
+      };
       // Client-side revert, not the server's patch route: this is an ordinary
       // document edit, so it joins the undo history and is saved like any other.
-      revert.addEventListener('click', () => { rejectChunk(vw, this.pos); vw.focus(); });
-      close.addEventListener('click', () => { vw.dispatch({ effects: toggleChangePeek.of(this.pos) }); vw.focus(); });
-      if (this.text) {
-        const pre = wrap.appendChild(document.createElement('pre'));
-        pre.className = 'gmd-peek-text';
-        pre.textContent = this.text;
-      }
+      button('Revert', this.text !== null ? 'Put this change back to the version shown' : 'Remove these added lines',
+        () => { rejectChunk(vw, this.pos); });
+      const prev = button('\u2191', 'Previous change (Shift+Alt+F3)', () => { peekChange(vw, -1, this.pos); });
+      const next = button('\u2193', 'Next change (Alt+F3)', () => { peekChange(vw, 1, this.pos); });
+      if (this.count < 2) prev.disabled = next.disabled = true;
+      button('\u2715', 'Close (Escape)', () => { vw.dispatch({ effects: toggleChangePeek.of(this.pos) }); });
+      const body = wrap.appendChild(document.createElement('div'));
+      body.className = 'gmd-peek-text';
+      if (this.text !== null) for (const r of diffRows(vw.state, this.text, 'gmd-peek-old', '-')) body.appendChild(r);
+      if (this.added !== null) for (const r of diffRows(vw.state, this.added, 'gmd-peek-new', '+')) body.appendChild(r);
       return wrap;
     }
-    ignoreEvent() { return false; }
+    ignoreEvent() { return true; }
+  }
+
+  // Peek the change after (dir 1) or before (dir -1) `from`, wrapping round
+  // the file, as VS Code's Alt+F3 / Shift+Alt+F3. Replaces any open peek: a
+  // walk through the changes should not leave a trail of panels behind it.
+  function peekChange(vw: EditorView, dir: 1 | -1, from = vw.state.selection.main.head): boolean {
+    const info = getChunks(vw.state);
+    if (!info || info.chunks.length === 0) return false;
+    const chunks = info.chunks;
+    const line = vw.state.doc.lineAt(from);
+    let target;
+    if (dir === 1) target = chunks.find((c) => c.fromB > line.to) ?? chunks[0];
+    else target = [...chunks].reverse().find((c) => c.endB < line.from) ?? chunks[chunks.length - 1];
+    const open = vw.state.field(changePeeks, false) ?? new Set<number>();
+    const effects: StateEffect<unknown>[] = [];
+    for (const p of open) if (p !== target.fromB) effects.push(toggleChangePeek.of(p));
+    if (!open.has(target.fromB)) effects.push(toggleChangePeek.of(target.fromB));
+    const at = Math.min(target.fromB, vw.state.doc.length);
+    effects.push(EditorView.scrollIntoView(at, { y: 'center' }));
+    vw.dispatch({ selection: { anchor: at }, effects });
+    return true;
+  }
+
+  function closeChangePeeks(vw: EditorView): boolean {
+    const open = vw.state.field(changePeeks, false);
+    if (!open || open.size === 0) return false;
+    vw.dispatch({ effects: [...open].map((p) => toggleChangePeek.of(p)) });
+    return true;
   }
 
   function buildPeeks(state: EditorState): DecorationSet {
@@ -174,18 +268,23 @@
     const info = getChunks(state);
     if (!info) return Decoration.none;
     const orig = getOriginalDoc(state);
+    const doc = state.doc;
     const label = state.facet(originalSource);
-    const out = [];
-    for (const ch of info.chunks) {
-      if (!open.has(ch.fromB)) continue;
-      out.push(
-        Decoration.widget({
-          widget: new OriginalTextWidget(orig.sliceString(ch.fromA, Math.max(ch.fromA, ch.endA)), ch.fromB, label),
-          block: true,
-          side: -1,
-        }).range(ch.fromB),
-      );
-    }
+    const out: Range<Decoration>[] = [];
+    info.chunks.forEach((ch, i) => {
+      if (!open.has(ch.fromB)) return;
+      const text = ch.fromA === ch.toA ? null : orig.sliceString(ch.fromA, ch.endA);
+      const added = ch.fromB === ch.toB ? null : doc.sliceString(ch.fromB, ch.endB);
+      const widget = new OriginalTextWidget(text, added, ch.fromB, label, i, info.chunks.length);
+      // Below the change, as VS Code places it. A pure deletion has no line of
+      // its own, so its panel sits where the lines were: above the line that
+      // closed over them.
+      if (ch.fromB === ch.toB) {
+        out.push(Decoration.widget({ widget, block: true, side: -1 }).range(ch.fromB));
+      } else {
+        out.push(Decoration.widget({ widget, block: true, side: 1 }).range(doc.lineAt(ch.endB).to));
+      }
+    });
     return Decoration.set(out, true);
   }
 
@@ -1346,6 +1445,12 @@
           // so the browser falls back to native focus traversal and lands on the
           // language picker in the corner instead of touching the document.
           indentWithTab,
+          // VS Code's Show Next / Previous Change: open the change peek on the
+          // git change after or before the caret. Escape closes the peek before
+          // defaultKeymap's Escape gets to collapse the selection.
+          { key: 'Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, 1) },
+          { key: 'Shift-Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, -1) },
+          { key: 'Escape', run: closeChangePeeks },
           ...defaultKeymap,
           ...historyKeymap,
           // Mod-g / Shift-Mod-g are dropped: CodeMirror calls preventDefault on
@@ -1500,41 +1605,67 @@
             height: '7px',
             background: '#f14c4c',
           },
+          // Framed like the references peek (lib/lsp/peek.ts): spans the visible
+          // width beside the gutter, top and bottom borders only, and no
+          // vertical margin, since CodeMirror measures a block widget by its
+          // border box and a margin would push every line below off its number.
+          // The border takes the colour of the change it belongs to.
           '.gmd-peek': {
-            margin: '2px 0',
-            border: '1px solid #505050',
-            borderRadius: '4px',
-            background: '#232323',
-            overflow: 'hidden',
+            position: 'sticky',
+            left: 'var(--gmd-peek-left, 0)',
+            width: 'var(--gmd-peek-w, 100%)',
+            boxSizing: 'border-box',
+            borderTop: '2px solid #1b81a8',
+            borderBottom: '2px solid #1b81a8',
+            background: '#252526',
+            whiteSpace: 'normal',
+            cursor: 'default',
           },
+          '.gmd-peek-add': { borderColor: '#487e02' },
+          '.gmd-peek-del': { borderColor: '#f14c4c' },
           '.gmd-peek-bar': {
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            padding: '3px 8px',
-            background: '#272727',
-            borderBottom: '1px solid #404040',
-            fontSize: '11px',
-            color: '#949494',
+            gap: '4px',
+            padding: '2px 8px 2px 12px',
+            background: '#1f2a36',
+            borderBottom: '1px solid #2b3b4f',
+            color: '#cccccc',
+            fontFamily: 'system-ui, sans-serif',
+            fontSize: '13px',
+            whiteSpace: 'nowrap',
           },
-          '.gmd-peek-label': { flex: '1 1 auto' },
+          '.gmd-peek-label': { flex: '1 1 auto', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis' },
           '.gmd-peek-btn': {
             font: 'inherit',
-            padding: '1px 8px',
+            minWidth: '24px',
+            padding: '0 6px',
             borderRadius: '3px',
-            border: '1px solid #505050',
-            background: '#2d2d2d',
-            color: '#c5c8c6',
+            border: '1px solid transparent',
+            background: 'transparent',
+            color: '#cccccc',
             cursor: 'pointer',
           },
-          '.gmd-peek-btn:hover': { background: '#3a3a3a' },
+          '.gmd-peek-btn:hover:not(:disabled)': { background: 'rgba(255, 255, 255, 0.1)' },
+          '.gmd-peek-btn:disabled': { opacity: '0.4', cursor: 'default' },
           '.gmd-peek-text': {
-            margin: '0',
-            padding: '4px 8px',
-            whiteSpace: 'pre-wrap',
-            color: '#c5c8c6',
-            background: 'rgba(248, 81, 73, 0.10)',
+            padding: '2px 0',
+            maxHeight: '320px',
+            overflow: 'auto',
           },
+          '.gmd-peek-line': {
+            whiteSpace: 'pre',
+            paddingLeft: '22px',
+            position: 'relative',
+          },
+          '.gmd-peek-line::before': {
+            content: 'attr(data-sign)',
+            position: 'absolute',
+            left: '8px',
+            opacity: '0.7',
+          },
+          '.gmd-peek-old': { background: 'rgba(248, 81, 73, 0.18)' },
+          '.gmd-peek-new': { background: 'rgba(72, 126, 2, 0.25)' },
         }),
       ],
     });

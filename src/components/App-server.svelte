@@ -252,6 +252,7 @@
     // The app-wide default, not the active tab: Alt/Opt+Z stays per tab, and a
     // tab that already has its own override keeps it.
     { label: 'Toggle Word Wrap Default', hint: 'all editors', run: () => wrapPref.toggle() },
+    { label: 'Toggle Preview Tabs', hint: 'single click reuses one italic tab', run: () => togglePreviewTabs() },
     { label: 'Upgrade Server', hint: 'restarts — kills terminal sessions', run: () => void upgradeServer() },
     // The palette has no sub-list, so the bare command narrows the palette to
     // the per-kind entries below; each of those then asks for the folder.
@@ -1090,39 +1091,42 @@
       const grp: Group = { id: g.id, size: g.size ?? 1, tabs: [], activePath: null };
       for (const st of g.tabs ?? []) {
         if (typeof st?.path !== 'string') continue;
+        // `pinned` here means "not a preview". Only an explicit false restores
+        // a preview: a snapshot that never wrote the flag brings its tabs back
+        // permanent, so a reload can never recycle a tab the user kept.
         let tab: Tab | null = null;
         if (st.untitled) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'code', pinned: true, content: st.content ?? '', savedContent: '', mtimeMs: 0, untitled: true };
         } else if (st.kind === 'diff' && st.cmp) {
-          tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
+          tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
         } else if (st.kind === 'search' && st.search) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search: st.search };
         } else if (st.kind === 'graph' && st.graph) {
-          tab = { path: st.path, name: st.name ?? st.path, kind: 'graph', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, graph: st.graph };
+          tab = { path: st.path, name: st.name ?? st.path, kind: 'graph', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, graph: st.graph };
         } else if (st.kind === 'merge' && st.merge) {
-          tab = { path: st.path, name: st.name ?? st.path, kind: 'merge', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, merge: st.merge };
+          tab = { path: st.path, name: st.name ?? st.path, kind: 'merge', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, merge: st.merge };
         } else if (st.kind === 'diff' && st.git) {
           // Diff tabs own no content — DiffTab re-derives from git on mount.
-          tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, git: st.git };
+          tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, git: st.git };
         } else if (st.kind === 'media' || (mediaKindOf(baseName(st.path)) && !/\.svg$/i.test(st.path))) {
           // A preview re-reads the file on mount, so nothing is fetched here.
           // The second test upgrades a picture saved by an older build as a
           // "binary file" code tab. SVG is excluded from it: an SVG saved as
           // code was opened as text on purpose.
-          tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'media', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0 };
+          tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'media', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0 };
         } else {
           try {
             const res = await fetch(`/api/file?path=${encodeURIComponent(st.path)}`);
             if (!res.ok) continue; // vanished since last session — drop the tab
             const data = await res.json();
             if (data.binary) {
-              tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'code', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: data.mtimeMs ?? 0, binary: true };
+              tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'code', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: data.mtimeMs ?? 0, binary: true };
             } else {
               tab = {
                 path: st.path,
                 name: st.name ?? baseName(st.path),
                 kind: kindOf(st.name ?? baseName(st.path)),
-                pinned: !!st.pinned,
+                pinned: st.pinned !== false,
                 content: typeof st.draft === 'string' ? st.draft : data.content,
                 savedContent: data.content,
                 mtimeMs: data.mtimeMs,
@@ -1255,6 +1259,26 @@
       (t) => !t.pinned && !isDirty(t) && (opening === 'diff' || t.kind !== 'diff')
     );
   }
+
+  // Preview tabs can be switched off from the palette (VS Code's
+  // workbench.editor.enablePreview). Default on.
+  let previewTabsOn = $state(typeof localStorage === 'undefined' || localStorage.getItem('ghmd.previewTabs') !== '0');
+  function togglePreviewTabs() {
+    previewTabsOn = !previewTabsOn;
+    try { localStorage.setItem('ghmd.previewTabs', previewTabsOn ? '1' : '0'); } catch { /* private mode */ }
+  }
+
+  // A preview stops being one the moment it is edited, as in VS Code, so the
+  // italic title never sits on a buffer holding unsaved work. Every opener
+  // builds tabs with `pinned: false` and leaves this pass to settle them, which
+  // is also how the setting above reaches openers that never read it.
+  $effect(() => {
+    for (const g of groups) {
+      for (const t of g.tabs) {
+        if (!t.pinned && (!previewTabsOn || isDirty(t))) t.pinned = true;
+      }
+    }
+  });
 
   async function openFile(path: string, opts: { pinned: boolean; line?: number; word?: string }) {
     // If open in ANY group, focus it there — duplicating a file across groups
@@ -1978,6 +2002,8 @@
         // Pulling the tab out first shifts every later slot one to the left.
         const to = idx > tabIdx ? idx - 1 : idx;
         if (to === tabIdx) return;
+        // Dragging a tab is a deliberate act: it keeps the tab, as VS Code does.
+        tab.pinned = true;
         srcGroup.tabs.splice(tabIdx, 1);
         srcGroup.tabs.splice(to, 0, tab);
         srcGroup.activePath = tab.path;

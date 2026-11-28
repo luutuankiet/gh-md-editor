@@ -316,10 +316,13 @@
     else onOpen(node.path, { pinned: false });
   }
 
-  // Double-click renames. Opening a file pinned still lives on the tab strip's
-  // own double-click, so nothing is lost by repurposing this one.
+  // Double-clicking a file keeps it, as in VS Code: the first click already
+  // opened it as a preview, and this upgrades that tab (or the fetch still in
+  // flight) to a permanent one. A folder's double-click still renames; F2 and
+  // the context menu rename either.
   function handleDblClick(node: TreeNode) {
-    startRename(node.path);
+    if (node.type === 'dir') startRename(node.path);
+    else onOpen(node.path, { pinned: true });
   }
 
   function startRename(path: string) {

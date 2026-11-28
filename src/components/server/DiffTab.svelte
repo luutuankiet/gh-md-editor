@@ -44,6 +44,7 @@
   import { MergeView, unifiedMergeView, getChunks } from '@codemirror/merge';
   import { mountRuler, viewMarks, chunkMarks, cachedSearchMatches, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerLane, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
+  import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { isCollapsedAt, revealSearchMatch, revealAllMatches } from '../../lib/cm-merge-reveal';
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
   import { bracketMatching, indentOnInput } from '@codemirror/language';
@@ -687,6 +688,7 @@
       allowInlineDiffs: true,
       collapseUnchanged: { margin: 3, minSize: 4 },
       mergeControls: writable ? mergeControl : false,
+      diffConfig: lineDiffConfig,
     });
   }
 
@@ -711,6 +713,7 @@
         collapseUnchanged: { margin: 3, minSize: 4 },
         highlightChanges: true,
         gutter: true,
+        diffConfig: lineDiffConfig,
         // Arrows that copy a chunk from the base onto the working copy — the
         // revert, without leaving the diff. Pointless when nothing is writable.
         ...(writable ? { revertControls: 'a-to-b' as const } : {}),

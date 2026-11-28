@@ -32,6 +32,7 @@
   import { isDotenvFile } from '../../lib/lang-dotenv';
   import { wordHighlight, wordMatchRanges } from '../../lib/word-highlight';
   import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
+  import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
   import { stickyScroll } from '../../lib/sticky-scroll';
 
@@ -75,6 +76,7 @@
     mergeControls: false,
     allowInlineDiffs: false,
     gutter: false,
+    diffConfig: lineDiffConfig,
   }) as unknown as Parameters<typeof unifiedMergeView>[0];
 
   // Where the original text came from, for the peek panel's label.

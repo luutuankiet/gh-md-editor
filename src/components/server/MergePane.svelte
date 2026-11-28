@@ -14,6 +14,7 @@
   import type { Extension } from '@codemirror/state';
   import { grammarFor } from '../../lib/lang-detect';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
+  import { overviewRuler } from '../../lib/cm-overview-ruler';
 
   let {
     text,
@@ -114,6 +115,7 @@
       state: EditorState.create({
         doc: untrack(() => text),
         extensions: [
+          overviewRuler(),
           lineNumbers(),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),

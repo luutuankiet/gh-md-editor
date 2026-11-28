@@ -29,6 +29,7 @@
   import { dotenvCloak, setCloak, cloakState } from '../../lib/dotenv-cloak';
   import { isDotenvFile } from '../../lib/lang-dotenv';
   import { wordHighlight, wordMatchRanges } from '../../lib/word-highlight';
+  import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { monokaiCodeBundle, monokaiCodeHighlight } from '../../lib/monokai-dimmed';
 
   import { outlineFromState } from '../../lib/code-outline';
@@ -1152,86 +1153,26 @@
   // system-based theming. Compartment retained for a future theme setting.
   let isDark = $state(true);
 
-  // v0.9.0: scrollbar tick rail, same pattern as Editor.svelte. Layers:
-  // word (blue, double-click whole word — cmd_f port), match (amber, Cmd+F),
-  // current (orange). These fns only WRITE state — called from the
-  // updateListener/ResizeObserver, so the creation effect below keeps its
-  // zero-reactive-READS discipline (the stacked-editor freeze lesson).
-  let matchTicks = $state<number[]>([]);
-  let currentTickY = $state<number | null>(null);
-  let wordTicks = $state<number[]>([]);
   // Find-box visibility mirrored out of CodeMirror state: the language picker
   // and the find box both want the top-right corner, so the picker steps aside
-  // while the box is up. Written from recomputeMatchTicks, read only by markup.
+  // while the box is up. Written from the update listener, read only by markup.
   let searchOpen = $state(false);
 
-  function docPosToGutterY(vw: EditorView, pos: number): number | null {
-    const scroller = vw.scrollDOM;
-    const sh = scroller.scrollHeight;
-    const ch = scroller.clientHeight;
-    if (sh === 0 || ch === 0) return null;
-    try {
-      const block = vw.lineBlockAt(pos);
-      return (block.top / sh) * ch;
-    } catch { return null; }
-  }
-
-  function recomputeMatchTicks(vw: EditorView) {
-    // Gated on the panel, not just on the query. CodeMirror drops its own
-    // inline match decorations the instant the panel unmounts, but the query
-    // object survives — so ticks keyed off the query alone outlive the box that
-    // produced them. Escape now clears text highlights and ticks together, and
-    // Cmd+F brings both back with the query untouched. Double-click word
-    // highlights are a separate layer and are unaffected either way.
-    const panelOpen = searchPanelOpen(vw.state);
-    searchOpen = panelOpen;
-    const q = panelOpen ? getSearchQuery(vw.state) : null;
-    if (!q || !q.search || !q.valid) {
-      matchTicks = [];
-      currentTickY = null;
-      return;
-    }
-    const cur = q.getCursor(vw.state.doc);
-    const ticks: number[] = [];
-    const ranges: { from: number; to: number }[] = [];
-    let safety = 5000;
-    let next = cur.next();
-    while (!next.done && safety-- > 0) {
-      const r = next.value;
-      ranges.push({ from: r.from, to: r.to });
-      const y = docPosToGutterY(vw, r.from);
-      if (y != null) ticks.push(y);
-      next = cur.next();
-    }
-    matchTicks = ticks;
-    const head = vw.state.selection.main.head;
-    let nearest: { from: number; to: number } | null = null;
-    for (const r of ranges) {
-      if (r.from <= head && head <= r.to) { nearest = r; break; }
-      if (r.from >= head) { nearest = r; break; }
-    }
-    currentTickY = nearest ? docPosToGutterY(vw, nearest.from) : null;
-  }
-
-  function recomputeWordTicks(vw: EditorView) {
-    const ranges = wordMatchRanges(vw.state);
-    if (ranges.length < 2) { wordTicks = []; return; }
-    const ticks: number[] = [];
-    for (const r of ranges) {
-      const y = docPosToGutterY(vw, r.from);
-      if (y != null) ticks.push(y);
-    }
-    wordTicks = ticks;
-  }
-
-  function recomputeTicks(vw: EditorView) {
-    queueMicrotask(() => {
-      try {
-        recomputeMatchTicks(vw);
-        recomputeWordTicks(vw);
-      } catch { /* swallow — ticks are non-critical */ }
-    });
-  }
+  // Overview ruler lanes this editor adds to the built-in ones (git changes,
+  // find matches, selections, diagnostics). Plain closures, so the creation
+  // effect keeps its zero-reactive-reads discipline.
+  const rulerExtra: RulerSource[] = [
+    (st) => {
+      const ranges = wordMatchRanges(st);
+      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'center' as const, color: RULER_COLORS.word }));
+    },
+    (st) => {
+      const len = st.doc.length;
+      return untrack(() => marks)
+        .filter((m) => m.from <= len)
+        .map((m) => ({ from: m.from, to: Math.min(m.to, len), lane: 'right' as const, color: RULER_COLORS.conflict }));
+    },
+  ];
 
   // The Change Language Mode list (hosted by the shell's quick open) answers
   // with `gmd:set-language`: a language name pins it, null is Auto Detect.
@@ -1318,6 +1259,7 @@
         // Read at creation like the document itself: a tab never changes from
         // editable to frozen, it opens as one or the other.
         EditorState.readOnly.of(untrack(() => readOnly)),
+        overviewRuler(rulerExtra),
         // Before the line numbers on purpose — extension order is gutter
         // order, and blame belongs at the far left where GitLens puts it,
         // outside the numbers rather than between them and the text.
@@ -1533,7 +1475,7 @@
             u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged ||
             u.transactions.some((tr) => tr.effects.length > 0)
           ) {
-            recomputeTicks(u.view);
+            searchOpen = searchPanelOpen(u.state);
             syncCrumbs(u.view);
           }
         }),
@@ -1545,7 +1487,7 @@
           },
           // Float the find box instead of docking it. Left in the flex flow a
           // panel shrinks .cm-scroller, which both pushes the text down and
-          // desyncs the tick rail: docPosToGutterY scales by scroller
+          // desyncs the overview ruler: it scales by scroller
           // clientHeight while the rail spans the full container, so every tick
           // lands short by the panel's height. Out of flow fixes both at once.
           // Ported from the markdown pane, which has floated since v0.7.0.
@@ -1704,16 +1646,9 @@
     // view is laid out before it takes focus.
     const focusFrame = requestAnimationFrame(() => created.focus());
 
-    // Ticks on container resize (splitter drag) + initial pass. `created` is
-    // a local and the tick fns only write state — no tracked reads added.
-    const ro = new ResizeObserver(() => recomputeTicks(created));
-    ro.observe(created.scrollDOM);
-    recomputeTicks(created);
-
     return () => {
       cancelAnimationFrame(focusFrame);
       cancelAnimationFrame(crumbFrame);
-      ro.disconnect();
       created.destroy();
       untrack(() => {
         if (view === created) view = null;
@@ -2023,17 +1958,6 @@
         ><span class="sticky-ln" style="width: {stickyPad}px">{r.line}</span>{@html r.html}</button>
       {/each}
     </div>
-    <div class="editor-tick-rail" aria-hidden="true">
-      {#each wordTicks as y, i (i + ':cword')}
-        <span class="tick word" style="top: {y}px"></span>
-      {/each}
-      {#each matchTicks as y, i (i + ':cmatch')}
-        <span class="tick match" style="top: {y}px"></span>
-      {/each}
-      {#if currentTickY !== null}
-        <span class="tick current" style="top: {currentTickY}px"></span>
-      {/if}
-    </div>
     {#if ctxMenu}
       <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
         <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
@@ -2142,12 +2066,12 @@
     color: #6e7681;
     font-size: 11px;
   }
-  /* Right edge stops short of the tick rail so scrollbar marks stay readable. */
+  /* Right edge stops short of the overview ruler so its marks stay readable. */
   .sticky-stack {
     position: absolute;
     top: 0;
     left: 0;
-    right: 24px;
+    right: 14px;
     z-index: 4;
     pointer-events: none;
   }
@@ -2200,23 +2124,6 @@
   .code-host :global(.cm-scroller) {
     overflow: auto;
   }
-  /* v0.9.0: scrollbar tick rail, same chrome as the markdown editor (24px). */
-  .editor-tick-rail {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    width: 24px;
-    pointer-events: none;
-    z-index: 5;
-  }
-  .editor-tick-rail .tick {
-    position: absolute;
-    right: 2px;
-    width: 20px;
-    height: 3px;
-    border-radius: 1px;
-  }
   .notice {
     position: fixed;
     left: 50%;
@@ -2230,14 +2137,6 @@
     color: #c5c8c6;
     z-index: 120;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-  }
-  .editor-tick-rail .tick.word { background: rgba(84, 122, 255, 0.9); }
-  .editor-tick-rail .tick.match { background: rgba(255, 195, 0, 0.85); }
-  .editor-tick-rail .tick.current {
-    background: #ff6b00;
-    height: 4px;
-    width: 22px;
-    right: 1px;
   }
   .lang-picker {
     flex: 0 0 auto;

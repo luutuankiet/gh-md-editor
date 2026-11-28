@@ -138,7 +138,15 @@ const markdownTags = [
   { tag: t.list, color: c.olive },
 ];
 
-export const monokaiCodeHighlight = HighlightStyle.define(codeTags);
+// The same markdown tags without the size change, for markdown read as source
+// in the code editor and the diff and merge panes. VS Code does not enlarge
+// headings in its text editor, and mixed line heights would break the sticky
+// scroll's fixed row height and the row alignment of a side-by-side diff.
+// Markdown tags are only emitted by markdown grammars, so other languages are
+// unaffected.
+const markdownSourceTags = markdownTags.map(({ fontSize: _drop, ...rest }) => rest);
+
+export const monokaiCodeHighlight = HighlightStyle.define([...markdownSourceTags, ...codeTags]);
 export const monokaiMarkdownHighlight = HighlightStyle.define([...markdownTags, ...codeTags]);
 
 // Editor chrome. Shared by both panes so a fenced code block in the markdown

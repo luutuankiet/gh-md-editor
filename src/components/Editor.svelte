@@ -3,7 +3,7 @@
   import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment } from '@codemirror/state';
   import { history, historyKeymap, defaultKeymap, indentWithTab, selectParentSyntax } from '@codemirror/commands';
-  import { indentOnInput, bracketMatching, syntaxTree, LanguageDescription } from '@codemirror/language';
+  import { indentOnInput, bracketMatching, syntaxTree } from '@codemirror/language';
   import { searchKeymap, search, getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { matchCountBadge } from '../lib/search-count';
   import { selectAllOccurrences } from '../lib/select-occurrences';
@@ -12,34 +12,14 @@
   import { wordHighlight, wordMatchRanges } from '../lib/word-highlight';
   import { markdown as markdownLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { languages as codeLanguages } from '@codemirror/language-data';
-  import { sql } from '@codemirror/lang-sql';
-  import { javascript } from '@codemirror/lang-javascript';
-  import { python } from '@codemirror/lang-python';
-  import { json } from '@codemirror/lang-json';
-  import { yaml } from '@codemirror/lang-yaml';
-  import { html as htmlLang } from '@codemirror/lang-html';
-  import { css as cssLang } from '@codemirror/lang-css';
+  import { PRELOADED_LANGS } from '../lib/md-code-langs';
   import { editorThemeExtensions } from '../lib/editor-theme';
   import { wrapFor, toggleWrapFor, tabViewOf, patchTabView } from '../lib/tab-view-state.svelte';
   import { readScrollAnchor, applyScrollAnchor } from '../lib/cm-scroll-anchor';
   import type { EffectiveTheme, ThemeChoice } from '../lib/theme';
   import ThemeToggle from './ThemeToggle.svelte';
 
-  // v0.5.0: pre-resolved LanguageDescription entries for the common fenced-code
-  // languages we expect in markdown drafts. language-data's lazy LanguageDescriptions
-  // load on demand but the initial parse pass treats the fence as plain text — the
-  // re-decorate after load is unreliable for already-parsed fences in this stack.
-  // Pre-resolving means highlight applies on first paint.
-  const PRELOADED_LANGS = [
-    LanguageDescription.of({ name: 'sql', alias: ['postgresql', 'mysql'], extensions: ['sql'], support: sql() }),
-    LanguageDescription.of({ name: 'typescript', alias: ['ts', 'tsx'], extensions: ['ts', 'tsx'], support: javascript({ typescript: true, jsx: true }) }),
-    LanguageDescription.of({ name: 'javascript', alias: ['js', 'jsx', 'node'], extensions: ['js', 'jsx', 'mjs', 'cjs'], support: javascript({ jsx: true }) }),
-    LanguageDescription.of({ name: 'python', alias: ['py'], extensions: ['py'], support: python() }),
-    LanguageDescription.of({ name: 'json', extensions: ['json'], support: json() }),
-    LanguageDescription.of({ name: 'yaml', alias: ['yml'], extensions: ['yaml', 'yml'], support: yaml() }),
-    LanguageDescription.of({ name: 'html', alias: ['htm'], extensions: ['html', 'htm'], support: htmlLang() }),
-    LanguageDescription.of({ name: 'css', extensions: ['css'], support: cssLang() }),
-  ];
+  // Fenced-code grammars resolved up front; see md-code-langs.ts for why.
   // Concat with the lazy descriptors from language-data so any OTHER language
   // (Go, Rust, Java, etc.) still works via the standard async load path.
   const MARKDOWN_CODE_LANGS = [...PRELOADED_LANGS, ...codeLanguages];

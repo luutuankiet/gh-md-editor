@@ -1,0 +1,38 @@
+/* Server mode only: browser mode imports app.css but not this file.
+   Thin translucent scrollbars everywhere, VS Code's scrollbarSlider colours.
+   Editors that carry the overview ruler hide their own vertical bar instead
+   (.gmd-ruler-scroller below) and draw a 14px track of their own. */
+
+/* Firefox, and Chrome 121+ which then ignores the ::-webkit-scrollbar rules,
+   so the two blocks never stack. Guarded so Safari and old Chrome keep the
+   webkit styling below. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: rgba(121,121,121,0.4) transparent; }
+}
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(121,121,121,0.4); border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: rgba(100,100,100,0.7); }
+::-webkit-scrollbar-thumb:active { background: rgba(191,191,191,0.4); }
+
+/* Overview ruler. The scroller gives up the right strip to the track. In
+   Firefox the vertical bar can only be hidden with the horizontal one, so a
+   wide line there scrolls by Shift+wheel or the keyboard. */
+.gmd-ruler-host { position: relative; }
+.gmd-ruler-scroller { margin-right: 14px; }
+.gmd-ruler-scroller::-webkit-scrollbar:vertical { width: 0; }
+@supports not selector(::-webkit-scrollbar) {
+  .gmd-ruler-scroller { scrollbar-width: none; }
+}
+.gmd-ruler {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 14px;
+  z-index: 6; background: transparent;
+  box-shadow: inset 1px 0 0 rgba(127,127,127,0.12);
+}
+.gmd-ruler canvas { position: absolute; inset: 0; pointer-events: none; }
+.gmd-ruler-slider {
+  position: absolute; left: 0; right: 0; top: 0;
+  background: rgba(121,121,121,0.4);
+}
+.gmd-ruler-slider:hover { background: rgba(100,100,100,0.7); }
+.gmd-ruler-slider.active { background: rgba(121,121,121,0.85); }

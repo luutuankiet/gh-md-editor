@@ -8,7 +8,33 @@ import { lookmlLanguage } from './lang-lookml';
 // filename auto-detection in the editor, and the grammar the diff views load.
 // Anything appended here has to be visible to all of them, or the picker and
 // the detector disagree about what exists.
-export const LANGS = [dotenvLanguage, lookmlLanguage, ...languages];
+export const LANGS: LanguageDescription[] = [
+  dotenvLanguage,
+  lookmlLanguage,
+  markdownSource(),
+  ...languages.filter((l) => l.name !== 'Markdown'),
+];
+
+// language-data's Markdown entry is plain CommonMark with no fence grammars,
+// so tables and strikethrough stay uncoloured and every fenced block reads as
+// plain text. This one parses GFM and colours fences, in every view that loads
+// a grammar from LANGS (code editor, diff panes, merge panes, peek). No keymap:
+// list continuation belongs in an editable buffer, not in a read-only diff pane.
+function markdownSource(): LanguageDescription {
+  return LanguageDescription.of({
+    name: 'Markdown',
+    extensions: ['md', 'markdown', 'mkd'],
+    load: async () => {
+      const [md, pre] = await Promise.all([import('@codemirror/lang-markdown'), import('./md-code-langs')]);
+      const fences = [...pre.PRELOADED_LANGS, ...LANGS];
+      return md.markdown({
+        base: md.markdownLanguage,
+        addKeymap: false,
+        codeLanguages: (info) => LanguageDescription.matchLanguageName(fences, info, true),
+      });
+    },
+  });
+}
 
 // Extensions @codemirror/language-data ships no grammar for. Without an entry
 // here `matchFilename` returns null and the document renders as unhighlighted

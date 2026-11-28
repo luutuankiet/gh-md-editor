@@ -41,7 +41,8 @@
   import { restoreScrollTop } from '../../lib/cm-scroll-anchor';
   import { EditorState } from '@codemirror/state';
   import type { Extension } from '@codemirror/state';
-  import { MergeView, unifiedMergeView } from '@codemirror/merge';
+  import { MergeView, unifiedMergeView, getChunks } from '@codemirror/merge';
+  import { mountRuler, viewMarks, chunkMarks, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerLane, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
   import { isCollapsedAt, revealSearchMatch, revealAllMatches } from '../../lib/cm-merge-reveal';
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
@@ -473,28 +474,10 @@
   // onto one strip with no way to tell whose is whose; the fold picks a hollow
   // marker, because every match inside one collapsed region shares that
   // region's single y and five hits would read as one.
-  let matchTicks = $state<{ y: number; side: number; hidden: boolean }[]>([]);
-  let currentTickY = $state<number | null>(null);
-  let currentTickSide = $state(0);
-  let paneCount = $state(1);
-
-  function tickY(vw: EditorView, sc: HTMLElement, pos: number): number | null {
-    const sh = sc.scrollHeight;
-    const ch = sc.clientHeight;
-    if (!sh || !ch) return null;
-    try {
-      // `lineBlockAt` measures from the top of this editor's own content, which
-      // is not the top of the scrollable area -- the find panel sits above it,
-      // and in split mode the two columns need not start level either. Adding
-      // the content box's offset within the scroller, plus whatever is already
-      // scrolled past, converts a per-editor measurement into a position in the
-      // range the rail is scaled to. Independent of scroll position by
-      // construction, so scrolling alone never needs a recompute.
-      const top = vw.lineBlockAt(pos).top;
-      const offset = vw.contentDOM.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
-      return ((top + offset) / sh) * ch;
-    } catch { return null; }
-  }
+  // Placed marks for the overview ruler; plain data, painted by the ruler.
+  let rulerMarks: PlacedMark[] = [];
+  let ruler: RulerHandle | null = null;
+  let rulerOn: HTMLElement | null = null;
 
   // Matches hidden behind fold strips, waiting to be revealed as a batch. The
   // query changes on every keystroke and each change re-walks the document, so
@@ -526,43 +509,64 @@
   function recomputeTicks() {
     const sc = scroller();
     const panes = mv ? [mv.a, mv.b] : uv ? [uv] : [];
-    paneCount = panes.length || 1;
-    if (!sc || !panes.length) { matchTicks = []; currentTickY = null; return; }
-    const ticks: { y: number; side: number; hidden: boolean }[] = [];
+    if (!sc || !host || !panes.length) { rulerMarks = []; ruler?.refresh(); return; }
+    if (rulerOn !== sc) {
+      ruler?.destroy();
+      ruler = mountRuler(host, sc, () => rulerMarks);
+      rulerOn = sc;
+    }
+    const split = panes.length > 1;
+    const placed: PlacedMark[] = [];
     const jobs: { view: EditorView; positions: number[] }[] = [];
-    let current: number | null = null;
-    let currentSide = 0;
     for (let side = 0; side < panes.length; side++) {
       const vw = panes[side];
+      const half: RulerLane = side === 0 ? 'leftHalf' : 'rightHalf';
+      const marks: RulerMark[] = [];
+      // Git changes: each column marks its own side of every chunk.
+      if (mv) marks.push(...chunkMarks(mv.chunks, side === 0 ? 'a' : 'b', half));
+      else {
+        const info = getChunks(vw.state);
+        if (info) marks.push(...chunkMarks(info.chunks, info.side === 'a' ? 'a' : 'b', 'left'));
+      }
       // Gated on the panel, not on the query alone. CodeMirror drops its inline
       // match decorations the moment the panel unmounts but keeps the query, so
       // ticks keyed off the query outlive the box that produced them and Escape
       // would leave a rail full of marks for a search nobody can see.
-      if (!searchPanelOpen(vw.state)) continue;
-      const q = getSearchQuery(vw.state);
-      if (!q || !q.search || !q.valid) continue;
-      const sel = vw.state.selection.main;
-      const cur = q.getCursor(vw.state.doc);
-      let safety = 5000;
-      let next = cur.next();
-      const buried: number[] = [];
-      while (!next.done && safety-- > 0) {
-        const r = next.value;
-        const y = tickY(vw, sc, r.from);
-        const folded = isCollapsedAt(vw, r.from) != null;
-        if (y != null) ticks.push({ y, side, hidden: folded });
-        if (folded) buried.push(r.from);
-        if (r.from === sel.from && r.to === sel.to) { current = y; currentSide = side; }
-        next = cur.next();
+      if (searchPanelOpen(vw.state)) {
+        const q = getSearchQuery(vw.state);
+        if (q && q.search && q.valid) {
+          const sel = vw.state.selection.main;
+          const cur = q.getCursor(vw.state.doc);
+          let safety = 5000;
+          let next = cur.next();
+          const buried: number[] = [];
+          let current: RulerMark | null = null;
+          while (!next.done && safety-- > 0) {
+            const r = next.value;
+            // A match inside a collapsed region gets a hollow marker: every
+            // match there shares the region's single y, and five hits would
+            // otherwise read as one.
+            const folded = isCollapsedAt(vw, r.from) != null;
+            const m: RulerMark = { from: r.from, lane: split ? half : 'center', color: RULER_COLORS.match, hollow: folded };
+            marks.push(m);
+            if (folded) buried.push(r.from);
+            if (r.from === sel.from && r.to === sel.to) current = m;
+            next = cur.next();
+          }
+          if (current) marks.push({ ...current, color: RULER_COLORS.matchCurrent, hollow: false });
+          // One character matches most of a file. Unfolding on it would blow every
+          // strip open on the first keystroke of a search that has not been typed
+          // yet, and the folds do not come back.
+          if (buried.length && q.search.length >= 2) jobs.push({ view: vw, positions: buried });
+        }
       }
-      // One character matches most of a file. Unfolding on it would blow every
-      // strip open on the first keystroke of a search that has not been typed
-      // yet, and the folds do not come back.
-      if (buried.length && q.search.length >= 2) jobs.push({ view: vw, positions: buried });
+      for (const r of vw.state.selection.ranges) {
+        marks.push({ from: r.from, lane: split ? half : 'full', color: RULER_COLORS.cursor });
+      }
+      try { placed.push(...viewMarks(vw, sc, marks)); } catch { /* ticks are non-critical */ }
     }
-    matchTicks = ticks;
-    currentTickY = current;
-    currentTickSide = currentSide;
+    rulerMarks = placed;
+    ruler?.refresh();
     if (jobs.length) scheduleExpand(jobs);
   }
 
@@ -814,6 +818,9 @@
     unsync?.();
     split?.destroy();
     split = null;
+    ruler?.destroy();
+    ruler = null;
+    rulerOn = null;
     mv?.destroy();
     uv?.destroy();
     mv = null;
@@ -1073,14 +1080,6 @@
     {:else}
       <div class="cmarea">
         <div class="cmwrap" bind:this={host}></div>
-        <div class="diff-tick-rail" class:split={paneCount > 1} aria-hidden="true">
-          {#each matchTicks as t, i (i + ':dmatch')}
-            <span class="tick" class:right={t.side === 1} class:hidden-match={t.hidden} style="top: {t.y}px"></span>
-          {/each}
-          {#if currentTickY !== null}
-            <span class="tick current" class:right={currentTickSide === 1} style="top: {currentTickY}px"></span>
-          {/if}
-        </div>
       </div>
     {/if}
   {:else if loading}
@@ -1329,47 +1328,6 @@
     min-height: 0;
     overflow: hidden;
   }
-  /* Both columns' ticks land on this one rail, because a split diff has only
-     one vertical scrollbar to mark up. Amber is a match, orange is the one the
-     cursor is on -- the same reading as the code editor's rail. */
-  .diff-tick-rail {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    width: 24px;
-    pointer-events: none;
-    z-index: 5;
-  }
-  .diff-tick-rail .tick {
-    position: absolute;
-    right: 2px;
-    width: 20px;
-    height: 3px;
-    border-radius: 1px;
-    background: rgba(255, 195, 0, 0.85);
-  }
-  /* Split mode runs two independent searches against one rail. Halving it
-     gives each column a lane, so twenty-four hits on the left and forty-six on
-     the right stay readable as two sets instead of seventy anonymous marks. */
-  .diff-tick-rail.split .tick { width: 9px; right: 13px; }
-  .diff-tick-rail.split .tick.right { right: 2px; }
-  /* Hollow means the line is folded away behind an unchanged-lines strip, so
-     every match in that stretch shares this one y. Stepping onto it unfolds
-     the strip and the marks separate. */
-  .diff-tick-rail .tick.hidden-match {
-    background: transparent;
-    height: 5px;
-    box-shadow: inset 0 0 0 1px rgba(255, 195, 0, 0.95);
-  }
-  .diff-tick-rail .tick.current {
-    background: #ff6b00;
-    height: 4px;
-    width: 22px;
-    right: 1px;
-  }
-  .diff-tick-rail.split .tick.current { width: 11px; right: 12px; }
-  .diff-tick-rail.split .tick.current.right { right: 1px; }
   /* Built in script — the merge package and the patch renderer each assemble
      their own DOM — so the rule has to escape component scoping. */
   .difftab :global(.gmd-split-handle) {

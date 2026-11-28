@@ -18,7 +18,7 @@
   import { overviewRuler, RULER_COLORS, type RulerMark } from '../../lib/cm-overview-ruler';
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
-  import { DEFAULT_CONTEXT, searchParams, streamSearch, type SearchOpts } from '../../lib/search-stream';
+  import { DEFAULT_CONTEXT, IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
 
   let {
     search,
@@ -41,6 +41,10 @@
   let running = $state(false);
   let error = $state<string | null>(null);
   let summary = $state('');
+  // Final record of the last run, for the caps and time-limit messages.
+  let done = $state<SearchDone | null>(null);
+  const MAX_LIMIT = 20000;
+  const nextLimit = $derived((done?.limit ?? 2000) < 10000 ? 10000 : MAX_LIMIT);
 
   let host: HTMLDivElement;
   let view: EditorView | null = null;
@@ -133,7 +137,8 @@
 
   // ctx marks a context line around a match: openable, never counted or ticked.
   type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean };
-  type FileHits = { path: string; hits: Hit[] };
+  // cut: the server stopped at its per-file cap; the file has more matches.
+  type FileHits = { path: string; hits: Hit[]; cut?: number };
 
   function run() {
     if (!view) return;
@@ -141,6 +146,7 @@
     const my = ++gen;
     const o = { ...search };
     error = null;
+    done = null;
     lineMap = [null];
     const head = header(o);
     // Line after the header block holds the running count; its line number
@@ -178,7 +184,7 @@
       for (; emitted < upto; emitted++) {
         const f = files[emitted];
         shownFiles++;
-        add.push('', `${f.path}:`);
+        add.push('', f.cut ? `${f.path}: (first ${f.cut} matches shown, more in the file)` : `${f.path}:`);
         lineMap.push(null);
         ln += 2;
         lineMap.push({ path: f.path, line: 1 });
@@ -230,12 +236,26 @@
       searchParams(o, folder, true),
       {
         onFile: (path) => files.push({ path, hits: [] }),
-        onHit: (line, text, cols) => {
+        onHit: (line, text, cols, x) => {
           const f = files[files.length - 1];
           if (!f) return;
           // One result per doc line: a stray newline would shift every map entry.
-          f.hits.push({ line, text: text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' '), cols });
+          let t = text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' ');
+          // A long line arrives as a window starting at x.off; cols address the
+          // whole line, so shift them onto the window (plus the leading
+          // ellipsis), or the deco filter below drops every match on it.
+          const off = x.off ?? 0;
+          const shift = off ? 1 - off : 0;
+          const cut = cols.map(([a, b]): [number, number] => [a + shift, b + shift]);
+          if (off) t = '…' + t;
+          if (x.len && off + text.length < x.len) t += '…';
+          if (x.more) t += `  (+${x.more} more on this line)`;
+          f.hits.push({ line, text: t, cols: cut });
           total++;
+        },
+        onCut: (path, max) => {
+          const f = files[files.length - 1];
+          if (f && f.path === path) f.cut = max;
         },
         onContext: (line, text) => {
           const f = files[files.length - 1];
@@ -249,7 +269,10 @@
           // The last file may still be receiving hits; hold it back.
           appendFiles(Math.max(emitted, files.length - 1), false);
         },
-        onDone: (truncated) => appendFiles(files.length, true, truncated),
+        onDone: (truncated, d) => {
+          if (my === gen) done = d;
+          appendFiles(files.length, true, truncated);
+        },
         onError: (msg) => { if (my === gen) error = msg; },
       },
       c.signal,
@@ -288,14 +311,15 @@
     if (out.length && view && my === gen) view.dispatch({ effects: addDecos.of(out) });
   }
 
+  // Any change other than raising the cap drops a raised cap back to default.
   function commit(patch: Partial<SearchOpts> = {}) {
-    draft = { ...draft, ...patch };
+    draft = { ...draft, limit: undefined, ...patch };
     onChange({ ...draft });
   }
 
   // Re-run whenever the committed query changes (Enter, a toggle, a reload).
   $effect(() => {
-    search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored; search.context;
+    search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored; search.context; search.limit;
     if (view) run();
   });
 
@@ -373,7 +397,7 @@
     <div class="row">
       <input placeholder="files to include" bind:value={draft.include} onkeydown={onKeyInput} spellcheck="false" />
       <input placeholder="files to exclude" bind:value={draft.exclude} onkeydown={onKeyInput} spellcheck="false" />
-      <button class:on={draft.ignored} title="Search gitignored files too" onclick={() => commit({ ignored: !draft.ignored })}>ign</button>
+      <button class:on={draft.ignored} title={'Include ignored files: ' + IGNORED_HELP} aria-label="Include ignored files" aria-pressed={draft.ignored} onclick={() => commit({ ignored: !draft.ignored })}>+ignored</button>
       <input
         class="ctx"
         type="number"
@@ -386,6 +410,12 @@
     </div>
     <div class="status">
       {#if error}<span class="err">{error}</span>{:else if running}Searching...{:else}{summary}{/if}
+      {#if !running && done?.truncated}
+        {#if done.timedOut}<span>Stopped at the time limit; narrow the folder or files to include.</span>
+        {:else if done.preempted}<span>Stopped because newer searches took its slot. <button class="link" onclick={() => run()}>Search again</button></span>
+        {:else if done.limit < MAX_LIMIT}<span>Showing the first {done.limit.toLocaleString()}. <button class="link" onclick={() => commit({ limit: nextLimit })}>Search again showing up to {nextLimit.toLocaleString()}</button></span>
+        {:else}<span>Showing the first {done.limit.toLocaleString()}, the most a search returns.</span>{/if}
+      {/if}
       <span class="hint">Double-click any result or context line to open it there</span>
     </div>
   </div>
@@ -404,6 +434,7 @@
   button.on { border-color: #007fd4; background: rgba(0, 127, 212, 0.25); color: #fff; }
   .status { font-size: 12px; color: #888; display: flex; gap: 12px; }
   .status .hint { margin-left: auto; }
-  .err { color: #f48771; }
+  .err { color: #f48771; white-space: pre-wrap; font-family: var(--mono, monospace); }
+  .status .link { background: none; border: 0; padding: 0; color: #4daafc; cursor: pointer; font: inherit; text-decoration: underline; }
   .se-body { flex: 1; min-height: 0; position: relative; }
 </style>

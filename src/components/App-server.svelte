@@ -229,7 +229,6 @@
     { label: 'Open Workspace in New Window', run: () => { browse = { mode: 'workspace', action: 'window' }; } },
     { label: 'Open File…', run: () => { browse = { mode: 'file', action: 'same' }; } },
     { label: 'Close All Editor Tabs', run: closeAllTabs },
-    { label: 'Reopen Closed Editor', run: reopenClosedTab },
     { label: 'Close Other Editor Tabs', run: () => closeOtherTabs() },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
     { label: 'Search Editor: Open New', hint: 'Ctrl+Alt+Shift+F', run: () => openSearchEditorFromContext() },
@@ -1769,42 +1768,6 @@
     home.activePath = tab.path;
   }
 
-  // Reopen Closed Editor (Ctrl/Cmd+Shift+T). Most recent last. A file on disk
-  // is reopened by path, so it reads the current content and its remembered
-  // scroll position comes back from the per-tab view state; every other kind
-  // (diff, compare, graph, merge, search, a file at a commit) carries its whole
-  // payload on the tab, so a copy of the closed tab is enough to rebuild it.
-  // An unsaved Untitled buffer is kept with its text, since closing it is the
-  // one way that text could otherwise be lost for good.
-  const CLOSED_MAX = 20;
-  const closedTabs: Tab[] = [];
-  function noteClosedTab(tab: Tab) {
-    const copy = $state.snapshot(tab) as Tab;
-    delete copy.reveal;
-    delete copy.stale;
-    const at = closedTabs.findIndex((t) => t.path === copy.path);
-    if (at >= 0) closedTabs.splice(at, 1);
-    closedTabs.push(copy);
-    if (closedTabs.length > CLOSED_MAX) closedTabs.shift();
-  }
-  function reopenClosedTab() {
-    while (closedTabs.length) {
-      const t = closedTabs.pop()!;
-      const open = groups.find((g) => g.tabs.some((x) => x.path === t.path));
-      if (open) continue; // already back on screen by another route
-      const onDisk = (t.kind === 'md' || t.kind === 'code' || t.kind === 'media') && !t.untitled && !t.ro && !t.path.startsWith('gmd-');
-      if (onDisk) {
-        void openFile(t.path, { pinned: true });
-        return;
-      }
-      const home = groups.includes(activeGroup) ? activeGroup : groups[0];
-      home.tabs.push({ ...t, pinned: true });
-      home.activePath = t.path;
-      activeGroupId = home.id;
-      return;
-    }
-  }
-
   // `force` skips the per-tab unsaved prompt; only closeTabsBulk passes it,
   // after it has already asked once for the whole batch.
   function closeTab(g: Group, path: string, force = false) {
@@ -1812,7 +1775,6 @@
     if (idx < 0) return;
     const tab = g.tabs[idx];
     if (!force && isDirty(tab) && !window.confirm(`${tab.name} has unsaved changes. Close anyway?`)) return;
-    noteClosedTab(tab);
     g.tabs.splice(idx, 1);
     if (g.activePath === path) {
       g.activePath = g.tabs[Math.min(idx, g.tabs.length - 1)]?.path ?? null;
@@ -2104,13 +2066,6 @@
         e.stopPropagation();
         wrapChordAt = Date.now();
         if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath);
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyT') {
-        // Reopen Closed Editor. Not while a shell has focus: the chord passes
-        // the workbench gate above (it is Shift-augmented), but a terminal is
-        // where a user least expects an editor to pop up.
-        if (inShell) return;
-        e.preventDefault();
-        reopenClosedTab();
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB') {
         e.preventDefault();
         layout.showLeft = !layout.showLeft;

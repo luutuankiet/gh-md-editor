@@ -192,6 +192,12 @@ const MIN_SLIDER = 20;
 // VS Code's decorationsOverviewRuler minimum tick height; a cursor stays 2px.
 const MIN_TICK = 6;
 const MIN_CURSOR = 2;
+// Firefox with overlay scrollbars (GTK default) draws the horizontal bar over
+// the content with no layout height, so clientHeight does not stop the track
+// above it, and the track hid the thumb's last 14px. Its thickness when
+// hovered; the same test as the @supports guard in scrollbars.css.
+const OVERLAY_BAR = 8;
+const nativeBarsUnderTrack = typeof CSS !== 'undefined' && !CSS.supports('selector(::-webkit-scrollbar)');
 
 export interface RulerOptions {
   // Pixels per line for a wheel that reports lines (Firefox mouse wheels).
@@ -222,7 +228,10 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
     const top = Math.max(0, Math.round(sr.top - hr.top + scroller.clientTop));
     track.style.top = `${top}px`;
     track.style.bottom = 'auto';
-    track.style.height = `${scroller.clientHeight}px`;
+    const overlayBar = nativeBarsUnderTrack
+      && scroller.scrollWidth > scroller.clientWidth
+      && scroller.offsetHeight - scroller.clientHeight - scroller.clientTop * 2 <= 0;
+    track.style.height = `${Math.max(0, scroller.clientHeight - (overlayBar ? OVERLAY_BAR : 0))}px`;
     // Firefox only (scrollbars.css): the track must be opaque to cover the
     // native bar under it, in whatever colour the editor is painted.
     for (let el: HTMLElement | null = scroller; el; el = el.parentElement) {

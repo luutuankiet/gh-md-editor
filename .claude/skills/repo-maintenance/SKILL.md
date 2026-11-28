@@ -56,6 +56,7 @@ it with a new one rather than editing it.
 - [A published documentation catalogue replaces the private journal](../../../docs/adr/0004-a-published-docs-catalogue-replaces-the-private-journal.md)
 - [References come only from the language server](../../../docs/adr/0005-references-come-only-from-the-language-server.md)
 - [Language server settings live outside the project](../../../docs/adr/0006-language-server-settings-live-outside-the-project.md)
+- [No VS Code extension host, for now](../../../docs/adr/0007-no-vscode-extension-host-for-now.md)
 
 <!-- END GENERATED INDEX -->
 

@@ -24,14 +24,21 @@ falls through to `fallbackOutline`. That fallback is a line regex for keywords
 such as `type`, `class`, `const`, `def`, so any data line that happens to start
 with one of those words becomes the whole outline.
 
-JSON and YAML now have their own key-structure builders (`jsonOutline`,
-`yamlOutline`) that run before the declaration walk. Any other grammar without
-declaration nodes (TOML, SQL, INI dialects) still takes the fallback.
+JSON and YAML have their own key-structure builders (`jsonOutline`,
+`yamlOutline`) that run before the declaration walk. SQL (with dbt Jinja
+blocks), Jinja, TOML, INI / .properties / .env, shell, LookML, Dockerfiles
+and Makefiles have text builders in `src/lib/code-outline-text.ts`, picked by
+`Language.name` or by file name. About 130 of the 145 grammars in the
+language list still have no declaration nodes; for those the fallback now
+needs a name after the keyword, so `type: currency` is no longer a row.
 
 ## Fix
 
-Give the grammar its own builder in `outlineFromState`, dispatched on the parse
-tree's top node name, and return its result even when it is empty so the
+Give the language its own builder: a tree builder dispatched on the parse
+tree's top node name in `outlineFromState`, or a text builder added to
+`TEXT_BUILDERS` keyed by `Language.name` (a Dockerfile's mode has no name and
+a Makefile has no grammar, so those two key on the file name, which is why
+`CodeTab.svelte` passes it). Return the result even when it is empty so the
 keyword fallback never runs for it.
 
 ## How to verify

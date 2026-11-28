@@ -597,7 +597,7 @@
   function pushOutline(vw: EditorView) {
     clearTimeout(outlineTimer);
     outlineTimer = setTimeout(() => {
-      const nodes = outlineFromState(vw.state);
+      const nodes = outlineFromState(vw.state, filename);
       outlineNodes = nodes;
       window.dispatchEvent(new CustomEvent('gmd:outline', {
         detail: { name: filename, nodes },

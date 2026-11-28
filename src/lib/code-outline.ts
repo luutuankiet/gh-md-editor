@@ -1,6 +1,10 @@
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, language, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
+import {
+  dockerfileOutline, iniOutline, isDockerfile, isMakefile, jinjaOutline, lookmlOutline,
+  makefileOutline, shellOutline, sqlOutline, tomlOutline,
+} from './code-outline-text';
 
 // Same shape as the markdown outline (src/lib/markdown.ts) so one renderer
 // serves both: headings for .md tabs, declarations for code tabs.
@@ -202,7 +206,9 @@ function fallbackOutline(state: EditorState): OutlineNode[] {
     }
     lastEnd = line.to;
     if (count >= MAX_NODES) continue;
-    if (!FALLBACK.test(body)) continue;
+    // The keyword must be followed by a name. `type: currency` or `const = 1`
+    // is a data line in whatever dialect landed here, not a declaration.
+    if (!FALLBACK.test(body) || !FALLBACK_NAME.test(body)) continue;
     const text = trim(body);
     if (!text) continue;
     const keyword = body.match(/[a-z]+/)?.[0] ?? '';
@@ -378,7 +384,26 @@ function yamlOutline(state: EditorState, tree: Tree): OutlineNode[] {
 // Walk the parse tree in document order, keeping a stack of still-open
 // declarations: a node entered before the top of the stack ends is nested
 // inside it. Cheap (no re-parse) because CodeMirror already holds the tree.
-export function outlineFromState(state: EditorState): OutlineNode[] {
+// Builders keyed by the active language's name (`Language.name`), for grammars
+// with no declaration nodes. Every SQL dialect reports `sql`; the INI,
+// .properties and .env modes all report `properties`.
+const TEXT_BUILDERS: Record<string, (state: EditorState) => OutlineNode[]> = {
+  sql: sqlOutline,
+  jinja: jinjaOutline,
+  toml: tomlOutline,
+  properties: iniOutline,
+  shell: shellOutline,
+  lookml: lookmlOutline,
+};
+
+// `filename` picks a builder where the language cannot: the Dockerfile mode
+// has no name, and Makefiles have no grammar at all.
+export function outlineFromState(state: EditorState, filename = ''): OutlineNode[] {
+  const base = filename.slice(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1);
+  if (base && isMakefile(base)) return makefileOutline(state);
+  if (base && isDockerfile(base)) return dockerfileOutline(state);
+  const text = TEXT_BUILDERS[state.facet(language)?.name ?? ''];
+  if (text) return text(state);
   const tree =
     state.doc.length <= FULL_PARSE_MAX_BYTES
       ? (ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state))

@@ -275,6 +275,106 @@ function jsonOutline(state: EditorState, tree: Tree): OutlineNode[] {
   return roots;
 }
 
+// YAML, like JSON, has no declarations: none of its node types are in
+// KIND_BY_NODE, so without this the walk below found nothing and dropped to
+// fallbackOutline — whose keyword regex then picked up whatever YAML line
+// happened to start with `type`, `class`, `const`... A dbt schema file showed a
+// single stray `type: currency` row as its whole outline. Its key structure is
+// the outline instead, built from @lezer/yaml's tree.
+//
+// A sequence item that is a mapping is labelled by its identifying key, the
+// way dbt, Compose and Kubernetes files name their entries (`- name: orders`),
+// so `models` opens onto model names rather than onto rows of `0`, `1`, `2`.
+// Scalar sequence items (`- unique`) are not rows, matching the JSON outline.
+const YAML_ID_KEYS = ['name', 'id', 'key', 'title'];
+const YAML_MAP = new Set(['BlockMapping', 'FlowMapping']);
+const YAML_SEQ = new Set(['BlockSequence', 'FlowSequence']);
+
+function yamlUnwrap(n: SyntaxNode | null): SyntaxNode | null {
+  // `&anchor value` and `!!tag value` wrap the value; the value is last.
+  while (n && (n.name === 'Anchored' || n.name === 'Tagged')) n = n.lastChild;
+  return n;
+}
+
+function yamlScalar(state: EditorState, n: SyntaxNode | null): string {
+  if (!n) return '';
+  return state.doc
+    .sliceString(n.from, Math.min(n.to, n.from + JSON_PREVIEW + 1))
+    .replace(/\s+/g, ' ')
+    .replace(/^(["'])(.*)\1$/, '$2');
+}
+
+function yamlOutline(state: EditorState, tree: Tree): OutlineNode[] {
+  let count = 0;
+  const clip = (s: string) => (s.length > MAX_LABEL ? `${s.slice(0, MAX_LABEL - 1)}…` : s);
+  const pairValue = (pair: SyntaxNode) => {
+    const key = pair.getChild('Key');
+    let v = pair.lastChild;
+    if (v && (v === key || v.name === ':')) v = null;
+    return { key, value: yamlUnwrap(v) };
+  };
+  const make = (from: number, to: number, level: number, text: string, kind: SymbolKind, name: string): OutlineNode => ({
+    level, text: clip(text), line: state.doc.lineAt(from).number, from, to, kind, name, children: [],
+  });
+
+  // Rows for whatever a value holds: a mapping's pairs, a sequence's mapping
+  // items. Anything else is a leaf and has no rows of its own.
+  function walk(value: SyntaxNode | null, level: number, skip?: SyntaxNode): OutlineNode[] {
+    const out: OutlineNode[] = [];
+    if (!value) return out;
+    if (YAML_MAP.has(value.name)) {
+      for (let p = value.firstChild; p; p = p.nextSibling) {
+        if (p.name !== 'Pair' || (skip && p.from === skip.from)) continue;
+        if (count >= MAX_NODES) break;
+        const { key, value: v } = pairValue(p);
+        const name = yamlScalar(state, key);
+        if (!name) continue;
+        count += 1;
+        const container = !!v && (YAML_MAP.has(v.name) || YAML_SEQ.has(v.name));
+        const kind: SymbolKind = !container ? 'variable' : YAML_SEQ.has(v!.name) ? 'enum' : 'module';
+        const preview = v && !container ? yamlScalar(state, v) : '';
+        const text = preview ? `${name}: ${preview.length > JSON_PREVIEW ? `${preview.slice(0, JSON_PREVIEW)}…` : preview}` : name;
+        const node = make(p.from, p.to, level, text, kind, name);
+        node.children = container ? walk(v, level + 1) : [];
+        out.push(node);
+      }
+    } else if (YAML_SEQ.has(value.name)) {
+      for (let it = value.firstChild; it; it = it.nextSibling) {
+        if (it.name !== 'Item') continue;
+        if (count >= MAX_NODES) break;
+        const inner = yamlUnwrap(it.lastChild);
+        if (!inner || !YAML_MAP.has(inner.name)) continue;
+        const pairs = inner.getChildren('Pair');
+        const idPair = YAML_ID_KEYS.map((k) => pairs.find((p) => yamlScalar(state, p.getChild('Key')) === k))
+          .find((p) => p && pairValue(p).value && !YAML_MAP.has(pairValue(p).value!.name) && !YAML_SEQ.has(pairValue(p).value!.name));
+        // `- relationships: {...}` names itself through its one key; an extra
+        // row above it would only repeat that key.
+        if (!idPair && pairs.length === 1) {
+          out.push(...walk(inner, level));
+          continue;
+        }
+        // Start at the dash so a double-click selects the whole entry.
+        const from = it.prevSibling?.name === '-' ? it.prevSibling.from : it.from;
+        if (!pairs.length) continue;
+        const label = yamlScalar(state, idPair ? pairValue(idPair).value : pairs[0].getChild('Key'));
+        if (!label) continue;
+        count += 1;
+        const node = make(from, it.to, level, label, 'module', label);
+        node.children = walk(inner, level + 1, idPair);
+        out.push(node);
+      }
+    }
+    return out;
+  }
+
+  const roots: OutlineNode[] = [];
+  for (let doc = tree.topNode.firstChild; doc; doc = doc.nextSibling) {
+    if (doc.name !== 'Document') continue;
+    for (let c = doc.firstChild; c; c = c.nextSibling) roots.push(...walk(yamlUnwrap(c), 1));
+  }
+  return roots;
+}
+
 // Walk the parse tree in document order, keeping a stack of still-open
 // declarations: a node entered before the top of the stack ends is nested
 // inside it. Cheap (no re-parse) because CodeMirror already holds the tree.
@@ -285,6 +385,9 @@ export function outlineFromState(state: EditorState): OutlineNode[] {
       : syntaxTree(state);
   if (!tree || tree.length === 0) return fallbackOutline(state);
   if (tree.type.name === 'JsonText') return jsonOutline(state, tree);
+  // Returned even when empty: a YAML file of bare scalars has no outline, and
+  // fallbackOutline would only invent one from keyword-shaped lines.
+  if (tree.type.name === 'Stream' && tree.topNode.getChild('Document')) return yamlOutline(state, tree);
   const roots: OutlineNode[] = [];
   const stack: { to: number; node: OutlineNode }[] = [];
   let count = 0;

@@ -1,0 +1,387 @@
+<script lang="ts">
+  // VS Code-style search editor: every result of a workspace search laid out
+  // as one read-only document. A CodeMirror view rather than a Svelte list so
+  // Ctrl+F, selection, copy and the overview ruler come for free.
+  //
+  // The tab holds only the query. Results are re-derived on every mount (a
+  // reload, a tab switch back) from /api/search, never cached.
+  import { onDestroy, onMount } from 'svelte';
+  import { EditorView, Decoration, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
+  import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state';
+  import { highlightTree } from '@lezer/highlight';
+  import type { LanguageSupport } from '@codemirror/language';
+  import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+  import { defaultKeymap } from '@codemirror/commands';
+  import { monokaiCodeBundle, monokaiCodeHighlight } from '../../lib/monokai-dimmed';
+  import { describeFor } from '../../lib/lang-detect';
+  import { fileIconUrl } from '../../lib/file-icons';
+  import { overviewRuler, RULER_COLORS, type RulerMark } from '../../lib/cm-overview-ruler';
+  import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
+  import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
+  import { searchParams, streamSearch, type SearchOpts } from '../../lib/search-stream';
+
+  let {
+    search,
+    folder = '',
+    viewKey,
+    onChange,
+    onOpen,
+  }: {
+    search: SearchOpts;
+    folder?: string;
+    viewKey: string;
+    onChange: (next: SearchOpts) => void;
+    onOpen: (path: string, line: number) => void;
+  } = $props();
+
+  // Header fields are a local draft; Enter (or a toggle) commits them to the
+  // tab, which is what the session snapshot persists.
+  // svelte-ignore state_referenced_locally
+  let draft = $state<SearchOpts>({ ...search });
+  let running = $state(false);
+  let error = $state<string | null>(null);
+  let summary = $state('');
+
+  let host: HTMLDivElement;
+  let view: EditorView | null = null;
+  let ctrl: AbortController | null = null;
+  let gen = 0;
+
+  // Doc line (1-based) -> what it points at. Header and blank lines map to null.
+  let lineMap: Array<{ path: string; line: number } | null> = [];
+
+  const addDecos = StateEffect.define<Range<Decoration>[]>();
+  const clearDecos = StateEffect.define<null>();
+  const decoField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(set, tr) {
+      set = set.map(tr.changes);
+      for (const e of tr.effects) {
+        if (e.is(clearDecos)) set = Decoration.none;
+        else if (e.is(addDecos)) set = set.update({ add: e.value, sort: true });
+      }
+      return set;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+
+  const matchDeco = Decoration.mark({ class: 'cm-se-match' });
+  const lnoDeco = Decoration.mark({ class: 'cm-se-lno' });
+  const metaDeco = Decoration.line({ class: 'cm-se-meta' });
+  const fileLineDeco = Decoration.line({ class: 'cm-se-file' });
+
+  class IconWidget extends WidgetType {
+    path: string;
+    constructor(path: string) { super(); this.path = path; }
+    eq(o: IconWidget) { return o.path === this.path; }
+    toDOM() {
+      const img = document.createElement('img');
+      img.className = 'cm-se-icon';
+      img.src = fileIconUrl(this.path.slice(this.path.lastIndexOf('/') + 1));
+      img.alt = '';
+      return img;
+    }
+  }
+
+  // Ruler ticks for every match, read back out of the decoration field.
+  const matchTicks = (state: EditorState): RulerMark[] => {
+    const out: RulerMark[] = [];
+    const set = state.field(decoField, false);
+    if (!set) return out;
+    set.between(0, state.doc.length, (from, to, d) => {
+      if (d.spec.class === 'cm-se-match') out.push({ from, to, lane: 'center', color: RULER_COLORS.match });
+    });
+    return out;
+  };
+
+  function openAt(pos: number): boolean {
+    if (!view) return false;
+    const ln = view.state.doc.lineAt(pos).number;
+    const hit = lineMap[ln];
+    if (!hit) return false;
+    onOpen(hit.path, hit.line);
+    return true;
+  }
+
+  // One cache per page load: a grammar loads once however many tabs ask.
+  const langCache = new Map<string, Promise<LanguageSupport | null>>();
+  function langFor(path: string): Promise<LanguageSupport | null> {
+    const desc = describeFor(path);
+    if (!desc) return Promise.resolve(null);
+    let p = langCache.get(desc.name);
+    if (!p) {
+      p = desc.load().catch(() => null);
+      langCache.set(desc.name, p);
+    }
+    return p;
+  }
+
+  function flagsLine(o: SearchOpts): string {
+    const f = [o.matchCase && 'CaseSensitive', o.word && 'WordMatch', o.regex && 'RegExp', o.ignored && 'IgnoreExcludeSettings'].filter(Boolean);
+    return f.join(' ');
+  }
+
+  function header(o: SearchOpts): string[] {
+    const out = [`# Query: ${o.q}`];
+    const fl = flagsLine(o);
+    if (fl) out.push(`# Flags: ${fl}`);
+    if (o.include.trim()) out.push(`# Including: ${o.include.trim()}`);
+    if (o.exclude.trim()) out.push(`# Excluding: ${o.exclude.trim()}`);
+    out.push('');
+    return out;
+  }
+
+  type Hit = { line: number; text: string; cols: [number, number][] };
+  type FileHits = { path: string; hits: Hit[] };
+
+  function run() {
+    if (!view) return;
+    ctrl?.abort();
+    const my = ++gen;
+    const o = { ...search };
+    error = null;
+    lineMap = [null];
+    const head = header(o);
+    // Line after the header block holds the running count; its line number
+    // never moves, so later appends can address it by number.
+    const countLine = head.length + 1;
+    const docText = [...head, o.q.trim() ? 'Searching...' : 'Type a query above and press Enter.'].join('\n');
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: docText }, effects: clearDecos.of(null) });
+    for (let i = 0; i < head.length + 1; i++) lineMap.push(null);
+    view.dispatch({ effects: addDecos.of(head.filter((l) => l).map((_, i) => metaDeco.range(view!.state.doc.line(i + 1).from))) });
+    summary = '';
+    if (!o.q.trim()) { running = false; return; }
+
+    const c = new AbortController();
+    ctrl = c;
+    running = true;
+    const files: FileHits[] = [];
+    let emitted = 0;
+    let total = 0;
+    let shownFiles = 0;
+    let lastFlush = 0;
+    let restored = false;
+
+    const countText = (done: boolean, truncated = false) =>
+      total === 0 && done
+        ? 'No results found.'
+        : `${total} result${total === 1 ? '' : 's'} - ${shownFiles} file${shownFiles === 1 ? '' : 's'}${truncated ? ' (truncated)' : ''}${done ? '' : ' ...'}`;
+
+    const appendFiles = (upto: number, done: boolean, truncated = false) => {
+      if (!view || my !== gen) return;
+      const v = view;
+      const add: string[] = [];
+      const decos: Array<{ ln: number; build: (from: number) => Range<Decoration>[] }> = [];
+      let ln = v.state.doc.lines;
+      const pending: Array<{ f: FileHits; firstLn: number; prefix: number[] }> = [];
+      for (; emitted < upto; emitted++) {
+        const f = files[emitted];
+        shownFiles++;
+        add.push('', `${f.path}:`);
+        lineMap.push(null);
+        ln += 2;
+        lineMap.push({ path: f.path, line: 1 });
+        const fileLn = ln;
+        decos.push({ ln: fileLn, build: (from) => [fileLineDeco.range(from), Decoration.widget({ widget: new IconWidget(f.path), side: -1 }).range(from)] });
+        const w = String(f.hits.reduce((m, h) => Math.max(m, h.line), 0)).length;
+        const prefix: number[] = [];
+        for (const h of f.hits) {
+          const pre = `  ${String(h.line).padStart(w)}: `;
+          add.push(pre + h.text);
+          ln++;
+          lineMap.push({ path: f.path, line: h.line });
+          prefix.push(pre.length);
+          const cols = h.cols;
+          decos.push({
+            ln,
+            build: (from) => [
+              lnoDeco.range(from, from + pre.length - 1),
+              ...cols.filter(([s, e]) => e > s && e <= h.text.length).map(([s, e]) => matchDeco.range(from + pre.length + s, from + pre.length + e)),
+            ],
+          });
+        }
+        pending.push({ f, firstLn: fileLn + 1, prefix });
+      }
+      const cl = v.state.doc.line(countLine);
+      const changes = [{ from: cl.from, to: cl.to, insert: countText(done, truncated) }];
+      if (add.length) changes.push({ from: v.state.doc.length, to: v.state.doc.length, insert: '\n' + add.join('\n') });
+      // The leading newline ends the current last line, so the first appended
+      // entry (a blank separator) lands on doc.lines + 1, as `ln` counted.
+      v.dispatch({ changes });
+      if (done) summary = countText(true, truncated);
+      const doc = v.state.doc;
+      v.dispatch({ effects: addDecos.of(decos.flatMap((d) => d.build(doc.line(d.ln).from))) });
+      for (const p of pending) void highlightFile(my, p.f, p.firstLn, p.prefix);
+      if (done && !restored) {
+        restored = true;
+        const a = tabViewOf(viewKey)?.anchor;
+        if (a) requestAnimationFrame(() => view && my === gen && applyScrollAnchor(view, a));
+      }
+    };
+
+    void streamSearch(
+      searchParams(o, folder),
+      {
+        onFile: (path) => files.push({ path, hits: [] }),
+        onHit: (line, text, cols) => {
+          const f = files[files.length - 1];
+          if (!f) return;
+          // One result per doc line: a stray newline would shift every map entry.
+          f.hits.push({ line, text: text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' '), cols });
+          total++;
+        },
+        onChunk: () => {
+          const now = performance.now();
+          if (now - lastFlush < 150) return;
+          lastFlush = now;
+          // The last file may still be receiving hits; hold it back.
+          appendFiles(Math.max(emitted, files.length - 1), false);
+        },
+        onDone: (truncated) => appendFiles(files.length, true, truncated),
+        onError: (msg) => { if (my === gen) error = msg; },
+      },
+      c.signal,
+    ).finally(() => {
+      if (my === gen) {
+        running = false;
+        ctrl = null;
+      }
+    });
+  }
+
+  async function highlightFile(my: number, f: FileHits, firstLn: number, prefix: number[]) {
+    const lang = await langFor(f.path);
+    if (!lang || !view || my !== gen) return;
+    const text = f.hits.map((h) => h.text).join('\n');
+    let tree;
+    try { tree = lang.language.parser.parse(text); } catch { return; }
+    const starts: number[] = [];
+    let off = 0;
+    for (const h of f.hits) { starts.push(off); off += h.text.length + 1; }
+    const doc = view.state.doc;
+    if (firstLn + f.hits.length - 1 > doc.lines) return;
+    const out: Range<Decoration>[] = [];
+    let i = 0;
+    highlightTree(tree, monokaiCodeHighlight, (from, to, cls) => {
+      while (i + 1 < starts.length && starts[i + 1] <= from) i++;
+      // Tokens spanning several isolated lines are split per line.
+      for (let j = i; j < starts.length && starts[j] < to; j++) {
+        const s = Math.max(from, starts[j]) - starts[j];
+        const e = Math.min(to, starts[j] + f.hits[j].text.length) - starts[j];
+        if (e <= s) continue;
+        const base = doc.line(firstLn + j).from + prefix[j];
+        out.push(Decoration.mark({ class: cls }).range(base + s, base + e));
+      }
+    });
+    if (out.length && view && my === gen) view.dispatch({ effects: addDecos.of(out) });
+  }
+
+  function commit(patch: Partial<SearchOpts> = {}) {
+    draft = { ...draft, ...patch };
+    onChange({ ...draft });
+  }
+
+  // Re-run whenever the committed query changes (Enter, a toggle, a reload).
+  $effect(() => {
+    search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored;
+    if (view) run();
+  });
+
+  onMount(() => {
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: '',
+        extensions: [
+          EditorState.readOnly.of(true),
+          monokaiCodeBundle,
+          decoField,
+          highlightSelectionMatches(),
+          overviewRuler([matchTicks]),
+          keymap.of([
+            { key: 'Enter', run: (v) => openAt(v.state.selection.main.head) },
+            { key: 'F12', run: (v) => openAt(v.state.selection.main.head) },
+            ...searchKeymap,
+            ...defaultKeymap,
+          ]),
+          EditorView.domEventHandlers({
+            mousedown: (e, v) => {
+              if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+              // Claim the event before CodeMirror reads it as a multi-cursor click.
+              if (pos != null && openAt(pos)) { e.preventDefault(); return true; }
+              return false;
+            },
+            dblclick: (e, v) => {
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+              if (pos != null && openAt(pos)) { e.preventDefault(); return true; }
+              return false;
+            },
+          }),
+          EditorView.theme({
+            '&': { height: '100%' },
+            '.cm-scroller': { fontFamily: 'var(--mono, ui-monospace, monospace)' },
+            '.cm-se-meta': { color: '#8b8b8b' },
+            '.cm-se-file': { color: '#e0e0e0', fontWeight: '600' },
+            '.cm-se-lno': { color: '#7a7a7a' },
+            '.cm-se-match': { backgroundColor: 'rgba(234,92,0,0.33)', outline: '1px solid rgba(234,92,0,0.6)', borderRadius: '2px' },
+            '.cm-se-icon': { width: '14px', height: '14px', verticalAlign: '-2px', marginRight: '6px' },
+          }),
+        ],
+      }),
+    });
+    run();
+  });
+
+  onDestroy(() => {
+    ctrl?.abort();
+    gen++;
+    if (view) {
+      const anchor = readScrollAnchor(view);
+      if (anchor) patchTabView(viewKey, { anchor });
+      view.destroy();
+      view = null;
+    }
+  });
+
+  function onKeyInput(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+  }
+</script>
+
+<div class="se">
+  <div class="se-head">
+    <div class="row">
+      <input class="q" placeholder="Search" bind:value={draft.q} onkeydown={onKeyInput} spellcheck="false" />
+      <button class:on={draft.matchCase} title="Match Case" onclick={() => commit({ matchCase: !draft.matchCase })}>Aa</button>
+      <button class:on={draft.word} title="Match Whole Word" onclick={() => commit({ word: !draft.word })}><u>ab</u></button>
+      <button class:on={draft.regex} title="Use Regular Expression" onclick={() => commit({ regex: !draft.regex })}>.*</button>
+      <button title="Search again" onclick={() => (search.q === draft.q ? run() : commit())}>&#x21bb;</button>
+    </div>
+    <div class="row">
+      <input placeholder="files to include" bind:value={draft.include} onkeydown={onKeyInput} spellcheck="false" />
+      <input placeholder="files to exclude" bind:value={draft.exclude} onkeydown={onKeyInput} spellcheck="false" />
+      <button class:on={draft.ignored} title="Search gitignored files too" onclick={() => commit({ ignored: !draft.ignored })}>ign</button>
+    </div>
+    <div class="status">
+      {#if error}<span class="err">{error}</span>{:else if running}Searching...{:else}{summary}{/if}
+      <span class="hint">Double-click or Ctrl+click a result to open it</span>
+    </div>
+  </div>
+  <div class="se-body" bind:this={host}></div>
+</div>
+
+<style>
+  .se { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #1e1e1e; }
+  .se-head { padding: 6px 10px; border-bottom: 1px solid #333; display: flex; flex-direction: column; gap: 4px; flex: none; }
+  .row { display: flex; gap: 4px; align-items: center; }
+  input { flex: 1; min-width: 0; background: #2a2a2a; color: #ddd; border: 1px solid #3c3c3c; border-radius: 3px; padding: 3px 6px; font: inherit; font-size: 13px; }
+  input:focus { outline: 1px solid #007fd4; border-color: #007fd4; }
+  button { background: transparent; color: #bbb; border: 1px solid transparent; border-radius: 3px; padding: 2px 6px; font-size: 12px; cursor: pointer; min-width: 26px; }
+  button:hover { background: #333; }
+  button.on { border-color: #007fd4; background: rgba(0, 127, 212, 0.25); color: #fff; }
+  .status { font-size: 12px; color: #888; display: flex; gap: 12px; }
+  .status .hint { margin-left: auto; }
+  .err { color: #f48771; }
+  .se-body { flex: 1; min-height: 0; position: relative; }
+</style>

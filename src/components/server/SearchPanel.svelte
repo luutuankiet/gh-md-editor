@@ -4,7 +4,12 @@
   // Workspace search, VS Code layout, backed by the streamed /api/search
   // ripgrep endpoint. Results are rendered as they arrive rather than after
   // the scan completes — the reason the endpoint streams at all.
-  let { onOpen, folder = '' }: { onOpen: (path: string, line: number) => void; folder?: string } = $props();
+  import type { SearchOpts } from '../../lib/search-stream';
+  let {
+    onOpen,
+    onOpenEditor,
+    folder = '',
+  }: { onOpen: (path: string, line: number) => void; onOpenEditor?: (o: SearchOpts) => void; folder?: string } = $props();
 
   type Hit = { line: number; text: string; cols: [number, number][] };
   type FileHits = { path: string; hits: Hit[] };
@@ -71,6 +76,31 @@
     };
     window.addEventListener('gmd:focus-search', onFocus);
     return () => window.removeEventListener('gmd:focus-search', onFocus);
+  });
+
+  // The search editor opens with the panel's query: the one the shown results
+  // came from when there are results, else whatever the box holds.
+  function editorOpts(): SearchOpts {
+    return {
+      q: ranWith?.q ?? query.trim(),
+      matchCase: ranWith?.matchCase ?? matchCase,
+      word: ranWith?.word ?? wholeWord,
+      regex: ranWith?.regex ?? useRegex,
+      include,
+      exclude,
+      ignored: includeIgnored,
+    };
+  }
+  function openInEditor() { onOpenEditor?.(editorOpts()); }
+  $effect(() => {
+    const onAsk = (e: Event) => {
+      const o = editorOpts();
+      if (!onOpenEditor || !o.q) return;
+      e.preventDefault();
+      onOpenEditor(o);
+    };
+    window.addEventListener('gmd:open-search-editor', onAsk);
+    return () => window.removeEventListener('gmd:open-search-editor', onAsk);
   });
 
   function schedule() {
@@ -454,6 +484,11 @@
       <button type="button" class:on={asTree} title="Group results by folder" onclick={() => setTree(true)}>Tree</button>
       <button type="button" class:on={!asTree} title="Flat list of files" onclick={() => setTree(false)}>List</button>
       <span class="sv-gap"></span>
+      {#if onOpenEditor}
+        <button type="button" class="sv-icon" title="Open in Search Editor (Ctrl+Alt+Shift+F)" aria-label="Open in Search Editor" onclick={openInEditor}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7l3 3v8H3z" /><path d="M5.5 8h5M5.5 10.5h5" /></svg>
+        </button>
+      {/if}
       <button
         type="button"
         class="sv-icon"

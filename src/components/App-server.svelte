@@ -17,7 +17,7 @@
     name: string;
     // 'media' is a read-only image or PDF preview. It holds no content: the
     // preview streams the bytes itself and follows the file's mtime.
-    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media';
+    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search';
     pinned: boolean;
     content: string;
     savedContent: string;
@@ -54,6 +54,9 @@
     merge?: { repo: string; path: string };
     // Present on kind === 'graph' tabs: which repository's history to draw.
     graph?: { repo: string };
+    // Present on kind === 'search' tabs (search editor): the query only. The
+    // results are re-run from it on every mount, never stored.
+    search?: SearchOpts;
   }
 
   import OutlinePanel from './server/OutlinePanel.svelte';
@@ -228,6 +231,7 @@
     { label: 'Close All Editor Tabs', run: closeAllTabs },
     { label: 'Close Other Editor Tabs', run: () => closeOtherTabs() },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
+    { label: 'Search Editor: Open New', hint: 'Ctrl+Alt+Shift+F', run: () => openSearchEditorFromContext() },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
     { label: 'Refresh Explorer', run: () => window.dispatchEvent(new CustomEvent('gmd:refresh-explorer')) },
     { label: 'Refresh Outline', run: refreshOutline },
@@ -862,6 +866,8 @@
   import type { QoItem } from '../lib/quickopen';
   import TerminalPanel from './server/TerminalPanel.svelte';
   import SearchPanel from './server/SearchPanel.svelte';
+  import SearchEditorTab from './server/SearchEditorTab.svelte';
+  import type { SearchOpts } from '../lib/search-stream';
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
   import ProblemsPanel from './server/ProblemsPanel.svelte';
@@ -1038,6 +1044,9 @@
           // with, so it fell through to the branch that looks the tab's path up
           // on disk — and dropped the tab on every reload when that missed.
           graph: t.graph,
+          // A search editor's query. Without it the restore below falls through
+          // to the on-disk lookup of `gmd-search:<n>` and drops the tab.
+          search: t.search,
           // Which conflicted file a merge tab is resolving. Safe to bring back
           // even when the conflict is gone: the merge view re-reads git's
           // stages on mount and says so plainly when there are none left,
@@ -1086,6 +1095,8 @@
           tab = { path: st.path, name: st.name ?? st.path, kind: 'code', pinned: true, content: st.content ?? '', savedContent: '', mtimeMs: 0, untitled: true };
         } else if (st.kind === 'diff' && st.cmp) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
+        } else if (st.kind === 'search' && st.search) {
+          tab = { path: st.path, name: st.name ?? st.path, kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search: st.search };
         } else if (st.kind === 'graph' && st.graph) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'graph', pinned: !!st.pinned, content: '', savedContent: '', mtimeMs: 0, graph: st.graph };
         } else if (st.kind === 'merge' && st.merge) {
@@ -1391,6 +1402,34 @@
 
   // History gets a tab rather than a side panel: it wants the full width, and
   // what it opens are diffs and files, which live in tabs beside it anyway.
+  // Search editor: a tab of every result for one query. VS Code allows many,
+  // so each gets a fresh counter key rather than reusing an open one.
+  let searchSeq = 1;
+  const searchTabName = (q: string) => `Search: ${q.length > 30 ? q.slice(0, 30) + '…' : q || '(empty)'}`;
+  function openSearchEditor(opts: Partial<SearchOpts> = {}) {
+    const used = new Set(groups.flatMap((g) => g.tabs.map((t) => t.path)));
+    let n = searchSeq;
+    while (used.has(`gmd-search:${n}`)) n++;
+    searchSeq = n + 1;
+    const search: SearchOpts = { q: '', matchCase: false, word: false, regex: false, include: '', exclude: '', ignored: false, ...opts };
+    const tab: Tab = { path: `gmd-search:${n}`, name: searchTabName(search.q), kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search };
+    const home = groups.includes(activeGroup) ? activeGroup : groups[0];
+    home.tabs.push(tab);
+    home.activePath = tab.path;
+    activeGroupId = home.id;
+  }
+
+  // Ctrl+Alt+Shift+F: ask the search panel for its query first; it answers by
+  // opening the editor itself. No answer (panel never mounted, or empty) falls
+  // back to the active editor's selection.
+  function openSearchEditorFromContext() {
+    const ev = new CustomEvent('gmd:open-search-editor', { cancelable: true });
+    window.dispatchEvent(ev);
+    if (ev.defaultPrevented) return;
+    const sel = (window.getSelection?.()?.toString() ?? '').trim();
+    openSearchEditor({ q: sel.includes('\n') ? '' : sel });
+  }
+
   function openGraph(repo: string) {
     const key = `gmd-graph:${repo}`;
     for (const g of groups) {
@@ -2040,7 +2079,14 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'Digit1') {
         e.preventDefault();
         layout.showBottom = !layout.showBottom;
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyF') {
+      } else if ((e.metaKey || e.ctrlKey) && e.altKey && e.shiftKey && e.code === 'KeyF') {
+        // Search editor. Must sit before the Quick Open branch below, which
+        // would otherwise swallow the chord. Matched on e.code: Option+Shift+F
+        // on macOS types a character, so e.key is useless here. On Windows
+        // Ctrl+Alt is AltGr and some layouts type a character with it.
+        e.preventDefault();
+        openSearchEditorFromContext();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyF') {
         // Quick open (user-chosen binding — find-in-files moved to the
         // activity-bar icon).
         e.preventDefault();
@@ -2324,7 +2370,7 @@
         {/if}
       </div>
       <div class="side-view" class:hidden={sideView !== 'search'}>
-        <SearchPanel {folder} onOpen={(p, line) => openFile(p, { pinned: false, line })} />
+        <SearchPanel {folder} onOpen={(p, line) => openFile(p, { pinned: false, line })} onOpenEditor={(o) => openSearchEditor(o)} />
       </div>
       <div class="side-view" class:hidden={sideView !== 'compare'}>
         <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
@@ -2441,6 +2487,14 @@
                     <DiffTab compare={at.cmp} onScratch={(text) => applyScratch(at, text)} viewKey={at.path} />
                   {:else if at.kind === 'diff' && at.git}
                     <DiffTab repo={at.git.repo} path={at.git.path} staged={at.git.staged} untracked={at.git.untracked} base={at.git.base ?? ''} baseLabel={at.git.baseLabel ?? ''} to={at.git.to ?? ''} toLabel={at.git.toLabel ?? ''} viewKey={at.path} onOpenAtRef={openFileAtRef} onOpenFile={openRepoFile} />
+                  {:else if at.kind === 'search' && at.search}
+                    <SearchEditorTab
+                      search={at.search}
+                      {folder}
+                      viewKey={at.path}
+                      onChange={(next) => { at.search = next; at.name = searchTabName(next.q); }}
+                      onOpen={(p, line) => openFile(p, { pinned: false, line })}
+                    />
                   {:else if at.kind === 'graph' && at.graph}
                     <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
                   {:else if at.kind === 'merge' && at.merge}

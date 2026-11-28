@@ -18,7 +18,7 @@
   import { overviewRuler, RULER_COLORS, type RulerMark } from '../../lib/cm-overview-ruler';
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
-  import { searchParams, streamSearch, type SearchOpts } from '../../lib/search-stream';
+  import { DEFAULT_CONTEXT, searchParams, streamSearch, type SearchOpts } from '../../lib/search-stream';
 
   let {
     search,
@@ -131,7 +131,8 @@
     return out;
   }
 
-  type Hit = { line: number; text: string; cols: [number, number][] };
+  // ctx marks a context line around a match: openable, never counted or ticked.
+  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean };
   type FileHits = { path: string; hits: Hit[] };
 
   function run() {
@@ -173,7 +174,7 @@
       const add: string[] = [];
       const decos: Array<{ ln: number; build: (from: number) => Range<Decoration>[] }> = [];
       let ln = v.state.doc.lines;
-      const pending: Array<{ f: FileHits; firstLn: number; prefix: number[] }> = [];
+      const pending: Array<{ f: FileHits; lns: number[]; prefix: number[] }> = [];
       for (; emitted < upto; emitted++) {
         const f = files[emitted];
         shownFiles++;
@@ -185,10 +186,16 @@
         decos.push({ ln: fileLn, build: (from) => [fileLineDeco.range(from), Decoration.widget({ widget: new IconWidget(f.path), side: -1 }).range(from)] });
         const w = String(f.hits.reduce((m, h) => Math.max(m, h.line), 0)).length;
         const prefix: number[] = [];
+        const lns: number[] = [];
+        let prev = -1;
         for (const h of f.hits) {
-          const pre = `  ${String(h.line).padStart(w)}: `;
+          // A gap between context groups gets a blank line, like VS Code.
+          if (prev >= 0 && h.line > prev + 1) { add.push(''); ln++; lineMap.push(null); }
+          prev = h.line;
+          const pre = `  ${String(h.line).padStart(w)}${h.ctx ? ' ' : ':'} `;
           add.push(pre + h.text);
           ln++;
+          lns.push(ln);
           lineMap.push({ path: f.path, line: h.line });
           prefix.push(pre.length);
           const cols = h.cols;
@@ -200,7 +207,7 @@
             ],
           });
         }
-        pending.push({ f, firstLn: fileLn + 1, prefix });
+        pending.push({ f, lns, prefix });
       }
       const cl = v.state.doc.line(countLine);
       const changes = [{ from: cl.from, to: cl.to, insert: countText(done, truncated) }];
@@ -211,7 +218,7 @@
       if (done) summary = countText(true, truncated);
       const doc = v.state.doc;
       v.dispatch({ effects: addDecos.of(decos.flatMap((d) => d.build(doc.line(d.ln).from))) });
-      for (const p of pending) void highlightFile(my, p.f, p.firstLn, p.prefix);
+      for (const p of pending) void highlightFile(my, p.f, p.lns, p.prefix);
       if (done && !restored) {
         restored = true;
         const a = tabViewOf(viewKey)?.anchor;
@@ -220,7 +227,7 @@
     };
 
     void streamSearch(
-      searchParams(o, folder),
+      searchParams(o, folder, true),
       {
         onFile: (path) => files.push({ path, hits: [] }),
         onHit: (line, text, cols) => {
@@ -229,6 +236,11 @@
           // One result per doc line: a stray newline would shift every map entry.
           f.hits.push({ line, text: text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' '), cols });
           total++;
+        },
+        onContext: (line, text) => {
+          const f = files[files.length - 1];
+          if (!f) return;
+          f.hits.push({ line, text: text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' '), cols: [], ctx: true });
         },
         onChunk: () => {
           const now = performance.now();
@@ -249,7 +261,7 @@
     });
   }
 
-  async function highlightFile(my: number, f: FileHits, firstLn: number, prefix: number[]) {
+  async function highlightFile(my: number, f: FileHits, lns: number[], prefix: number[]) {
     const lang = await langFor(f.path);
     if (!lang || !view || my !== gen) return;
     const text = f.hits.map((h) => h.text).join('\n');
@@ -259,7 +271,7 @@
     let off = 0;
     for (const h of f.hits) { starts.push(off); off += h.text.length + 1; }
     const doc = view.state.doc;
-    if (firstLn + f.hits.length - 1 > doc.lines) return;
+    if (!lns.length || lns[lns.length - 1] > doc.lines) return;
     const out: Range<Decoration>[] = [];
     let i = 0;
     highlightTree(tree, monokaiCodeHighlight, (from, to, cls) => {
@@ -269,7 +281,7 @@
         const s = Math.max(from, starts[j]) - starts[j];
         const e = Math.min(to, starts[j] + f.hits[j].text.length) - starts[j];
         if (e <= s) continue;
-        const base = doc.line(firstLn + j).from + prefix[j];
+        const base = doc.line(lns[j]).from + prefix[j];
         out.push(Decoration.mark({ class: cls }).range(base + s, base + e));
       }
     });
@@ -283,7 +295,7 @@
 
   // Re-run whenever the committed query changes (Enter, a toggle, a reload).
   $effect(() => {
-    search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored;
+    search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored; search.context;
     if (view) run();
   });
 
@@ -362,10 +374,19 @@
       <input placeholder="files to include" bind:value={draft.include} onkeydown={onKeyInput} spellcheck="false" />
       <input placeholder="files to exclude" bind:value={draft.exclude} onkeydown={onKeyInput} spellcheck="false" />
       <button class:on={draft.ignored} title="Search gitignored files too" onclick={() => commit({ ignored: !draft.ignored })}>ign</button>
+      <input
+        class="ctx"
+        type="number"
+        min="0"
+        max="10"
+        title="Context lines around each match"
+        value={draft.context ?? DEFAULT_CONTEXT}
+        onchange={(e) => commit({ context: Math.min(10, Math.max(0, parseInt((e.currentTarget as HTMLInputElement).value, 10) || 0)) })}
+      />
     </div>
     <div class="status">
       {#if error}<span class="err">{error}</span>{:else if running}Searching...{:else}{summary}{/if}
-      <span class="hint">Double-click or Ctrl+click a result to open it</span>
+      <span class="hint">Double-click any result or context line to open it there</span>
     </div>
   </div>
   <div class="se-body" bind:this={host}></div>
@@ -376,6 +397,7 @@
   .se-head { padding: 6px 10px; border-bottom: 1px solid #333; display: flex; flex-direction: column; gap: 4px; flex: none; }
   .row { display: flex; gap: 4px; align-items: center; }
   input { flex: 1; min-width: 0; background: #2a2a2a; color: #ddd; border: 1px solid #3c3c3c; border-radius: 3px; padding: 3px 6px; font: inherit; font-size: 13px; }
+  input.ctx { flex: none; width: 46px; }
   input:focus { outline: 1px solid #007fd4; border-color: #007fd4; }
   button { background: transparent; color: #bbb; border: 1px solid transparent; border-radius: 3px; padding: 2px 6px; font-size: 12px; cursor: pointer; min-width: 26px; }
   button:hover { background: #333; }

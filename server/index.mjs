@@ -1497,6 +1497,7 @@ const server = http.createServer(async (req, res) => {
 //   GET /api/search?q=&path=&regex=1&word=1&case=1&glob=a,b&ignored=1
 //   → {t:'f',path}                      a file with hits begins
 //     {t:'m',line,text,cols:[[s,e]]}    one matching line (char offsets)
+//     {t:'c',line,text}                 a context line (only with ctx=N)
 //     {t:'done',matches,files,truncated}
 //     {t:'err',error}
 const SEARCH_CAP = 2000;
@@ -1749,6 +1750,10 @@ function apiSearch(req, res, params) {
   // regex rather than making every stray ( or ? a syntax error.
   if (params.get('regex') !== '1') args.push('--fixed-strings');
   if (params.get('word') === '1') args.push('--word-regexp');
+  // ctx=N asks for N lines around each match (the search editor tab); the
+  // sidebar never sends it, so its stream is unchanged.
+  const ctx = Math.min(10, Math.max(0, parseInt(params.get('ctx') ?? '0', 10) || 0));
+  if (ctx > 0) args.push('--context', String(ctx));
   const globs = (params.get('glob') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   for (const g of globs) args.push('--glob', g);
   const ignored = params.get('ignored') === '1';
@@ -1776,6 +1781,9 @@ function apiSearch(req, res, params) {
 
   const send = (o) => res.write(JSON.stringify(o) + '\n');
   let pendingFile = null;
+  // Context lines before a file's first match arrive while its header is still
+  // held back; they wait here and go out right after it.
+  let pendingCtx = [];
   let matches = 0;
   let fileCount = 0;
   let truncated = false;
@@ -1799,11 +1807,18 @@ function apiSearch(req, res, params) {
         // Held back until the first match actually lands, so the client never
         // renders an empty file header.
         pendingFile = toClientPath(path.resolve(ROOT, rgText(ev.data.path)));
+        pendingCtx = [];
+      } else if (ev.type === 'context') {
+        const c = { t: 'c', line: ev.data.line_number ?? 0, text: rgText(ev.data.lines).replace(/\r?\n$/, '') };
+        if (pendingFile !== null) pendingCtx.push(c);
+        else send(c);
       } else if (ev.type === 'match') {
         if (pendingFile !== null) {
           send({ t: 'f', path: pendingFile });
           pendingFile = null;
           fileCount++;
+          for (const c of pendingCtx) send(c);
+          pendingCtx = [];
         }
         const text = rgText(ev.data.lines).replace(/\r?\n$/, '');
         send({ t: 'm', line: ev.data.line_number ?? 0, text, cols: charCols(text, ev.data.submatches) });

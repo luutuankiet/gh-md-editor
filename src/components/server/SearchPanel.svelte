@@ -3,15 +3,27 @@
   import { replaceRegex, replacementAt } from '../../lib/search-replace';
   import { makeHistory } from '../../lib/search-history';
   import { tick } from 'svelte';
+  import { toClipboard } from '../../lib/clipboard';
   // Workspace search, VS Code layout, backed by the streamed /api/search
   // ripgrep endpoint. Results are rendered as they arrive rather than after
   // the scan completes — the reason the endpoint streams at all.
   import { IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
+  type OpenFn = (path: string, line: number, col?: [number, number]) => void;
   let {
     onOpen,
+    onOpenSide,
     onOpenEditor,
     folder = '',
-  }: { onOpen: (path: string, line: number, col?: [number, number]) => void; onOpenEditor?: (o: SearchOpts) => void; folder?: string } = $props();
+    rootInfo = null,
+  }: {
+    onOpen: OpenFn;
+    // "Open to the Side" in the result menu; absent hides the item.
+    onOpenSide?: OpenFn;
+    onOpenEditor?: (o: SearchOpts) => void;
+    folder?: string;
+    // For Copy Path, which gives the absolute path as VS Code's does.
+    rootInfo?: { root: string; sep: string } | null;
+  } = $props();
 
   // off/len/more describe a long line cut to a window; see HitExtra.
   type Hit = { line: number; text: string; cols: [number, number][]; off?: number; len?: number; more?: number };
@@ -20,11 +32,18 @@
   const DEFAULT_LIMIT = 2000;
   const MAX_LIMIT = 20000;
 
-  let query = $state('');
-  let include = $state('');
-  let matchCase = $state(false);
-  let wholeWord = $state(false);
-  let useRegex = $state(false);
+  // The last query and its options survive a reload, as VS Code restores its
+  // search view. Read once here, written back by the effect below.
+  const STATE_KEY = 'ghmd.searchState';
+  const saved = ((): Record<string, unknown> => {
+    try { return JSON.parse((typeof localStorage !== 'undefined' ? localStorage.getItem(STATE_KEY) : null) ?? '{}') ?? {}; } catch { return {}; }
+  })();
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  let query = $state(str(saved.query));
+  let include = $state(str(saved.include));
+  let matchCase = $state(saved.matchCase === true);
+  let wholeWord = $state(saved.wholeWord === true);
+  let useRegex = $state(saved.useRegex === true);
   // Persisted: the usual reason to want it (searching a gitignored tmp/ folder)
   // outlives a reload.
   const IGNORED_KEY = 'ghmd.searchIgnored';
@@ -46,9 +65,13 @@
   const saveFlag = (k: string, on: boolean) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch { /* private mode */ } };
   let replaceOpen = $state(readFlag(REPLACE_KEY, false));
   let filtersOpen = $state(readFlag(FILTERS_KEY, true));
-  let replaceText = $state('');
-  let keepCase = $state(false);
-  let exclude = $state('');
+  let replaceText = $state(str(saved.replaceText));
+  let keepCase = $state(saved.keepCase === true);
+  let exclude = $state(str(saved.exclude));
+  $effect(() => {
+    const v = JSON.stringify({ query, include, exclude, matchCase, wholeWord, useRegex, replaceText, keepCase });
+    try { localStorage.setItem(STATE_KEY, v); } catch { /* private mode */ }
+  });
   let replacing = $state(false);
   let notice = $state<string | null>(null);
 
@@ -204,7 +227,8 @@
         done = d;
         // Logged once a search settles, not per keystroke of search-on-type.
         if (histTimer) clearTimeout(histTimer);
-        histTimer = setTimeout(() => qHist.push(q), 1000);
+        const inc = include, exc = exclude;
+        histTimer = setTimeout(() => { qHist.push(q); incHist.push(inc); excHist.push(exc); }, 1000);
       },
       onError: (msg) => { error = msg; },
     }, c.signal);
@@ -222,11 +246,23 @@
     replaceOpen && ranWith ? replaceRegex(ranWith.q, { matchCase: ranWith.matchCase, word: ranWith.word, regex: ranWith.regex }) : null,
   );
 
+  // In-app rather than window.confirm, which blocks the page, cannot be
+  // styled and is suppressed outright once a browser offers "don't ask again".
+  let confirmAsk = $state<{ text: string; resolve: (ok: boolean) => void } | null>(null);
+  let confirmOk = $state<HTMLButtonElement | null>(null);
+  function askReplace(text: string): Promise<boolean> {
+    return new Promise((res) => {
+      confirmAsk = { text, resolve: (ok) => { confirmAsk = null; res(ok); } };
+      void tick().then(() => confirmOk?.focus());
+    });
+  }
+
   async function doReplace(list: FileHits[], ask: boolean) {
     if (!ranWith || replacing || running) return;
     const n = list.reduce((a, f) => a + f.hits.reduce((b, h) => b + h.cols.length, 0), 0);
     if (!n) return;
-    if (ask && !window.confirm(`Replace ${n} occurrence${n === 1 ? '' : 's'} across ${list.length} file${list.length === 1 ? '' : 's'} with "${replaceText}"?`)) return;
+    if (ask && !(await askReplace(`Replace ${n} occurrence${n === 1 ? '' : 's'} across ${list.length} file${list.length === 1 ? '' : 's'} with "${replaceText}"?`))) return;
+    repHist.push(replaceText);
     replacing = true;
     notice = null;
     try {
@@ -348,7 +384,16 @@
   // Insertion order, deliberately unsorted: results stream in as ripgrep finds
   // them, and re-sorting on every arrival would make rows jump under the
   // cursor mid-scan.
-  const tree = $derived(buildDirTree(files));
+  // Sort by path is applied only once the scan settles, for the same reason.
+  const SORT_KEY = 'ghmd.searchSortPath';
+  let sortPath = $state((typeof localStorage !== 'undefined' ? localStorage.getItem(SORT_KEY) : null) === '1');
+  function setSort(on: boolean) {
+    sortPath = on;
+    try { localStorage.setItem(SORT_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+  }
+  const byPath = (a: FileHits, b: FileHits) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const shown = $derived(sortPath && !running ? files.slice().sort(byPath) : files);
+  const tree = $derived(buildDirTree(shown));
 
   function eachDir(n: DirNode, out: string[] = []): string[] {
     for (const k of n.kids) { out.push(k.dir); eachDir(k, out); }
@@ -397,6 +442,18 @@
   let cursor = $state<{ path: string; hi: number } | null>(null);
   let resultsEl: HTMLDivElement | null = null;
   const qHist = makeHistory('query');
+  const incHist = makeHistory('include');
+  const excHist = makeHistory('exclude');
+  const repHist = makeHistory('replace');
+  // Up / Down recall for the include, exclude and replace boxes.
+  function histKey(e: KeyboardEvent, h: ReturnType<typeof makeHistory>, get: () => string, set: (v: string) => void) {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const v = e.key === 'ArrowUp' ? h.prev(get()) : h.next();
+    if (v == null) return;
+    e.preventDefault();
+    set(v);
+  }
   let histTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Every hit in on-screen order: tree order (folders, then files, as
@@ -405,7 +462,7 @@
     const out: { f: FileHits; hi: number }[] = [];
     const add = (f: FileHits) => { for (let i = 0; i < f.hits.length; i++) out.push({ f, hi: i }); };
     const walk = (n: DirNode) => { for (const k of n.kids) walk(k); for (const f of n.items) add(f); };
-    if (asTree) walk(tree); else for (const f of files) add(f);
+    if (asTree) walk(tree); else for (const f of shown) add(f);
     return out;
   }
 
@@ -479,6 +536,59 @@
     if (cursor?.path === path && cursor.hi >= f.hits.length - 1) cursor = { path, hi: f.hits.length - 2 };
   }
 
+  // Right-click menu on a file row (hi absent) or a match row, VS Code's
+  // items. Copy formats like VS Code: the path, then "  line,col: text".
+  let menu = $state<{ x: number; y: number; path: string; hi?: number } | null>(null);
+  let menuEl = $state<HTMLDivElement | null>(null);
+  function openMenu(e: MouseEvent, path: string, hi?: number) {
+    e.preventDefault();
+    if (hi != null) cursor = { path, hi };
+    menu = { x: e.clientX, y: e.clientY, path, hi };
+  }
+  $effect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => { if (!(menuEl && e.target instanceof Node && menuEl.contains(e.target))) menu = null; };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') menu = null; };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
+  });
+  // Keep the menu on screen: flip above / left of the pointer when it would overflow.
+  $effect(() => {
+    const m = menu, el = menuEl;
+    if (!m || !el) return;
+    const gap = 8;
+    const top = m.y + el.offsetHeight > window.innerHeight - gap ? Math.max(gap, m.y - el.offsetHeight) : m.y;
+    el.style.top = `${top}px`;
+    el.style.left = `${Math.max(gap, Math.min(m.x, window.innerWidth - el.offsetWidth - gap))}px`;
+  });
+  const absPath = (rel: string) =>
+    !rootInfo || rel.startsWith('/') ? rel : rootInfo.root + rootInfo.sep + rel.split('/').join(rootInfo.sep);
+  const hitLine = (h: Hit) => `  ${h.line},${(h.cols[0]?.[0] ?? 0) + 1}: ${h.off ? '…' : ''}${h.text}`;
+  const fileText = (f: FileHits) => [f.path, ...f.hits.map(hitLine)].join('\n');
+  async function menuAct(act: 'side' | 'copy' | 'path' | 'all' | 'dismiss' | 'replace') {
+    const m = menu;
+    menu = null;
+    if (!m) return;
+    const f = files.find((x) => x.path === m.path);
+    if (!f) return;
+    const h = m.hi != null ? f.hits[m.hi] : undefined;
+    if (act === 'side') { const t = h ?? f.hits[0]; if (t) onOpenSide?.(f.path, t.line, t.cols[0]); }
+    else if (act === 'copy') await toClipboard(h ? hitLine(h).trimStart() : fileText(f));
+    else if (act === 'path') await toClipboard(absPath(f.path));
+    else if (act === 'all') await toClipboard(flatFiles().map(fileText).join('\n\n'));
+    else if (act === 'dismiss') { if (m.hi != null) dismissHit(f.path, m.hi); else dismissFile(f.path); }
+    else if (act === 'replace') doReplace(h ? [{ path: f.path, hits: [h] }] : [f], false);
+    resultsEl?.focus();
+  }
+  // Files in on-screen order, for Copy All.
+  function flatFiles(): FileHits[] {
+    const out: FileHits[] = [];
+    const walk = (n: DirNode) => { for (const k of n.kids) walk(k); out.push(...n.items); };
+    if (asTree) walk(tree); else out.push(...shown);
+    return out;
+  }
+
   function clearSearch() {
     query = '';
     files = [];
@@ -538,7 +648,12 @@
             placeholder="Replace"
             spellcheck="false"
             autocomplete="off"
-            onkeydown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doReplace(files, true); } }}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doReplace(files, true); return; }
+              histKey(e, repHist, () => replaceText, (v) => (replaceText = v));
+            }}
+            oninput={() => repHist.reset()}
+            title="Up / Down: replace history. Ctrl+Enter: replace all"
           />
           <span class="sopts">
             <button type="button" class:on={keepCase} title="Preserve case" onclick={() => (keepCase = !keepCase)}>AB</button>
@@ -573,9 +688,9 @@
     </div>
     {#if filtersOpen}
     <label class="sflabel" for="sglob-inc">files to include</label>
-    <input id="sglob-inc" class="sglob" bind:value={include} placeholder="e.g. *.ts, src/**/include" spellcheck="false" autocomplete="off" />
+    <input id="sglob-inc" class="sglob" bind:value={include} placeholder="e.g. *.ts, src/**/include" spellcheck="false" autocomplete="off" title="Up / Down: history" onkeydown={(e) => histKey(e, incHist, () => include, (v) => (include = v))} oninput={() => incHist.reset()} />
     <label class="sflabel" for="sglob-exc">files to exclude</label>
-    <input id="sglob-exc" class="sglob" bind:value={exclude} placeholder="e.g. *.ts, src/**/exclude" spellcheck="false" autocomplete="off" />
+    <input id="sglob-exc" class="sglob" bind:value={exclude} placeholder="e.g. *.ts, src/**/exclude" spellcheck="false" autocomplete="off" title="Up / Down: history" onkeydown={(e) => histKey(e, excHist, () => exclude, (v) => (exclude = v))} oninput={() => excHist.reset()} />
     <label class="signored" title={IGNORED_TIP}>
       <input type="checkbox" checked={includeIgnored} onchange={(e) => setIgnored(e.currentTarget.checked)} />
       Include ignored files (.gitignore)
@@ -588,6 +703,7 @@
     <div class="sviewbar">
       <button type="button" class:on={asTree} title="Group results by folder" onclick={() => setTree(true)}>Tree</button>
       <button type="button" class:on={!asTree} title="Flat list of files" onclick={() => setTree(false)}>List</button>
+      <button type="button" class:on={sortPath} title={sortPath ? 'Sorted by path; click for the order found' : 'Sort by path (applied once the search finishes)'} onclick={() => setSort(!sortPath)}>A-Z</button>
       <span class="sv-gap"></span>
       {#if onOpenEditor}
         <button type="button" class="sv-icon" title="Open in Search Editor (Ctrl+Alt+Shift+F)" aria-label="Open in Search Editor" onclick={openInEditor}>
@@ -624,7 +740,7 @@
     {/if}
     {#snippet fileGroup(f: FileHits, showDir: boolean, depth: number)}
       <div class="sfile">
-        <button type="button" class="sfile-head" style="padding-left: {6 + depth * 10}px" onclick={() => (collapsed[f.path] = !collapsed[f.path])}>
+        <button type="button" class="sfile-head" style="padding-left: {6 + depth * 10}px" onclick={() => (collapsed[f.path] = !collapsed[f.path])} oncontextmenu={(e) => openMenu(e, f.path)}>
           <svg class="chev" class:open={!collapsed[f.path]} viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5z" /></svg>
           <img class="sicon" alt="" aria-hidden="true" src={fileIconUrl(baseOf(f.path))} />
           <span class="sfile-name">{baseOf(f.path)}</span>
@@ -645,7 +761,7 @@
           <ul class="shits" style="padding-left: {10 + depth * 10}px">
             {#each f.hits as h, hi (hi)}
               <li>
-                <button type="button" class="shit" tabindex="-1" class:current={cursor?.path === f.path && cursor.hi === hi} onclick={() => { cursor = { path: f.path, hi }; onOpen(f.path, h.line, h.cols[0]); }}>
+                <button type="button" class="shit" tabindex="-1" class:current={cursor?.path === f.path && cursor.hi === hi} onclick={() => { cursor = { path: f.path, hi }; onOpen(f.path, h.line, h.cols[0]); }} oncontextmenu={(e) => openMenu(e, f.path, hi)}>
                   <span class="shit-ln">{h.line}</span>
                   <span class="shit-text">{#if h.off}<span class="scut">…</span>{/if}{#each segs(h) as s}{#if s.hit && s.rep != null}<del>{s.t}</del><ins>{s.rep}</ins>{:else if s.hit}<mark>{s.t}</mark>{:else}{s.t}{/if}{/each}{#if h.len && (h.off ?? 0) + h.text.length < h.len}<span class="scut">…</span>{/if}</span>
                   {#if h.more}<span class="shit-more" title="Matches on this line past the shown part; open the file to see them">+{h.more} more on this line</span>{/if}
@@ -692,7 +808,7 @@
     {#if asTree}
       {@render dirTree(tree, 0)}
     {:else}
-      {#each files as f (f.path)}{@render fileGroup(f, true, 0)}{/each}
+      {#each shown as f (f.path)}{@render fileGroup(f, true, 0)}{/each}
     {/if}
     {#if truncated && done && !running}
       {#if done.timedOut}
@@ -711,7 +827,98 @@
   </div>
 </div>
 
+{#if menu}
+  <div class="ctx-menu" bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px" role="menu">
+    {#if onOpenSide}
+      <button type="button" role="menuitem" class="ctx-item" onclick={() => menuAct('side')}>Open to the Side</button>
+      <div class="ctx-sep"></div>
+    {/if}
+    <button type="button" role="menuitem" class="ctx-item" onclick={() => menuAct('copy')}>Copy</button>
+    <button type="button" role="menuitem" class="ctx-item" onclick={() => menuAct('path')}>Copy Path</button>
+    <button type="button" role="menuitem" class="ctx-item" onclick={() => menuAct('all')}>Copy All</button>
+    <div class="ctx-sep"></div>
+    {#if replaceOpen && ranWith}
+      <button type="button" role="menuitem" class="ctx-item" disabled={replacing || running} onclick={() => menuAct('replace')}>{menu.hi != null ? 'Replace' : 'Replace All'}</button>
+    {/if}
+    <button type="button" role="menuitem" class="ctx-item" disabled={running} onclick={() => menuAct('dismiss')}>Dismiss</button>
+  </div>
+{/if}
+{#if confirmAsk}
+  <div class="ovw-back">
+    <div class="ovw" role="dialog" aria-modal="true" aria-label="Replace all">
+      <div class="ovw-title">{confirmAsk.text}</div>
+      <div class="ovw-btns">
+        <button type="button" onclick={() => confirmAsk?.resolve(false)} onkeydown={(e) => { if (e.key === 'Escape') confirmAsk?.resolve(false); }}>Cancel</button>
+        <button type="button" class="primary" bind:this={confirmOk} onclick={() => confirmAsk?.resolve(true)} onkeydown={(e) => { if (e.key === 'Escape') confirmAsk?.resolve(false); }}>Replace</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
+  /* Context menu and dialog: the explorer's look, copied (no shared component). */
+  .ctx-menu {
+    position: fixed;
+    z-index: 100;
+    background: #272727;
+    border: 1px solid #404040;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    padding: 4px;
+    min-width: 180px;
+  }
+  .ctx-item {
+    display: block;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .ctx-item:hover { background: #444444; }
+  .ctx-item:disabled { color: #6e7681; cursor: default; }
+  .ctx-item:disabled:hover { background: transparent; }
+  .ctx-sep { height: 1px; margin: 4px 6px; background: rgba(127, 127, 127, 0.28); }
+  .ovw-back {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+  }
+  .ovw {
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    background: #272727;
+    border: 1px solid #505050;
+    border-radius: 4px;
+    padding: 12px 14px;
+    color: #c5c8c6;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .ovw-title { margin-bottom: 12px; }
+  .ovw-btns { display: flex; justify-content: flex-end; gap: 8px; }
+  .ovw-btns button {
+    background: #2d2d2d;
+    border: 1px solid #505050;
+    border-radius: 3px;
+    color: #c5c8c6;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .ovw-btns button:hover { background: #3a3a3a; }
+  .ovw-btns button.primary { background: #0e639c; border-color: #0e639c; color: #ffffff; }
+  .ovw-btns button.primary:hover { background: #1177bb; }
   .spanel {
     flex: 1 1 0;
     min-height: 0;

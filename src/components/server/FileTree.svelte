@@ -17,7 +17,7 @@
     children: TreeNode[] | null;
   }
 
-  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare }: {
+  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder }: {
     folder: string;
     rootInfo?: { root: string; sep: string } | null;
     activePath?: string;
@@ -26,6 +26,8 @@
     onNewTerminal: (cwd: string) => void;
     // Left is the file picked first (or remembered), right the one clicked.
     onCompare?: (left: string, right: string) => void;
+    // Sidebar search scoped to a folder; gets ./<folder-relative path>.
+    onFindInFolder?: (include: string) => void;
   } = $props();
 
   // Select for Compare / Compare with Selected, as in VS Code's explorer. The
@@ -1248,6 +1250,12 @@
       </button>
       <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && startRename(menu.path)}>
         Rename…
+      </button>
+    {/if}
+    {#if onFindInFolder && menu.type === 'dir' && menu.paths.length === 1}
+      <div class="ctx-sep"></div>
+      <button type="button" role="menuitem" class="ctx-item" onclick={() => { if (menu) onFindInFolder?.(`./${stripFolder(menu.path)}`); menu = null; }}>
+        Find in Folder…
       </button>
     {/if}
     <div class="ctx-sep"></div>

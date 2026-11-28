@@ -1358,6 +1358,29 @@
   // A file exactly as it was at a commit. Distinct from a diff tab, which
   // shows what changed, and from opening it in the tree, which gives the
   // working copy. Keyed by repo+sha+path so two commits of one file coexist.
+  // Explorer "Find in Folder...": the sidebar search scoped to that folder.
+  // dir arrives as VS Code writes it, ./ plus the folder-relative path.
+  function findInFolder(dir: string) {
+    layout.showLeft = true;
+    sideView = 'search';
+    // The panel mounts with the view switch; give it a frame to listen.
+    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('gmd:focus-search', { detail: { include: dir } })));
+  }
+
+  // VS Code's "Open to the Side": a new group right of the active one, unless
+  // the file is already open somewhere (openFile focuses it there instead).
+  function openFileToSide(path: string, opts: { line?: number; col?: [number, number] }) {
+    if (!groups.some((g) => g.tabs.some((t) => t.path === path))) {
+      const i = Math.max(0, groups.findIndex((g) => g.id === activeGroupId));
+      const half = groups[i].size / 2;
+      groups[i].size = half;
+      groups.splice(i + 1, 0, { id: nextGroupId++, size: half, tabs: [], activePath: null });
+      activeGroupId = groups[i + 1].id;
+      normalizeSizes();
+    }
+    void openFile(path, { pinned: true, ...opts });
+  }
+
   async function openFileAtRef(repo: string, rel: string, sha: string, label: string) {
     const key = `gmd-show:${repo}:${sha}:${rel}`;
     for (const g of groups) {
@@ -2394,7 +2417,7 @@
           {/if}
         </div>
         <div class="stack-item grow">
-          <FileTree {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} onCompare={compareFiles} />
+          <FileTree {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} onCompare={compareFiles} onFindInFolder={findInFolder} />
         </div>
         <!-- Outline: collapsed by default, expands into a draggable lower pane. -->
         {#if outlineOpen}
@@ -2461,7 +2484,7 @@
         {/if}
       </div>
       <div class="side-view" class:hidden={sideView !== 'search'}>
-        <SearchPanel {folder} onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })} onOpenEditor={(o) => openSearchEditor(o)} />
+        <SearchPanel {folder} {rootInfo} onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })} onOpenSide={(p, line, col) => openFileToSide(p, { line, col })} onOpenEditor={(o) => openSearchEditor(o)} />
       </div>
       <div class="side-view" class:hidden={sideView !== 'compare'}>
         <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />

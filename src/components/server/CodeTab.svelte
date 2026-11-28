@@ -15,9 +15,7 @@
     foldGutter,
     foldKeymap,
     foldService,
-    syntaxTree,
   } from '@codemirror/language';
-  import { highlightTree } from '@lezer/highlight';
   import { indentFoldService } from '../../lib/fold-indent';
   import { TAB_DND_MIME, PATH_DND_MIME } from '../../lib/dnd';
   import { search, searchKeymap, getSearchQuery, searchPanelOpen } from '@codemirror/search';
@@ -30,7 +28,8 @@
   import { isDotenvFile } from '../../lib/lang-dotenv';
   import { wordHighlight, wordMatchRanges } from '../../lib/word-highlight';
   import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
-  import { monokaiCodeBundle, monokaiCodeHighlight } from '../../lib/monokai-dimmed';
+  import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
+  import { stickyScroll } from '../../lib/sticky-scroll';
 
   import { outlineFromState } from '../../lib/code-outline';
   import type { OutlineNode } from '../../lib/code-outline';
@@ -579,7 +578,6 @@
   function syncCrumbs(vw: EditorView) {
     cancelAnimationFrame(crumbFrame);
     crumbFrame = requestAnimationFrame(() => {
-      syncSticky(vw);
       const next = outlineNodes.length ? chainAt(outlineNodes, anchorPos(vw)) : [];
       // An unchanged path returns the same node objects, so an identity check
       // keeps a long scroll from re-rendering the strip on every frame.
@@ -588,17 +586,14 @@
     });
   }
 
-  // Scrolling inside an already-rendered viewport produces no view update, so
-  // the pinned rows would only refresh when CodeMirror happened to re-render.
-  // The same listener is where the tab's remembered position gets written back,
-  // debounced because one wheel gesture fires this dozens of times.
+  // Where the tab's remembered position gets written back, debounced because
+  // one wheel gesture fires this dozens of times.
   $effect(() => {
     const v = view;
     if (!v) return;
     const key = untrack(() => viewKey);
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     const onScroll = () => {
-      syncSticky(v);
       if (!key) return;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
@@ -956,92 +951,6 @@
     };
   });
 
-  // --- sticky scroll ---------------------------------------------------------
-  // The enclosing declarations, pinned over the top of the viewport once their
-  // own lines have scrolled past. Opaque and exactly one editor line tall, so
-  // a pinned row hides the line it covers cleanly instead of blending with it.
-  const STICKY_ROW_H = 20;
-  const STICKY_MAX = 5;
-  let stickyRows = $state<{ line: number; html: string }[]>([]);
-  let stickyKey = '';
-  let stickyFont = $state('');
-  let stickyPad = $state(8);
-  let stickyRowH = STICKY_ROW_H;
-
-  const escHtml = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-  // Re-run the editor's own highlighter over one line so a pinned row looks
-  // like the code it stands for. The class names come from the same
-  // HighlightStyle the view is using, and CodeMirror registers those rules
-  // document-wide, so they apply outside .cm-editor too.
-  function stickyHtml(state: EditorState, from: number, to: number): string {
-    const tree = syntaxTree(state);
-    const style = isDark ? monokaiCodeHighlight : defaultHighlightStyle;
-    let out = '';
-    let pos = from;
-    try {
-      highlightTree(tree, style, (f, t, classes) => {
-        if (f > pos) out += escHtml(state.doc.sliceString(pos, f));
-        out += `<span class="${classes}">${escHtml(state.doc.sliceString(f, t))}</span>`;
-        pos = t;
-      }, from, to);
-    } catch {
-      return escHtml(state.doc.sliceString(from, to));
-    }
-    if (pos < to) out += escHtml(state.doc.sliceString(pos, to));
-    return out;
-  }
-
-  function syncSticky(vw: EditorView) {
-    if (!outlineNodes.length) {
-      if (stickyRows.length) { stickyRows = []; stickyKey = ''; }
-      return;
-    }
-    const box = vw.scrollDOM.getBoundingClientRect();
-    // Probe below the rows already pinned, not at the very top: probing the
-    // covered line makes a row hide itself and reappear on the next frame.
-    const probeY = box.top + stickyRows.length * stickyRowH + 2;
-    const topPos = vw.posAtCoords({ x: box.left + 4, y: probeY }) ?? vw.viewport.from;
-    const topLine = vw.state.doc.lineAt(topPos);
-    const rows: { line: number; html: string }[] = [];
-    for (const n of chainAt(outlineNodes, topPos)) {
-      const dl = vw.state.doc.line(Math.min(Math.max(1, n.line), vw.state.doc.lines));
-      // Its own line is still on screen — pinning a copy of a visible line is
-      // just covering the line below it for nothing.
-      if (dl.from >= topLine.from) break;
-      rows.push({ line: dl.number, html: stickyHtml(vw.state, dl.from, dl.to) });
-      if (rows.length >= STICKY_MAX) break;
-    }
-    const key = rows.map((r) => r.line).join(',');
-    if (key === stickyKey) return;
-    stickyKey = key;
-    stickyRows = rows;
-    if (rows.length) {
-      // Match the editor's metrics exactly, read from the live view rather than
-      // duplicated in CSS: the theme owns the font and the gutter owns its own
-      // width, and a pinned row that does not line up reads as a rendering bug.
-      const cs = getComputedStyle(vw.contentDOM);
-      // Row height and surface come from the view as well: a fixed 20px row
-      // over 19.6px lines drifted a little more with every pinned row, and a
-      // hard-coded dark fill would be wrong under the light theme.
-      stickyRowH = vw.defaultLineHeight || STICKY_ROW_H;
-      const bg = getComputedStyle(vw.dom).backgroundColor;
-      stickyFont = `font-family:${cs.fontFamily};font-size:${cs.fontSize};--sticky-row-h:${stickyRowH}px` +
-        (bg && bg !== 'rgba(0, 0, 0, 0)' ? `;--sticky-bg:${bg}` : '');
-      const gutters = vw.dom.querySelector('.cm-gutters') as HTMLElement | null;
-      stickyPad = (gutters?.offsetWidth ?? 0) + 4;
-    }
-  }
-
-  function gotoLine(line: number) {
-    const vw = view;
-    if (!vw) return;
-    const pos = vw.state.doc.line(Math.min(Math.max(1, line), vw.state.doc.lines)).from;
-    vw.dispatch({ selection: EditorSelection.cursor(pos), effects: EditorView.scrollIntoView(pos, { y: 'start' }) });
-    vw.focus();
-  }
-
   function gotoCrumb(n: OutlineNode) {
     const vw = view;
     if (!vw) return;
@@ -1260,6 +1169,9 @@
         // editable to frozen, it opens as one or the other.
         EditorState.readOnly.of(untrack(() => readOnly)),
         overviewRuler(rulerExtra),
+        // Pinned enclosing scope headers over the top of the text. Its layer
+        // stops at the scroller's client width, so the ruler stays uncovered.
+        stickyScroll(),
         // Before the line numbers on purpose — extension order is gutter
         // order, and blame belongs at the far left where GitLens puts it,
         // outside the numbers rather than between them and the text.
@@ -1948,16 +1860,6 @@
   </div>
   <div class="code-body">
     <div class="code-host" bind:this={host}></div>
-    <div class="sticky-stack" style={stickyFont}>
-      {#each stickyRows as r (r.line)}
-        <button
-          type="button"
-          class="sticky-row"
-          title="Line {r.line}"
-          onclick={() => gotoLine(r.line)}
-        ><span class="sticky-ln" style="width: {stickyPad}px">{r.line}</span>{@html r.html}</button>
-      {/each}
-    </div>
     {#if ctxMenu}
       <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
         <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
@@ -2065,53 +1967,6 @@
   .crumb-sep {
     color: #6e7681;
     font-size: 11px;
-  }
-  /* Right edge stops short of the overview ruler so its marks stay readable. */
-  .sticky-stack {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 14px;
-    z-index: 4;
-    pointer-events: none;
-  }
-  .sticky-row {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-    height: var(--sticky-row-h, 20px);
-    line-height: var(--sticky-row-h, 20px);
-    text-align: left;
-    white-space: pre;
-    overflow: hidden;
-    border: none;
-    /* Opaque, as in VS Code. A translucent row let the covered line's glyphs
-       show through at a slightly different height, which read as garbled
-       text rather than as context. */
-    background: var(--sticky-bg, #1e1e1e);
-    color: #c5c8c6;
-    font: inherit;
-    cursor: pointer;
-    pointer-events: auto;
-  }
-  .sticky-row:hover {
-    background: var(--sticky-hover, #2d2d2d);
-  }
-  /* The gutter underneath shows the numbers of the lines being covered, which
-     are not these lines. Carry each pinned row's own number instead. */
-  .sticky-ln {
-    display: inline-block;
-    box-sizing: border-box;
-    padding-right: 8px;
-    text-align: right;
-    color: #6e7681;
-    /* Opaque, unlike the rest of the row: the gutter beneath is showing the
-       numbers of the covered lines, and two sets of digits in one cell is
-       unreadable. Transparency is worth having over code, not over numbers. */
-    background: #1e1e1e;
-  }
-  .sticky-stack .sticky-row:last-child {
-    box-shadow: 0 1px 0 rgba(80, 80, 80, 0.45);
   }
   .code-host {
     height: 100%;

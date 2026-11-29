@@ -302,8 +302,9 @@ const stickyTheme = EditorView.baseTheme({
     lineHeight: 'var(--sticky-row-h)',
     overflow: 'hidden',
     whiteSpace: 'pre',
-    // Opaque: the covered line must not show through.
-    background: 'var(--sticky-bg)',
+    // Translucent like VS Code: the covered lines show faintly through, so
+    // the header reads as floating over the code rather than replacing it.
+    background: 'color-mix(in srgb, var(--sticky-bg) 82%, transparent)',
     cursor: 'pointer',
     pointerEvents: 'auto',
   },
@@ -314,7 +315,7 @@ const stickyTheme = EditorView.baseTheme({
     left: '0',
     top: '0',
     bottom: '0',
-    background: 'var(--sticky-gutter-bg)',
+    background: 'color-mix(in srgb, var(--sticky-gutter-bg) 82%, transparent)',
   },
   '.cm-stickyNum': {
     display: 'inline-block',

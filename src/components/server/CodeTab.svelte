@@ -38,6 +38,7 @@
 
   import { outlineFromState } from '../../lib/code-outline';
   import type { OutlineNode } from '../../lib/code-outline';
+  import { langAssoc } from '../../lib/lang-assoc.svelte';
   import { LANGS, describeFor, shebangLang, detectPlan, acceptGuess, DETECT } from '../../lib/lang-detect';
   import { guessLanguage } from '../../lib/lang-model';
   import { PLAIN_TEXT } from '../../lib/lang-mode-list';
@@ -1725,7 +1726,10 @@
   const detectedLang = () => knownLang(viewKey ? autoLangFor(viewKey) : localAutoLang);
   // Content detection runs only for a tab in auto mode whose filename maps to
   // no language.
-  const wantsDetection = () => !pinnedLang() && !describeFor(filename);
+  // The relative path when there is one, so path globs in the user's language
+  // associations can match; the bare name otherwise.
+  const langKey = () => gitPath || filename;
+  const wantsDetection = () => !pinnedLang() && !describeFor(langKey());
 
   // Resolve and apply the grammar: pinned `lang` > filename > shebang >
   // detected (model) > plain text. Runs at mount (the creation effect above is
@@ -1737,7 +1741,9 @@
   // filename; the picker button then reads `Shell (auto)`.
   let langAuto = $state(false);
   $effect(() => {
-    const name = filename;
+    const name = langKey();
+    // Re-resolve when settings.json associations arrive or change.
+    void langAssoc.rules;
     const pinned = pinnedLang();
     const detected = detectedLang();
     if (!untrack(() => view)) return;

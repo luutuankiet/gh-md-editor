@@ -1,0 +1,79 @@
+// User-configured file → language associations (and the scrollbar width), read by the server from the
+// `gh-md-editor.files.associations` key of VS Code's settings.json files (the
+// served folder's .vscode/settings.json and the user-level ones). Reactive, so
+// every open editor re-resolves its grammar once the rules arrive.
+
+export interface AssocRule {
+  pattern: string;
+  lang: string;
+  re: RegExp;
+  // A pattern with no `/` matches the file name only, as in VS Code.
+  baseOnly: boolean;
+}
+
+export const langAssoc = $state<{ rules: AssocRule[]; errors: { file: string; error: string }[] }>({
+  rules: [],
+  errors: [],
+});
+
+// VS Code glob subset: `**` crosses folders, `*` and `?` stay inside one,
+// `{a,b}` alternates. Matched against the whole name, case-sensitively.
+export function globToRegExp(glob: string): RegExp {
+  let re = '';
+  let depth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        i++;
+        if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*';
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '{') { depth++; re += '(?:'; }
+    else if (c === '}' && depth) { depth--; re += ')'; }
+    else if (c === ',' && depth) re += '|';
+    else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+export function matchAssoc(pathOrName: string): string | null {
+  if (!langAssoc.rules.length || !pathOrName) return null;
+  const p = pathOrName.replace(/\\/g, '/').replace(/^\.?\//, '');
+  const base = p.slice(p.lastIndexOf('/') + 1);
+  // Last rule wins, like a later settings file overriding an earlier one.
+  for (let i = langAssoc.rules.length - 1; i >= 0; i--) {
+    const r = langAssoc.rules[i];
+    if (r.re.test(r.baseOnly ? base : p)) return r.lang;
+  }
+  return null;
+}
+
+let loaded: Promise<void> | null = null;
+
+export function loadLangAssociations(force = false): Promise<void> {
+  if (loaded && !force) return loaded;
+  loaded = (async () => {
+    try {
+      const r = await fetch('/api/lang-associations', { cache: 'no-store' });
+      if (!r.ok) return;
+      const body = (await r.json()) as { associations?: Record<string, string>; scrollbarSize?: number | null; errors?: { file: string; error: string }[] };
+      const rules: AssocRule[] = [];
+      for (const [pattern, lang] of Object.entries(body.associations ?? {})) {
+        try {
+          rules.push({ pattern, lang, re: globToRegExp(pattern), baseOnly: !pattern.includes('/') });
+        } catch { /* a pattern that is not a valid expression is skipped */ }
+      }
+      // Unchanged rules are not reassigned, so a refocus re-resolves nothing.
+      const sig = (rs: AssocRule[]) => JSON.stringify(rs.map((r) => [r.pattern, r.lang]));
+      if (sig(rules) !== sig(langAssoc.rules)) langAssoc.rules = rules;
+      // The overview ruler's width, from VS Code's verticalScrollbarSize.
+      const root = document.documentElement.style;
+      if (body.scrollbarSize) root.setProperty('--gmd-ruler-w', `${body.scrollbarSize}px`);
+      else root.removeProperty('--gmd-ruler-w');
+      langAssoc.errors = body.errors ?? [];
+      for (const e of langAssoc.errors) console.warn(`language associations: ${e.file}: ${e.error}`);
+    } catch { /* browser mode or offline: no associations */ }
+  })();
+  return loaded;
+}

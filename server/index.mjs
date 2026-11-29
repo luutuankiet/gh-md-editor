@@ -1464,6 +1464,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/lsp/autostart' && req.method === 'POST') return await apiLspAutostart(req, res);
     if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'));
     if (url.pathname === '/api/lsp/log' && req.method === 'GET') return await apiLspLog(res, url.searchParams.get('id'));
+    if (url.pathname === '/api/lang-associations' && req.method === 'GET') return await apiLangAssociations(res);
     if (url.pathname === '/api/lsp/settings' && req.method === 'GET') return await apiLspSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/lsp/settings' && req.method === 'PATCH') return await apiLspSettingsPatch(req, res);
     if (url.pathname === '/api/lsp/schema-catalog' && req.method === 'GET') return await apiSchemaCatalog(res);
@@ -4083,6 +4084,92 @@ const LSP_KEEP_IF_EMPTY = new Set([
 const lspServers = new Map();
 let lspSeq = 0;
 const lspWss = new WebSocketServer({ noServer: true });
+
+// --- file → language associations -------------------------------------------
+// An escape hatch for files whose extension picks the wrong grammar. It rides
+// in VS Code's own settings.json files under a key only this editor reads, so
+// one file can configure both tools and VS Code ignores the extra key:
+//
+//   "gh-md-editor.files.associations": {
+//     "**/macros/**/*.sql": "Jinja",
+//     "*.yml.j2": "YAML"
+//   }
+//
+// Values are a language name from the language picker (case-insensitive), a
+// VS Code language id, or a file extension. Read on every request, so an edit
+// applies on the next reload with no restart. Later files win, key by key:
+// VS Code's user settings, then this editor's own user settings, then the
+// served folder's .vscode/settings.json.
+
+const LANG_ASSOC_KEY = 'gh-md-editor.files.associations';
+
+function langAssocFiles() {
+  const home = os.homedir();
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  return [
+    path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'Code', 'User', 'settings.json'),
+    path.join(home, 'Library', 'Application Support', 'Code', 'User', 'settings.json'),
+    path.join(appData, 'Code', 'User', 'settings.json'),
+    // VS Code Remote's per-machine settings, the user level on a remote host.
+    path.join(home, '.vscode-server', 'data', 'Machine', 'settings.json'),
+    path.join(LSP_CONFIG_HOME, 'settings.json'),
+    path.join(ROOT, '.vscode', 'settings.json'),
+  ];
+}
+
+// settings.json is JSONC: comments and trailing commas are allowed. Strings
+// are skipped whole so a `//` inside a glob or URL survives.
+function parseJsonc(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 1;
+    } else out += c;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+// The same files also carry VS Code's scrollbar width, which the overview
+// ruler copies; the prefixed key wins so the two editors can differ.
+const SCROLLBAR_KEYS = ['editor.scrollbar.verticalScrollbarSize', 'gh-md-editor.editor.scrollbar.verticalScrollbarSize'];
+
+async function apiLangAssociations(res) {
+  const associations = {};
+  let scrollbarSize = null;
+  const sources = [];
+  const errors = [];
+  for (const file of langAssocFiles()) {
+    let text;
+    try { text = await fs.readFile(file, 'utf8'); } catch { continue; }
+    let doc;
+    try { doc = parseJsonc(text); } catch (e) {
+      errors.push({ file, error: `not valid JSON: ${e.message}` });
+      continue;
+    }
+    for (const k of SCROLLBAR_KEYS) {
+      const n = doc?.[k];
+      if (typeof n === 'number' && n >= 4 && n <= 60) scrollbarSize = Math.round(n);
+    }
+    const map = doc?.[LANG_ASSOC_KEY];
+    if (map === undefined) continue;
+    if (!isPlainObj(map)) { errors.push({ file, error: `${LANG_ASSOC_KEY} must be an object` }); continue; }
+    sources.push(file);
+    for (const [pattern, lang] of Object.entries(map)) {
+      if (typeof lang === 'string' && pattern) associations[pattern] = lang;
+    }
+  }
+  return sendJson(res, 200, { key: LANG_ASSOC_KEY, associations, scrollbarSize, sources, errors });
+}
 
 // --- per-workspace settings ---------------------------------------------------
 // Stored per user, never inside the project: one JSON file per workspace,

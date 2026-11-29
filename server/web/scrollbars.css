@@ -1,7 +1,8 @@
 /* Server mode only: browser mode imports app.css but not this file.
    Thin translucent scrollbars everywhere, VS Code's scrollbarSlider colours.
    Editors that carry the overview ruler hide their own vertical bar instead
-   (.gmd-ruler-scroller below) and draw a 14px track of their own. */
+   (.gmd-ruler-scroller below) and draw a track of their own, 14px unless settings.json sets
+   editor.scrollbar.verticalScrollbarSize (see lang-assoc.svelte.ts). */
 
 /* Firefox, and Chrome 121+ which then ignores the ::-webkit-scrollbar rules,
    so the two blocks never stack. Guarded so Safari and old Chrome keep the
@@ -22,15 +23,15 @@
    bars and runs under the track: the opaque track covers the 8px vertical
    bar, and the content keeps 14px clear so no text sits beneath it. */
 .gmd-ruler-host { position: relative; }
-.gmd-ruler-scroller { margin-right: 14px; }
+.gmd-ruler-scroller { margin-right: var(--gmd-ruler-w, 14px); }
 .gmd-ruler-scroller::-webkit-scrollbar:vertical { width: 0; }
 @supports not selector(::-webkit-scrollbar) {
   .gmd-ruler-scroller { margin-right: 0; scrollbar-width: thin; }
-  .gmd-ruler-scroller .cm-content { padding-right: 14px; }
+  .gmd-ruler-scroller .cm-content { padding-right: var(--gmd-ruler-w, 14px); }
   .gmd-ruler { background: var(--gmd-ruler-bg, #1e1e1e); }
 }
 .gmd-ruler {
-  position: absolute; top: 0; right: 0; bottom: 0; width: 14px;
+  position: absolute; top: 0; right: 0; bottom: 0; width: var(--gmd-ruler-w, 14px);
   z-index: 6;
   box-shadow: inset 1px 0 0 rgba(127,127,127,0.12);
 }

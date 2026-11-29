@@ -71,6 +71,7 @@
   import { wrapPref } from '../lib/wrap-pref.svelte';
   import { initTabViewState, toggleWrapFor, renameTabView, tabViewOf, patchTabView, pinnedLangFor, autoLangFor } from '../lib/tab-view-state.svelte';
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
+  import { loadLangAssociations } from '../lib/lang-assoc.svelte';
   import { filterLangModes } from '../lib/lang-mode-list';
 
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
@@ -1708,6 +1709,15 @@
 
   let saveAs = $state<{ tab: Tab } | null>(null);
 
+  // File → language associations from settings.json. Re-read when the window
+  // regains focus, so an edit made in another editor applies without a reload.
+  $effect(() => {
+    void loadLangAssociations();
+    const again = () => void loadLangAssociations(true);
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  });
+
   async function saveTab(tab: Tab) {
     if (tab.binary || tab.error) return;
     // Only the kinds that own a text buffer can be written back. A diff, merge
@@ -1737,6 +1747,7 @@
     try {
       const res = await put(tab.mtimeMs);
       if (res.ok) {
+        if (/(^|\/)settings\.json$/.test(tab.path)) void loadLangAssociations(true);
         const data = await res.json();
         tab.mtimeMs = data.mtimeMs;
         tab.savedContent = tab.content;
@@ -1793,7 +1804,7 @@
     // Shell stays Shell; `run.py` pinned to Shell becomes Python).
     const st = tabViewOf(relPath);
     if (st && (st.autoLang !== undefined || st.lang !== undefined)) {
-      patchTabView(relPath, { autoLang: undefined, lang: describeFor(tab.name) ? undefined : st.lang });
+      patchTabView(relPath, { autoLang: undefined, lang: describeFor(relPath) ? undefined : st.lang });
     }
     tab.kind = kindOf(tab.name);
     tab.untitled = false;

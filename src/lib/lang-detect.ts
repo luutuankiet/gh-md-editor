@@ -3,6 +3,7 @@ import { languages } from '@codemirror/language-data';
 import type { Extension } from '@codemirror/state';
 import { dotenvLanguage } from './lang-dotenv';
 import { lookmlLanguage } from './lang-lookml';
+import { matchAssoc } from './lang-assoc.svelte';
 
 // One list, every consumer: the language picker's names, the picker's lookup,
 // filename auto-detection in the editor, and the grammar the diff views load.
@@ -12,8 +13,54 @@ export const LANGS: LanguageDescription[] = [
   dotenvLanguage,
   lookmlLanguage,
   markdownSource(),
-  ...languages.filter((l) => l.name !== 'Markdown'),
+  sqlWithJinja(),
+  ...languages.filter((l) => l.name !== 'Markdown' && l.name !== 'SQL'),
 ];
+
+// SQL with Jinja on top, as VS Code's jinja-sql does: `{{ }}`, `{% %}` and
+// `{# #}` are parsed by the Jinja grammar and everything between them as SQL.
+// dbt models and macros are .sql files full of Jinja, and plain SQL never
+// contains those delimiters, so this is safe as the one SQL grammar.
+function sqlWithJinja(): LanguageDescription {
+  return LanguageDescription.of({
+    name: 'SQL',
+    alias: ['jinja-sql', 'sql-jinja', 'dbt'],
+    extensions: ['sql'],
+    load: async () => {
+      const [{ sql }, { jinja }] = await Promise.all([import('@codemirror/lang-sql'), import('@codemirror/lang-jinja')]);
+      return jinja({ base: sql() });
+    },
+  });
+}
+
+// VS Code language ids that are not also a name or alias in LANGS.
+const VSCODE_ID: Record<string, string> = {
+  shellscript: 'Shell',
+  plaintext: '',
+  jinja: 'Jinja',
+  'jinja-html': 'Jinja',
+  'jinja-yaml': 'YAML',
+  dockercompose: 'YAML',
+  javascriptreact: 'JSX',
+  typescriptreact: 'TSX',
+  ini: 'Properties files',
+  properties: 'Properties files',
+};
+
+// A configured language value: a picker name or alias (any case), a VS Code
+// language id, or a bare extension. Null when nothing matches; the
+// association is then ignored rather than turning the file into plain text.
+export function describeLang(value: string): LanguageDescription | null {
+  const v = value.trim();
+  const low = v.toLowerCase();
+  const byName = LANGS.find((l) => l.name.toLowerCase() === low || l.alias.some((a) => a.toLowerCase() === low));
+  if (byName) return byName;
+  if (Object.hasOwn(VSCODE_ID, low)) {
+    const n = VSCODE_ID[low];
+    return n ? LANGS.find((l) => l.name === n) ?? null : null;
+  }
+  return LanguageDescription.matchFilename(LANGS, `f.${low.replace(/^\*?\./, '')}`);
+}
 
 // language-data's Markdown entry is plain CommonMark with no fence grammars,
 // so tables and strikethrough stay uncoloured and every fenced block reads as
@@ -70,10 +117,18 @@ const NAME_ALIAS: Record<string, string> = Object.fromEntries(
 // only then retry through the alias table. The retry goes back through
 // matchFilename with a synthetic name rather than matching on language name:
 // extensions are the stable identifier, display names are not.
+//
+// A user association from settings.json comes first, matched against the full
+// relative path when the caller passes one, else against the bare name.
 export function describeFor(name: string): LanguageDescription | null {
-  const direct = LanguageDescription.matchFilename(LANGS, name);
-  if (direct) return direct;
+  const assoc = matchAssoc(name);
+  if (assoc) {
+    const d = describeLang(assoc);
+    if (d) return d;
+  }
   const base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+  const direct = LanguageDescription.matchFilename(LANGS, base);
+  if (direct) return direct;
   if (Object.hasOwn(NAME_ALIAS, base)) return LanguageDescription.matchFilename(LANGS, `f.${NAME_ALIAS[base]}`);
   const ext = /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase();
   const alias = ext ? EXT_ALIAS[ext] : undefined;

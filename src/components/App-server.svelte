@@ -241,7 +241,7 @@
     { label: 'Pin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, true); } },
     { label: 'Unpin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, false); } },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
-    { label: 'Search Editor: Open New', hint: 'Ctrl+Alt+Shift+F', run: () => openSearchEditorFromContext() },
+    { label: 'Search Editor: Open New', hint: 'Ctrl+Shift+Cmd+F', run: () => openSearchEditorFromContext() },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
     { label: 'Refresh Explorer', run: () => window.dispatchEvent(new CustomEvent('gmd:refresh-explorer')) },
     { label: 'Refresh Outline', run: refreshOutline },
@@ -1479,7 +1479,7 @@
     activeGroupId = home.id;
   }
 
-  // Ctrl+Alt+Shift+F: ask the search panel for its query first; it answers by
+  // Ctrl+Shift+Cmd+F: ask the search panel for its query first; it answers by
   // opening the editor itself. No answer (panel never mounted, or empty) falls
   // back to the active editor's selection.
   function openSearchEditorFromContext() {
@@ -2191,11 +2191,10 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'Digit1') {
         e.preventDefault();
         layout.showBottom = !layout.showBottom;
-      } else if ((e.metaKey || e.ctrlKey) && e.altKey && e.shiftKey && e.code === 'KeyF') {
-        // Search editor. Must sit before the Quick Open branch below, which
-        // would otherwise swallow the chord. Matched on e.code: Option+Shift+F
-        // on macOS types a character, so e.key is useless here. On Windows
-        // Ctrl+Alt is AltGr and some layouts type a character with it.
+      } else if (e.metaKey && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyF') {
+        // Search editor: Ctrl+Shift+Cmd+F. Must sit before the Quick Open
+        // branch below, which would otherwise swallow the chord. Matched on
+        // e.code so the layout cannot change the key it reads.
         e.preventDefault();
         openSearchEditorFromContext();
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyH') {

@@ -1,6 +1,6 @@
 // User-configured file → language associations (and the scrollbar width), read by the server from the
 // `gh-md-editor.files.associations` key of VS Code's settings.json files (the
-// served folder's .vscode/settings.json and the user-level ones). Reactive, so
+// open workspace's .vscode/settings.json and the user-level ones). Reactive, so
 // every open editor re-resolves its grammar once the rules arrive.
 
 export interface AssocRule {
@@ -11,7 +11,7 @@ export interface AssocRule {
   baseOnly: boolean;
 }
 
-export const langAssoc = $state<{ rules: AssocRule[]; errors: { file: string; error: string }[] }>({
+export const langAssoc = $state<{ rules: AssocRule[]; errors: { file: string; key?: string; error: string }[] }>({
   rules: [],
   errors: [],
 });
@@ -55,9 +55,13 @@ export function loadLangAssociations(force = false): Promise<void> {
   if (loaded && !force) return loaded;
   loaded = (async () => {
     try {
-      const r = await fetch('/api/lang-associations', { cache: 'no-store' });
+      // The workspace the browser has open, whose .vscode/settings.json counts
+      // (not the served root's). Read here rather than imported from
+      // lsp-control, which reaches this module through lang-detect.
+      const ws = new URLSearchParams(location.search).get('folder') ?? '';
+      const r = await fetch(`/api/lang-associations?workspace=${encodeURIComponent(ws)}`, { cache: 'no-store' });
       if (!r.ok) return;
-      const body = (await r.json()) as { associations?: Record<string, string>; scrollbarSize?: number | null; errors?: { file: string; error: string }[] };
+      const body = (await r.json()) as { associations?: Record<string, string>; scrollbarSize?: number | null; errors?: { file: string; key?: string; error: string }[] };
       const rules: AssocRule[] = [];
       for (const [pattern, lang] of Object.entries(body.associations ?? {})) {
         try {

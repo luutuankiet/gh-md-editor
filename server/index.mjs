@@ -1464,7 +1464,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/lsp/autostart' && req.method === 'POST') return await apiLspAutostart(req, res);
     if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'));
     if (url.pathname === '/api/lsp/log' && req.method === 'GET') return await apiLspLog(res, url.searchParams.get('id'));
-    if (url.pathname === '/api/lang-associations' && req.method === 'GET') return await apiLangAssociations(res);
+    if (url.pathname === '/api/lang-associations' && req.method === 'GET') return await apiLangAssociations(res, url.searchParams);
+    if (url.pathname === '/api/settings' && req.method === 'GET') return await apiSettingsGet(res, url.searchParams);
+    if (url.pathname === '/api/settings' && req.method === 'PUT') return await apiSettingsPut(req, res);
+    if (url.pathname === '/api/settings/file' && req.method === 'POST') return await apiSettingsFile(req, res);
     if (url.pathname === '/api/lsp/settings' && req.method === 'GET') return await apiLspSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/lsp/settings' && req.method === 'PATCH') return await apiLspSettingsPatch(req, res);
     if (url.pathname === '/api/lsp/schema-catalog' && req.method === 'GET') return await apiSchemaCatalog(res);
@@ -4103,7 +4106,8 @@ const lspWss = new WebSocketServer({ noServer: true });
 
 const LANG_ASSOC_KEY = 'gh-md-editor.files.associations';
 
-function langAssocFiles() {
+// VS Code's own user-level files: read for their values, never written.
+function vscodeUserSettingsFiles() {
   const home = os.homedir();
   const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
   return [
@@ -4112,9 +4116,17 @@ function langAssocFiles() {
     path.join(appData, 'Code', 'User', 'settings.json'),
     // VS Code Remote's per-machine settings, the user level on a remote host.
     path.join(home, '.vscode-server', 'data', 'Machine', 'settings.json'),
-    path.join(LSP_CONFIG_HOME, 'settings.json'),
-    path.join(ROOT, '.vscode', 'settings.json'),
   ];
+}
+
+// The only two files the Settings UI ever writes. The workspace is the one the
+// browser has open (`?folder=`), not the served root: a server rooted at ~/dev
+// with ~/dev/app open must read ~/dev/app/.vscode/settings.json.
+const userSettingsFile = () => path.join(LSP_CONFIG_HOME, 'settings.json');
+const workspaceSettingsFile = (wsAbs) => path.join(wsAbs, '.vscode', 'settings.json');
+
+function langAssocFiles(wsAbs) {
+  return [...vscodeUserSettingsFiles(), userSettingsFile(), workspaceSettingsFile(wsAbs)];
 }
 
 // settings.json is JSONC: comments and trailing commas are allowed. Strings
@@ -4141,34 +4153,356 @@ function parseJsonc(text) {
 
 // The same files also carry VS Code's scrollbar width, which the overview
 // ruler copies; the prefixed key wins so the two editors can differ.
-const SCROLLBAR_KEYS = ['editor.scrollbar.verticalScrollbarSize', 'gh-md-editor.editor.scrollbar.verticalScrollbarSize'];
+const SCROLLBAR_KEY = 'editor.scrollbar.verticalScrollbarSize';
+const SCROLLBAR_KEYS = [SCROLLBAR_KEY, 'gh-md-editor.editor.scrollbar.verticalScrollbarSize'];
+const SCROLLBAR_MIN = 4;
+const SCROLLBAR_MAX = 100;
+const SCROLLBAR_DEFAULT = 14;
+// Every key the Settings UI may write. Anything else in a file is left alone.
+const SETTINGS_KEYS = [LANG_ASSOC_KEY, ...SCROLLBAR_KEYS];
 
-async function apiLangAssociations(res) {
+// Reads every settings file in precedence order (later wins) and reports, per
+// file, the values of the keys this editor reads, plus what they add up to.
+// An out-of-range width is clamped rather than dropped, and said so in
+// `errors`, so a typo such as 200 still shows up as a visible problem.
+async function collectSettings(wsAbs) {
   const associations = {};
   let scrollbarSize = null;
   const sources = [];
   const errors = [];
-  for (const file of langAssocFiles()) {
+  const layers = [];
+  const user = userSettingsFile();
+  const workspace = workspaceSettingsFile(wsAbs);
+  for (const file of langAssocFiles(wsAbs)) {
+    const scope = file === workspace ? 'workspace' : file === user ? 'user' : 'vscode';
     let text;
     try { text = await fs.readFile(file, 'utf8'); } catch { continue; }
     let doc;
     try { doc = parseJsonc(text); } catch (e) {
       errors.push({ file, error: `not valid JSON: ${e.message}` });
+      layers.push({ file, scope, values: {}, error: `not valid JSON: ${e.message}` });
       continue;
     }
+    if (!isPlainObj(doc)) continue;
+    const values = {};
     for (const k of SCROLLBAR_KEYS) {
-      const n = doc?.[k];
-      if (typeof n === 'number' && n >= 4 && n <= 60) scrollbarSize = Math.round(n);
+      const n = doc[k];
+      if (n === undefined) continue;
+      values[k] = n;
+      if (typeof n !== 'number' || !Number.isFinite(n)) {
+        errors.push({ file, key: k, error: `${k} must be a number, got ${JSON.stringify(n)}; ignored` });
+        continue;
+      }
+      const clamped = Math.min(SCROLLBAR_MAX, Math.max(SCROLLBAR_MIN, Math.round(n)));
+      if (clamped !== n) errors.push({ file, key: k, error: `${k} is ${n}, outside ${SCROLLBAR_MIN}..${SCROLLBAR_MAX}; using ${clamped}` });
+      scrollbarSize = clamped;
     }
-    const map = doc?.[LANG_ASSOC_KEY];
-    if (map === undefined) continue;
-    if (!isPlainObj(map)) { errors.push({ file, error: `${LANG_ASSOC_KEY} must be an object` }); continue; }
-    sources.push(file);
-    for (const [pattern, lang] of Object.entries(map)) {
-      if (typeof lang === 'string' && pattern) associations[pattern] = lang;
+    const map = doc[LANG_ASSOC_KEY];
+    if (map !== undefined) {
+      values[LANG_ASSOC_KEY] = map;
+      if (!isPlainObj(map)) errors.push({ file, key: LANG_ASSOC_KEY, error: `${LANG_ASSOC_KEY} must be an object` });
+      else {
+        sources.push(file);
+        for (const [pattern, lang] of Object.entries(map)) {
+          if (typeof lang === 'string' && pattern) associations[pattern] = lang;
+        }
+      }
+    }
+    layers.push({ file, scope, values });
+  }
+  return { associations, scrollbarSize, sources, errors, layers, user, workspace };
+}
+
+async function apiLangAssociations(res, params) {
+  const wsAbs = lspWorkspaceAbs(params.get('workspace'));
+  if (!wsAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
+  const { associations, scrollbarSize, sources, errors } = await collectSettings(wsAbs);
+  return sendJson(res, 200, { key: LANG_ASSOC_KEY, associations, scrollbarSize, sources, errors });
+}
+
+// --- Settings UI: read, write one key, and open the JSON file --------------
+//   GET  /api/settings?workspace=      → layers, effective values, file paths
+//   PUT  /api/settings {workspace, scope: 'user'|'workspace', key, value}
+//        value null (or the default, or an empty object) removes the key
+//   POST /api/settings/file {workspace, scope} → {path}, creating `{}` if missing
+// The written file is always one of the two fixed paths, never one the client
+// names. The edit keeps every comment and the rest of the formatting, because
+// the workspace file is usually shared with VS Code.
+
+function settingsTarget(body) {
+  const wsAbs = lspWorkspaceAbs(body?.workspace);
+  if (!wsAbs) return { error: 'workspace is outside the served root' };
+  if (body?.scope === 'user') return { file: userSettingsFile(), wsAbs };
+  if (body?.scope === 'workspace') return { file: workspaceSettingsFile(wsAbs), wsAbs };
+  return { error: "scope must be 'user' or 'workspace'" };
+}
+
+async function apiSettingsGet(res, params) {
+  const wsAbs = lspWorkspaceAbs(params.get('workspace'));
+  if (!wsAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
+  const c = await collectSettings(wsAbs);
+  return sendJson(res, 200, {
+    keys: SETTINGS_KEYS,
+    scrollbar: { min: SCROLLBAR_MIN, max: SCROLLBAR_MAX, default: SCROLLBAR_DEFAULT },
+    effective: { associations: c.associations, scrollbarSize: c.scrollbarSize },
+    errors: c.errors,
+    layers: c.layers,
+    files: { user: toClientPath(c.user), workspace: toClientPath(c.workspace) },
+  });
+}
+
+function settingsValueError(key, value) {
+  if (value === null) return null;
+  if (key === LANG_ASSOC_KEY) {
+    if (!isPlainObj(value)) return `${key} must be an object of glob → language`;
+    for (const [k, v] of Object.entries(value)) {
+      if (!k || UNSAFE_KEYS.has(k) || typeof v !== 'string' || !v) return `${key}: every entry needs a pattern and a language`;
+    }
+    return null;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < SCROLLBAR_MIN || value > SCROLLBAR_MAX) {
+    return `${key} must be a whole number from ${SCROLLBAR_MIN} to ${SCROLLBAR_MAX}`;
+  }
+  return null;
+}
+
+const settingsChains = new Map();
+
+async function apiSettingsPut(req, res) {
+  let body;
+  try { body = JSON.parse((await readBody(req)).toString('utf8')); } catch { return sendJson(res, 400, { error: 'invalid JSON body' }); }
+  const t = settingsTarget(body);
+  if (t.error) return sendJson(res, 400, { error: t.error });
+  const { key } = body;
+  let value = body.value === undefined ? null : body.value;
+  if (!SETTINGS_KEYS.includes(key)) return sendJson(res, 400, { error: `not a setting this editor writes: ${key}` });
+  const bad = settingsValueError(key, value);
+  if (bad) return sendJson(res, 400, { error: bad });
+  // The default or an empty map is the same as not setting it, as in VS Code.
+  if (key === SCROLLBAR_KEY && value === SCROLLBAR_DEFAULT) value = null;
+  if (isPlainObj(value) && !Object.keys(value).length) value = null;
+  if (body.scope === 'workspace') {
+    const st = await fs.stat(t.wsAbs).catch(() => null);
+    if (!st?.isDirectory()) return sendJson(res, 400, { error: 'workspace is not a folder' });
+  }
+  const file = t.file;
+  const prev = settingsChains.get(file) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(async () => {
+    let text = '';
+    try { text = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!text.trim() && value === null) return { changed: false };
+    const out = jsoncSetKey(text, key, value);
+    if (out === text) return { changed: false };
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, out, 'utf8');
+    await commitTemp(tmp, file);
+    return { changed: true };
+  });
+  settingsChains.set(file, next);
+  next.finally(() => { if (settingsChains.get(file) === next) settingsChains.delete(file); }).catch(() => {});
+  try {
+    const r = await next;
+    return sendJson(res, 200, { ok: true, ...r, path: toClientPath(file) });
+  } catch (e) {
+    return sendJson(res, e.status ?? 500, { error: String(e?.message ?? e) });
+  }
+}
+
+async function apiSettingsFile(req, res) {
+  let body;
+  try { body = JSON.parse((await readBody(req)).toString('utf8')); } catch { return sendJson(res, 400, { error: 'invalid JSON body' }); }
+  const t = settingsTarget(body);
+  if (t.error) return sendJson(res, 400, { error: t.error });
+  let created = false;
+  try {
+    await fs.access(t.file);
+  } catch {
+    await fs.mkdir(path.dirname(t.file), { recursive: true });
+    // 'wx' so a file that appeared in the meantime is never truncated.
+    await fs.writeFile(t.file, '{}\n', { flag: 'wx' }).then(() => { created = true; }, () => {});
+  }
+  return sendJson(res, 200, { path: toClientPath(t.file), created });
+}
+
+// --- minimal JSONC editor -----------------------------------------------------
+// Sets or removes one top-level key in a settings.json while leaving every
+// other byte alone: comments, blank lines, indentation, trailing commas, CRLF.
+// The scan skips strings and comments, so a `}` or `"` inside either is inert.
+
+function jsoncError(msg) {
+  const e = new Error(`cannot edit settings.json: ${msg}`);
+  e.status = 409;
+  return e;
+}
+
+// Past whitespace and comments, starting at i.
+function jsoncSkip(text, i) {
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text[i] === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; continue; }
+    if (text[i] === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1) throw jsoncError('unterminated comment');
+      i = end + 2;
+      continue;
+    }
+    return i;
+  }
+}
+
+function jsoncString(text, i) {
+  let j = i + 1;
+  while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+  if (j >= text.length) throw jsoncError('unterminated string');
+  return j + 1;
+}
+
+// End of the value that starts at i.
+function jsoncValueEnd(text, i) {
+  const c = text[i];
+  if (c === '"') return jsoncString(text, i);
+  if (c === '{' || c === '[') {
+    let depth = 0;
+    for (let j = i; j < text.length;) {
+      const d = text[j];
+      if (d === '"') { j = jsoncString(text, j); continue; }
+      if (d === '/' && (text[j + 1] === '/' || text[j + 1] === '*')) { j = jsoncSkip(text, j); continue; }
+      if (d === '{' || d === '[') depth++;
+      else if (d === '}' || d === ']') { depth--; if (depth === 0) return j + 1; }
+      j++;
+    }
+    throw jsoncError('unbalanced brackets');
+  }
+  let j = i;
+  while (j < text.length && !/[\s,}\]/]/.test(text[j])) j++;
+  if (j === i) throw jsoncError(`unexpected character at offset ${i}`);
+  return j;
+}
+
+// The top-level object's members: where each key starts, its value's span,
+// and the comma that follows it, if any.
+function jsoncMembers(text) {
+  const open = jsoncSkip(text, 0);
+  if (text[open] !== '{') throw jsoncError('the file is not a JSON object');
+  const props = [];
+  let i = jsoncSkip(text, open + 1);
+  while (text[i] !== '}') {
+    if (i >= text.length) throw jsoncError('unterminated object');
+    if (text[i] !== '"') throw jsoncError(`expected a key at offset ${i}`);
+    const keyStart = i;
+    const keyEnd = jsoncString(text, i);
+    const key = JSON.parse(text.slice(keyStart, keyEnd));
+    i = jsoncSkip(text, keyEnd);
+    if (text[i] !== ':') throw jsoncError(`expected ':' at offset ${i}`);
+    const valueStart = jsoncSkip(text, i + 1);
+    const valueEnd = jsoncValueEnd(text, valueStart);
+    i = jsoncSkip(text, valueEnd);
+    let comma = -1;
+    if (text[i] === ',') { comma = i; i = jsoncSkip(text, i + 1); }
+    props.push({ key, keyStart, valueStart, valueEnd, comma });
+    if (comma === -1 && text[i] !== '}') throw jsoncError(`expected ',' or '}' at offset ${i}`);
+  }
+  return { open, close: i, props };
+}
+
+const lineStartOf = (text, i) => text.lastIndexOf('\n', i - 1) + 1;
+
+// The file's own indent, read off the first indented line inside the object
+// (a comment counts), so a member added to `{ // note }` lines up with it.
+function jsoncIndentUnit(text, members) {
+  const inner = text.slice(members.open + 1, members.close).split('\n').slice(1);
+  for (const line of inner) {
+    const ws = /^([ \t]+)\S/.exec(line);
+    if (ws) return ws[1];
+  }
+  return '    ';
+}
+
+function jsoncFormat(value, indent, unit, eol) {
+  return JSON.stringify(value, null, unit).split('\n').join(eol + indent);
+}
+
+function jsoncSetKey(text, key, value) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!text.trim()) {
+    if (value === null) return text;
+    return `{${eol}    ${JSON.stringify(key)}: ${jsoncFormat(value, '    ', '    ', eol)}${eol}}${eol}`;
+  }
+  const m = jsoncMembers(text);
+  const unit = jsoncIndentUnit(text, m);
+  const hits = m.props.filter((p) => p.key === key);
+  let out;
+  if (value !== null && hits.length) {
+    // JSON.parse keeps the last duplicate, so that is the one that counts.
+    const p = hits[hits.length - 1];
+    const ls = lineStartOf(text, p.keyStart);
+    const indent = /^[ \t]*$/.test(text.slice(ls, p.keyStart)) ? text.slice(ls, p.keyStart) : unit;
+    out = text.slice(0, p.valueStart) + jsoncFormat(value, indent, unit, eol) + text.slice(p.valueEnd);
+  } else if (value !== null) {
+    const entry = `${JSON.stringify(key)}: ${jsoncFormat(value, unit, unit, eol)}`;
+    const last = m.props[m.props.length - 1];
+    if (!last) {
+      // Empty object, maybe holding comments: the member goes on its own line
+      // just before the closing brace.
+      const head = text.slice(0, m.close).replace(/[ \t]*(\r?\n[ \t]*)*$/, '');
+      out = head + eol + unit + entry + eol + text.slice(m.close);
+    } else {
+      // After the last member, past its comma and any comment on the same
+      // line, so `"a": 1, // note` keeps its note.
+      let at = last.comma === -1 ? last.valueEnd : last.comma + 1;
+      let k = at;
+      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) k++;
+      if (text[k] === '/' && text[k + 1] === '/') { while (k < text.length && text[k] !== '\n' && text[k] !== '\r') k++; at = k; }
+      else if (text[k] === '/' && text[k + 1] === '*') {
+        const end = text.indexOf('*/', k + 2);
+        if (end !== -1 && !text.slice(k, end).includes('\n')) at = end + 2;
+      }
+      const ls = lineStartOf(text, last.keyStart);
+      const ws = text.slice(ls, last.keyStart);
+      const indent = /^[ \t]+$/.test(ws) ? ws : unit;
+      // A member on the same line as `{` (a one-line object) still gets its own line.
+      const sameLine = !text.slice(m.open, m.close).includes('\n');
+      // A file that ends its members with a trailing comma keeps doing so.
+      const piece = eol + indent + entry + (last.comma !== -1 ? ',' : '');
+      out = last.comma === -1
+        ? text.slice(0, last.valueEnd) + ',' + text.slice(last.valueEnd, at) + piece + (sameLine ? eol : '') + text.slice(at)
+        : text.slice(0, at) + piece + (sameLine ? eol : '') + text.slice(at);
+    }
+  } else {
+    if (!hits.length) return text;
+    // Remove from the end, so earlier offsets stay valid.
+    out = text;
+    for (let h = hits.length - 1; h >= 0; h--) {
+      const p = hits[h];
+      let from = p.keyStart;
+      let to = p.comma !== -1 ? p.comma + 1 : p.valueEnd;
+      // A `//` note on the member's own line describes it and goes with it.
+      let le = to;
+      while (le < out.length && (out[le] === ' ' || out[le] === '\t')) le++;
+      if (out[le] === '/' && out[le + 1] === '/') while (le < out.length && out[le] !== '\n' && out[le] !== '\r') le++;
+      const eolLen = out[le] === '\n' ? 1 : out[le] === '\r' && out[le + 1] === '\n' ? 2 : le >= out.length ? 0 : -1;
+      const ls = lineStartOf(out, p.keyStart);
+      if (eolLen >= 0 && ls > m.open && /^[ \t]*$/.test(out.slice(ls, p.keyStart))) {
+        // The member had the line to itself: the whole line goes.
+        from = ls;
+        to = le + eolLen;
+      } else if (eolLen >= 0) to = le;
+      out = out.slice(0, from) + out.slice(to);
+      // The last member leaves its predecessor holding a comma with nothing
+      // after it; drop just that character, never the comment beside it.
+      const prev = m.props[m.props.indexOf(p) - 1];
+      if (p.comma === -1 && prev && prev.comma !== -1 && !hits.includes(prev)) {
+        out = out.slice(0, prev.comma) + out.slice(prev.comma + 1);
+      }
     }
   }
-  return sendJson(res, 200, { key: LANG_ASSOC_KEY, associations, scrollbarSize, sources, errors });
+  // The edit must parse and must say exactly what was asked, or nothing is written.
+  let doc;
+  try { doc = parseJsonc(out); } catch (e) { throw jsoncError(`the edit would not parse (${e.message})`); }
+  const got = doc?.[key];
+  if (value === null ? got !== undefined : JSON.stringify(got) !== JSON.stringify(value)) throw jsoncError('the edit did not take');
+  return out;
 }
 
 // --- per-workspace settings ---------------------------------------------------

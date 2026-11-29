@@ -8,14 +8,15 @@
 //     itself (the code editor, the unified diff, a merge pane).
 //   - `mountRuler(host, scroller, marks)` is plain DOM, for a scroller that is
 //     not one editor's: the side-by-side diff scrolls `.cm-mergeView`, which
-//     holds two editors. The caller collects both panes' marks with `viewMarks`.
+//     holds two editors. It mounts one ruler per pane, each anchored to its
+//     pane's right edge, and collects that pane's marks with `viewMarks`.
 //
 // The native vertical scrollbar has to go for the track to be exactly 14px
 // wide. Chrome hides it alone with `::-webkit-scrollbar:vertical`; Firefox
 // can only hide both bars together, so there the thin native bars stay and
 // the opaque track covers the vertical one (see server/web/scrollbars.css).
 
-import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
+import { BlockType, ViewPlugin, type BlockInfo, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { Facet, type EditorState, type Extension, type Text } from '@codemirror/state';
 import { getChunks } from '@codemirror/merge';
 import { getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search';
@@ -60,6 +61,11 @@ export const RULER_COLORS = {
   warning: '#cca700',
   info: '#3794ff',
   conflict: 'rgba(229,133,32,0.85)',
+  // The diff editor's own overview (diffEditorOverview.removed/insertedForeground):
+  // removed ranges red, inserted green, never blue. Same hues as the diff tab's
+  // line backgrounds, strong enough to read on the dark track.
+  diffRemoved: 'rgba(248,81,73,0.85)',
+  diffInserted: 'rgba(46,160,67,0.9)',
 };
 
 export const RULER_WIDTH = 14;
@@ -85,6 +91,66 @@ export function chunkMarks(
     const from = side === 'b' ? ch.fromB : ch.fromA;
     const to = side === 'b' ? ch.toB : ch.toA;
     out.push({ from, to: Math.max(from, to - 1), lane, color });
+  }
+  return out;
+}
+
+// A diff editor's column, as VS Code paints it: the original side's changed
+// ranges in red, the modified side's in green, and nothing for a side whose
+// range is empty (a pure insertion leaves the original column blank).
+export function diffSideMarks(
+  chunks: readonly { fromA: number; toA: number; fromB: number; toB: number }[],
+  side: 'a' | 'b',
+  lane: RulerLane,
+): RulerMark[] {
+  const out: RulerMark[] = [];
+  const color = side === 'a' ? RULER_COLORS.diffRemoved : RULER_COLORS.diffInserted;
+  for (const ch of chunks) {
+    const from = side === 'b' ? ch.fromB : ch.fromA;
+    const to = side === 'b' ? ch.toB : ch.toA;
+    if (to > from) out.push({ from, to: Math.max(from, to - 1), lane, color });
+  }
+  return out;
+}
+
+// The unified diff's chunks, placed: red in the left third where the deleted
+// block widget sits (above the chunk's first current line), green in the
+// center third over the inserted lines; the right third is left to search. The widget is part of that line's block in the
+// height map, so its height comes from the block's WidgetBefore children. A
+// chunk the package shows inline (struck-through text inside the line) marks
+// red over the same lines as the green.
+export function unifiedDiffPlaced(
+  view: EditorView,
+  scroller: HTMLElement,
+  chunks: readonly { fromA: number; toA: number; fromB: number; toB: number }[],
+): PlacedMark[] {
+  const sh = scroller.scrollHeight;
+  if (!sh) return [];
+  const offset = view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  const len = view.state.doc.length;
+  const out: PlacedMark[] = [];
+  const parts = (b: BlockInfo): readonly BlockInfo[] => (Array.isArray(b.type) ? (b.type as readonly BlockInfo[]) : [b]);
+  for (const ch of chunks) {
+    const head = view.lineBlockAt(Math.min(ch.fromB, len));
+    const kids = parts(head);
+    const widgets = kids.filter((k) => k.type === BlockType.WidgetBefore);
+    const text = kids.find((k) => k.type === BlockType.Text) ?? head;
+    let green: [number, number] | null = null;
+    if (ch.toB > ch.fromB) {
+      const tail = view.lineBlockAt(Math.min(ch.toB - 1, len));
+      const tailText = parts(tail).filter((k) => k.type === BlockType.Text).pop() ?? tail;
+      green = [text.top, Math.max(text.bottom, tailText.bottom)];
+      out.push({ top: (offset + green[0]) / sh, bottom: (offset + green[1]) / sh, lane: 'center', color: RULER_COLORS.diffInserted });
+    }
+    if (ch.toA > ch.fromA) {
+      // A chunk shown inline still gets a widget, holding only the
+      // accept/revert buttons and shorter than a line; that is no deleted block.
+      const shown = widgets.length && widgets[widgets.length - 1].bottom - widgets[0].top >= view.defaultLineHeight * 0.75;
+      const red: [number, number] = shown
+        ? [widgets[0].top, widgets[widgets.length - 1].bottom]
+        : green ?? (widgets.length ? [widgets[0].top, widgets[widgets.length - 1].bottom] : [head.top, head.top]);
+      out.push({ top: (offset + red[0]) / sh, bottom: (offset + red[1]) / sh, lane: 'left', color: RULER_COLORS.diffRemoved });
+    }
   }
   return out;
 }
@@ -202,6 +268,11 @@ const nativeBarsUnderTrack = typeof CSS !== 'undefined' && !CSS.supports('select
 export interface RulerOptions {
   // Pixels per line for a wheel that reports lines (Firefox mouse wheels).
   lineHeight?: () => number;
+  // Lay the track along this element's right edge instead of the host's. The
+  // split diff's left pane sits inside the shared scroller, so its ruler hangs
+  // off the host like the right pane's but lines up with that pane's edge. The
+  // element gets `gmd-ruler-pane`, which reserves the strip inside it.
+  anchor?: HTMLElement;
 }
 
 // `host` must be positioned and contain `scroller`; the track is laid over
@@ -216,6 +287,8 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
   slider.className = 'gmd-ruler-slider';
   track.append(canvas, slider);
   host.appendChild(track);
+  const anchor = opts.anchor ?? null;
+  anchor?.classList.add('gmd-ruler-pane');
 
   let frame = 0;
   let paintMarks = true;
@@ -228,6 +301,7 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
     const top = Math.max(0, Math.round(sr.top - hr.top + scroller.clientTop));
     track.style.top = `${top}px`;
     track.style.bottom = 'auto';
+    if (anchor) track.style.right = `${Math.max(0, Math.round(hr.right - anchor.getBoundingClientRect().right))}px`;
     const overlayBar = nativeBarsUnderTrack
       && scroller.scrollWidth > scroller.clientWidth
       && scroller.offsetHeight - scroller.clientHeight - scroller.clientTop * 2 <= 0;
@@ -333,6 +407,7 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
   const ro = new ResizeObserver(() => schedule(true));
   ro.observe(host);
   ro.observe(scroller);
+  if (anchor) ro.observe(anchor);
 
   // The track is a sibling of the scroller, not inside it, so a wheel over it
   // would reach no scrollable element and do nothing.
@@ -386,6 +461,7 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
       scroller.removeEventListener('scroll', onScroll);
       ro.disconnect();
       track.remove();
+      anchor?.classList.remove('gmd-ruler-pane');
       host.classList.remove('gmd-ruler-host');
       scroller.classList.remove('gmd-ruler-scroller');
     },

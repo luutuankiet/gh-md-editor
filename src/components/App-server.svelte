@@ -17,7 +17,7 @@
     name: string;
     // 'media' is a read-only image or PDF preview. It holds no content: the
     // preview streams the bytes itself and follows the file's mtime.
-    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search';
+    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search' | 'settings';
     // `pinned` predates pinned tabs and means "not a preview": a permanent tab
     // the next single click will not recycle. It stays named so because the
     // session snapshot stores it under that key.
@@ -242,6 +242,9 @@
     { label: 'Unpin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, false); } },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
     { label: 'Search Editor: Open New', hint: 'Ctrl+Shift+Cmd+F', run: () => openSearchEditorFromContext() },
+    { label: 'Preferences: Open Settings', hint: 'settings this editor reads', run: () => openSettings() },
+    { label: 'Preferences: Open User Settings (JSON)', hint: '~/.config/gh-md-editor/settings.json', run: () => void openSettingsJson('user') },
+    { label: 'Preferences: Open Workspace Settings (JSON)', hint: '.vscode/settings.json', run: () => void openSettingsJson('workspace') },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
     { label: 'Refresh Explorer', run: () => window.dispatchEvent(new CustomEvent('gmd:refresh-explorer')) },
     { label: 'Refresh Outline', run: refreshOutline },
@@ -878,6 +881,8 @@
   import TerminalPanel from './server/TerminalPanel.svelte';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
+  import SettingsTab from './server/SettingsTab.svelte';
+  import { currentWorkspace } from '../lib/lsp-control.svelte';
   import type { SearchOpts } from '../lib/search-stream';
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
@@ -1110,6 +1115,8 @@
           tab = { path: st.path, name: st.name ?? st.path, kind: 'code', pinned: true, content: st.content ?? '', savedContent: '', mtimeMs: 0, untitled: true };
         } else if (st.kind === 'diff' && st.cmp) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
+        } else if (st.kind === 'settings') {
+          tab = { path: SETTINGS_TAB, name: 'Settings', kind: 'settings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
         } else if (st.kind === 'search' && st.search) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search: st.search };
         } else if (st.kind === 'graph' && st.graph) {
@@ -1490,6 +1497,43 @@
     openSearchEditor({ q: sel.includes('\n') ? '' : sel });
   }
 
+  // Preferences: Open Settings. One tab, like VS Code; the editor holds no
+  // state worth persisting beyond being open, so its key is fixed.
+  const SETTINGS_TAB = 'gmd-settings:';
+  function openSettings() {
+    for (const g of groups) {
+      if (g.tabs.some((t) => t.path === SETTINGS_TAB)) {
+        activeGroupId = g.id;
+        g.activePath = SETTINGS_TAB;
+        return;
+      }
+    }
+    const tab: Tab = { path: SETTINGS_TAB, name: 'Settings', kind: 'settings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
+    const home = groups.includes(activeGroup) ? activeGroup : groups[0];
+    home.tabs.push(tab);
+    home.activePath = tab.path;
+    activeGroupId = home.id;
+  }
+
+  // The two settings.json files the Settings tab writes, opened as text. The
+  // server names the path (creating `{}` if missing); the user file sits
+  // outside the workspace and opens by its absolute path.
+  async function openSettingsJson(scope: 'user' | 'workspace') {
+    try {
+      const r = await fetch('/api/settings/file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspace: currentWorkspace(), scope }),
+      });
+      const d = await r.json();
+      if (!r.ok) { window.alert(`Cannot open settings: ${d.error ?? `HTTP ${r.status}`}`); return; }
+      if (d.created) window.dispatchEvent(new CustomEvent('gmd:refresh-explorer'));
+      await openFile(d.path, { pinned: true });
+    } catch (e) {
+      window.alert(`Cannot open settings: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   function openGraph(repo: string) {
     const key = `gmd-graph:${repo}`;
     for (const g of groups) {
@@ -1747,7 +1791,10 @@
     try {
       const res = await put(tab.mtimeMs);
       if (res.ok) {
-        if (/(^|\/)settings\.json$/.test(tab.path)) void loadLangAssociations(true);
+        if (/(^|\/)settings\.json$/.test(tab.path)) {
+          void loadLangAssociations(true);
+          window.dispatchEvent(new CustomEvent('gmd:settings-changed'));
+        }
         const data = await res.json();
         tab.mtimeMs = data.mtimeMs;
         tab.savedContent = tab.content;
@@ -2640,6 +2687,8 @@
                       onChange={(next) => { at.search = next; at.name = searchTabName(next.q); }}
                       onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />
+                  {:else if at.kind === 'settings'}
+                    <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} />
                   {:else if at.kind === 'graph' && at.graph}
                     <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
                   {:else if at.kind === 'merge' && at.merge}
@@ -2715,6 +2764,7 @@
     tokenLabel={activeTab?.name ?? ''}
     lspPath={activeTab?.kind === 'code' ? activeTab.path : ''}
     onPickRef={(repo) => void openRefPicker(repo)}
+    onOpenGraph={openGraph}
   />
 </div>
 

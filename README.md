@@ -37,6 +37,25 @@ npx @luutuankiet/gh-md-editor . --tunnel             # public HTTPS URL, auth fo
 
 `.md` files open in the three-pane cockpit above; every other file opens in a plain CodeMirror editor with language auto-detect and syntax highlighting. Also included: a lazy file tree, preview/pinned tabs with `Cmd/Ctrl+S` write-back and mtime-conflict prompts, an integrated terminal (multiple persistent sessions), workspace search backed by ripgrep, a git source-control panel with line-level stage/revert, fuzzy quick open, and a listening-ports panel.
 
+### Settings from settings.json
+
+The server IDE reads a few keys from VS Code style `settings.json` files, so one file can configure both editors:
+
+| key | what it does |
+|---|---|
+| `gh-md-editor.files.associations` | glob → language, e.g. `"**/macros/**/*.sql": "Jinja"`; only this editor reads it |
+| `editor.scrollbar.verticalScrollbarSize` | width of the overview ruler, 4 to 100, default 14; VS Code's own key |
+| `gh-md-editor.editor.scrollbar.verticalScrollbarSize` | the same width for this editor only; wins over the key above |
+
+Files are read in this order, later wins: VS Code's user settings on the host (including `~/.vscode-server/data/Machine/settings.json`), this editor's user file `~/.config/gh-md-editor/settings.json` (`$GH_MD_EDITOR_HOME/config/settings.json` when that is set), then the open workspace's `.vscode/settings.json`. A width outside 4 to 100 is clamped and reported in the browser console and the Settings editor, not silently dropped.
+
+From the command palette:
+
+- **Preferences: Open Settings** opens a Settings tab with a search box and **User** and **Workspace** tabs. It lists only the keys above, shows where else a key is set ("Modified in Workspace", "Inherited from VS Code") and what is in effect. An edit writes one key to the selected file and keeps the file's comments and formatting; setting the default or an empty list removes the key. VS Code's own user files are never written.
+- **Preferences: Open User Settings (JSON)** and **Preferences: Open Workspace Settings (JSON)** open those two files as text, creating them as `{}` if missing. The file icon in the Settings tab header does the same for the selected tab.
+
+Changes apply when the window regains focus, when a `settings.json` is saved in the editor, and right after an edit in the Settings tab.
+
 ### Background mode
 
 `up` starts the server detached and returns, so one ssh session can start it and then end:

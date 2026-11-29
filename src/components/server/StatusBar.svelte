@@ -41,6 +41,7 @@
     tokenLabel = '',
     lspPath = '',
     onPickRef,
+    onOpenGraph,
   }: {
     host?: string;
     folder?: string;
@@ -59,6 +60,9 @@
     // Root-relative path of the active code editor, for the language server item.
     lspPath?: string;
     onPickRef: (repo: string) => void;
+    // Opens the Git Graph tab for the anchored repository, one click instead
+    // of opening the source control panel first.
+    onOpenGraph?: (repo: string) => void;
   } = $props();
 
   let repos = $state<Repo[]>([]);
@@ -327,6 +331,13 @@
     <span class="repo-name">{repos.length ? leafOf(anchor) || '‹root›' : 'no repository'}</span>
     <span class="caret">▴</span>
   </button>
+
+  {#if onOpenGraph && current && !current.error}
+    {@const g = current}
+    <button type="button" class="seg" title="Open Git Graph for {g.repo || 'this repository'}" aria-label="Open Git Graph" onclick={() => onOpenGraph(g.repo)}>
+      <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v12M4 5h3a3 3 0 0 1 3 3v0M4 11h5" /><circle cx="4" cy="5" r="1.4" /><circle cx="10" cy="8.6" r="1.4" /><circle cx="10" cy="11" r="1.4" /></svg>
+    </button>
+  {/if}
 
   <button
     type="button"

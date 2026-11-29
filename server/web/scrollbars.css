@@ -25,9 +25,13 @@
 .gmd-ruler-host { position: relative; }
 .gmd-ruler-scroller { margin-right: var(--gmd-ruler-w, 14px); }
 .gmd-ruler-scroller::-webkit-scrollbar:vertical { width: 0; }
+/* A pane inside the scroller with a ruler of its own at its right edge (the
+   split diff's original side): the pane gives up the strip itself. */
+.gmd-ruler-pane { padding-right: var(--gmd-ruler-w, 14px); box-sizing: border-box; }
 @supports not selector(::-webkit-scrollbar) {
   .gmd-ruler-scroller { margin-right: 0; scrollbar-width: thin; }
   .gmd-ruler-scroller .cm-content { padding-right: var(--gmd-ruler-w, 14px); }
+  .gmd-ruler-scroller .gmd-ruler-pane .cm-content { padding-right: 0; }
   .gmd-ruler { background: var(--gmd-ruler-bg, #1e1e1e); }
 }
 .gmd-ruler {

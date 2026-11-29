@@ -1,7 +1,7 @@
 ---
 title: The server HTTP surface
 covers: where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified
-verified: 2026-11-21
+verified: 2026-11-30
 ---
 
 # The server HTTP surface
@@ -60,6 +60,25 @@ The client gates almost every behaviour on `type === 'dir'` — chevron, expand,
 arrow keys, paste target, terminal-here, zip. Collapsing the third shape at the
 server fixed all of them at once. That is the pattern to repeat: **normalise the
 shape where it enters, not at each of twenty consumers.**
+
+## settings.json: read per workspace, written one key at a time
+
+`collectSettings` reads every `settings.json` the editor honours, in order:
+VS Code's user files, `~/.config/gh-md-editor/settings.json`, then the
+`.vscode/settings.json` of the workspace named by `?workspace=` (the browser's
+`?folder=`, resolved like the language server endpoints), **not** of the served
+root. A server rooted at `~/dev` with `~/dev/app` open reads
+`~/dev/app/.vscode/settings.json`. `GET /api/lang-associations` and
+`GET /api/settings` both build on it.
+
+`PUT /api/settings` writes only the user file or that workspace file, chosen by
+`scope`, and only the keys in `SETTINGS_KEYS`. It goes through `jsoncSetKey`, a
+small JSONC editor that replaces one top-level value or inserts or removes one
+member and leaves every other byte alone, then re-parses its own output and
+refuses to write if the result does not hold exactly the requested value.
+`POST /api/settings/file` creates either file as `{}` and returns its path; the
+user file is outside the workspace and opens through the normal absolute-path
+rule above.
 
 ## Search and ignored files
 

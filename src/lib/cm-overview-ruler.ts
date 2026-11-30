@@ -9,7 +9,9 @@
 //   - `mountRuler(host, scroller, marks)` is plain DOM, for a scroller that is
 //     not one editor's: the side-by-side diff scrolls `.cm-mergeView`, which
 //     holds two editors. It mounts one ruler per pane, each anchored to its
-//     pane's right edge, and collects that pane's marks with `viewMarks`.
+//     pane's right edge and carrying only that pane's search and cursor, plus
+//     a wider diff overview column at the far right: red removed ranges in
+//     its left lane, green inserted ranges in its right, as VS Code does.
 //
 // The native vertical scrollbar has to go for the track to be exactly 14px
 // wide. Chrome hides it alone with `::-webkit-scrollbar:vertical`; Firefox
@@ -273,6 +275,11 @@ export interface RulerOptions {
   // off the host like the right pane's but lines up with that pane's edge. The
   // element gets `gmd-ruler-pane`, which reserves the strip inside it.
   anchor?: HTMLElement;
+  // Extra class on the track, and on the scroller while the track is mounted.
+  // The split diff's overview column uses them for its own width and for the
+  // wider strip the scroller gives up at the host's right edge.
+  trackClass?: string;
+  scrollerClass?: string;
 }
 
 // `host` must be positioned and contain `scroller`; the track is laid over
@@ -281,7 +288,8 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
   host.classList.add('gmd-ruler-host');
   scroller.classList.add('gmd-ruler-scroller');
   const track = document.createElement('div');
-  track.className = 'gmd-ruler';
+  track.className = opts.trackClass ? `gmd-ruler ${opts.trackClass}` : 'gmd-ruler';
+  if (opts.scrollerClass) scroller.classList.add(opts.scrollerClass);
   const canvas = document.createElement('canvas');
   const slider = document.createElement('div');
   slider.className = 'gmd-ruler-slider';
@@ -464,6 +472,7 @@ export function mountRuler(host: HTMLElement, scroller: HTMLElement, marks: () =
       anchor?.classList.remove('gmd-ruler-pane');
       host.classList.remove('gmd-ruler-host');
       scroller.classList.remove('gmd-ruler-scroller');
+      if (opts.scrollerClass) scroller.classList.remove(opts.scrollerClass);
     },
   };
 }

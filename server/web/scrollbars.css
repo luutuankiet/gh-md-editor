@@ -44,5 +44,11 @@
   position: absolute; left: 0; right: 0; top: 0;
   background: rgba(121,121,121,0.4);
 }
+/* The split diff's overview column at the host's far right, VS Code's 30px
+   two-lane strip: the scroller gives up its width instead of the ruler's, and
+   each pane keeps its own ruler inside its own padding (.gmd-ruler-pane).
+   Two classes, so it also beats the Firefox block's `margin-right: 0`. */
+.gmd-ruler.gmd-diff-overview { width: var(--gmd-diff-ov-w, 30px); }
+.gmd-ruler-scroller.gmd-diff-overview-scroller { margin-right: var(--gmd-diff-ov-w, 30px); }
 .gmd-ruler-slider:hover { background: rgba(100,100,100,0.7); }
 .gmd-ruler-slider.active { background: rgba(121,121,121,0.85); }

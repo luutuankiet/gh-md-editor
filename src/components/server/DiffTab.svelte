@@ -463,13 +463,15 @@
   // cost the user their place in the file: both sides are patched into the
   // LIVE editors rather than rebuilt.
   // --- Overview rulers ---
-  // One per pane, as in VS Code's diff editor. The merge container owns the
-  // vertical scroll for both columns, so both rulers map and drive that one
-  // scroller, but each hangs at its own pane's right edge (the original's
-  // between the columns, the modified's at the far right) and paints only its
-  // own pane: red or green for its side of each chunk, its own search ticks in
-  // a separate lane. A search in one pane never ticks the other's ruler. The
-  // unified view has one editor and one ruler, cut in thirds.
+  // Laid out as VS Code's split diff editor. Each pane has its own ruler at its
+  // own right edge (the original's between the columns, the modified's left of
+  // the overview) carrying only that pane's search ticks and cursor, never a
+  // diff colour; a search in one pane never ticks the other's ruler. A third,
+  // wider column at the far right is the diff overview: removed ranges red in
+  // its left lane, inserted green in its right, so both halves of a hunk line
+  // up. The merge container owns the vertical scroll for both columns, so all
+  // three map and drive that one scroller. The unified view has one editor and
+  // one ruler, cut in thirds.
   // A match inside a folded region gets a hollow marker: every match there
   // shares the region's single y, and five hits would read as one.
   // Placed marks per ruler; plain data, painted by the ruler.
@@ -508,18 +510,26 @@
     const sc = scroller();
     const panes = mv ? [mv.a, mv.b] : uv ? [uv] : [];
     if (!sc || !host || !panes.length) { rulerMarks = []; for (const r of rulers) r.refresh(); return; }
-    if (rulerOn !== sc || rulers.length !== panes.length) {
+    const split = panes.length > 1;
+    const wanted = split ? panes.length + 1 : panes.length;
+    if (rulerOn !== sc || rulers.length !== wanted) {
       for (const r of rulers) r.destroy();
       const lineHeight = () => (uv ?? mv?.b)?.defaultLineHeight ?? 16;
+      // In split mode every pane's ruler hangs at that pane's right edge; the
+      // host's own right edge belongs to the diff overview, mounted last.
       rulers = panes.map((vw, side) => mountRuler(host!, sc, () => rulerMarks[side] ?? [], {
         lineHeight,
-        // The original pane's ruler sits at that pane's right edge, between the
-        // columns; the last pane's is the host's own right edge.
-        anchor: side < panes.length - 1 ? (vw.dom.parentElement ?? undefined) : undefined,
+        anchor: split ? (vw.dom.parentElement ?? undefined) : undefined,
       }));
+      if (split) {
+        rulers.push(mountRuler(host!, sc, () => rulerMarks[panes.length] ?? [], {
+          lineHeight,
+          trackClass: 'gmd-diff-overview',
+          scrollerClass: 'gmd-diff-overview-scroller',
+        }));
+      }
       rulerOn = sc;
     }
-    const split = panes.length > 1;
     const placedPer: PlacedMark[][] = [];
     const jobs: { view: EditorView; positions: number[] }[] = [];
     for (let side = 0; side < panes.length; side++) {
@@ -527,13 +537,9 @@
       const placed: PlacedMark[] = [];
       placedPer.push(placed);
       const marks: RulerMark[] = [];
-      // Changes, as VS Code's diff editor shows them: removed red, inserted
-      // green, never the plain editor's blue.
-      // Pushed before search and cursor marks so those paint on top.
-      // The diff colour takes the left half of the pane's own ruler and search
-      // the right half, so a match never hides the red or green strip.
-      if (mv) marks.push(...diffSideMarks(mv.chunks, side === 0 ? 'a' : 'b', 'leftHalf'));
-      else {
+      // Split mode paints its diff colours on the overview column below; the
+      // unified view's single ruler carries them itself.
+      if (!mv) {
         const info = getChunks(vw.state);
         if (info) { try { placed.push(...unifiedDiffPlaced(vw, sc, info.chunks)); } catch { /* ticks are non-critical */ } }
       }
@@ -553,7 +559,7 @@
             // match there shares the region's single y, and five hits would
             // otherwise read as one.
             const folded = isCollapsedAt(vw, r.from) != null;
-            const m: RulerMark = { from: r.from, lane: split ? 'rightHalf' : 'right', color: RULER_COLORS.match, hollow: folded };
+            const m: RulerMark = { from: r.from, lane: split ? 'center' : 'right', color: RULER_COLORS.match, hollow: folded };
             marks.push(m);
             if (folded) buried.push(r.from);
             if (r.from === sel.from && r.to === sel.to) current = m;
@@ -569,6 +575,17 @@
         marks.push({ from: r.from, lane: 'full', color: RULER_COLORS.cursor, thin: true });
       }
       try { placed.push(...viewMarks(vw, sc, marks)); } catch { /* ticks are non-critical */ }
+    }
+    if (mv) {
+      // The diff overview: removed red in the left lane from the original
+      // pane's lines, inserted green in the right lane from the modified's.
+      // The panes are padded to line up, so both halves of a hunk share a y.
+      const overview: PlacedMark[] = [];
+      try {
+        overview.push(...viewMarks(mv.a, sc, diffSideMarks(mv.chunks, 'a', 'leftHalf')));
+        overview.push(...viewMarks(mv.b, sc, diffSideMarks(mv.chunks, 'b', 'rightHalf')));
+      } catch { /* ticks are non-critical */ }
+      placedPer.push(overview);
     }
     rulerMarks = placedPer;
     for (const r of rulers) r.refresh();

@@ -4159,6 +4159,22 @@ const SCROLLBAR_KEYS = [SCROLLBAR_KEY, 'gh-md-editor.editor.scrollbar.verticalSc
 const SCROLLBAR_MIN = 4;
 const SCROLLBAR_MAX = 100;
 const SCROLLBAR_DEFAULT = 14;
+// VS Code editor keys the browser acts on (save participants, inlay hints),
+// read top-level and inside `[python]`-style language blocks.
+const EDITOR_KEYS = ['editor.formatOnSave', 'editor.codeActionsOnSave', 'editor.inlayHints.enabled'];
+
+function editorKeysIn(obj) {
+  const out = {};
+  if (!isPlainObj(obj)) return out;
+  for (const k of EDITOR_KEYS) {
+    let v = obj[k];
+    // The nested form, {"editor": {"formatOnSave": true}}, is valid too.
+    if (v === undefined) v = k.split('.').reduce((o, part) => (isPlainObj(o) ? o[part] : undefined), obj);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
 // Every key the Settings UI may write. Anything else in a file is left alone.
 const SETTINGS_KEYS = [LANG_ASSOC_KEY, ...SCROLLBAR_KEYS];
 
@@ -4168,6 +4184,7 @@ const SETTINGS_KEYS = [LANG_ASSOC_KEY, ...SCROLLBAR_KEYS];
 // `errors`, so a typo such as 200 still shows up as a visible problem.
 async function collectSettings(wsAbs) {
   const associations = {};
+  const editor = { global: {}, languages: {} };
   let scrollbarSize = null;
   const sources = [];
   const errors = [];
@@ -4185,6 +4202,14 @@ async function collectSettings(wsAbs) {
       continue;
     }
     if (!isPlainObj(doc)) continue;
+    Object.assign(editor.global, editorKeysIn(doc));
+    for (const [key, block] of Object.entries(doc)) {
+      const langs = key.startsWith('[') ? [...key.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]) : [];
+      for (const lang of langs) {
+        if (UNSAFE_KEYS.has(lang)) continue;
+        editor.languages[lang] = { ...editor.languages[lang], ...editorKeysIn(block) };
+      }
+    }
     const values = {};
     for (const k of SCROLLBAR_KEYS) {
       const n = doc[k];
@@ -4211,14 +4236,14 @@ async function collectSettings(wsAbs) {
     }
     layers.push({ file, scope, values });
   }
-  return { associations, scrollbarSize, sources, errors, layers, user, workspace };
+  return { associations, scrollbarSize, editor, sources, errors, layers, user, workspace };
 }
 
 async function apiLangAssociations(res, params) {
   const wsAbs = lspWorkspaceAbs(params.get('workspace'));
   if (!wsAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
-  const { associations, scrollbarSize, sources, errors } = await collectSettings(wsAbs);
-  return sendJson(res, 200, { key: LANG_ASSOC_KEY, associations, scrollbarSize, sources, errors });
+  const { associations, scrollbarSize, editor, sources, errors } = await collectSettings(wsAbs);
+  return sendJson(res, 200, { key: LANG_ASSOC_KEY, associations, scrollbarSize, editor, sources, errors });
 }
 
 // --- Settings UI: read, write one key, and open the JSON file --------------

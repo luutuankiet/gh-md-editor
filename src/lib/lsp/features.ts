@@ -8,6 +8,7 @@
 
 import { LSPPlugin, formatDocument as lspFormat, type LSPClient, type LSPClientExtension } from '@codemirror/lsp-client';
 import { Prec, Text, type Extension } from '@codemirror/state';
+import { indentUnit } from '@codemirror/language';
 import {
   EditorView, GutterMarker, ViewPlugin, gutter, hoverTooltip, keymap, type Command,
 } from '@codemirror/view';
@@ -118,6 +119,40 @@ async function runAction(client: LSPClient, a: CodeAction | LspCommand) {
     await client.request('workspace/executeCommand', { command: act.command.command, arguments: act.command.arguments })
       .catch(() => {});
   }
+}
+
+// --- save participants -------------------------------------------------------
+
+/**
+ * VS Code's editor.codeActionsOnSave and editor.formatOnSave: each requested
+ * source action (first match per kind), then the server's own formatting.
+ * Does nothing without a server or the capability; never the built-in formatter.
+ */
+export async function runSaveParticipants(view: EditorView, opts: { actions: string[]; format: boolean; signal: AbortSignal }): Promise<void> {
+  for (const kind of opts.actions) {
+    const plugin = LSPPlugin.get(view);
+    if (!plugin) return;
+    const list = await codeActions(view, 0, view.state.doc.length, [kind]);
+    // Past the save's deadline: an edit now would land after the write.
+    if (opts.signal.aborted) return;
+    const hit = list.find((a): a is CodeAction => typeof a.command !== 'string' && !!(a as CodeAction).kind &&
+      ((a as CodeAction).kind === kind || (a as CodeAction).kind!.startsWith(kind + '.')) && !(a as CodeAction).disabled);
+    if (hit) await runAction(plugin.client, hit).catch(() => {});
+  }
+  const plugin = LSPPlugin.get(view);
+  if (!opts.format || !plugin?.client.serverCapabilities?.documentFormattingProvider) return;
+  plugin.client.sync();
+  const unit = view.state.facet(indentUnit);
+  const edits = await plugin.client.request<unknown, TextEdit[] | null>('textDocument/formatting', {
+    textDocument: { uri: plugin.uri },
+    options: { tabSize: view.state.tabSize, insertSpaces: !unit.includes('\t') },
+  }).catch(() => null);
+  if (!edits?.length || opts.signal.aborted || LSPPlugin.get(view) !== plugin) return;
+  const map = (p: TextEdit['range']['start']) => plugin.unsyncedChanges.mapPos(offsetIn(plugin.syncedDoc, p));
+  view.dispatch({
+    changes: edits.map((e) => ({ from: map(e.range.start), to: map(e.range.end), insert: e.newText })),
+    userEvent: 'input.format',
+  });
 }
 
 // --- WorkspaceEdit -----------------------------------------------------------

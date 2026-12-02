@@ -72,6 +72,7 @@
   import { initTabViewState, toggleWrapFor, renameTabView, tabViewOf, patchTabView, pinnedLangFor, autoLangFor } from '../lib/tab-view-state.svelte';
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
+  import { runBeforeSave } from '../lib/save-participants';
   import { filterLangModes } from '../lib/lang-mode-list';
 
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
@@ -1777,6 +1778,7 @@
     // this buffer belongs to, and Save As is the wrong offer for one.
     if (tab.ro) return;
     if (tab.untitled) { saveAs = { tab }; return; }
+    if (tab.kind === 'code') await runBeforeSave(tab.path);
     const put = (baseMtimeMs: number) =>
       fetch('/api/file', {
         method: 'PUT',

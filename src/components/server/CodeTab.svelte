@@ -38,7 +38,7 @@
 
   import { outlineFromState } from '../../lib/code-outline';
   import type { OutlineNode } from '../../lib/code-outline';
-  import { langAssoc } from '../../lib/lang-assoc.svelte';
+  import { editorSetting, langAssoc } from '../../lib/lang-assoc.svelte';
   import { LANGS, describeFor, shebangLang, detectPlan, acceptGuess, DETECT } from '../../lib/lang-detect';
   import { guessLanguage } from '../../lib/lang-model';
   import { PLAIN_TEXT } from '../../lib/lang-mode-list';
@@ -50,7 +50,9 @@
   } from '../../lib/tab-view-state.svelte';
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint';
-  import { lspFor, onLspChange, type Conn } from '../../lib/lsp/client';
+  import { languageIdFor, lspFor, onLspChange, type Conn } from '../../lib/lsp/client';
+  import { runSaveParticipants } from '../../lib/lsp/features';
+  import { codeActionsOnSave, type BeforeSave } from '../../lib/save-participants';
   import { lspDefinition, lspReferences, LspTimeout, type LspLoc } from '../../lib/lsp/actions';
   import { referencesLens } from '../../lib/lsp/lens';
   import { shareDoc } from '../../lib/lsp/doc-share';
@@ -1108,6 +1110,24 @@
     vw.dispatch({ selection: EditorSelection.cursor(at.from), scrollIntoView: true });
     return true;
   }
+
+  // editor.codeActionsOnSave and editor.formatOnSave, run by saveTab before
+  // it writes. One editor answers per file even when it is split.
+  $effect(() => {
+    const on = (ev: Event) => {
+      const d = (ev as CustomEvent<BeforeSave>).detail;
+      const vw = view;
+      if (!d || d.claimed || !vw || !lsp || readOnly || d.path !== gitPath) return;
+      const lang = languageIdFor(gitPath);
+      const format = editorSetting('editor.formatOnSave', lang) === true;
+      const actions = codeActionsOnSave(editorSetting('editor.codeActionsOnSave', lang));
+      if (!format && !actions.length) return;
+      d.claimed = true;
+      d.waits.push(runSaveParticipants(vw, { actions, format, signal: d.signal }));
+    };
+    window.addEventListener('gmd:before-save', on);
+    return () => window.removeEventListener('gmd:before-save', on);
+  });
 
   // Same command, reached from the palette instead of the keyboard.
   $effect(() => {

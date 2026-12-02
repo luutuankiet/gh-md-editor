@@ -1070,7 +1070,13 @@
       if (vw) pushOutline(vw);
     };
     window.addEventListener('gmd:outline-request', on);
-    return () => window.removeEventListener('gmd:outline-request', on);
+    // A tab replaced within the 200 ms debounce must not publish its outline
+    // afterwards: it would read props of a destroyed component, and could
+    // overwrite the sidebar outline of the tab that replaced it.
+    return () => {
+      window.removeEventListener('gmd:outline-request', on);
+      clearTimeout(outlineTimer);
+    };
   });
 
   // Palette toggle for the value cloak. Lives on a window event because a code

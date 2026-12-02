@@ -3,6 +3,7 @@
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { problems } from '../../lib/lsp/diag-store.svelte';
   import { toClipboard } from '../../lib/clipboard';
+  import { PATH_DND_MIME } from '../../lib/dnd';
   import { estimateTokens, formatTokens } from '../../lib/token-estimate';
 
   type EntryType = 'dir' | 'file' | 'link';
@@ -418,8 +419,13 @@
   function handleRowDragStart(e: DragEvent, node: TreeNode) {
     dragPaths = selected.has(node.path) && selected.size > 1 ? [...selected] : [node.path];
     if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
+      // copyMove: a drop on a folder moves, a drop on the editor opens. The
+      // editor reads only PATH_DND_MIME, which lists the files and leaves
+      // folders out, so a mixed drag still opens what can be opened.
+      e.dataTransfer.effectAllowed = 'copyMove';
       e.dataTransfer.setData(TREE_DND_MIME, dragPaths.join('\n'));
+      const files = dragPaths.filter((p) => (nodeAt(p)?.type ?? 'dir') !== 'dir');
+      if (files.length) e.dataTransfer.setData(PATH_DND_MIME, files.join('\n'));
     }
   }
 

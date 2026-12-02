@@ -2089,6 +2089,29 @@
   // Slot the dragged tab would occupy in the hovered strip, or null when the
   // pointer is over an editor body rather than a strip.
   let dropIndex = $state<number | null>(null);
+  // A drag that started in the explorer and carries files. The tab strip and
+  // editor body treat it like a tab drag: the same caret, overlay and zones.
+  let pathDrag = $state(false);
+  const isPathDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes(PATH_DND_MIME);
+  function clearDrop() {
+    dropTarget = null;
+    dropIndex = null;
+    pathDrag = false;
+  }
+  // The drag can end anywhere (back on the tree, outside the window, Escape),
+  // and only its source hears dragend. That event bubbles to window.
+  $effect(() => {
+    const end = () => { if (pathDrag || dropTarget) clearDrop(); };
+    window.addEventListener('dragend', end);
+    return () => window.removeEventListener('dragend', end);
+  });
+  // Leaving a strip or editor body for somewhere that does not accept the
+  // drop must not leave its overlay behind.
+  function handleDragLeave(e: DragEvent, groupId: number) {
+    const to = e.relatedTarget as Node | null;
+    if (to && (e.currentTarget as HTMLElement).contains(to)) return;
+    if (dropTarget?.groupId === groupId) { dropTarget = null; dropIndex = null; }
+  }
   // Right-click menu on a tab. x is clamped so the menu never opens past the
   // right edge when the tab sits at the end of a row.
   let tabMenu = $state<{ x: number; y: number; groupId: number; path: string } | null>(null);
@@ -2127,9 +2150,10 @@
   }
 
   function handleDragOver(e: DragEvent, groupId: number, tabstrip: boolean) {
-    if (!dragSrc) return;
+    if (!dragSrc && !isPathDrag(e)) return;
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (!dragSrc && !pathDrag) pathDrag = true;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = dragSrc ? 'move' : 'copy';
     let zone: 'center' | 'right' = 'center';
     if (tabstrip) {
       // Row-aware once the strip wraps: see dropSlot. Measured here rather
@@ -2148,7 +2172,15 @@
     }
   }
 
-  function handleDrop(targetId: number) {
+  function handleDrop(targetId: number, e?: DragEvent) {
+    if (!dragSrc && e && isPathDrag(e)) {
+      const paths = (e.dataTransfer?.getData(PATH_DND_MIME) ?? '').split('\n').filter(Boolean);
+      const zone = dropTarget?.zone ?? 'center';
+      const idx = dropIndex;
+      clearDrop();
+      void openDropped(paths, targetId, zone, idx);
+      return;
+    }
     const src = dragSrc;
     const zone = dropTarget?.zone ?? 'center';
     const idx = dropIndex;
@@ -2211,6 +2243,58 @@
       activeGroupId = targetId;
       if (srcGroup.tabs.length === 0) removeGroup(srcGroup.id);
     }
+  }
+
+  // Files dragged in from the explorer, as VS Code does it: dropped on an
+  // editor they open there as kept tabs; on its right side, in a new group to
+  // its right; on a tab strip, at that slot. A file already open elsewhere is
+  // moved there like a dragged tab, since one file never has two tabs here.
+  async function openDropped(paths: string[], targetId: number, zone: 'center' | 'right', idx: number | null) {
+    if (!paths.length) return;
+    let ti = groups.findIndex((g) => g.id === targetId);
+    if (ti < 0) return;
+    if (zone === 'right') {
+      // The file already fills this group on its own: a split would show it
+      // the same way, one group over.
+      const only = groups[ti].tabs;
+      if (paths.length === 1 && only.length === 1 && only[0].path === paths[0]) return;
+      const half = groups[ti].size / 2;
+      groups[ti].size = half;
+      groups.splice(ti + 1, 0, { id: nextGroupId++, size: half, tabs: [], activePath: null });
+      targetId = groups[ti + 1].id;
+      normalizeSizes();
+      idx = null;
+    }
+    let at = idx;
+    for (const path of paths) {
+      const owner = groups.find((g) => g.tabs.some((t) => t.path === path));
+      if (owner) {
+        dragSrc = { groupId: owner.id, path };
+        dropTarget = { groupId: targetId, zone: 'center' };
+        dropIndex = at;
+        handleDrop(targetId);
+      } else {
+        activeGroupId = targetId;
+        await openFile(path, { pinned: true });
+        const g = groups.find((x) => x.id === targetId);
+        const from = g ? g.tabs.findIndex((t) => t.path === path) : -1;
+        if (g && at !== null && from >= 0 && from !== at) {
+          const [tab] = g.tabs.splice(from, 1);
+          g.tabs.splice(Math.min(at, g.tabs.length), 0, tab);
+          settleSticky(g);
+        }
+      }
+      const g = groups.find((x) => x.id === targetId);
+      if (g?.tabs.some((t) => t.path === path)) {
+        g.activePath = path;
+        activeGroupId = g.id;
+      }
+      if (at !== null) at++;
+    }
+    // A move can empty the split it was meant to fill, if every file failed
+    // to land; never leave an empty group behind from a drop.
+    const g = groups.find((x) => x.id === targetId);
+    if (g && !g.tabs.length && groups.length > 1) removeGroup(g.id);
   }
 
   // Activity-bar click: switch view, or collapse the sidebar when the current
@@ -2667,11 +2751,12 @@
               tabindex="-1"
               use:keepActiveVisible={g.activePath}
               ondragover={(e) => handleDragOver(e, g.id, true)}
-              ondrop={(e) => { e.preventDefault(); handleDrop(g.id); }}
+              ondragleave={(e) => handleDragLeave(e, g.id)}
+              ondrop={(e) => { e.preventDefault(); handleDrop(g.id, e); }}
             >
               {#each g.tabs as tab, i (tab.path)}
                 {@const dir = tabLabels.get(g.id)?.get(tab.path) ?? ''}
-                {#if dragSrc && dropTarget?.groupId === g.id && dropIndex === i}
+                {#if (dragSrc || pathDrag) && dropTarget?.groupId === g.id && dropIndex === i}
                   <span class="tab-caret"></span>
                 {/if}
                 <div
@@ -2720,7 +2805,7 @@
                   {/if}
                 </div>
               {/each}
-              {#if dragSrc && dropTarget?.groupId === g.id && dropIndex === g.tabs.length}
+              {#if (dragSrc || pathDrag) && dropTarget?.groupId === g.id && dropIndex === g.tabs.length}
                 <span class="tab-caret"></span>
               {/if}
             </div>
@@ -2733,7 +2818,8 @@
             <div
               class="content"
               ondragover={(e) => handleDragOver(e, g.id, false)}
-              ondrop={(e) => { e.preventDefault(); handleDrop(g.id); }}
+              ondragleave={(e) => handleDragLeave(e, g.id)}
+              ondrop={(e) => { e.preventDefault(); handleDrop(g.id, e); }}
             >
               {#key g.activePath}
                 {#if at}

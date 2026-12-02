@@ -2205,6 +2205,11 @@
       // what makes an embedded terminal feel broken, so while the shell has
       // focus only the chords it has no claim on stay ours: the
       // Shift-augmented ones, and the two that act on the panel itself.
+      // Cmd on macOS is the exception: no shell ever receives it, so a Cmd
+      // chord left to the terminal goes to the browser instead (Cmd+G opens
+      // Firefox's find bar). Every Cmd chord stays ours; the ones no branch
+      // below handles, like Cmd+C and Cmd+V, are untouched and still copy
+      // and paste.
       if (e.key === 'Escape' && (tabMenu || rwMenu)) {
         e.preventDefault();
         tabMenu = null;
@@ -2213,8 +2218,9 @@
       }
       const inShell = !!(e.target as HTMLElement | null)?.closest?.('.xterm');
       const workbenchClaim =
-        (e.metaKey || e.ctrlKey) &&
-        (e.shiftKey || e.code === 'Digit1' || e.code === 'ArrowUp' || e.code === 'ArrowDown');
+        (e.metaKey && !e.ctrlKey && !e.altKey) ||
+        ((e.metaKey || e.ctrlKey) &&
+          (e.shiftKey || e.code === 'Digit1' || e.code === 'Digit5' || e.code === 'ArrowUp' || e.code === 'ArrowDown'));
       if (inShell && !workbenchClaim) return;
       // A peek's editor may show another file than the active tab; it saves
       // that file itself (lib/lsp/peek.ts).
@@ -2264,6 +2270,14 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'Digit1') {
         e.preventDefault();
         layout.showBottom = !layout.showBottom;
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'Digit5') {
+        // Open the panel on the terminal view and put the cursor in the shell.
+        // A hidden panel focuses its shell on reveal (or spawns one if none
+        // exists); an already visible one is told to take focus.
+        e.preventDefault();
+        layout.showBottom = true;
+        bottomView = 'terminal';
+        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('gmd:focus-terminal')));
       } else if (e.metaKey && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyF') {
         // Search editor: Ctrl+Shift+Cmd+F. Must sit before the Quick Open
         // branch below, which would otherwise swallow the chord. Matched on

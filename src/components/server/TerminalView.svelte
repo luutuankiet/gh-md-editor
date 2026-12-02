@@ -199,6 +199,14 @@
       });
     }
   });
+
+  // Cmd/Ctrl+5 when the panel is already showing: no visibility change fires
+  // the effect above, so the shell that is on screen takes focus on request.
+  $effect(() => {
+    const onFocus = () => { if (visible) term?.focus(); };
+    window.addEventListener('gmd:focus-terminal', onFocus);
+    return () => window.removeEventListener('gmd:focus-terminal', onFocus);
+  });
 </script>
 
 <div class="term-wrap" class:hidden={!visible}>

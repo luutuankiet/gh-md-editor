@@ -1,3 +1,11 @@
+<script lang="ts" module>
+  // The last reveal each file's editor has applied, by view key. A tab switch
+  // destroys and rebuilds this component while the tab keeps its reveal, so
+  // without this a stale reveal would re-run on every visit, and a new one
+  // could not tell itself apart from the saved scroll position.
+  const appliedReveal = new Map<string, number>();
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { EditorView, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
@@ -720,6 +728,10 @@
     const key = untrack(() => viewKey);
     if (!v || !key || scrollRestored || !hasDoc) return;
     scrollRestored = true;
+    // A reveal not yet applied (a search hit, a definition jump) decides
+    // where the view lands; the saved position would undo its scroll.
+    const r = untrack(() => reveal);
+    if (r && appliedReveal.get(key) !== r.seq) return;
     const anchor = untrack(() => tabViewOf(key))?.anchor;
     if (anchor) applyScrollAnchor(v, anchor);
   });
@@ -1958,6 +1970,13 @@
     const r = reveal;
     const v = view;
     if (!r || !v) return;
+    const rk = untrack(() => viewKey);
+    if (rk) {
+      if (appliedReveal.get(rk) === r.seq) return;
+      appliedReveal.set(rk, r.seq);
+    }
+    // This visit lands on the reveal; the saved position must not follow it.
+    scrollRestored = true;
     const doc = v.state.doc;
     const pos = doc.line(Math.min(Math.max(1, r.line), doc.lines)).from;
     // A resolved identifier outranks the line it was reported on: the caller

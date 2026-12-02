@@ -93,7 +93,8 @@ export interface SearchDone {
 export interface StreamHandlers {
   onFile: (path: string) => void;
   onHit: (line: number, text: string, cols: [number, number][], extra: HitExtra) => void;
-  onContext?: (line: number, text: string) => void;
+  // len is set when a long context line arrives cut to its first part.
+  onContext?: (line: number, text: string, len?: number) => void;
   // The current file reached the per-file cap; more matches exist in it.
   onCut?: (path: string, max: number) => void;
   // Called after each network chunk is parsed, so the caller can batch.
@@ -126,7 +127,7 @@ export async function streamSearch(params: URLSearchParams, h: StreamHandlers, s
         try { ev = JSON.parse(raw); } catch { continue; }
         if (ev.t === 'f') h.onFile(ev.path);
         else if (ev.t === 'm') h.onHit(ev.line, ev.text ?? '', ev.cols ?? [], { off: ev.off, len: ev.len, more: ev.more });
-        else if (ev.t === 'c') h.onContext?.(ev.line, ev.text ?? '');
+        else if (ev.t === 'c') h.onContext?.(ev.line, ev.text ?? '', ev.len);
         else if (ev.t === 'cut') h.onCut?.(ev.path, ev.max);
         else if (ev.t === 'done') fin = { matches: ev.matches ?? 0, files: ev.files ?? 0, truncated: !!ev.truncated, timedOut: !!ev.timedOut, preempted: !!ev.preempted, limit: ev.limit ?? 0 };
         else if (ev.t === 'err') h.onError(ev.error);

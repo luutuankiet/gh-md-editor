@@ -2380,7 +2380,8 @@
       if (inShell && !workbenchClaim) return;
       // A peek's editor may show another file than the active tab; it saves
       // that file itself (lib/lsp/peek.ts).
-      const inPeek = !!(e.target as HTMLElement | null)?.closest?.('.cm-peekCode');
+      // The search editor saves its edited lines into their files itself.
+      const inPeek = !!(e.target as HTMLElement | null)?.closest?.('.cm-peekCode, .se-body');
       if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS' && !inPeek) {
         e.preventDefault();
         if (activeTab) void saveTab(activeTab).then(() => window.dispatchEvent(new CustomEvent('gmd:git-refresh')));

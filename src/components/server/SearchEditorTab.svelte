@@ -1,17 +1,24 @@
 <script lang="ts">
   // VS Code-style search editor: every result of a workspace search laid out
-  // as one read-only document. A CodeMirror view rather than a Svelte list so
-  // Ctrl+F, selection, copy and the overview ruler come for free.
+  // as one document. A CodeMirror view rather than a Svelte list so Ctrl+F,
+  // find and replace, multiple cursors, copy, folding and the overview ruler
+  // come for free.
+  //
+  // The text of a result or context line can be edited; Save (Ctrl/Cmd+S)
+  // writes the edited lines back into their files. Headers, line numbers and
+  // line breaks are fixed, so the document keeps one line per file line and
+  // every doc line keeps pointing at the file line it came from.
   //
   // The tab holds only the query. Results are re-derived on every mount (a
   // reload, a tab switch back) from /api/search, never cached.
   import { onDestroy, onMount } from 'svelte';
-  import { EditorView, Decoration, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
-  import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state';
+  import { EditorView, Decoration, WidgetType, keymap, drawSelection, type DecorationSet } from '@codemirror/view';
+  import { Annotation, ChangeSet, EditorState, Transaction, StateEffect, StateField, type ChangeSpec, type Range } from '@codemirror/state';
+  import { codeFolding, foldGutter, foldKeymap, foldService, foldAll, unfoldAll } from '@codemirror/language';
   import { highlightTree } from '@lezer/highlight';
   import type { LanguageSupport } from '@codemirror/language';
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
-  import { defaultKeymap } from '@codemirror/commands';
+  import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { monokaiCodeBundle, monokaiCodeHighlight } from '../../lib/monokai-dimmed';
   import { describeFor } from '../../lib/lang-detect';
   import { fileIconUrl } from '../../lib/file-icons';
@@ -57,12 +64,21 @@
   let gen = 0;
 
   // Doc line (1-based) -> what it points at. Header and blank lines map to null.
-  let lineMap: Array<{ path: string; line: number; col?: [number, number] } | null> = [];
+  // pre and orig are set on lines that can be edited: the length of the
+  // line-number prefix, and the file line's text as the search saw it. A
+  // line shown cut down (a window into a long line) has neither.
+  type LineRef = { path: string; line: number; col?: [number, number]; pre?: number; orig?: string };
+  let lineMap: Array<LineRef | null> = [];
+  // Marks the document's own writes (the results streaming in), which the
+  // edit filter lets through.
+  const own = Annotation.define<boolean>();
   // Result paths come back relative to the server root; a workspace opened on
   // a subfolder shows them relative to that subfolder instead, as VS Code does.
   const shown = (p: string) => (folder && p.startsWith(folder + '/') ? p.slice(folder.length + 1) : p);
   // Doc line of each file header, in order, for the sticky header.
   let fileHeads: Array<{ ln: number; path: string; text: string }> = [];
+  // Doc line of a header -> its index in fileHeads, for folding.
+  const headIndex = new Map<number, number>();
   let sticky = $state<{ ln: number; path: string; text: string } | null>(null);
   let stickyNow: { ln: number; path: string; text: string } | null = null;
   // The header of the file whose lines sit at the top of the view stays pinned
@@ -99,6 +115,68 @@
       return set;
     },
     provide: (f) => EditorView.decorations.from(f),
+  });
+
+  // Edits are kept to the text of editable lines. Anything else in a user
+  // change (a line number, a header, a line break) is dropped, so a Replace
+  // All over the whole document touches only result text.
+  const editFilter = EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged || tr.annotation(own)) return tr;
+    const doc = tr.startState.doc;
+    const kept: ChangeSpec[] = [];
+    let dropped = false;
+    tr.changes.iterChanges((fromA, toA, _fb, _tb, ins) => {
+      const ln = doc.lineAt(fromA);
+      const m = lineMap[ln.number];
+      if (ins.lines > 1 || toA > ln.to || !m || m.pre == null || fromA < ln.from + m.pre) { dropped = true; return; }
+      kept.push({ from: fromA, to: toA, insert: ins });
+    });
+    if (!dropped) return tr;
+    if (!kept.length) return [];
+    const changes = ChangeSet.of(kept, doc.length);
+    return { changes, selection: tr.startState.selection.map(changes, 1), userEvent: tr.annotation(Transaction.userEvent), scrollIntoView: tr.scrollIntoView };
+  });
+
+  // Doc lines whose text differs from the file. Recomputed for the lines a
+  // change touched; `recheck` asks for every line after a save.
+  const recheck = StateEffect.define<null>();
+  const isDirty = (doc: EditorState['doc'], n: number) => {
+    const m = lineMap[n];
+    return !!m && m.orig != null && m.pre != null && doc.line(n).text.slice(m.pre) !== m.orig;
+  };
+  const dirtyDeco = Decoration.line({ class: 'cm-se-dirty' });
+  const dirtyField = StateField.define<Set<number>>({
+    create: () => new Set(),
+    update(set, tr) {
+      if (tr.effects.some((e) => e.is(clearDecos))) return new Set();
+      if (tr.effects.some((e) => e.is(recheck))) {
+        const next = new Set<number>();
+        for (const n of set) if (isDirty(tr.state.doc, n)) next.add(n);
+        return next;
+      }
+      if (!tr.docChanged || tr.annotation(own)) return set;
+      const next = new Set(set);
+      tr.changes.iterChangedRanges((_fa, _ta, fromB, toB) => {
+        const doc = tr.state.doc;
+        for (let n = doc.lineAt(fromB).number, end = doc.lineAt(toB).number; n <= end; n++) {
+          if (isDirty(doc, n)) next.add(n); else next.delete(n);
+        }
+      });
+      return next;
+    },
+  });
+  const dirtyDecos = EditorView.decorations.compute([dirtyField], (state) =>
+    Decoration.set([...state.field(dirtyField)].sort((a, b) => a - b).map((n) => dirtyDeco.range(state.doc.line(n).from))));
+
+  // Each file's results fold under its header line, as in VS Code.
+  const foldFiles = foldService.of((state, from, to) => {
+    const ln = state.doc.lineAt(from).number;
+    const i = headIndex.get(ln);
+    if (i == null) return null;
+    const next = fileHeads[i + 1];
+    const last = next ? next.ln - 2 : state.doc.lines;
+    if (last <= ln) return null;
+    return { from: to, to: state.doc.line(last).to };
   });
 
   const matchDeco = Decoration.mark({ class: 'cm-se-match' });
@@ -162,6 +240,54 @@
     return true;
   }
 
+  // Edited lines, and the save that writes them into their files.
+  let dirtyCount = $state(0);
+  let saving = $state(false);
+  let saveNote = $state<string | null>(null);
+
+  async function saveEdits(): Promise<boolean> {
+    if (!view || saving) return true;
+    const v = view;
+    const set = v.state.field(dirtyField);
+    if (!set.size) return true;
+    const byPath = new Map<string, Array<{ n: number; line: number; from: string; to: string }>>();
+    for (const n of set) {
+      const m = lineMap[n];
+      if (!m || m.pre == null || m.orig == null) continue;
+      const to = v.state.doc.line(n).text.slice(m.pre);
+      const list = byPath.get(m.path) ?? [];
+      list.push({ n, line: m.line, from: m.orig, to });
+      byPath.set(m.path, list);
+    }
+    saving = true;
+    saveNote = null;
+    try {
+      const files = [...byPath].map(([path, lines]) => ({ path, lines: lines.map(({ line, from, to }) => ({ line, from, to })) }));
+      const res = await fetch('/api/edit-lines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ files }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { saveNote = body?.error ?? `HTTP ${res.status}`; return true; }
+      // A line the server wrote now reads as the file does. A skipped line
+      // stays marked, so it is not lost.
+      let skipped = 0;
+      for (const r of body.files ?? []) {
+        const lines = byPath.get(r.path) ?? [];
+        if (r.skipped || r.error) { skipped += r.skipped ?? lines.length; continue; }
+        for (const l of lines) { const m = lineMap[l.n]; if (m) m.orig = l.to; }
+      }
+      if (view === v) v.dispatch({ effects: recheck.of(null) });
+      const nFiles = (body.files ?? []).filter((f: any) => f.changed).length;
+      saveNote = `Saved ${body.changed} line${body.changed === 1 ? '' : 's'} in ${nFiles} file${nFiles === 1 ? '' : 's'}`
+        + (skipped ? `; ${skipped} not saved because the file changed since the search (search again to refresh)` : '');
+      // Open tabs re-check the disk: clean ones reload, dirty ones warn.
+      window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+    } catch (e) {
+      saveNote = String((e as Error)?.message ?? e);
+    } finally {
+      saving = false;
+    }
+    return true;
+  }
+
   // One cache per page load: a grammar loads once however many tabs ask.
   const langCache = new Map<string, Promise<LanguageSupport | null>>();
   function langFor(path: string): Promise<LanguageSupport | null> {
@@ -192,7 +318,8 @@
 
   // ctx marks a context line around a match: openable, never counted or ticked.
   // at: the first match in whole-line columns, for selecting it on open.
-  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean; at?: [number, number] };
+  // exact: text is the whole file line, unaltered, so it can be edited.
+  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean; at?: [number, number]; exact?: boolean };
   // cut: the server stopped at its per-file cap; the file has more matches.
   type FileHits = { path: string; hits: Hit[]; cut?: number };
 
@@ -205,13 +332,15 @@
     done = null;
     lineMap = [null];
     fileHeads = [];
+    headIndex.clear();
+    saveNote = null;
     sticky = stickyNow = null;
     const head = header(o);
     // Line after the header block holds the running count; its line number
     // never moves, so later appends can address it by number.
     const countLine = head.length + 1;
     const docText = [...head, o.q.trim() ? 'Searching...' : 'Type a query above and press Enter.'].join('\n');
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: docText }, effects: clearDecos.of(null) });
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: docText }, effects: clearDecos.of(null), annotations: own.of(true) });
     for (let i = 0; i < head.length + 1; i++) lineMap.push(null);
     view.dispatch({ effects: addDecos.of(head.filter((l) => l).map((_, i) => metaDeco.range(view!.state.doc.line(i + 1).from))) });
     summary = '';
@@ -248,6 +377,7 @@
         ln += 2;
         lineMap.push({ path: f.path, line: 1 });
         const fileLn = ln;
+        headIndex.set(fileLn, fileHeads.length);
         fileHeads.push({ ln: fileLn, path: f.path, text: headText });
         decos.push({ ln: fileLn, build: (from) => [fileLineDeco.range(from), Decoration.widget({ widget: new IconWidget(f.path), side: -1 }).range(from)] });
         const w = String(f.hits.reduce((m, h) => Math.max(m, h.line), 0)).length;
@@ -262,7 +392,7 @@
           add.push(pre + h.text);
           ln++;
           lns.push(ln);
-          lineMap.push({ path: f.path, line: h.line, col: h.at });
+          lineMap.push(h.exact ? { path: f.path, line: h.line, col: h.at, pre: pre.length, orig: h.text } : { path: f.path, line: h.line, col: h.at });
           prefix.push(pre.length);
           const cols = h.cols;
           decos.push({
@@ -280,7 +410,7 @@
       if (add.length) changes.push({ from: v.state.doc.length, to: v.state.doc.length, insert: '\n' + add.join('\n') });
       // The leading newline ends the current last line, so the first appended
       // entry (a blank separator) lands on doc.lines + 1, as `ln` counted.
-      v.dispatch({ changes });
+      v.dispatch({ changes, annotations: own.of(true) });
       if (done) summary = countText(true, truncated);
       const doc = v.state.doc;
       v.dispatch({ effects: addDecos.of(decos.flatMap((d) => d.build(doc.line(d.ln).from))) });
@@ -300,7 +430,9 @@
           const f = files[files.length - 1];
           if (!f) return;
           // One result per doc line: a stray newline would shift every map entry.
-          let t = text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' ');
+          const whole = text.replace(/\r?\n$/, '');
+          let t = whole.replace(/[\r\n]/g, ' ');
+          const exact = t === whole && !x.off && !x.more && !(x.len && text.length < x.len);
           // A long line arrives as a window starting at x.off; cols address the
           // whole line, so shift them onto the window (plus the leading
           // ellipsis), or the deco filter below drops every match on it.
@@ -310,17 +442,19 @@
           if (off) t = '…' + t;
           if (x.len && off + text.length < x.len) t += '…';
           if (x.more) t += `  (+${x.more} more on this line)`;
-          f.hits.push({ line, text: t, cols: cut, at: cols[0] });
+          f.hits.push({ line, text: t, cols: cut, at: cols[0], exact });
           total++;
         },
         onCut: (path, max) => {
           const f = files[files.length - 1];
           if (f && f.path === path) f.cut = max;
         },
-        onContext: (line, text) => {
+        onContext: (line, text, len) => {
           const f = files[files.length - 1];
           if (!f) return;
-          f.hits.push({ line, text: text.replace(/\r?\n$/, '').replace(/[\r\n]/g, ' '), cols: [], ctx: true });
+          const whole = text.replace(/\r?\n$/, '');
+          const t = whole.replace(/[\r\n]/g, ' ');
+          f.hits.push({ line, text: t, cols: [], ctx: true, exact: t === whole && !len });
         },
         onChunk: () => {
           const now = performance.now();
@@ -389,9 +523,21 @@
       state: EditorState.create({
         doc: '',
         extensions: [
-          EditorState.readOnly.of(true),
           monokaiCodeBundle,
           decoField,
+          editFilter,
+          dirtyField,
+          dirtyDecos,
+          history(),
+          // Ctrl/Cmd+D adds the next occurrence as another cursor; Alt+click
+          // adds a cursor (Ctrl/Cmd+click opens the result instead). Copy
+          // with several selections copies each, one per line.
+          EditorState.allowMultipleSelections.of(true),
+          EditorView.clickAddsSelectionRange.of((e) => e.altKey),
+          drawSelection(),
+          foldFiles,
+          codeFolding({ placeholderText: '…' }),
+          foldGutter(),
           highlightSelectionMatches(),
           overviewRuler([matchTicks]),
           keymap.of([
@@ -402,10 +548,17 @@
             { key: 'F4', run: (v) => step(v, 1), shift: (v) => step(v, -1) },
             { key: 'Mod-Shift-r', run: () => { run(); return true; } },
             { key: 'Alt-l', run: () => { toggleContext(); return true; } },
+            { key: 'Mod-s', run: () => { void saveEdits(); return true; } },
+            ...foldKeymap,
             ...searchKeymap,
+            ...historyKeymap,
             ...defaultKeymap,
           ]),
-          EditorView.updateListener.of((u) => { if (u.docChanged || u.viewportChanged || u.geometryChanged) updateSticky(); }),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged || u.viewportChanged || u.geometryChanged) updateSticky();
+            const n = u.state.field(dirtyField).size;
+            if (n !== dirtyCount) dirtyCount = n;
+          }),
           EditorView.domEventHandlers({
             scroll: () => { updateSticky(); return false; },
             mousedown: (e, v) => {
@@ -428,6 +581,9 @@
             '.cm-se-file': { color: '#e0e0e0', fontWeight: '600' },
             '.cm-se-lno': { color: '#7a7a7a' },
             '.cm-se-match': { backgroundColor: 'rgba(234,92,0,0.33)', outline: '1px solid rgba(234,92,0,0.6)', borderRadius: '2px' },
+            '.cm-se-dirty': { backgroundColor: 'rgba(27,129,168,0.18)', boxShadow: 'inset 3px 0 0 #1b81a8' },
+            '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', color: '#c5c5c5' },
+            '.cm-gutters': { backgroundColor: 'transparent', border: 'none' },
             '.cm-se-icon': { width: '14px', height: '14px', verticalAlign: '-2px', marginRight: '6px' },
           }),
         ],
@@ -495,7 +651,15 @@
         {:else if done.limit < MAX_LIMIT}<span>Showing the first {done.limit.toLocaleString()}. <button class="link" onclick={() => commit({ limit: nextLimit })}>Search again showing up to {nextLimit.toLocaleString()}</button></span>
         {:else}<span>Showing the first {done.limit.toLocaleString()}, the most a search returns.</span>{/if}
       {/if}
-      <span class="hint">Double-click any result or context line to open it there</span>
+      {#if dirtyCount}
+        <span class="dirty">{dirtyCount} edited line{dirtyCount === 1 ? '' : 's'}
+          <button class="link" disabled={saving} onclick={() => void saveEdits()}>Save to files</button>
+          <button class="link" disabled={saving} onclick={() => run()}>Discard</button></span>
+      {:else if saveNote}<span>{saveNote}</span>{/if}
+      <span class="hint">
+        <button class="link" title="Collapse all files (Ctrl+Alt+[)" onclick={() => view && foldAll(view)}>Collapse all</button>
+        <button class="link" title="Expand all files (Ctrl+Alt+])" onclick={() => view && unfoldAll(view)}>Expand all</button>
+        Double-click to open; edit result text and Ctrl/Cmd+S to save it into the files</span>
     </div>
   </div>
   <div class="se-body" bind:this={host}>
@@ -518,7 +682,8 @@
   button:hover { background: #333; }
   button.on { border-color: #007fd4; background: rgba(0, 127, 212, 0.25); color: #fff; }
   .status { font-size: 12px; color: #888; display: flex; gap: 12px; }
-  .status .hint { margin-left: auto; }
+  .status .hint { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .status .dirty { color: #4daafc; display: flex; gap: 8px; }
   .err { color: #f48771; white-space: pre-wrap; font-family: var(--mono, monospace); }
   .status .link { background: none; border: 0; padding: 0; color: #4daafc; cursor: pointer; font: inherit; text-decoration: underline; }
   .se-body { flex: 1; min-height: 0; position: relative; }

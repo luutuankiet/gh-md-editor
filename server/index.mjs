@@ -1417,6 +1417,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/upload' && req.method === 'POST') return await apiUpload(req, res);
     if (url.pathname === '/api/search' && req.method === 'GET') return apiSearch(req, res, url.searchParams);
     if (url.pathname === '/api/replace' && req.method === 'POST') return await apiReplace(req, res);
+    if (url.pathname === '/api/edit-lines' && req.method === 'POST') return await apiEditLines(req, res);
     if (url.pathname === '/api/defs' && req.method === 'GET') return apiDefs(req, res, url.searchParams);
     if (url.pathname === '/api/resolveimport' && req.method === 'GET') return await apiResolveImport(res, url.searchParams);
     if (url.pathname === '/api/context' && req.method === 'GET') return await apiContext(res, url.searchParams);
@@ -2117,6 +2118,71 @@ async function apiReplace(req, res) {
     }
   }
   sendJson(res, 200, { replaced: total, files: out });
+}
+
+// --- search editor: write edited result lines back -------------------------
+//
+//   POST /api/edit-lines  {files: [{path, lines: [{line, from, to}]}]}
+//   → {changed, files: [{path, changed, skipped, error?}]}
+//
+// Each edited line names the text the search showed (from) and the text to
+// write (to). A line whose text on disk is no longer `from` is skipped, never
+// overwritten: the file changed since the search ran. Line endings, including
+// a missing final newline, are kept as they are.
+
+async function editLinesInFile(rel, lines) {
+  const abs = resolveSafe(rel);
+  if (!abs) return { path: rel, changed: 0, skipped: lines.length, error: 'path escapes root' };
+  const buf = await fs.readFile(abs);
+  const text = buf.toString('utf8');
+  if (looksBinary(buf) || !Buffer.from(text, 'utf8').equals(buf)) {
+    return { path: rel, changed: 0, skipped: lines.length, error: 'not a UTF-8 text file' };
+  }
+  const parts = text.split(/(\r\n|\n|\r)/);
+  let changed = 0;
+  let skipped = 0;
+  for (const l of lines) {
+    const idx = (l.line - 1) * 2;
+    if (!Number.isInteger(l.line) || l.line < 1 || typeof l.from !== 'string' || typeof l.to !== 'string'
+      || /[\r\n]/.test(l.to) || parts[idx] !== l.from) { skipped++; continue; }
+    parts[idx] = l.to;
+    changed++;
+  }
+  if (changed) {
+    const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.gmd-tmp-${process.pid}`);
+    try {
+      await fs.writeFile(tmp, parts.join(''), 'utf8');
+      await commitTemp(tmp, abs);
+    } catch (e) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+  }
+  return { path: rel, changed, skipped };
+}
+
+async function apiEditLines(req, res) {
+  let body;
+  try {
+    body = JSON.parse((await readBody(req)).toString('utf8'));
+  } catch {
+    return sendJson(res, 400, { error: 'invalid JSON body' });
+  }
+  const files = body?.files;
+  if (!Array.isArray(files)) return sendJson(res, 400, { error: 'files required' });
+  const out = [];
+  let total = 0;
+  for (const f of files) {
+    if (typeof f?.path !== 'string' || !Array.isArray(f.lines)) continue;
+    try {
+      const r = await editLinesInFile(f.path, f.lines);
+      total += r.changed;
+      out.push(r);
+    } catch (e) {
+      out.push({ path: f.path, changed: 0, skipped: f.lines.length, error: String(e.message ?? e) });
+    }
+  }
+  sendJson(res, 200, { changed: total, files: out });
 }
 
 // --- git (source control) ---------------------------------------------------

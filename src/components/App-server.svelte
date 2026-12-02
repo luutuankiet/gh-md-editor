@@ -3077,8 +3077,10 @@
   .app {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    width: 100vw;
+    /* Viewport units are not zoomed: divided by gh-md-editor.window.zoom so the
+       zoomed app still fills the window. */
+    height: calc(100vh / var(--gmd-zoom, 1));
+    width: calc(100vw / var(--gmd-zoom, 1));
     overflow: hidden;
     background: #1e1e1e;
     color: #c5c8c6;

@@ -29,6 +29,10 @@ export interface SettingDef {
   perLanguage?: boolean;
   // Read once when a view opens; open views keep the old value.
   reopen?: boolean;
+  // A `gh-md-editor.` key that wins over this VS Code key when set, so a
+  // settings.json shared with VS Code can size this editor without touching
+  // VS Code. Reading the VS Code key with `setting()` already applies it.
+  overrides?: string;
 }
 
 export const SETTINGS: SettingDef[] = [
@@ -119,6 +123,49 @@ export const SETTINGS: SettingDef[] = [
     max: 150,
     default: 0,
     desc: 'Line height. 0 keeps the built-in height, a value below 8 multiplies the font size, and a larger value is pixels, as in VS Code.',
+  },
+  // Size of the whole app
+  {
+    key: 'gh-md-editor.window.zoom',
+    cat: 'Gh-md-editor › Window',
+    title: 'Zoom',
+    type: 'number',
+    int: true,
+    min: 50,
+    max: 300,
+    default: 100,
+    desc: 'Scale of the whole app in percent: explorer, tabs, panels, editors and terminals together. 100 is normal size. It stacks with the browser zoom (Cmd/Ctrl + and -), which this editor leaves alone.',
+  },
+  {
+    key: 'gh-md-editor.editor.fontSize',
+    cat: 'Gh-md-editor › Editor › Font',
+    title: 'Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: null,
+    overrides: 'editor.fontSize',
+    desc: 'Editor › Font: Font Size for this editor only. Wins over editor.fontSize and leaves VS Code alone.',
+  },
+  {
+    key: 'gh-md-editor.editor.fontFamily',
+    cat: 'Gh-md-editor › Editor › Font',
+    title: 'Font Family',
+    type: 'string',
+    default: null,
+    overrides: 'editor.fontFamily',
+    desc: 'Editor › Font: Font Family for this editor only. Wins over editor.fontFamily and leaves VS Code alone.',
+  },
+  {
+    key: 'gh-md-editor.editor.lineHeight',
+    cat: 'Gh-md-editor › Editor › Font',
+    title: 'Line Height',
+    type: 'number',
+    min: 0,
+    max: 150,
+    default: null,
+    overrides: 'editor.lineHeight',
+    desc: 'Editor › Font: Line Height for this editor only. Wins over editor.lineHeight and leaves VS Code alone.',
   },
   {
     key: 'editor.tabSize',
@@ -363,6 +410,28 @@ export const SETTINGS: SettingDef[] = [
     optionDesc: ['Ask before the browser tab closes or reloads', 'Treated as always: a browser cannot tell how the tab is being closed', 'Never ask'],
     desc: 'Ask before the page is closed or reloaded. Unsaved edits are kept as drafts either way.',
   },
+  // Markdown
+  {
+    key: 'markdown.preview.fontSize',
+    cat: 'Markdown › Preview',
+    title: 'Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: 16,
+    desc: 'Font size in pixels of the markdown preview. Headings scale with it. VS Code defaults to 14.',
+  },
+  {
+    key: 'gh-md-editor.markdown.preview.fontSize',
+    cat: 'Gh-md-editor › Markdown',
+    title: 'Preview Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: null,
+    overrides: 'markdown.preview.fontSize',
+    desc: 'Markdown › Preview: Font Size for this editor only. Wins over markdown.preview.fontSize and leaves VS Code alone.',
+  },
   // Git
   {
     key: 'git.blame.editorDecoration.enabled',
@@ -408,6 +477,37 @@ export const SETTINGS: SettingDef[] = [
     max: 3,
     default: 1,
     desc: 'Line height as a multiple of the font size.',
+  },
+  {
+    key: 'gh-md-editor.terminal.fontSize',
+    cat: 'Gh-md-editor › Terminal',
+    title: 'Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: null,
+    overrides: 'terminal.integrated.fontSize',
+    desc: 'Terminal: Font Size for this editor only. Wins over terminal.integrated.fontSize and leaves VS Code alone.',
+  },
+  {
+    key: 'gh-md-editor.terminal.fontFamily',
+    cat: 'Gh-md-editor › Terminal',
+    title: 'Font Family',
+    type: 'string',
+    default: null,
+    overrides: 'terminal.integrated.fontFamily',
+    desc: 'Terminal: Font Family for this editor only. Wins over terminal.integrated.fontFamily and leaves VS Code alone.',
+  },
+  {
+    key: 'gh-md-editor.terminal.lineHeight',
+    cat: 'Gh-md-editor › Terminal',
+    title: 'Line Height',
+    type: 'number',
+    min: 1,
+    max: 3,
+    default: null,
+    overrides: 'terminal.integrated.lineHeight',
+    desc: 'Terminal: Line Height for this editor only. Wins over terminal.integrated.lineHeight and leaves VS Code alone.',
   },
   {
     key: 'terminal.integrated.cursorBlinking',
@@ -456,6 +556,16 @@ export async function writeUserSetting(key: string, value: unknown): Promise<voi
 }
 
 export const SETTING_BY_KEY = new Map(SETTINGS.map((d) => [d.key, d]));
+// VS Code key -> the gh-md-editor key that wins over it.
+const OVERRIDDEN_BY = new Map(SETTINGS.filter((d) => d.overrides).map((d) => [d.overrides!, d]));
+
+// Whether the user set this key, or the gh-md-editor key that wins over it,
+// as opposed to it falling back to its default.
+export function settingIsSet(key: string): boolean {
+  const o = OVERRIDDEN_BY.get(key);
+  if (o && editorSetting(o.key) != null) return true;
+  return editorSetting(key) !== undefined;
+}
 
 // Why a value cannot be used for this setting, or null when it can.
 export function settingError(d: SettingDef, v: unknown): string | null {
@@ -483,6 +593,11 @@ export function settingError(d: SettingDef, v: unknown): string | null {
 // The value in effect: a `[language]` block, then the files in order, then the
 // default. A value of the wrong type is ignored, as VS Code does.
 export function setting<T = unknown>(key: string, languageId?: string | null): T {
+  const o = OVERRIDDEN_BY.get(key);
+  if (o) {
+    const v = editorSetting(o.key, o.perLanguage ? languageId : null);
+    if (v !== undefined && v !== null && !settingError(o, v)) return v as T;
+  }
   const d = SETTING_BY_KEY.get(key);
   const v = editorSetting(key, d?.perLanguage ? languageId : null);
   if (v === undefined || (d && settingError(d, v))) return (d?.default ?? undefined) as T;
@@ -497,13 +612,21 @@ if (typeof window !== 'undefined') {
     $effect(() => {
       const root = document.documentElement.style;
       const put = (name: string, v: string | null) => (v === null ? root.removeProperty(name) : root.setProperty(name, v));
-      const size = editorSetting('editor.fontSize') === undefined ? null : setting<number>('editor.fontSize');
+      const size = settingIsSet('editor.fontSize') ? setting<number>('editor.fontSize') : null;
       put('--gmd-editor-font-size', size === null ? null : `${size}px`);
       const family = setting<string>('editor.fontFamily');
-      put('--gmd-editor-font-family', editorSetting('editor.fontFamily') === undefined || !family.trim() ? null : family);
+      put('--gmd-editor-font-family', !settingIsSet('editor.fontFamily') || !family.trim() ? null : family);
       // VS Code: 0 is automatic, below 8 a multiple of the font size, else pixels.
       const lh = setting<number>('editor.lineHeight');
       put('--gmd-editor-line-height', !lh ? null : lh < 8 ? String(lh) : `${lh}px`);
+      const md = settingIsSet('markdown.preview.fontSize') ? setting<number>('markdown.preview.fontSize') : null;
+      put('--gmd-preview-font-size', md === null ? null : `${md}px`);
+      // The whole app, through CSS zoom on the page root: every px size in
+      // every component scales with it, and the root's 100vh/100vw sizes are
+      // divided back (App-server.svelte) so the zoomed app fills the window.
+      const zoom = setting<number>('gh-md-editor.window.zoom') / 100;
+      root.zoom = zoom === 1 ? '' : String(zoom);
+      put('--gmd-zoom', zoom === 1 ? null : String(zoom));
     });
   });
 }

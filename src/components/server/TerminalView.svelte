@@ -10,11 +10,17 @@
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
+  // The app zoom (gh-md-editor.window.zoom). Inside a CSS-zoomed page xterm
+  // maps the mouse to the wrong cell (it divides window coordinates by its
+  // unzoomed cell size), so the terminal undoes the zoom on its own element
+  // and takes it as a bigger font instead.
+  const appZoom = $derived(setting<number>('gh-md-editor.window.zoom') / 100);
+
   // The terminal.integrated.* settings an open terminal can take on the fly.
   function termLook() {
     return {
       fontFamily: setting<string>('terminal.integrated.fontFamily') || TERM_FONT,
-      fontSize: setting<number>('terminal.integrated.fontSize'),
+      fontSize: Math.round(setting<number>('terminal.integrated.fontSize') * appZoom * 10) / 10,
       lineHeight: setting<number>('terminal.integrated.lineHeight'),
       cursorBlink: setting<boolean>('terminal.integrated.cursorBlinking'),
       cursorStyle: setting<'block' | 'line' | 'underline'>('terminal.integrated.cursorStyle') === 'line' ? 'bar' as const : setting<'block' | 'underline'>('terminal.integrated.cursorStyle'),
@@ -349,7 +355,7 @@
 </script>
 
 <div class="term-wrap" class:hidden={!visible}>
-  <div class="term" bind:this={root}></div>
+  <div class="term" bind:this={root} style:zoom={appZoom === 1 ? null : String(1 / appZoom)}></div>
   {#if findOpen}
     <div class="term-find" role="search">
       <div class="find-box">

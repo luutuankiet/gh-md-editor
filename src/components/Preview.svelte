@@ -476,7 +476,7 @@
        em-based font-sizes (2em / 1.5em / 1.25em / 1em / .875em — see
        node_modules/github-markdown-css/github-markdown-light.css:86,291,297,302,307)
        so they propagate the calc multiplication automatically. */
-    font-size: calc(16px * var(--app-zoom, 1)) !important;
+    font-size: calc(var(--gmd-preview-font-size, 16px) * var(--app-zoom, 1)) !important;
   }
 
   /* v0.7.0 — dark theme via class on .preview-container.theme-dark instead of

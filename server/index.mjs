@@ -128,7 +128,7 @@ try {
 } catch { /* no prebuilt for this platform — fall back below */ }
 if (!rgBin && onPath('rg')) rgBin = 'rg';
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { accessSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -4804,11 +4804,154 @@ function lspFailForwarded(s, why) {
   s.forwarded.clear();
 }
 
+// workspace/didChangeWatchedFiles, the way VS Code feeds it. Servers only
+// learn that a package was installed (`uv add`, `npm i`, `go get`) through
+// this notification; without it their import resolution stays as it was at
+// startup until a restart. The bridge advertises dynamic registration, and
+// once a server registers watchers it watches the server's folder, plus any
+// relative-pattern base outside it (pyright's library roots), and forwards
+// every change. Servers filter by their own globs, so no glob matching here.
+// Package folders (site-packages, node_modules, Go's module cache) are
+// watched at their top level only: an install always creates a new
+// top-level entry there (foo/, foo-1.0.dist-info/), and walking them would
+// exhaust inotify watches.
+const LSP_WATCH_SKIP = new Set(['.git', '.hg', '.svn', '__pycache__', '.mypy_cache', '.ruff_cache', '.pytest_cache', '.tox', '.nox']);
+const LSP_WATCH_SHALLOW = new Set(['site-packages', 'dist-packages', 'node_modules']);
+const LSP_WATCH_MAX_DIRS = 4000;
+
+function lspWatchStart(s) {
+  const regs = s.watchRegs;
+  if (!regs?.size) return lspWatchStop(s);
+  const roots = new Set([s.folderAbs]);
+  for (const watchers of regs.values()) {
+    for (const w of watchers) {
+      const base = typeof w?.globPattern === 'object' ? w.globPattern.baseUri : null;
+      const uri = typeof base === 'string' ? base : base?.uri;
+      if (typeof uri !== 'string' || !uri.startsWith('file:')) continue;
+      try {
+        const abs = fileURLToPath(uri);
+        if (abs !== s.folderAbs && !abs.startsWith(s.folderAbs + path.sep)) roots.add(abs);
+      } catch {}
+    }
+  }
+  if (!s.watch) s.watch = { dirs: new Map(), pending: new Map(), timer: null, capped: false };
+  for (const r of roots) lspWatchDir(s, r, lspWatchDepth(r));
+}
+
+// Infinity for ordinary trees; 0 for a package folder, whose own top level
+// is the only thing an install changes.
+function lspWatchDepth(dir) {
+  const parts = dir.split(path.sep);
+  return parts.some((p) => LSP_WATCH_SHALLOW.has(p)) ? 0 : Infinity;
+}
+
+function lspWatchDir(s, dir, depth) {
+  const w = s.watch;
+  if (!w || w.dirs.has(dir)) return;
+  if (w.dirs.size >= LSP_WATCH_MAX_DIRS) {
+    if (!w.capped) lspLog(s, 'bridge', `file watching stopped adding folders at ${LSP_WATCH_MAX_DIRS}`);
+    w.capped = true;
+    return;
+  }
+  let watcher;
+  try {
+    watcher = fsWatch(dir, { persistent: false }, (type, name) => {
+      if (name) lspWatchEvent(s, dir, String(name), depth);
+    });
+  } catch { return; }
+  watcher.on('error', () => { watcher.close(); w.dirs.delete(dir); });
+  w.dirs.set(dir, watcher);
+  if (depth <= 0) return;
+  fs.readdir(dir, { withFileTypes: true }).then((ents) => {
+    for (const e of ents) {
+      if (!e.isDirectory() || LSP_WATCH_SKIP.has(e.name)) continue;
+      const child = path.join(dir, e.name);
+      // A package folder found while walking is watched at its top level.
+      lspWatchDir(s, child, LSP_WATCH_SHALLOW.has(e.name) ? 0 : depth - 1);
+    }
+  }, () => {});
+}
+
+function lspWatchEvent(s, dir, name, depth) {
+  const w = s.watch;
+  if (!w || LSP_WATCH_SKIP.has(name.split(path.sep)[0])) return;
+  w.pending.set(path.join(dir, name), depth);
+  clearTimeout(w.timer);
+  // An install writes thousands of files; one batch after it settles.
+  w.timer = setTimeout(() => lspWatchFlush(s), 300);
+}
+
+async function lspWatchFlush(s) {
+  const w = s.watch;
+  if (!w) return;
+  const batch = [...w.pending];
+  w.pending.clear();
+  const changes = [];
+  for (const [abs, parentDepth] of batch) {
+    let st = null;
+    try { st = statSync(abs); } catch {}
+    // 1 Created, 2 Changed, 3 Deleted. A known folder or an existing file
+    // seen before is a change; anything new is a creation.
+    let type;
+    if (!st) {
+      type = 3;
+      const gone = w.dirs.get(abs);
+      if (gone) { gone.close(); w.dirs.delete(abs); }
+    } else if (st.isDirectory()) {
+      type = w.dirs.has(abs) ? 2 : 1;
+      if (parentDepth > 0) lspWatchDir(s, abs, LSP_WATCH_SHALLOW.has(path.basename(abs)) ? 0 : parentDepth - 1);
+    } else {
+      type = Date.now() - st.birthtimeMs < 2000 ? 1 : 2;
+    }
+    changes.push({ uri: pathToFileURL(abs).href, type });
+  }
+  if (!changes.length || s.state === 'exited') return;
+  lspLog(s, 'bridge', `didChangeWatchedFiles: ${changes.length} change(s), e.g. ${path.relative(s.folderAbs, fileURLToPath(changes[0].uri)) || '.'}`);
+  lspSendServer(s, { jsonrpc: '2.0', method: 'workspace/didChangeWatchedFiles', params: { changes } });
+  // A pull-only server (TypeScript 7) never says its results changed; ask
+  // again once it has had time to reload what moved.
+  if (s.pullDiagnostics) {
+    clearTimeout(w.repull);
+    w.repull = setTimeout(() => { for (const uri of s.openDocs()) lspSchedulePull(s, uri); }, 1500);
+  }
+}
+
+function lspWatchStop(s) {
+  const w = s.watch;
+  if (!w) return;
+  clearTimeout(w.timer);
+  clearTimeout(w.repull);
+  for (const watcher of w.dirs.values()) watcher.close();
+  s.watch = null;
+}
+
+function lspWatchRegister(s, msg) {
+  if (!s.watchRegs) s.watchRegs = new Map();
+  let touched = false;
+  if (msg.method === 'client/registerCapability') {
+    for (const r of msg.params?.registrations ?? []) {
+      if (r.method !== 'workspace/didChangeWatchedFiles') continue;
+      s.watchRegs.set(r.id, r.registerOptions?.watchers ?? []);
+      touched = true;
+    }
+  } else {
+    // The spec misspells this field; accept both spellings.
+    for (const r of msg.params?.unregisterations ?? msg.params?.unregistrations ?? []) {
+      if (s.watchRegs.delete(r.id)) touched = true;
+    }
+  }
+  if (!touched) return;
+  lspLog(s, 'bridge', `file watching: ${s.watchRegs.size} registration(s)`);
+  lspWatchStart(s);
+}
+
 // What the server asks of its client is answered here, because the stock
 // browser client refuses every server request.
 function lspAnswerServerRequest(s, msg) {
   let result = null;
-  if (msg.method === 'workspace/configuration') {
+  if (msg.method === 'client/registerCapability' || msg.method === 'client/unregisterCapability') {
+    lspWatchRegister(s, msg);
+  } else if (msg.method === 'workspace/configuration') {
     result = (msg.params?.items ?? []).map((it) => lspConfigSection(s.settings, it.section));
     lspLog(s, 'config', `${lspShort((msg.params?.items ?? []).map((it) => it.section ?? '(all)'), 200)} -> ${lspShort(result)}`);
   } else if (msg.method === 'workspace/workspaceFolders') {
@@ -4944,7 +5087,9 @@ function lspFromBrowser(s, sock, msg) {
     }
     const params = { ...(msg.params ?? {}) };
     const caps = { ...(params.capabilities ?? {}) };
-    caps.workspace = { ...(caps.workspace ?? {}), configuration: true, workspaceFolders: true, didChangeConfiguration: { dynamicRegistration: false } };
+    caps.workspace = { ...(caps.workspace ?? {}), configuration: true, workspaceFolders: true, didChangeConfiguration: { dynamicRegistration: false },
+      // The bridge watches the disk for the server; see lspWatchStart.
+      didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport: true } };
     // The bridge, not the editor, consumes progress: it drives the status bar.
     caps.window = { ...(caps.window ?? {}), workDoneProgress: true };
     if (caps.textDocument) {
@@ -5116,6 +5261,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     lspLog(s, 'bridge', `exited with ${signal ?? `code ${code}`}${s.stopRequested ? ' (stopped)' : ''}`);
     for (const t of s.pullTimers.values()) clearTimeout(t);
     s.pullTimers.clear();
+    lspWatchStop(s);
     lspFailForwarded(s, 'language server exited');
     if (s.socket) lspDetach(s, s.socket, 4001, 'language server exited');
     s.onExit?.();

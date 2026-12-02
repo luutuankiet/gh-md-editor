@@ -3,6 +3,7 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { Unicode11Addon } from '@xterm/addon-unicode11';
+  import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
   import { untrack } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
   import { setting } from '../../lib/settings-schema.svelte';
@@ -53,6 +54,69 @@
 
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
+  let search: SearchAddon | null = null;
+
+  // Find in the terminal, as in VS Code: Cmd/Ctrl+F opens it, every match is
+  // highlighted and ticked on the overview ruler beside the scrollbar.
+  let findOpen = $state(false);
+  let findQuery = $state('');
+  let findCase = $state(false);
+  let findWord = $state(false);
+  let findRegex = $state(false);
+  let findResult = $state<{ index: number; count: number }>({ index: -1, count: 0 });
+  let findInput = $state<HTMLInputElement | null>(null);
+
+  function findOpts(incremental = false): ISearchOptions {
+    return {
+      caseSensitive: findCase,
+      wholeWord: findWord,
+      regex: findRegex,
+      incremental,
+      decorations: {
+        matchBackground: 'rgba(234, 92, 0, 0.33)',
+        matchBorder: 'transparent',
+        matchOverviewRuler: '#d18616',
+        activeMatchBackground: '#e58520',
+        activeMatchBorder: '#ffffff',
+        activeMatchColorOverviewRuler: '#ffffff',
+      },
+    };
+  }
+
+  function runFind(dir: 'next' | 'prev' | 'live') {
+    if (!search) return;
+    if (!findQuery) { search.clearDecorations(); findResult = { index: -1, count: 0 }; return; }
+    // A half-typed regex like `(` is not an error worth throwing over.
+    try {
+      if (dir === 'prev') search.findPrevious(findQuery, findOpts());
+      else search.findNext(findQuery, findOpts(dir === 'live'));
+    } catch { findResult = { index: -1, count: 0 }; }
+  }
+
+  function openFind() {
+    // A selection on one line seeds the query, as in VS Code.
+    const sel = term?.getSelection() ?? '';
+    if (sel && !sel.includes('\n')) findQuery = sel;
+    findOpen = true;
+    requestAnimationFrame(() => { findInput?.focus(); findInput?.select(); if (findQuery) runFind('live'); });
+  }
+
+  function closeFind() {
+    findOpen = false;
+    search?.clearDecorations();
+    findResult = { index: -1, count: 0 };
+    term?.focus();
+  }
+
+  function onFindKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runFind(e.shiftKey ? 'prev' : 'next'); }
+    else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); findInput?.select(); }
+  }
+
+  const findLabel = $derived(
+    !findQuery ? 'No results' : findResult.count === 0 ? 'No results' : findResult.index < 0 ? `? of ${findResult.count}` : `${findResult.index + 1} of ${findResult.count}`,
+  );
 
   // A settings change restyles open terminals and refits them to the new cell size.
   $effect(() => {
@@ -79,6 +143,8 @@
       // Required before the unicode version can be switched below: xterm gates
       // that behind proposed-API consent and throws without it.
       allowProposedApi: true,
+      // The strip to the right of the scrollbar where find ticks its matches.
+      overviewRuler: { width: 10 },
       // The server's 200k-char replay buffer only refills a reattaching tab.
       // What the scrollbar actually walks is this, and xterm's default of
       // 1000 lines is why a `git push` scrolled back barely two screens.
@@ -92,6 +158,10 @@
     });
     const f = new FitAddon();
     t.loadAddon(f);
+    const sa = new SearchAddon();
+    t.loadAddon(sa);
+    sa.onDidChangeResults((r) => { findResult = { index: r.resultIndex, count: r.resultCount }; });
+    search = sa;
     // A URL opens on Cmd-click (mac) or Ctrl-click (elsewhere) only, as in VS
     // Code: a plain click has to stay free for selecting text and focusing the
     // shell. The title on the host is the "Follow link" hint while hovering.
@@ -188,6 +258,14 @@
       // The handler also sees keyup and keypress. Acting on all three would
       // send the bytes three times for one press.
       if (ev.type !== 'keydown') return true;
+      // Cmd+F (mac) or Ctrl+F (elsewhere) opens find here. Cancelled before
+      // xterm or the page sees it, otherwise the browser's own find bar opens.
+      if ((mac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.code === 'KeyF') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openFind();
+        return false;
+      }
       // A full-screen program owns its own keymap: Ctrl+U is half a page up in
       // vim and less, and an escape-prefixed word motion would drop vim out of
       // insert mode. Only the shell prompt gets the rewrite — anything drawing
@@ -224,6 +302,7 @@
       t.dispose();
       term = null;
       fit = null;
+      search = null;
     };
   });
 
@@ -248,6 +327,28 @@
 
 <div class="term-wrap" class:hidden={!visible}>
   <div class="term" bind:this={root}></div>
+  {#if findOpen}
+    <div class="term-find" role="search">
+      <div class="find-box">
+        <input
+          bind:this={findInput}
+          bind:value={findQuery}
+          oninput={() => runFind('live')}
+          onkeydown={onFindKey}
+          placeholder="Find"
+          spellcheck="false"
+          aria-label="Find in terminal"
+        />
+        <button class="opt" class:on={findCase} title="Match Case" aria-pressed={findCase} onclick={() => { findCase = !findCase; runFind('live'); }}>Aa</button>
+        <button class="opt" class:on={findWord} title="Match Whole Word" aria-pressed={findWord} onclick={() => { findWord = !findWord; runFind('live'); }}><u>ab</u></button>
+        <button class="opt" class:on={findRegex} title="Use Regular Expression" aria-pressed={findRegex} onclick={() => { findRegex = !findRegex; runFind('live'); }}>.*</button>
+      </div>
+      <span class="find-count" class:none={!!findQuery && findResult.count === 0}>{findLabel}</span>
+      <button class="nav" title="Previous Match (Shift+Enter)" disabled={!findResult.count} onclick={() => runFind('prev')}>↑</button>
+      <button class="nav" title="Next Match (Enter)" disabled={!findResult.count} onclick={() => runFind('next')}>↓</button>
+      <button class="nav" title="Close (Escape)" onclick={closeFind}>✕</button>
+    </div>
+  {/if}
   {#if status === 'connecting'}
     <div class="term-status">connecting…</div>
   {/if}
@@ -275,6 +376,71 @@
   }
   .term :global(.xterm) {
     height: 100%;
+  }
+  .term-find {
+    position: absolute;
+    top: 0;
+    right: 24px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    background: #252526;
+    border: 1px solid #454545;
+    border-top: none;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    font-size: 12px;
+    color: #cccccc;
+  }
+  .find-box {
+    display: flex;
+    align-items: center;
+    background: #3c3c3c;
+    border: 1px solid #3c3c3c;
+    border-radius: 2px;
+  }
+  .find-box:focus-within {
+    border-color: #007fd4;
+  }
+  .find-box input {
+    width: 200px;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #cccccc;
+    font: inherit;
+    padding: 3px 6px;
+  }
+  .term-find button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: #cccccc;
+    cursor: pointer;
+    font: inherit;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 3px;
+  }
+  .term-find button:hover:not(:disabled) {
+    background: rgba(90, 93, 94, 0.31);
+  }
+  .term-find button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .term-find .opt.on {
+    background: rgba(36, 137, 219, 0.51);
+    border-color: #007acc;
+  }
+  .find-count {
+    min-width: 64px;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .find-count.none {
+    color: #f48771;
   }
   .term-exit {
     position: absolute;

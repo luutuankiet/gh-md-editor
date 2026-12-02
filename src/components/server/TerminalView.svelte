@@ -5,6 +5,20 @@
   import { Unicode11Addon } from '@xterm/addon-unicode11';
   import { untrack } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
+  import { setting } from '../../lib/settings-schema.svelte';
+
+  const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
+
+  // The terminal.integrated.* settings an open terminal can take on the fly.
+  function termLook() {
+    return {
+      fontFamily: setting<string>('terminal.integrated.fontFamily') || TERM_FONT,
+      fontSize: setting<number>('terminal.integrated.fontSize'),
+      lineHeight: setting<number>('terminal.integrated.lineHeight'),
+      cursorBlink: setting<boolean>('terminal.integrated.cursorBlinking'),
+      cursorStyle: setting<'block' | 'line' | 'underline'>('terminal.integrated.cursorStyle') === 'line' ? 'bar' as const : setting<'block' | 'underline'>('terminal.integrated.cursorStyle'),
+    };
+  }
 
   // One xterm bound to one server-side pty session. The component stays
   // mounted while hidden so the viewport, scrollback and selection survive a
@@ -40,6 +54,18 @@
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
 
+  // A settings change restyles open terminals and refits them to the new cell size.
+  $effect(() => {
+    const look = termLook();
+    const t = untrack(() => term);
+    if (!t) return;
+    let changed = false;
+    for (const [k, v] of Object.entries(look)) {
+      if ((t.options as Record<string, unknown>)[k] !== v) { (t.options as Record<string, unknown>)[k] = v; changed = true; }
+    }
+    if (changed) untrack(() => fit)?.fit();
+  });
+
   export function focus() {
     term?.focus();
   }
@@ -49,16 +75,14 @@
     const sessionId = id;
 
     const t = new Terminal({
-      fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
-      fontSize: 13,
-      cursorBlink: true,
+      ...untrack(termLook),
       // Required before the unicode version can be switched below: xterm gates
       // that behind proposed-API consent and throws without it.
       allowProposedApi: true,
       // The server's 200k-char replay buffer only refills a reattaching tab.
       // What the scrollbar actually walks is this, and xterm's default of
       // 1000 lines is why a `git push` scrolled back barely two screens.
-      scrollback: 5000,
+      scrollback: untrack(() => setting<number>('terminal.integrated.scrollback')),
       theme: {
         background: '#1e1e1e',
         foreground: '#c5c8c6',

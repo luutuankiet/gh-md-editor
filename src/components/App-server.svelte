@@ -74,6 +74,7 @@
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
   import { runBeforeSave } from '../lib/save-participants';
+  import { setting, writeUserSetting } from '../lib/settings-schema.svelte';
   import { toggleInlayHints } from '../lib/lsp/inlay';
   import { filterLangModes } from '../lib/lang-mode-list';
 
@@ -158,22 +159,16 @@
   // Never show results that belong to a mode other than the one being typed.
   let qoShown = $derived(qoResultsMode === qoMode ? qoResults : []);
 
-  // Blame is a window-wide preference rather than per-tab state, so the toggle
-  // lives here and every open editor is told at once.
-  let blameOn = typeof localStorage !== 'undefined' && localStorage.getItem('ghmd.blame') === '1';
+  // Blame is a window-wide preference kept in the user's settings.json, so the
+  // toggle writes the setting and every open editor follows it.
   function toggleBlame() {
-    blameOn = !blameOn;
-    try { localStorage.setItem('ghmd.blame', blameOn ? '1' : '0'); } catch { /* private mode */ }
-    window.dispatchEvent(new CustomEvent('gmd:toggle-blame', { detail: { on: blameOn } }));
+    void writeUserSetting('gh-md-editor.git.blame.gutter', !setting<boolean>('gh-md-editor.git.blame.gutter'));
   }
 
   // The trailing annotation on the cursor's line, toggled separately from the
   // column: it costs no width, so it is the one people leave on.
-  let inlineBlameOn = typeof localStorage !== 'undefined' && localStorage.getItem('ghmd.blameInline') === '1';
   function toggleInlineBlame() {
-    inlineBlameOn = !inlineBlameOn;
-    try { localStorage.setItem('ghmd.blameInline', inlineBlameOn ? '1' : '0'); } catch { /* private mode */ }
-    window.dispatchEvent(new CustomEvent('gmd:toggle-blame-inline', { detail: { on: inlineBlameOn } }));
+    void writeUserSetting('git.blame.editorDecoration.enabled', !setting<boolean>('git.blame.editorDecoration.enabled'));
   }
 
   // Version badge + self-upgrade. The server decides whether upgrading is even
@@ -1310,12 +1305,10 @@
     );
   }
 
-  // Preview tabs can be switched off from the palette (VS Code's
-  // workbench.editor.enablePreview). Default on.
-  let previewTabsOn = $state(typeof localStorage === 'undefined' || localStorage.getItem('ghmd.previewTabs') !== '0');
+  // workbench.editor.enablePreview; the palette toggle writes the setting.
+  let previewTabsOn = $derived(setting<boolean>('workbench.editor.enablePreview'));
   function togglePreviewTabs() {
-    previewTabsOn = !previewTabsOn;
-    try { localStorage.setItem('ghmd.previewTabs', previewTabsOn ? '1' : '0'); } catch { /* private mode */ }
+    void writeUserSetting('workbench.editor.enablePreview', !previewTabsOn);
   }
 
   // A preview stops being one the moment it is edited, as in VS Code, so the
@@ -2454,10 +2447,11 @@
       const data = (e as InputEvent).data;
       if (data && /^[ΩΩ]$/.test(data) && Date.now() - wrapChordAt < 250) e.preventDefault();
     };
-    // Always-on leave guard — unconditional by design. Also the last chance
-    // to flush the session snapshot (the autosave is debounced).
+    // Leave guard, on unless window.confirmBeforeClose is "never". Also the
+    // last chance to flush the session snapshot (the autosave is debounced).
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       saveSessionNow();
+      if (setting<string>('window.confirmBeforeClose') === 'never') return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -2809,7 +2803,7 @@
                 <span class="tab-caret"></span>
               {/if}
             </div>
-            {#if at && !at.error && !at.path.includes(':')}
+            {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled')}
               <!-- Synthetic tabs (untitled:, diff, compare, merge) key on ':'
                    and have no place on disk to walk into. -->
               <Breadcrumbs path={at.path} {folder} onOpen={openFile} />

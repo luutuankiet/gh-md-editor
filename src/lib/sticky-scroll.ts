@@ -1,6 +1,6 @@
 // Sticky scroll, as in VS Code: the header lines of the scopes that enclose
 // the top of the viewport stay pinned over the top of the editor, outermost
-// first, at most MAX_ROWS deep. A scope is anything the editor can fold
+// first, at most editor.stickyScroll.maxLineCount deep (5 by default). A scope is anything the editor can fold
 // (`foldable`, so grammar fold info first, then any foldService such as the
 // indentation fallback), which covers classes, functions, plain blocks and
 // markdown sections with one rule: a line is a header when it starts a fold
@@ -15,11 +15,12 @@
 // the same top line only moves the push-up offset and the horizontal shift.
 
 import { ViewPlugin, EditorView, type ViewUpdate } from '@codemirror/view';
-import { EditorSelection, type EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, Facet, type EditorState, type Extension } from '@codemirror/state';
 import { foldable, highlightingFor, syntaxTree } from '@codemirror/language';
 import { highlightTree } from '@lezer/highlight';
 
-const MAX_ROWS = 5;
+// editor.stickyScroll.maxLineCount; the first value given wins.
+const maxRows = Facet.define<number, number>({ combine: (v) => (v.length ? v[0] : 5) });
 // How far up from the top line the header search looks. Far enough for any
 // realistic function or section, bounded so a huge flat file stays cheap.
 const MAX_SCAN = 3000;
@@ -166,7 +167,7 @@ const stickyPlugin = ViewPlugin.fromClass(
       const rows: Header[] = [];
       let shift = 0;
       if (top > 0) {
-        for (let depth = 0; depth < MAX_ROWS; depth++) {
+        for (let depth = 0, max = state.facet(maxRows); depth < max; depth++) {
           const slotTop = top + depth * lineH;
           const block = v.lineBlockAtHeight(slotTop + 1);
           const probe = block.from;
@@ -329,6 +330,6 @@ const stickyTheme = EditorView.baseTheme({
   '&light .cm-stickyRow:hover, &light .cm-stickyRow:hover .cm-stickyGutter': { background: '#f0f0f0' },
 });
 
-export function stickyScroll(): Extension {
-  return [stickyPlugin, stickyTheme];
+export function stickyScroll(rows = 5): Extension {
+  return [maxRows.of(rows), stickyPlugin, stickyTheme];
 }

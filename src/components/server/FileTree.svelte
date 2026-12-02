@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { setting } from '../../lib/settings-schema.svelte';
+  // workbench.tree.indent, pixels per level.
+  let treeIndent = $derived(setting<number>('workbench.tree.indent'));
   import { untrack, tick } from 'svelte';
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { problems } from '../../lib/lsp/diag-store.svelte';
@@ -1090,7 +1093,7 @@
      invalid HTML, and the button swallows the clicks that would place a
      cursor in it. -->
 {#snippet editRow(depth: number)}
-  <div class="row editing" style="padding-left: {8 + depth * 14}px">
+  <div class="row editing" style="padding-left: {8 + depth * treeIndent}px">
     <span class="chevron"></span>
     <img
       class="icon"
@@ -1129,7 +1132,7 @@
       class:ignored={node.ignored}
       class:cut={cutSet.has(node.path)}
       data-path={node.path}
-      style="padding-left: {8 + depth * 14}px"
+      style="padding-left: {8 + depth * treeIndent}px"
       draggable="true"
       ondragstart={(e) => handleRowDragStart(e, node)}
       ondragover={(e) => handleRowDragOver(e, node)}
@@ -1143,7 +1146,7 @@
       title={node.path}
     >
       {#each Array(depth) as _, i}
-        <span class="guide" class:lit={guideLit(node.path, i)} style="left: {14 + i * 14}px"></span>
+        <span class="guide" class:lit={guideLit(node.path, i)} style="left: {14 + i * treeIndent}px"></span>
       {/each}
       <span class="chevron">{node.type === 'dir' ? (node.expanded ? '▾' : '▸') : ''}</span>
       <img

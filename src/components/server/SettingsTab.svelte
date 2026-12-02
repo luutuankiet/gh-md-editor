@@ -1,6 +1,6 @@
 <script lang="ts">
-  // VS Code-style Settings editor, scoped to the few settings.json keys this
-  // editor actually reads. Two tabs write two files: User is this editor's own
+  // VS Code-style Settings editor over the keys in src/lib/settings-schema.
+  // Two tabs write two files: User is this editor's own
   // ~/.config/gh-md-editor/settings.json, Workspace is the open workspace's
   // .vscode/settings.json. VS Code's own user files are read for their values
   // and shown as inherited, never written. Every write goes through
@@ -9,13 +9,12 @@
   import { currentWorkspace } from '../../lib/lsp-control.svelte';
   import { loadLangAssociations } from '../../lib/lang-assoc.svelte';
   import { LANGS, describeLang } from '../../lib/lang-detect';
+  import { SETTINGS, settingError, type SettingDef } from '../../lib/settings-schema.svelte';
 
   type Scope = 'user' | 'workspace';
   type Layer = { file: string; scope: Scope | 'vscode'; values: Record<string, unknown>; error?: string };
   type SettingsErr = { file: string; key?: string; error: string };
   type View = {
-    keys: string[];
-    scrollbar: { min: number; max: number; default: number };
     effective: { associations: Record<string, string>; scrollbarSize: number | null };
     errors: SettingsErr[];
     layers: Layer[];
@@ -28,35 +27,6 @@
     onOpenJson: (scope: Scope) => void;
   } = $props();
 
-  const ASSOC = 'gh-md-editor.files.associations';
-  const SB = 'editor.scrollbar.verticalScrollbarSize';
-  const SB_OWN = 'gh-md-editor.editor.scrollbar.verticalScrollbarSize';
-
-  type Def = { key: string; cat: string; title: string; desc: string; kind: 'number' | 'map' };
-  const DEFS: Def[] = [
-    {
-      key: ASSOC,
-      cat: 'Files: ',
-      title: 'Associations',
-      kind: 'map',
-      desc: 'Pick the language of files by glob pattern, e.g. "**/macros/**/*.sql" → Jinja. A pattern without a slash matches the file name only. The language is a name from Change Language Mode, a VS Code language id, or an extension. Only this editor reads this key, so VS Code ignores it.',
-    },
-    {
-      key: SB,
-      cat: 'Editor › Scrollbar: ',
-      title: 'Vertical Scrollbar Size',
-      kind: 'number',
-      desc: "Width in pixels of the overview ruler beside the editor's scrollbar. This is VS Code's own key, so in a shared settings.json it changes VS Code too.",
-    },
-    {
-      key: SB_OWN,
-      cat: 'Gh-md-editor › Editor › Scrollbar: ',
-      title: 'Vertical Scrollbar Size',
-      kind: 'number',
-      desc: 'The same width for this editor only. Wins over Editor › Scrollbar: Vertical Scrollbar Size in the same file, and leaves VS Code alone.',
-    },
-  ];
-
   let scope = $state<Scope>('user');
   let query = $state('');
   let data = $state<View | null>(null);
@@ -64,15 +34,19 @@
   // Per key: the last write's failure, or a value the input refused.
   let fieldError = $state<Record<string, string>>({});
   let busy = $state(false);
+  let body = $state<HTMLDivElement | null>(null);
 
   const langNames = [...LANGS].map((l) => l.name).sort((a, b) => a.localeCompare(b));
+  // Top-level category, the part before the first ›, for the contents list.
+  const top = (d: SettingDef) => d.cat.split(' › ')[0];
+  const CATS = [...new Set(SETTINGS.map(top))];
 
   async function refresh() {
     try {
       const r = await fetch(`/api/settings?workspace=${encodeURIComponent(currentWorkspace())}`, { cache: 'no-store' });
-      const body = await r.json();
-      if (!r.ok) { loadError = body.error ?? `HTTP ${r.status}`; return; }
-      data = body as View;
+      const b = await r.json();
+      if (!r.ok) { loadError = b.error ?? `HTTP ${r.status}`; return; }
+      data = b as View;
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -99,23 +73,44 @@
     for (const l of layerOf('vscode')) if (key in l.values) v = l.values[key];
     return v;
   }
+  // What the other layers below this tab add up to, for the placeholder: the
+  // User tab sees VS Code's value, the Workspace tab sees User's too.
+  function below(key: string, d: SettingDef): unknown {
+    let v = inheritedFromVsCode(key);
+    if (scope === 'workspace' && has('user', key)) v = valueIn('user', key);
+    return v === undefined ? d.default : v;
+  }
   const scopeFile = (s: Scope) => (s === 'user' ? data?.files.user : data?.files.workspace) ?? '';
   // Server-side problems for this key in this tab's file, or in VS Code's
-  // (which affect every tab, since they are inherited).
-  function problems(key: string): string[] {
+  // (which affect every tab, since they are inherited), plus a value of the
+  // wrong type in this tab's file.
+  function problems(d: SettingDef): string[] {
     if (!data) return [];
     const mine = layerOf(scope)[0]?.file;
     const vsc = new Set(layerOf('vscode').map((l) => l.file));
-    return data.errors.filter((e) => e.key === key && (e.file === mine || vsc.has(e.file))).map((e) => (vsc.has(e.file) ? `${e.error} (in ${e.file})` : e.error));
+    const out = data.errors.filter((e) => e.key === d.key && (e.file === mine || vsc.has(e.file))).map((e) => (vsc.has(e.file) ? `${e.error} (in ${e.file})` : e.error));
+    const v = valueIn(scope, d.key);
+    const bad = d.type !== 'number' || !out.length ? settingError(d, v) : null;
+    if (bad) out.push(`This file holds ${JSON.stringify(v)}, which ${bad}; it is ignored.`);
+    return out;
   }
 
-  let shown = $derived(
-    DEFS.filter((d) => {
-      const q = query.trim().toLowerCase();
+  // `@modified` lists only keys this tab's file sets, as in VS Code.
+  let shown = $derived.by(() => {
+    let q = query.trim().toLowerCase();
+    const modOnly = q.includes('@modified');
+    q = q.replace('@modified', '').trim();
+    return SETTINGS.filter((d) => {
+      if (modOnly && !has(scope, d.key)) return false;
       if (!q) return true;
-      return `${d.cat}${d.title} ${d.key} ${d.desc}`.toLowerCase().includes(q);
-    })
-  );
+      return `${d.cat}: ${d.title} ${d.key} ${d.desc} ${(d.options ?? []).join(' ')}`.toLowerCase().includes(q);
+    });
+  });
+  let modifiedCount = $derived(SETTINGS.filter((d) => has(scope, d.key)).length);
+
+  function jump(cat: string) {
+    body?.querySelector(`[data-cat="${CSS.escape(cat)}"]`)?.scrollIntoView({ block: 'start' });
+  }
 
   async function write(key: string, value: unknown) {
     busy = true;
@@ -125,8 +120,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspace: currentWorkspace(), scope, key, value }),
       });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) { fieldError = { ...fieldError, [key]: body.error ?? `HTTP ${r.status}` }; return; }
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) { fieldError = { ...fieldError, [key]: b.error ?? `HTTP ${r.status}` }; return; }
       const { [key]: _gone, ...rest } = fieldError;
       fieldError = rest;
       await refresh();
@@ -140,17 +135,26 @@
     }
   }
 
-  function commitNumber(key: string, raw: string) {
+  // Writing the default removes the key, so the file holds only real changes,
+  // except where a lower layer set something else and this tab must override it.
+  function commit(d: SettingDef, v: unknown) {
+    const bad = settingError(d, v);
+    if (bad) { fieldError = { ...fieldError, [d.key]: `Value ${bad}.` }; return; }
+    if (JSON.stringify(valueIn(scope, d.key)) === JSON.stringify(v)) return;
+    const inherited = scope === 'workspace' && has('user', d.key) ? valueIn('user', d.key) : inheritedFromVsCode(d.key);
+    if (inherited === undefined && JSON.stringify(v) === JSON.stringify(d.default)) return void write(d.key, null);
+    void write(d.key, v);
+  }
+
+  function commitNumber(d: SettingDef, raw: string) {
     const t = raw.trim();
-    if (!t) return void write(key, null);
-    const n = Number(t);
-    const { min, max } = data?.scrollbar ?? { min: 4, max: 100 };
-    if (!Number.isInteger(n) || n < min || n > max) {
-      fieldError = { ...fieldError, [key]: `Value must be a whole number from ${min} to ${max}.` };
-      return;
-    }
-    if (valueIn(scope, key) === n) return;
-    void write(key, n);
+    if (!t) return void write(d.key, null);
+    commit(d, Number(t));
+  }
+
+  function commitString(d: SettingDef, raw: string) {
+    if (raw === '' ) return void write(d.key, null);
+    commit(d, raw);
   }
 
   const asMap = (v: unknown): Record<string, string> =>
@@ -186,12 +190,14 @@
   }
 
   const unknownLang = (l: string) => !!l && !describeLang(l);
+  const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
 </script>
 
 <div class="st">
   <div class="st-head">
     <div class="row">
-      <input class="search" type="search" placeholder="Search settings" bind:value={query} aria-label="Search settings" />
+      <input class="search" type="search" placeholder="Search settings (@modified for changed ones)" bind:value={query} aria-label="Search settings" />
+      <span class="count">{shown.length} setting{shown.length === 1 ? '' : 's'}</span>
     </div>
     <div class="row tabs">
       <button type="button" class="tab" class:on={scope === 'user'} onclick={() => { scope = 'user'; editing = null; }} title={data?.files.user}>User</button>
@@ -203,7 +209,17 @@
     </div>
   </div>
 
-  <div class="st-body">
+  <div class="st-main">
+    <nav class="toc" aria-label="Setting categories">
+      {#each CATS as c}
+        {@const n = shown.filter((d) => top(d) === c).length}
+        <button type="button" class="toc-item" disabled={!n} onclick={() => jump(c)}>{c}<span class="toc-n">{n || ''}</span></button>
+      {/each}
+      <button type="button" class="toc-item mod" onclick={() => { query = query.includes('@modified') ? query.replace('@modified', '').trim() : `@modified ${query}`.trim(); }}>
+        Modified<span class="toc-n">{modifiedCount || ''}</span>
+      </button>
+    </nav>
+  <div class="st-body" bind:this={body}>
     {#if loadError}
       <div class="err">Cannot read settings: {loadError}</div>
     {:else if !data}
@@ -212,14 +228,19 @@
       {#if layerOf(scope)[0]?.error}
         <div class="err">{scopeFile(scope)}: {layerOf(scope)[0]?.error}. Fix it in the JSON file; edits here are refused until it parses.</div>
       {/if}
-      {#each shown as d (d.key)}
+      {#each shown as d, i (d.key)}
         {@const set = has(scope, d.key)}
         {@const other = scope === 'user' ? 'workspace' : 'user'}
         {@const inh = inheritedFromVsCode(d.key)}
-        {@const probs = [...problems(d.key), ...(fieldError[d.key] ? [fieldError[d.key]] : [])]}
+        {@const probs = [...problems(d), ...(fieldError[d.key] ? [fieldError[d.key]] : [])]}
+        {@const v = valueIn(scope, d.key)}
+        {@const eff = v !== undefined && !settingError(d, v) ? v : below(d.key, d)}
+        {#if i === 0 || top(shown[i - 1]) !== top(d)}
+          <h2 class="cat-h" data-cat={top(d)}>{top(d)}</h2>
+        {/if}
         <section class="item" class:modified={set}>
           <div class="title">
-            <span class="cat">{d.cat}</span><b>{d.title}</b>
+            <span class="cat">{d.cat}: </span><b>{d.title}</b>
             {#if has(other, d.key)}
               <span class="hint">{scope === 'user' ? '(Modified in Workspace)' : '(Also modified in User)'}</span>
             {/if}
@@ -230,38 +251,66 @@
               <button type="button" class="link" disabled={busy} onclick={() => void write(d.key, null)} title="Remove this key from the file">Reset</button>
             {/if}
           </div>
-          <div class="key">{d.key}</div>
-          <div class="desc">{d.desc}</div>
+          <div class="key">{d.key}{#if d.perLanguage}<span class="tag" title={'Can also be set inside a language block such as "[python]": { ... } in settings.json'}>per language</span>{/if}{#if d.reopen}<span class="tag" title="Views already open keep the old value">applies to new views</span>{/if}</div>
 
-          {#if d.kind === 'number'}
-            {@const v = valueIn(scope, d.key)}
+          {#if d.type === 'boolean'}
+            <label class="check">
+              <input type="checkbox" checked={eff === true} disabled={busy} onchange={(e) => commit(d, (e.currentTarget as HTMLInputElement).checked)} />
+              <span class="desc">{d.desc}</span>
+            </label>
+          {:else}
+            <div class="desc">{d.desc}</div>
+          {/if}
+
+          {#if d.type === 'number'}
             <div class="ctl">
               <input
                 class="num"
                 class:bad={probs.length > 0}
                 type="number"
-                min={data.scrollbar.min}
-                max={data.scrollbar.max}
-                step="1"
-                placeholder={d.key === SB ? String(data.scrollbar.default) : 'not set'}
+                min={d.min}
+                max={d.max}
+                step={d.int ? 1 : 'any'}
+                placeholder={below(d.key, d) == null ? 'not set' : String(below(d.key, d))}
                 value={typeof v === 'number' ? String(v) : v === undefined ? '' : JSON.stringify(v)}
                 disabled={busy}
-                onchange={(e) => commitNumber(d.key, (e.currentTarget as HTMLInputElement).value)}
-                onkeydown={(e) => { if (e.key === 'Enter') commitNumber(d.key, (e.currentTarget as HTMLInputElement).value); }}
+                onchange={(e) => commitNumber(d, (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => { if (e.key === 'Enter') commitNumber(d, (e.currentTarget as HTMLInputElement).value); }}
               />
               <span class="meta">
-                {data.scrollbar.min}–{data.scrollbar.max}
-                {#if d.key === SB} · default {data.scrollbar.default}{/if}
-                · in effect: {data.effective.scrollbarSize ?? data.scrollbar.default}px
+                {#if d.min !== undefined && d.max !== undefined}{d.min}–{d.max} · {/if}default {d.default ?? 'none'}
+                {#if d.key === 'editor.scrollbar.verticalScrollbarSize'} · in effect: {data.effective.scrollbarSize ?? d.default}px{/if}
               </span>
             </div>
-          {:else}
-            {@const v = valueIn(scope, d.key)}
+          {:else if d.type === 'enum'}
+            <div class="ctl">
+              <select disabled={busy} value={eff} onchange={(e) => commit(d, (e.currentTarget as HTMLSelectElement).value)}>
+                {#each d.options ?? [] as o, oi}
+                  <option value={o}>{o}{d.optionDesc?.[oi] ? ` · ${d.optionDesc[oi]}` : ''}</option>
+                {/each}
+              </select>
+              <span class="meta">default {d.default}</span>
+            </div>
+          {:else if d.type === 'string'}
+            <div class="ctl">
+              <input
+                class="str"
+                type="text"
+                placeholder={show(below(d.key, d)) || 'not set'}
+                value={typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v)}
+                disabled={busy}
+                onchange={(e) => commitString(d, (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => { if (e.key === 'Enter') commitString(d, (e.currentTarget as HTMLInputElement).value); }}
+              />
+            </div>
+          {:else if d.type === 'json'}
+            <div class="ctl">
+              <code class="mono val">{v === undefined ? `${show(eff)} (not set here)` : show(v)}</code>
+              <button type="button" class="link" onclick={() => onOpenJson(scope)}>Edit in settings.json</button>
+            </div>
+          {:else if d.type === 'map'}
             {@const rows = Object.entries(asMap(v))}
             <div class="map">
-              {#if v !== undefined && rows.length === 0 && (typeof v !== 'object' || Array.isArray(v))}
-                <div class="err">This file holds {JSON.stringify(v)}, which is not an object; it is ignored.</div>
-              {/if}
               {#if rows.length}
                 <div class="map-head"><span>Item</span><span>Value</span></div>
               {/if}
@@ -299,6 +348,7 @@
       {/each}
     {/if}
   </div>
+  </div>
 </div>
 
 {#snippet editRow()}
@@ -334,7 +384,23 @@
   .file { margin-left: 12px; color: #777; font-size: 12px; font-family: var(--mono, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
   .json { background: none; border: 1px solid transparent; border-radius: 3px; color: #bbb; cursor: pointer; padding: 3px 5px; margin-bottom: 3px; display: flex; }
   .json:hover { background: #333; color: #fff; }
+  .st-main { flex: 1; min-height: 0; display: flex; }
+  .toc { flex: none; width: 170px; overflow: auto; padding: 8px 0; border-right: 1px solid #2b2b2b; display: flex; flex-direction: column; }
+  .toc-item { display: flex; justify-content: space-between; text-align: left; border-radius: 0; padding: 4px 14px; color: #bbb; font-size: 13px; }
+  .toc-item:disabled { opacity: 0.4; }
+  .toc-item.mod { margin-top: 8px; border-top: 1px solid #2b2b2b; padding-top: 8px; }
+  .toc-n { color: #777; font-size: 11px; }
   .st-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px 24px; }
+  .cat-h { font-size: 18px; font-weight: 600; color: #e7e7e7; margin: 18px 0 4px 14px; }
+  .cat-h:first-child { margin-top: 6px; }
+  .count { color: #888; font-size: 12px; margin-left: 8px; white-space: nowrap; }
+  .tag { margin-left: 8px; padding: 0 5px; border: 1px solid #3c3c3c; border-radius: 3px; color: #999; font-family: inherit; font-size: 10px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+  .check input { margin-top: 5px; }
+  .check .desc { margin: 4px 0 2px; }
+  select { background: #3c3c3c; color: #ddd; border: 1px solid #3c3c3c; border-radius: 3px; padding: 3px 6px; font: inherit; font-size: 13px; max-width: 420px; }
+  .str { width: 360px; max-width: 100%; }
+  .val { color: #ce9178; max-width: 600px; }
   .item { position: relative; padding: 10px 14px 12px; border-left: 2px solid transparent; max-width: 900px; }
   .item:hover { background: rgba(255, 255, 255, 0.03); }
   .item.modified { border-left-color: #0c7d9d; }

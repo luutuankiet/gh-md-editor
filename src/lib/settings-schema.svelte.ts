@@ -1,0 +1,509 @@
+// Every settings.json key this editor acts on, in one table. The Settings tab
+// renders from it, and code reads a value with `setting(key)`, which falls back
+// to the default here. Keys are VS Code's own wherever VS Code has one, so a
+// settings.json shared with VS Code configures both; a key only this editor
+// understands is prefixed `gh-md-editor.`.
+//
+// Adding a setting: add a row here, then read it with `setting()` where the
+// behaviour lives. Nothing on the server needs to change.
+
+import { editorSetting, loadLangAssociations } from './lang-assoc.svelte';
+
+export type SettingType = 'boolean' | 'number' | 'string' | 'enum' | 'map' | 'json';
+
+export interface SettingDef {
+  key: string;
+  // Category path, shown before the title and used for the table of contents.
+  cat: string;
+  title: string;
+  desc: string;
+  type: SettingType;
+  default: unknown;
+  min?: number;
+  max?: number;
+  // Whole numbers only.
+  int?: boolean;
+  options?: string[];
+  optionDesc?: string[];
+  // Can sit inside a `[python]` block and win for that language.
+  perLanguage?: boolean;
+  // Read once when a view opens; open views keep the old value.
+  reopen?: boolean;
+}
+
+export const SETTINGS: SettingDef[] = [
+  {
+    key: 'gh-md-editor.files.associations',
+    cat: 'Files',
+    title: 'Associations',
+    type: 'map',
+    default: {},
+    desc: 'Pick the language of files by glob pattern, e.g. "**/macros/**/*.sql" → Jinja. A pattern without a slash matches the file name only. The language is a name from Change Language Mode, a VS Code language id, or an extension. Only this editor reads this key, so VS Code ignores it.',
+  },
+  {
+    key: 'editor.scrollbar.verticalScrollbarSize',
+    cat: 'Editor › Scrollbar',
+    title: 'Vertical Scrollbar Size',
+    type: 'number',
+    int: true,
+    min: 4,
+    max: 100,
+    default: 14,
+    desc: "Width in pixels of the overview ruler beside the editor's scrollbar. This is VS Code's own key, so in a shared settings.json it changes VS Code too.",
+  },
+  {
+    key: 'gh-md-editor.editor.scrollbar.verticalScrollbarSize',
+    cat: 'Gh-md-editor › Editor › Scrollbar',
+    title: 'Vertical Scrollbar Size',
+    type: 'number',
+    int: true,
+    min: 4,
+    max: 100,
+    default: null,
+    desc: 'The same width for this editor only. Wins over Editor › Scrollbar: Vertical Scrollbar Size in the same file, and leaves VS Code alone.',
+  },
+  {
+    key: 'editor.formatOnSave',
+    cat: 'Editor',
+    title: 'Format On Save',
+    type: 'boolean',
+    default: false,
+    perLanguage: true,
+    desc: 'Format the file through its language server before it is written. A save never waits more than 1.5 s for it.',
+  },
+  {
+    key: 'editor.codeActionsOnSave',
+    cat: 'Editor',
+    title: 'Code Actions On Save',
+    type: 'json',
+    default: {},
+    perLanguage: true,
+    desc: 'Code actions run before the file is written, e.g. {"source.organizeImports": "explicit", "source.fixAll": "explicit"}.',
+  },
+  {
+    key: 'editor.inlayHints.enabled',
+    cat: 'Editor › Inlay Hints',
+    title: 'Enabled',
+    type: 'enum',
+    default: 'on',
+    options: ['on', 'onUnlessPressed', 'offUnlessPressed', 'off'],
+    optionDesc: ['Shown', 'Shown (this editor has no press-to-hide)', 'Hidden (this editor has no press-to-show)', 'Hidden'],
+    perLanguage: true,
+    desc: 'Show parameter names and inferred types inline when the language server offers them.',
+  },
+  // Editor: text
+  {
+    key: 'editor.fontSize',
+    cat: 'Editor › Font',
+    title: 'Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: 14,
+    desc: 'Font size in pixels of the code editor, the diff and merge panes and the search editor.',
+  },
+  {
+    key: 'editor.fontFamily',
+    cat: 'Editor › Font',
+    title: 'Font Family',
+    type: 'string',
+    default: 'ui-monospace, "SF Mono", Menlo, monospace',
+    desc: 'A CSS font list for the same surfaces. The font has to be installed on the computer running the browser.',
+  },
+  {
+    key: 'editor.lineHeight',
+    cat: 'Editor › Font',
+    title: 'Line Height',
+    type: 'number',
+    min: 0,
+    max: 150,
+    default: 0,
+    desc: 'Line height. 0 keeps the built-in height, a value below 8 multiplies the font size, and a larger value is pixels, as in VS Code.',
+  },
+  {
+    key: 'editor.tabSize',
+    cat: 'Editor › Indentation',
+    title: 'Tab Size',
+    type: 'number',
+    int: true,
+    min: 1,
+    max: 16,
+    default: 4,
+    perLanguage: true,
+    desc: 'How many columns a tab character takes, and how deep one indent is when Insert Spaces is on.',
+  },
+  {
+    key: 'editor.insertSpaces',
+    cat: 'Editor › Indentation',
+    title: 'Insert Spaces',
+    type: 'boolean',
+    default: true,
+    perLanguage: true,
+    desc: 'Indent with spaces when Tab is pressed. Off indents with tab characters.',
+  },
+  {
+    key: 'editor.detectIndentation',
+    cat: 'Editor › Indentation',
+    title: 'Detect Indentation',
+    type: 'boolean',
+    default: true,
+    perLanguage: true,
+    desc: "Indent the way the file already does. When a file's lines are indented with tabs, or with a clear number of spaces, that wins over Tab Size and Insert Spaces.",
+  },
+  {
+    key: 'editor.wordWrap',
+    cat: 'Editor',
+    title: 'Word Wrap',
+    type: 'enum',
+    default: 'off',
+    options: ['off', 'on', 'wordWrapColumn', 'bounded'],
+    optionDesc: ['Lines never wrap', 'Lines wrap at the window edge', 'Treated as on', 'Treated as on'],
+    desc: 'Whether long lines wrap, in every editor, diff and merge pane. Alt+Z still switches one tab; the palette command Toggle Word Wrap Default writes this setting.',
+  },
+  {
+    key: 'editor.lineNumbers',
+    cat: 'Editor',
+    title: 'Line Numbers',
+    type: 'enum',
+    default: 'on',
+    options: ['on', 'off', 'relative'],
+    optionDesc: ['Absolute numbers', 'Hidden', 'Distance from the cursor line'],
+    desc: 'How the line number gutter is shown in the code editor.',
+  },
+  {
+    key: 'editor.renderLineHighlight',
+    cat: 'Editor',
+    title: 'Render Line Highlight',
+    type: 'enum',
+    default: 'line',
+    options: ['none', 'gutter', 'line', 'all'],
+    optionDesc: ['No highlight', 'The line number only', 'The text line only', 'Both'],
+    desc: "How the cursor's line is highlighted.",
+  },
+  {
+    key: 'editor.autoClosingBrackets',
+    cat: 'Editor',
+    title: 'Auto Closing Brackets',
+    type: 'enum',
+    default: 'never',
+    options: ['always', 'languageDefined', 'beforeWhitespace', 'never'],
+    optionDesc: ['Close brackets and quotes', 'Close what the language defines as pairs', 'Treated as languageDefined', 'Never'],
+    perLanguage: true,
+    desc: 'Type the closing bracket or quote when the opening one is typed. VS Code defaults to languageDefined; this editor keeps its old behaviour, never, until you set it.',
+  },
+  {
+    key: 'editor.matchBrackets',
+    cat: 'Editor',
+    title: 'Match Brackets',
+    type: 'enum',
+    default: 'always',
+    options: ['always', 'near', 'never'],
+    optionDesc: ['Highlight the matching bracket', 'Treated as always', 'Never'],
+    desc: 'Highlight the bracket matching the one beside the cursor.',
+  },
+  {
+    key: 'editor.renderWhitespace',
+    cat: 'Editor',
+    title: 'Render Whitespace',
+    type: 'enum',
+    default: 'none',
+    options: ['none', 'boundary', 'selection', 'trailing', 'all'],
+    optionDesc: ['Never shown', 'Treated as all', 'Treated as none', 'Spaces at line ends only', 'Every space and tab'],
+    desc: 'Draw spaces and tabs as visible marks. VS Code defaults to selection, which this editor does not draw.',
+  },
+  {
+    key: 'editor.renderControlCharacters',
+    cat: 'Editor',
+    title: 'Render Control Characters',
+    type: 'boolean',
+    default: true,
+    desc: 'Show invisible control characters, such as a zero-width space or a stray escape, as a visible placeholder.',
+  },
+  {
+    key: 'editor.rulers',
+    cat: 'Editor',
+    title: 'Rulers',
+    type: 'json',
+    default: [],
+    perLanguage: true,
+    desc: 'Vertical lines at these columns, e.g. [80, 120]. VS Code\'s {"column": 80, "color": "#ff0000"} form also works.',
+  },
+  {
+    key: 'editor.scrollBeyondLastLine',
+    cat: 'Editor',
+    title: 'Scroll Beyond Last Line',
+    type: 'boolean',
+    default: false,
+    desc: 'Let the editor scroll until the last line sits at the top. VS Code defaults to true; this editor keeps its old behaviour, false, until you set it.',
+  },
+  {
+    key: 'editor.cursorBlinking',
+    cat: 'Editor › Cursor',
+    title: 'Cursor Blinking',
+    type: 'enum',
+    default: 'blink',
+    options: ['blink', 'smooth', 'phase', 'expand', 'solid'],
+    optionDesc: ['Blinks', 'Treated as blink', 'Treated as blink', 'Treated as blink', 'Never blinks'],
+    desc: 'Whether the text cursor blinks.',
+  },
+  {
+    key: 'editor.folding',
+    cat: 'Editor › Folding',
+    title: 'Folding',
+    type: 'boolean',
+    default: true,
+    desc: 'Show the fold arrows beside the line numbers and allow folding.',
+  },
+  {
+    key: 'editor.stickyScroll.enabled',
+    cat: 'Editor › Sticky Scroll',
+    title: 'Enabled',
+    type: 'boolean',
+    default: true,
+    desc: 'Pin the headers of the scopes the top line sits in to the top of the editor.',
+  },
+  {
+    key: 'editor.stickyScroll.maxLineCount',
+    cat: 'Editor › Sticky Scroll',
+    title: 'Max Line Count',
+    type: 'number',
+    int: true,
+    min: 1,
+    max: 20,
+    default: 5,
+    desc: 'How many pinned header lines to show at most.',
+  },
+  {
+    key: 'editor.guides.indentation',
+    cat: 'Editor › Guides',
+    title: 'Indentation',
+    type: 'boolean',
+    default: true,
+    desc: 'Draw a vertical guide at each indent level.',
+  },
+  {
+    key: 'editor.guides.highlightActiveIndentation',
+    cat: 'Editor › Guides',
+    title: 'Highlight Active Indentation',
+    type: 'boolean',
+    default: true,
+    desc: "Brighten the guide of the block the cursor is in.",
+  },
+  {
+    key: 'gh-md-editor.editor.indentRainbow',
+    cat: 'Gh-md-editor › Editor',
+    title: 'Indent Rainbow',
+    type: 'boolean',
+    default: true,
+    desc: 'Tint each indent level a different colour, like the indent-rainbow extension.',
+  },
+  // Files
+  {
+    key: 'files.trimTrailingWhitespace',
+    cat: 'Files',
+    title: 'Trim Trailing Whitespace',
+    type: 'boolean',
+    default: false,
+    perLanguage: true,
+    desc: 'Remove spaces and tabs at the end of every line when the file is saved.',
+  },
+  {
+    key: 'files.insertFinalNewline',
+    cat: 'Files',
+    title: 'Insert Final Newline',
+    type: 'boolean',
+    default: false,
+    perLanguage: true,
+    desc: 'End the file with a newline when it is saved.',
+  },
+  {
+    key: 'files.trimFinalNewlines',
+    cat: 'Files',
+    title: 'Trim Final Newlines',
+    type: 'boolean',
+    default: false,
+    perLanguage: true,
+    desc: 'Remove the empty lines after the last line of text when the file is saved, keeping one newline.',
+  },
+  // Workbench
+  {
+    key: 'workbench.editor.enablePreview',
+    cat: 'Workbench › Editor',
+    title: 'Enable Preview',
+    type: 'boolean',
+    default: true,
+    desc: 'A file opened with a single click replaces the previous preview tab (shown in italics) until it is edited or double-clicked.',
+  },
+  {
+    key: 'workbench.tree.indent',
+    cat: 'Workbench › Tree',
+    title: 'Indent',
+    type: 'number',
+    int: true,
+    min: 4,
+    max: 40,
+    default: 14,
+    desc: 'Indent in pixels of each level in the Explorer and Source Control trees. VS Code defaults to 8.',
+  },
+  {
+    key: 'breadcrumbs.enabled',
+    cat: 'Workbench › Breadcrumbs',
+    title: 'Enabled',
+    type: 'boolean',
+    default: true,
+    desc: 'Show the path of the open file above the editor.',
+  },
+  {
+    key: 'window.confirmBeforeClose',
+    cat: 'Window',
+    title: 'Confirm Before Close',
+    type: 'enum',
+    default: 'always',
+    options: ['always', 'keyboardOnly', 'never'],
+    optionDesc: ['Ask before the browser tab closes or reloads', 'Treated as always: a browser cannot tell how the tab is being closed', 'Never ask'],
+    desc: 'Ask before the page is closed or reloaded. Unsaved edits are kept as drafts either way.',
+  },
+  // Git
+  {
+    key: 'git.blame.editorDecoration.enabled',
+    cat: 'Git › Blame',
+    title: 'Editor Decoration Enabled',
+    type: 'boolean',
+    default: false,
+    desc: "Show who last changed the cursor's line at the end of it. The palette command Toggle Inline Blame writes this setting.",
+  },
+  {
+    key: 'gh-md-editor.git.blame.gutter',
+    cat: 'Gh-md-editor › Git',
+    title: 'Blame Gutter',
+    type: 'boolean',
+    default: false,
+    desc: 'Show a blame column at the left of every editor. The palette command Toggle Blame writes this setting.',
+  },
+  // Terminal
+  {
+    key: 'terminal.integrated.fontSize',
+    cat: 'Terminal',
+    title: 'Font Size',
+    type: 'number',
+    min: 6,
+    max: 100,
+    default: 13,
+    desc: 'Font size in pixels of the terminal.',
+  },
+  {
+    key: 'terminal.integrated.fontFamily',
+    cat: 'Terminal',
+    title: 'Font Family',
+    type: 'string',
+    default: '',
+    desc: 'A CSS font list for the terminal. Empty uses the built-in monospace list.',
+  },
+  {
+    key: 'terminal.integrated.lineHeight',
+    cat: 'Terminal',
+    title: 'Line Height',
+    type: 'number',
+    min: 1,
+    max: 3,
+    default: 1,
+    desc: 'Line height as a multiple of the font size.',
+  },
+  {
+    key: 'terminal.integrated.cursorBlinking',
+    cat: 'Terminal',
+    title: 'Cursor Blinking',
+    type: 'boolean',
+    default: true,
+    desc: 'Whether the terminal cursor blinks. VS Code defaults to false.',
+  },
+  {
+    key: 'terminal.integrated.cursorStyle',
+    cat: 'Terminal',
+    title: 'Cursor Style',
+    type: 'enum',
+    default: 'block',
+    options: ['block', 'line', 'underline'],
+    desc: 'The shape of the terminal cursor.',
+  },
+  {
+    key: 'terminal.integrated.scrollback',
+    cat: 'Terminal',
+    title: 'Scrollback',
+    type: 'number',
+    int: true,
+    min: 100,
+    max: 100000,
+    default: 5000,
+    desc: 'How many lines the terminal keeps above the screen. Applies to terminals opened after the change.',
+    reopen: true,
+  },
+];
+
+// Writes one key to the user's settings file (~/.config/gh-md-editor/settings.json)
+// and reloads, for the palette toggles that used to keep their state in the browser.
+export async function writeUserSetting(key: string, value: unknown): Promise<void> {
+  const { currentWorkspace } = await import('./lsp-control.svelte');
+  const r = await fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspace: currentWorkspace(), scope: 'user', key, value }),
+  });
+  if (!r.ok) throw new Error(`settings: HTTP ${r.status}`);
+  await loadLangAssociations(true);
+  window.dispatchEvent(new CustomEvent('gmd:settings-changed'));
+  window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+}
+
+export const SETTING_BY_KEY = new Map(SETTINGS.map((d) => [d.key, d]));
+
+// Why a value cannot be used for this setting, or null when it can.
+export function settingError(d: SettingDef, v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  switch (d.type) {
+    case 'boolean':
+      return typeof v === 'boolean' ? null : 'must be true or false';
+    case 'number':
+      if (typeof v !== 'number' || !Number.isFinite(v)) return 'must be a number';
+      if (d.int && !Number.isInteger(v)) return 'must be a whole number';
+      if (d.min !== undefined && v < d.min) return `must be at least ${d.min}`;
+      if (d.max !== undefined && v > d.max) return `must be at most ${d.max}`;
+      return null;
+    case 'string':
+      return typeof v === 'string' ? null : 'must be a string';
+    case 'enum':
+      return d.options?.includes(v as string) ? null : `must be one of ${d.options?.join(', ')}`;
+    case 'map':
+      return v && typeof v === 'object' && !Array.isArray(v) ? null : 'must be an object';
+    default:
+      return null;
+  }
+}
+
+// The value in effect: a `[language]` block, then the files in order, then the
+// default. A value of the wrong type is ignored, as VS Code does.
+export function setting<T = unknown>(key: string, languageId?: string | null): T {
+  const d = SETTING_BY_KEY.get(key);
+  const v = editorSetting(key, d?.perLanguage ? languageId : null);
+  if (v === undefined || (d && settingError(d, v))) return (d?.default ?? undefined) as T;
+  return v as T;
+}
+
+// Settings that act through CSS: written to :root as variables the editor
+// themes read with a fallback, so an unset key leaves each surface its own
+// built-in size (the diff panes are smaller than the code editor).
+if (typeof window !== 'undefined') {
+  $effect.root(() => {
+    $effect(() => {
+      const root = document.documentElement.style;
+      const put = (name: string, v: string | null) => (v === null ? root.removeProperty(name) : root.setProperty(name, v));
+      const size = editorSetting('editor.fontSize') === undefined ? null : setting<number>('editor.fontSize');
+      put('--gmd-editor-font-size', size === null ? null : `${size}px`);
+      const family = setting<string>('editor.fontFamily');
+      put('--gmd-editor-font-family', editorSetting('editor.fontFamily') === undefined || !family.trim() ? null : family);
+      // VS Code: 0 is automatic, below 8 a multiple of the font size, else pixels.
+      const lh = setting<number>('editor.lineHeight');
+      put('--gmd-editor-line-height', !lh ? null : lh < 8 ? String(lh) : `${lh}px`);
+    });
+  });
+}

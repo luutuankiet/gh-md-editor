@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { setting } from '../../lib/settings-schema.svelte';
+  // workbench.tree.indent, pixels per level.
+  let treeIndent = $derived(setting<number>('workbench.tree.indent'));
   import { untrack } from 'svelte';
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
 
@@ -226,7 +229,7 @@
       role="button"
       tabindex="0"
       title={d.path}
-      style="padding-left: {6 + depth * 14}px"
+      style="padding-left: {6 + depth * treeIndent}px"
       onclick={() => toggleDir(key)}
       data-depth={depth}
       onkeydown={(e) => { if (e.key === 'Enter') toggleDir(key); }}
@@ -257,7 +260,7 @@
       role="button"
       tabindex="0"
       title={isStaged && f.orig ? `${f.orig} → ${f.path}` : f.path}
-      style="padding-left: {6 + depth * 14}px"
+      style="padding-left: {6 + depth * treeIndent}px"
       onclick={() => onOpenDiff(repo, { path: f.path, staged: isStaged, untracked: f.untracked })}
       onkeydown={(e) => { if (e.key === 'Enter') onOpenDiff(repo, { path: f.path, staged: isStaged, untracked: f.untracked }); }}
     >

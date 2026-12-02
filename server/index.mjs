@@ -4180,6 +4180,18 @@ function editorKeysIn(obj) {
 
 // Every key the Settings UI may write. Anything else in a file is left alone.
 const SETTINGS_KEYS = [LANG_ASSOC_KEY, ...SCROLLBAR_KEYS];
+// A settings key as VS Code spells them: dotted words, no `[lang]` block.
+// The browser's schema decides which of them mean anything; the server only
+// refuses shapes that could not be a setting at all.
+const SETTING_KEY_RE = /^[A-Za-z][\w-]*(?:\.[\w-]+)*$/;
+const SETTING_VALUE_MAX = 64 * 1024;
+
+function settingsKeysIn(obj) {
+  const out = {};
+  if (!isPlainObj(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) if (SETTING_KEY_RE.test(k)) out[k] = v;
+  return out;
+}
 
 // Reads every settings file in precedence order (later wins) and reports, per
 // file, the values of the keys this editor reads, plus what they add up to.
@@ -4187,6 +4199,7 @@ const SETTINGS_KEYS = [LANG_ASSOC_KEY, ...SCROLLBAR_KEYS];
 // `errors`, so a typo such as 200 still shows up as a visible problem.
 async function collectSettings(wsAbs) {
   const associations = {};
+  const merged = {};
   const editor = { global: {}, languages: {} };
   let scrollbarSize = null;
   const sources = [];
@@ -4206,14 +4219,17 @@ async function collectSettings(wsAbs) {
     }
     if (!isPlainObj(doc)) continue;
     Object.assign(editor.global, editorKeysIn(doc));
+    const values = {};
     for (const [key, block] of Object.entries(doc)) {
       const langs = key.startsWith('[') ? [...key.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]) : [];
       for (const lang of langs) {
         if (UNSAFE_KEYS.has(lang)) continue;
-        editor.languages[lang] = { ...editor.languages[lang], ...editorKeysIn(block) };
+        editor.languages[lang] = { ...editor.languages[lang], ...editorKeysIn(block), ...settingsKeysIn(block) };
       }
+      // Every plain top-level key, so the Settings UI and the browser see the
+      // whole layer and not only the keys this server knows by name.
+      if (!langs.length && SETTING_KEY_RE.test(key)) { values[key] = doc[key]; merged[key] = doc[key]; }
     }
-    const values = {};
     for (const k of SCROLLBAR_KEYS) {
       const n = doc[k];
       if (n === undefined) continue;
@@ -4239,6 +4255,7 @@ async function collectSettings(wsAbs) {
     }
     layers.push({ file, scope, values });
   }
+  editor.all = merged;
   return { associations, scrollbarSize, editor, sources, errors, layers, user, workspace };
 }
 
@@ -4304,8 +4321,9 @@ async function apiSettingsPut(req, res) {
   if (t.error) return sendJson(res, 400, { error: t.error });
   const { key } = body;
   let value = body.value === undefined ? null : body.value;
-  if (!SETTINGS_KEYS.includes(key)) return sendJson(res, 400, { error: `not a setting this editor writes: ${key}` });
-  const bad = settingsValueError(key, value);
+  if (typeof key !== 'string' || !SETTING_KEY_RE.test(key) || UNSAFE_KEYS.has(key)) return sendJson(res, 400, { error: `not a settings key: ${key}` });
+  if (JSON.stringify(value).length > SETTING_VALUE_MAX) return sendJson(res, 400, { error: `${key}: value too large` });
+  const bad = SETTINGS_KEYS.includes(key) ? settingsValueError(key, value) : null;
   if (bad) return sendJson(res, 400, { error: bad });
   // The default or an empty map is the same as not setting it, as in VS Code.
   if (key === SCROLLBAR_KEY && value === SCROLLBAR_DEFAULT) value = null;

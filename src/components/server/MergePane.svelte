@@ -125,7 +125,7 @@
           decoCompartment.of([]),
           EditorView.theme({
             '&': { height: '100%' },
-            '.cm-scroller': { fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace", fontSize: '12px', lineHeight: '1.5' },
+            '.cm-scroller': { fontFamily: "var(--gmd-editor-font-family, ui-monospace, 'SF Mono', Menlo, monospace)", fontSize: 'var(--gmd-editor-font-size, 12px)', lineHeight: 'var(--gmd-editor-line-height, 1.5)' },
             '.cm-conflictLine': { backgroundColor: 'rgba(229, 133, 32, 0.10)' },
             '.cm-mergeActions': {
               display: 'flex',

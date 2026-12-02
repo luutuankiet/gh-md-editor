@@ -10,6 +10,8 @@
 // in runes mode, so `wrapPref.on` reads directly in markup and effects with no
 // subscribe/unsubscribe bookkeeping.
 
+import { editorSetting } from './lang-assoc.svelte';
+
 const KEY = 'ghmd.wrap';
 
 // Superseded keys with the encodings they used, in adoption order. Read once at
@@ -48,10 +50,21 @@ function load(): boolean {
 
 let on = $state(load());
 
+// editor.wordWrap in settings.json wins once it is set; the palette's
+// "Toggle Word Wrap Default" writes it there. Until then the older browser-kept
+// value stands, so a choice made before the setting existed is kept.
+function current(): boolean {
+  const v = editorSetting('editor.wordWrap');
+  if (v === 'off') return false;
+  if (v === 'on' || v === 'wordWrapColumn' || v === 'bounded') return true;
+  return on;
+}
+
 function set(next: boolean) {
-  if (next === on) return;
+  if (next === current()) return;
   on = next;
   try { localStorage.setItem(KEY, next ? 'on' : 'off'); } catch { /* private mode */ }
+  void import('./settings-schema.svelte').then((m) => m.writeUserSetting('editor.wordWrap', next ? 'on' : 'off')).catch(() => {});
 }
 
 // A second tab on the same workspace is the same person with the same
@@ -64,7 +77,7 @@ if (typeof window !== 'undefined') {
 }
 
 export const wrapPref = {
-  get on() { return on; },
+  get on() { return current(); },
   set,
-  toggle() { set(!on); },
+  toggle() { set(!current()); },
 };

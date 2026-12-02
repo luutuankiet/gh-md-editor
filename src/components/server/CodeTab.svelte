@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
+  import { EditorView, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
   import type { DecorationSet, ViewUpdate } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
   import type { Range } from '@codemirror/state';
@@ -8,33 +8,27 @@
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
   import {
     indentOnInput,
-    bracketMatching,
     LanguageDescription,
     syntaxHighlighting,
     defaultHighlightStyle,
-    codeFolding,
-    foldGutter,
     foldKeymap,
-    foldService,
     language,
     highlightingFor,
   } from '@codemirror/language';
   import { highlightTree } from '@lezer/highlight';
-  import { indentFoldService } from '../../lib/fold-indent';
   import { TAB_DND_MIME, PATH_DND_MIME } from '../../lib/dnd';
   import { search, searchKeymap, getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { matchCountBadge } from '../../lib/search-count';
   import { selectAllOccurrences } from '../../lib/select-occurrences';
   import { multiCursorMouse } from '../../lib/cm-multi-cursor';
-  import { indentationMarkers } from '@replit/codemirror-indentation-markers';
-  import { indentRainbow } from '../../lib/indent-rainbow';
   import { dotenvCloak, setCloak, cloakState } from '../../lib/dotenv-cloak';
   import { isDotenvFile } from '../../lib/lang-dotenv';
   import { wordHighlight, wordMatchRanges } from '../../lib/word-highlight';
   import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
-  import { stickyScroll } from '../../lib/sticky-scroll';
+  import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
+  import { setting } from '../../lib/settings-schema.svelte';
 
   import { outlineFromState } from '../../lib/code-outline';
   import type { OutlineNode } from '../../lib/code-outline';
@@ -1127,13 +1121,19 @@
     const on = (ev: Event) => {
       const d = (ev as CustomEvent<BeforeSave>).detail;
       const vw = view;
-      if (!d || d.claimed || !vw || !lsp || readOnly || d.path !== gitPath) return;
+      if (!d || d.claimed || !vw || readOnly || d.path !== gitPath) return;
       const lang = languageIdFor(gitPath);
-      const format = editorSetting('editor.formatOnSave', lang) === true;
-      const actions = codeActionsOnSave(editorSetting('editor.codeActionsOnSave', lang));
-      if (!format && !actions.length) return;
+      const format = !!lsp && editorSetting('editor.formatOnSave', lang) === true;
+      const actions = lsp ? codeActionsOnSave(editorSetting('editor.codeActionsOnSave', lang)) : [];
+      // files.trimTrailingWhitespace and friends run last, after the language
+      // server has had its say, and need no server.
+      const trim = () => {
+        const changes = saveTrims(vw, lang).sort((a, b) => a.from - b.from);
+        if (changes.length) vw.dispatch({ changes, userEvent: 'input.save' });
+      };
       d.claimed = true;
-      d.waits.push(runSaveParticipants(vw, { actions, format, signal: d.signal }));
+      if (!format && !actions.length) { trim(); return; }
+      d.waits.push(runSaveParticipants(vw, { actions, format, signal: d.signal }).then(() => { if (!d.signal.aborted) trim(); }));
     };
     window.addEventListener('gmd:before-save', on);
     return () => window.removeEventListener('gmd:before-save', on);
@@ -1163,6 +1163,28 @@
   const themeCompartment = new Compartment();
   const wrapCompartment = new Compartment();
   const markCompartment = new Compartment();
+  const gutterCompartment = new Compartment();
+  const prefsCompartment = new Compartment();
+  const indentCompartment = new Compartment();
+  const stickyCompartment = new Compartment();
+
+  // settings.json changes reach an open editor here: every setting() read
+  // below is reactive, so an edit to the file or the Settings tab
+  // reconfigures just these slots, keeping the text, undo and scroll.
+  $effect(() => {
+    const lang = languageIdFor(gitPath);
+    const gut = gutterExtensions();
+    const prefs = prefsExtensions(lang);
+    const sticky = stickyExtensions();
+    const vw = untrack(() => view);
+    if (!vw) return;
+    vw.dispatch({ effects: [
+      gutterCompartment.reconfigure(gut),
+      prefsCompartment.reconfigure(prefs),
+      stickyCompartment.reconfigure(sticky),
+      indentCompartment.reconfigure(indentExtensions(lang, vw.state.doc)),
+    ] });
+  });
 
   // Word wrap belongs to the tab, falling back to the app-wide preference for a
   // tab nobody has toggled yet. Alt/Opt+Z here settles every pane of THIS tab
@@ -1303,32 +1325,20 @@
         overviewRuler(rulerExtra),
         // Pinned enclosing scope headers over the top of the text. Its layer
         // stops at the scroller's client width, so the ruler stays uncovered.
-        stickyScroll(),
+        stickyCompartment.of(stickyExtensions()),
         // Before the line numbers on purpose — extension order is gutter
         // order, and blame belongs at the far left where GitLens puts it,
         // outside the numbers rather than between them and the text.
         blameCompartment.of([]),
         inlineCompartment.of([]),
-        lineNumbers(),
-        codeFolding(),
-        foldGutter(),
-        // Registered before the grammar's own fold info is consulted, so it
-        // defers to it internally. Covers grammars with no fold metadata.
-        foldService.of(indentFoldService),
-        highlightActiveLine(),
+        // Line numbers and fold arrows, from settings.json.
+        gutterCompartment.of(gutterExtensions()),
         history(),
-        drawSelection(),
         multiCursorMouse,
         indentOnInput(),
-        bracketMatching(),
-        indentationMarkers({
-          highlightActiveBlock: true,
-          hideFirstIndent: false,
-          colors: { light: '#d0d7de', dark: '#3c3c3c', activeLight: '#606060', activeDark: '#949494' },
-        }),
-        // Beside the guides, not instead of them: the guides say which block a
-        // line belongs to, the tint says how deep it is.
-        indentRainbow,
+        // Line highlight, cursor, brackets, guides, whitespace, rulers.
+        prefsCompartment.of(prefsExtensions(untrack(() => languageIdFor(gitPath)))),
+        indentCompartment.of(indentExtensions(untrack(() => languageIdFor(gitPath)), EditorState.create({ doc: initialDoc }).doc)),
         // Inert until the filename effect below arms it for a .env file.
         dotenvCloak,
         search({ top: true }),
@@ -1532,7 +1542,9 @@
         EditorView.theme({
           '&': { height: '100%' },
           '.cm-scroller': {
-            fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace',
+            fontFamily: 'var(--gmd-editor-font-family, ui-monospace, "SF Mono", Menlo, monospace)',
+            fontSize: 'var(--gmd-editor-font-size, 14px)',
+            lineHeight: 'var(--gmd-editor-line-height, 1.4)',
             overflow: 'auto',
           },
           // Float the find box instead of docking it. Left in the flex flow a
@@ -1858,23 +1870,11 @@
 
   // The window-wide preference, read once at open so a tab created while blame
   // is on comes up with it on.
-  let blameOn = $state(typeof localStorage !== 'undefined' && localStorage.getItem('ghmd.blame') === '1');
-
-  $effect(() => {
-    const on = (e: Event) => { blameOn = !!(e as CustomEvent).detail?.on; };
-    window.addEventListener('gmd:toggle-blame', on);
-    return () => window.removeEventListener('gmd:toggle-blame', on);
-  });
+  let blameOn = $derived(setting<boolean>('gh-md-editor.git.blame.gutter'));
 
   // Independent of the column: the annotation is the cheaper of the two to
   // leave on permanently, and plenty of people want one without the other.
-  let inlineBlameOn = $state(typeof localStorage !== 'undefined' && localStorage.getItem('ghmd.blameInline') === '1');
-
-  $effect(() => {
-    const on = (e: Event) => { inlineBlameOn = !!(e as CustomEvent).detail?.on; };
-    window.addEventListener('gmd:toggle-blame-inline', on);
-    return () => window.removeEventListener('gmd:toggle-blame-inline', on);
-  });
+  let inlineBlameOn = $derived(setting<boolean>('git.blame.editorDecoration.enabled'));
 
   async function loadBlame() {
     const vw = untrack(() => view);

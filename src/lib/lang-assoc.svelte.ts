@@ -51,15 +51,18 @@ export function matchAssoc(pathOrName: string): string | null {
 
 // VS Code editor keys from the same files: `global` is top-level, `languages`
 // holds `[python]`-style blocks, which win for their language.
-export const editorSettings = $state<{ global: Record<string, unknown>; languages: Record<string, Record<string, unknown>> }>({
+// `all` is every top-level key across the files, later file winning, which is
+// what the schema-driven settings (src/lib/settings-schema.ts) read.
+export const editorSettings = $state<{ global: Record<string, unknown>; languages: Record<string, Record<string, unknown>>; all: Record<string, unknown> }>({
   global: {},
   languages: {},
+  all: {},
 });
 
 export function editorSetting(key: string, languageId?: string | null): unknown {
   const lang = languageId ? editorSettings.languages[languageId] : undefined;
   if (lang && key in lang) return lang[key];
-  return editorSettings.global[key];
+  return key in editorSettings.global ? editorSettings.global[key] : editorSettings.all[key];
 }
 
 let loaded: Promise<void> | null = null;
@@ -74,7 +77,7 @@ export function loadLangAssociations(force = false): Promise<void> {
       const ws = new URLSearchParams(location.search).get('folder') ?? '';
       const r = await fetch(`/api/lang-associations?workspace=${encodeURIComponent(ws)}`, { cache: 'no-store' });
       if (!r.ok) return;
-      const body = (await r.json()) as { associations?: Record<string, string>; scrollbarSize?: number | null; editor?: { global?: Record<string, unknown>; languages?: Record<string, Record<string, unknown>> }; errors?: { file: string; key?: string; error: string }[] };
+      const body = (await r.json()) as { associations?: Record<string, string>; scrollbarSize?: number | null; editor?: { global?: Record<string, unknown>; languages?: Record<string, Record<string, unknown>>; all?: Record<string, unknown> }; errors?: { file: string; key?: string; error: string }[] };
       const rules: AssocRule[] = [];
       for (const [pattern, lang] of Object.entries(body.associations ?? {})) {
         try {
@@ -88,10 +91,11 @@ export function loadLangAssociations(force = false): Promise<void> {
       const root = document.documentElement.style;
       if (body.scrollbarSize) root.setProperty('--gmd-ruler-w', `${body.scrollbarSize}px`);
       else root.removeProperty('--gmd-ruler-w');
-      const ed = { global: body.editor?.global ?? {}, languages: body.editor?.languages ?? {} };
-      if (JSON.stringify(ed) !== JSON.stringify({ global: editorSettings.global, languages: editorSettings.languages })) {
+      const ed = { global: body.editor?.global ?? {}, languages: body.editor?.languages ?? {}, all: body.editor?.all ?? {} };
+      if (JSON.stringify(ed) !== JSON.stringify({ global: editorSettings.global, languages: editorSettings.languages, all: editorSettings.all })) {
         editorSettings.global = ed.global;
         editorSettings.languages = ed.languages;
+        editorSettings.all = ed.all;
         // Editors that read these on their own schedule (inlay hints) ask again.
         window.dispatchEvent(new CustomEvent('gmd:inlay-hints-changed'));
       }

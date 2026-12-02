@@ -1458,12 +1458,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/entry' && req.method === 'PATCH') return await apiMoveEntry(req, res);
     if (url.pathname === '/api/entry/copy' && req.method === 'POST') return await apiCopyEntry(req, res);
     if (url.pathname === '/api/ports' && req.method === 'GET') return await apiPorts(res);
-    if (url.pathname === '/api/lsp' && req.method === 'GET') return await apiLspList(res);
+    if (url.pathname === '/api/lsp' && req.method === 'GET') return await apiLspList(res, url.searchParams);
     if (url.pathname === '/api/lsp' && req.method === 'POST') return await apiLspStart(req, res);
     if (url.pathname === '/api/lsp' && req.method === 'DELETE') return await apiLspStop(res, url.searchParams);
     if (url.pathname === '/api/lsp/restart' && req.method === 'POST') return await apiLspRestart(req, res);
     if (url.pathname === '/api/lsp/autostart' && req.method === 'POST') return await apiLspAutostart(req, res);
-    if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'));
+    if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'), url.searchParams.get('workspace'));
     if (url.pathname === '/api/lsp/log' && req.method === 'GET') return await apiLspLog(res, url.searchParams.get('id'));
     if (url.pathname === '/api/lang-associations' && req.method === 'GET') return await apiLangAssociations(res, url.searchParams);
     if (url.pathname === '/api/settings' && req.method === 'GET') return await apiSettingsGet(res, url.searchParams);
@@ -5441,9 +5441,12 @@ async function lspRssTree(pids) {
   return out;
 }
 
-async function apiLspList(res) {
+async function apiLspList(res, params) {
   // A stopping server is already gone as far as the editor is concerned.
-  const all = [...lspServers.values()].filter((s) => s.state !== 'stopping');
+  // With ?workspace= only that workspace's servers: a window must never use
+  // a server another workspace started, even one whose folder holds its files.
+  const ws = params.has('workspace') ? lspWorkspaceAbs(params.get('workspace')) : null;
+  const all = [...lspServers.values()].filter((s) => s.state !== 'stopping' && (!ws || s.workspaceAbs === ws));
   const live = all.filter((s) => s.state !== 'exited' && s.pid);
   const rss = live.length ? await lspRssTree(live.map((s) => s.pid)) : new Map();
   for (const s of all) s.rssMB = s.state === 'exited' ? null : Math.round((rss.get(s.pid) ?? 0) / 102.4) / 10;
@@ -5467,13 +5470,15 @@ function lspWorkspaceAbs(ws) {
   return resolveSafe(typeof ws === 'string' && ws ? ws : '.');
 }
 
-const lspStarting = new Map(); // `${kind}\0${folderAbs}` -> lspStart promise
+const lspStarting = new Map(); // `${kind}\0${folderAbs}\0${workspaceAbs}` -> lspStart promise
 
 // Starts or reuses one server. Resolves to {server} | {needsDownload, command}
 // | {error, code}.
 async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs) {
   for (const s of lspServers.values()) {
-    if (s.kind !== kind || s.folderAbs !== folderAbs) continue;
+    // Each workspace runs its own: settings, interpreter and autostart are per
+    // workspace, so a server from another one would answer with its view.
+    if (s.kind !== kind || s.folderAbs !== folderAbs || s.workspaceAbs !== workspaceAbs) continue;
     if (s.state === 'stopping') continue;
     if (s.state !== 'exited') return { server: s };
     lspServers.delete(s.id);
@@ -5481,7 +5486,7 @@ async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs) {
   // Claim kind+folder in the same tick as the check above: lspStart awaits
   // before it registers the server, and a second POST landing in that gap
   // would otherwise spawn a duplicate. It shares the first start instead.
-  const key = `${kind}\0${folderAbs}`;
+  const key = `${kind}\0${folderAbs}\0${workspaceAbs}`;
   let pending = lspStarting.get(key);
   if (!pending) {
     pending = lspStart(kind, folderAbs, allowDownload, workspaceAbs);
@@ -5597,13 +5602,17 @@ async function apiLspAutostart(req, res) {
 // serves it except the explicit-only ones, and a marker kind only inside its
 // marker's folder (the folder it should start in). `available` is false only
 // for a never-downloaded server missing from PATH; `install` then says how.
-async function apiLspOffer(res, rel) {
+async function apiLspOffer(res, rel, ws) {
   const fileAbs = typeof rel === 'string' && rel ? resolveSafe(rel) : null;
   if (!fileAbs) return sendJson(res, 400, { error: 'path is required' });
+  // A server without a marker starts in the workspace the file is opened
+  // from, not the served root, so it never reaches into sibling projects.
+  const wsAbs = lspWorkspaceAbs(ws);
+  const home = wsAbs && (fileAbs === wsAbs || fileAbs.startsWith(wsAbs + path.sep)) ? wsAbs : ROOT;
   const offers = [];
   for (const [kind, spec] of Object.entries(LSP_KINDS)) {
     if (spec.explicitOnly || !lspLanguageIdFor(spec, fileAbs)) continue;
-    let folderAbs = ROOT;
+    let folderAbs = home;
     if (spec.marker) {
       folderAbs = null;
       for (let dir = path.dirname(fileAbs); dir === ROOT || dir.startsWith(ROOT + path.sep); dir = path.dirname(dir)) {

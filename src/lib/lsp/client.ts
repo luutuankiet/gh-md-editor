@@ -20,7 +20,7 @@ import { EditorView } from '@codemirror/view';
 import { errorLens } from './error-lens';
 import { answerServerRequest, lspFeatures } from './features';
 import { dropServer } from './diag-store.svelte';
-import { autostartFor, lspLanguageFor, setLspKinds } from '../lsp-control.svelte';
+import { autostartFor, lspLanguageFor, lspListUrl, setLspKinds } from '../lsp-control.svelte';
 
 // Not exported by the package; recovered from the method that returns it.
 type WorkspaceFileUpdate = ReturnType<Workspace['syncFiles']>[number];
@@ -359,7 +359,7 @@ export function refreshServers(): Promise<void> {
   inflight = (async () => {
     let list: ServerEntry[] = [];
     try {
-      const r = await fetch('/api/lsp');
+      const r = await fetch(lspListUrl());
       if (r.ok) {
         const d = (await r.json()) as { servers?: ServerEntry[]; kinds?: unknown };
         list = d.servers ?? [];

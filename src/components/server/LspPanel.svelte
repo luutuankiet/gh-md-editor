@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LSP_KINDS, lspLabel, missingInstall, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
+  import { LSP_KINDS, lspLabel, lspListUrl, missingInstall, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
 
   let { visible, folder }: { visible: boolean; folder: string } = $props();
 
@@ -24,7 +24,7 @@
 
   async function refresh() {
     try {
-      const r = await fetch('/api/lsp', { cache: 'no-store' });
+      const r = await fetch(lspListUrl(), { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       servers = d.servers ?? [];

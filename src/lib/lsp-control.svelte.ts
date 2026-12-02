@@ -121,6 +121,9 @@ export function currentWorkspace(): string {
   return new URLSearchParams(location.search).get('folder') ?? '';
 }
 
+// The servers list for this window: only servers its own workspace started.
+export const lspListUrl = () => `/api/lsp?workspace=${encodeURIComponent(currentWorkspace())}`;
+
 const changed = () => window.dispatchEvent(new CustomEvent('gmd:lsp-changed'));
 
 // Starts one server for `folder` (relative to the served root, '' = root) and
@@ -229,7 +232,7 @@ export interface LspOffer {
 /** The servers the server suggests for `path` (none running is assumed). */
 export async function fetchLspOffers(path: string): Promise<LspOffer[]> {
   try {
-    const r = await fetch(`/api/lsp/offer?path=${encodeURIComponent(path)}`, { cache: 'no-store' });
+    const r = await fetch(`/api/lsp/offer?path=${encodeURIComponent(path)}&workspace=${encodeURIComponent(currentWorkspace())}`, { cache: 'no-store' });
     if (!r.ok) return [];
     return ((await r.json()) as { offers?: LspOffer[] }).offers ?? [];
   } catch {

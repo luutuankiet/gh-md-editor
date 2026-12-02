@@ -4,6 +4,7 @@
     fetchLspLog,
     fetchLspOffers,
     lspLanguageFor,
+    lspListUrl,
     restartLanguageServer,
     setLspKinds,
     startLanguageServer,
@@ -33,7 +34,7 @@
 
   async function refresh() {
     try {
-      const r = await fetch('/api/lsp', { cache: 'no-store' });
+      const r = await fetch(lspListUrl(), { cache: 'no-store' });
       if (r.ok) {
         const d = (await r.json()) as { servers?: Entry[]; kinds?: unknown };
         servers = d.servers ?? [];

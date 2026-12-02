@@ -58,6 +58,33 @@
 
   // Doc line (1-based) -> what it points at. Header and blank lines map to null.
   let lineMap: Array<{ path: string; line: number; col?: [number, number] } | null> = [];
+  // Result paths come back relative to the server root; a workspace opened on
+  // a subfolder shows them relative to that subfolder instead, as VS Code does.
+  const shown = (p: string) => (folder && p.startsWith(folder + '/') ? p.slice(folder.length + 1) : p);
+  // Doc line of each file header, in order, for the sticky header.
+  let fileHeads: Array<{ ln: number; path: string; text: string }> = [];
+  let sticky = $state<{ ln: number; path: string; text: string } | null>(null);
+  let stickyNow: { ln: number; path: string; text: string } | null = null;
+  // The header of the file whose lines sit at the top of the view stays pinned
+  // there, so long context still says which file it belongs to. Hidden while
+  // the real header line is itself the top line.
+  function updateSticky() {
+    if (!view) return;
+    const top = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+    const ln = view.state.doc.lineAt(Math.min(top, view.state.doc.length)).number;
+    let lo = 0, hi = fileHeads.length - 1, at = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (fileHeads[m].ln <= ln) { at = m; lo = m + 1; } else hi = m - 1; }
+    const h = at >= 0 && fileHeads[at].ln < ln ? fileHeads[at] : null;
+    // Compared against a plain copy, never the state: this runs inside run()'s
+    // dispatches, and reading the state there would make the search effect
+    // depend on it and search again on every scroll.
+    if (h !== stickyNow) sticky = stickyNow = h;
+  }
+  function jumpToSticky() {
+    if (!view || !sticky) return;
+    const from = view.state.doc.line(sticky.ln).from;
+    view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start' }) });
+  }
 
   const addDecos = StateEffect.define<Range<Decoration>[]>();
   const clearDecos = StateEffect.define<null>();
@@ -177,6 +204,8 @@
     error = null;
     done = null;
     lineMap = [null];
+    fileHeads = [];
+    sticky = stickyNow = null;
     const head = header(o);
     // Line after the header block holds the running count; its line number
     // never moves, so later appends can address it by number.
@@ -213,11 +242,13 @@
       for (; emitted < upto; emitted++) {
         const f = files[emitted];
         shownFiles++;
-        add.push('', f.cut ? `${f.path}: (first ${f.cut} matches shown, more in the file)` : `${f.path}:`);
+        const headText = f.cut ? `${shown(f.path)}: (first ${f.cut} matches shown, more in the file)` : `${shown(f.path)}:`;
+        add.push('', headText);
         lineMap.push(null);
         ln += 2;
         lineMap.push({ path: f.path, line: 1 });
         const fileLn = ln;
+        fileHeads.push({ ln: fileLn, path: f.path, text: headText });
         decos.push({ ln: fileLn, build: (from) => [fileLineDeco.range(from), Decoration.widget({ widget: new IconWidget(f.path), side: -1 }).range(from)] });
         const w = String(f.hits.reduce((m, h) => Math.max(m, h.line), 0)).length;
         const prefix: number[] = [];
@@ -374,7 +405,9 @@
             ...searchKeymap,
             ...defaultKeymap,
           ]),
+          EditorView.updateListener.of((u) => { if (u.docChanged || u.viewportChanged || u.geometryChanged) updateSticky(); }),
           EditorView.domEventHandlers({
+            scroll: () => { updateSticky(); return false; },
             mousedown: (e, v) => {
               if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
               const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -402,9 +435,9 @@
     });
     run();
     // A freshly opened editor puts the cursor in its query box, text selected
-    // so a seeded query is overtyped. Deferred a frame: the chord's keydown is
-    // still being handled and focus would otherwise land back where it was.
-    if (autofocus) requestAnimationFrame(() => { qInput?.focus(); qInput?.select(); onFocused?.(); });
+    // so a seeded query is overtyped. A timeout, not a frame: a frame callback
+    // never runs while the browser tab is in the background.
+    if (autofocus) setTimeout(() => { qInput?.focus(); qInput?.select(); onFocused?.(); });
   });
 
   onDestroy(() => {
@@ -465,7 +498,13 @@
       <span class="hint">Double-click any result or context line to open it there</span>
     </div>
   </div>
-  <div class="se-body" bind:this={host}></div>
+  <div class="se-body" bind:this={host}>
+    {#if sticky}
+      <button type="button" class="se-sticky" title="Scroll to this file's header" onclick={jumpToSticky}>
+        <img alt="" aria-hidden="true" src={fileIconUrl(sticky.path.slice(sticky.path.lastIndexOf('/') + 1))} />{sticky.text}
+      </button>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -483,4 +522,13 @@
   .err { color: #f48771; white-space: pre-wrap; font-family: var(--mono, monospace); }
   .status .link { background: none; border: 0; padding: 0; color: #4daafc; cursor: pointer; font: inherit; text-decoration: underline; }
   .se-body { flex: 1; min-height: 0; position: relative; }
+  .se-sticky {
+    position: absolute; top: 0; left: 0; right: 14px; z-index: 5;
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 6px; border: 0; border-bottom: 1px solid #3c3c3c; border-radius: 0;
+    background: var(--se-sticky-bg, #1e1e1e); color: #e0e0e0; font-family: var(--mono, ui-monospace, monospace);
+    font-weight: 600; font-size: inherit; line-height: 1.4; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  }
+  .se-sticky img { width: 14px; height: 14px; flex: none; }
 </style>

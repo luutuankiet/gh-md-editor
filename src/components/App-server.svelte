@@ -256,6 +256,7 @@
     { label: 'Change Language Mode', hint: 'active code editor', run: changeLanguageMode },
     { label: 'Copy Path of Active File', hint: 'absolute', run: () => void copyActivePath(false) },
     { label: 'Copy Relative Path of Active File', hint: 'from the workspace folder', run: () => void copyActivePath(true) },
+    { label: 'Copy Link to Active File', hint: 'opens this workspace and file', run: () => void copyActiveLink() },
     { label: 'Format Document', hint: 'Shift+Alt+F', run: () => window.dispatchEvent(new CustomEvent('gmd:format-document')) },
     { label: 'Select All Occurrences', hint: 'Mod+Shift+D', run: () => window.dispatchEvent(new CustomEvent('gmd:select-all-occurrences')) },
     { label: 'Compare Active File With…', run: () => { if (compareSource()) browse = { mode: 'compare', action: 'same' }; } },
@@ -1178,7 +1179,26 @@
     if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp') bottomView = snap.bottomView;
     sessionRestored = true;
   }
-  void restoreSession();
+  // A deep link: ?folder=<ws>&file=<path in ws>[&line=N] opens that file once
+  // the saved tabs are back, so it lands beside them (or focuses the tab
+  // already showing it) instead of replacing the session. The two params are
+  // then dropped from the address bar, so a reload restores the session as
+  // usual rather than opening the file again.
+  function openFromUrl() {
+    const q = new URLSearchParams(location.search);
+    const file = q.get('file');
+    if (!file) return;
+    const ws = folder.replace(/\/+$/, '');
+    const rel = file.replace(/^\/+/, '');
+    const path = ws ? `${ws}/${rel}` : rel;
+    const line = Number(q.get('line')) || undefined;
+    q.delete('file');
+    q.delete('line');
+    const qs = q.toString();
+    history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
+    void openFile(path, { pinned: true, line });
+  }
+  void restoreSession().then(openFromUrl);
 
   function isDirty(t: Tab): boolean {
     return !t.binary && !t.error && t.content !== t.savedContent;
@@ -1685,6 +1705,20 @@
       text = ws && t.path.startsWith(ws + '/') ? t.path.slice(ws.length + 1) : t.path;
     }
     await toClipboard(text);
+  }
+
+  // The deep link openFromUrl reads. Only folder and file are carried: an
+  // auth token in the address bar is already a cookie in this browser, and a
+  // copied link should not hand it to whoever the link is pasted to.
+  async function copyActiveLink() {
+    const t = activeTab;
+    if (!t || t.untitled || !['code', 'md', 'media'].includes(t.kind)) return;
+    const ws = folder.replace(/\/+$/, '');
+    const rel = ws && t.path.startsWith(ws + '/') ? t.path.slice(ws.length + 1) : t.path;
+    const q = new URLSearchParams();
+    if (ws && rel !== t.path) q.set('folder', ws);
+    q.set('file', rel);
+    await toClipboard(`${location.origin}${location.pathname}?${q}`);
   }
 
   function openActiveDiffFile() {

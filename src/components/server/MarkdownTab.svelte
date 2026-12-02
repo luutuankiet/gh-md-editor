@@ -25,7 +25,7 @@
     viewKey?: string;
     // Sidebar-outline jump, same channel the code editor uses. `seq` makes a
     // repeat click on the same heading fire again.
-    reveal?: { line: number; seq: number } | null;
+    reveal?: { line: number; seq: number; endLine?: number } | null;
   } = $props();
 
   // Per-pane theme state, localStorage-backed (same keys as the web app).
@@ -154,11 +154,21 @@
     return () => window.removeEventListener('gmd:outline-request', on);
   });
 
-  // Sidebar clicked a heading — reuse the cockpit's own jump path.
+  // Sidebar clicked a heading — reuse the cockpit's own jump path. A reveal
+  // can arrive with the tab itself (a deep link or a search hit opening the
+  // file), before either pane is bound, so it waits for the source pane and
+  // runs once per seq. A preview not rendered yet by then gets one more go.
+  let revealedSeq = -1;
   $effect(() => {
     const r = reveal;
-    if (!r) return;
-    untrack(() => handleOutlineJump(r.line));
+    const ev = editorView;
+    if (!r || !ev || r.seq === revealedSeq) return;
+    revealedSeq = r.seq;
+    const previewEmpty = !untrack(() => previewHost)?.querySelector('[data-source-line]');
+    untrack(() => handleOutlineJump(r.line, r.endLine));
+    if (previewEmpty) setTimeout(() => {
+      if (previewHost && r.seq === revealedSeq) revealPreview(previewHost, r.line);
+    }, 300);
   });
 
   let activeHeadingLine = $state(0);
@@ -319,14 +329,17 @@
     if (editorView) revealEditor(editorView, node);
   }
 
-  function handleOutlineJump(line: number) {
+  // endLine comes from a deep link (line=N-M): the source pane selects lines
+  // N..M; the preview can only centre and flash the block holding line N.
+  function handleOutlineJump(line: number, endLine?: number) {
     if (previewHost) revealPreview(previewHost, line);
     if (editorView) {
       const docState = editorView.state.doc;
       if (line >= 1 && line <= docState.lines) {
         const lineObj = docState.line(line);
+        const head = endLine && endLine > line ? docState.line(Math.min(endLine, docState.lines)).to : lineObj.from;
         editorView.dispatch({
-          selection: { anchor: lineObj.from },
+          selection: { anchor: lineObj.from, head },
           effects: EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
         });
       }

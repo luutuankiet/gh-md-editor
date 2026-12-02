@@ -92,11 +92,24 @@
     });
     const f = new FitAddon();
     t.loadAddon(f);
-    // No link handler passed, so a click goes through window.open and the
-    // browser decides. Unicode 11 has to be activated after loading — the
-    // addon only registers the tables, and leaving v6 active is what makes
-    // emoji and CJK drift a column inside TUIs.
-    t.loadAddon(new WebLinksAddon());
+    // A URL opens on Cmd-click (mac) or Ctrl-click (elsewhere) only, as in VS
+    // Code: a plain click has to stay free for selecting text and focusing the
+    // shell. The title on the host is the "Follow link" hint while hovering.
+    // Unicode 11 has to be activated after loading: the addon only registers
+    // the tables, and leaving v6 active is what makes emoji and CJK drift a
+    // column inside TUIs.
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+    const linkHint = `Follow link (${mac ? 'cmd' : 'ctrl'} + click)`;
+    t.loadAddon(new WebLinksAddon(
+      (ev, uri) => {
+        if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
+        window.open(uri, '_blank', 'noopener');
+      },
+      {
+        hover: () => { root?.setAttribute('title', linkHint); },
+        leave: () => { root?.removeAttribute('title'); },
+      },
+    ));
     // Width tables are a nicety; the shell behind them is not. A throw here
     // used to happen before the socket below was even created, which left the
     // panel saying "connecting…" forever with no way back.

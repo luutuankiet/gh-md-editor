@@ -579,7 +579,7 @@
     // lands on the symbol itself rather than on the start of whatever line the
     // resolver happened to report — and an import-resolved jump has no line at
     // all, only a name.
-    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string; col?: [number, number] } | null;
+    reveal?: { line: number; seq: number; endLine?: number; select?: { from: number; to: number }; word?: string; col?: [number, number] } | null;
     // Regions the host wants tinted — conflict blocks, in the merge view.
     // Purely decorative: nothing here changes the document.
     marks?: { from: number; to: number; cls: string }[];
@@ -1955,7 +1955,12 @@
     // A resolved identifier outranks the line it was reported on: the caller
     // asked to see a symbol, and the line is only how it found it.
     const found = r.word ? findSymbol(v.state, r.word, r.line) : null;
-    if (found) {
+    if (r.endLine && r.endLine > r.line) {
+      // A line range from a deep link (line=N-M): select whole lines N..M,
+      // GitHub's #L10-L20, and centre the first of them.
+      const last = doc.line(Math.min(Math.max(1, r.endLine), doc.lines));
+      v.dispatch({ selection: EditorSelection.single(pos, last.to), effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+    } else if (found) {
       landOn(v, found);
     } else if (r.col) {
       // A search hit: select the match itself. Columns are UTF-16 offsets

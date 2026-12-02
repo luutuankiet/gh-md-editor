@@ -42,7 +42,7 @@
     // `word` is the identifier a navigation resolved to. The destination
     // editor finds and selects it, so a jump ends looking at the symbol rather
     // than at a line number that happens to contain it.
-    reveal?: { line: number; seq: number; select?: { from: number; to: number }; word?: string; col?: [number, number] };
+    reveal?: { line: number; seq: number; endLine?: number; select?: { from: number; to: number }; word?: string; col?: [number, number] };
     // A file as it stood at a commit: real content, no path to write back to.
     ro?: boolean;
     // The bare file name, for when `name` carries a decoration the editor must
@@ -1174,11 +1174,23 @@
     if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp') bottomView = snap.bottomView;
     sessionRestored = true;
   }
-  // A deep link: ?folder=<ws>&file=<path in ws>[&line=N] opens that file once
-  // the saved tabs are back, so it lands beside them (or focuses the tab
-  // already showing it) instead of replacing the session. The two params are
-  // then dropped from the address bar, so a reload restores the session as
-  // usual rather than opening the file again.
+  // A deep link: ?folder=<ws>&file=<path in ws>[&line=N or &line=N-M] opens
+  // that file once the saved tabs are back, so it lands beside them (or
+  // focuses the tab already showing it) instead of replacing the session.
+  // line=N puts the caret on line N; line=N-M selects lines N through M, like
+  // GitHub's #L10-L20, and that hash form (#L10 or #L10-L20) is read too when
+  // no line param is given. Either way the start line is centred. The params
+  // and the hash are then dropped from the address bar, so a reload restores
+  // the session as usual rather than opening the file again.
+  function parseLineSpec(spec: string | null): { line?: number; endLine?: number } {
+    const m = spec?.trim().match(/^L?(\d+)(?:\s*[-:]\s*L?(\d+))?$/i);
+    if (!m) return {};
+    const a = Number(m[1]) || undefined;
+    const b = m[2] ? Number(m[2]) || undefined : undefined;
+    if (!a) return {};
+    if (!b || b === a) return { line: a };
+    return { line: Math.min(a, b), endLine: Math.max(a, b) };
+  }
   function openFromUrl() {
     const q = new URLSearchParams(location.search);
     const file = q.get('file');
@@ -1186,12 +1198,14 @@
     const ws = folder.replace(/\/+$/, '');
     const rel = file.replace(/^\/+/, '');
     const path = ws ? `${ws}/${rel}` : rel;
-    const line = Number(q.get('line')) || undefined;
+    const hash = location.hash.replace(/^#/, '');
+    const fromHash = /^L\d+(-L?\d+)?$/i.test(hash);
+    const { line, endLine } = parseLineSpec(q.get('line') ?? (fromHash ? hash : null));
     q.delete('file');
     q.delete('line');
     const qs = q.toString();
-    history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
-    void openFile(path, { pinned: true, line });
+    history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
+    void openFile(path, { pinned: true, line, endLine });
   }
   void restoreSession().then(openFromUrl);
 
@@ -1323,14 +1337,14 @@
     }
   });
 
-  async function openFile(path: string, opts: { pinned: boolean; line?: number; word?: string; col?: [number, number] }) {
+  async function openFile(path: string, opts: { pinned: boolean; line?: number; endLine?: number; word?: string; col?: [number, number] }) {
     // If open in ANY group, focus it there — duplicating a file across groups
     // would fork its content buffer and make saves ambiguous.
     for (const g of groups) {
       const existing = g.tabs.find((t) => t.path === path);
       if (existing) {
         if (opts.pinned) existing.pinned = true;
-        if (opts.line || opts.word) existing.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word, col: opts.col };
+        if (opts.line || opts.word) existing.reveal = { line: opts.line ?? 1, seq: ++revealSeq, endLine: opts.endLine, word: opts.word, col: opts.col };
         activeGroupId = g.id;
         g.activePath = path;
         noteRecentFile(path);
@@ -1372,7 +1386,7 @@
     // VS Code preview-tab semantics: an unpinned preview tab is replaced by the
     // next preview open. A dirty preview is treated as pinned so edits are not
     // silently discarded.
-    if (opts.line || opts.word) tab.reveal = { line: opts.line ?? 1, seq: ++revealSeq, word: opts.word, col: opts.col };
+    if (opts.line || opts.word) tab.reveal = { line: opts.line ?? 1, seq: ++revealSeq, endLine: opts.endLine, word: opts.word, col: opts.col };
 
     const home = groups.includes(target) ? target : groups[0];
     const previewIdx = previewIdxIn(home, tab.kind);

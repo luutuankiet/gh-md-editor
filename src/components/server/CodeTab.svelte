@@ -3,7 +3,7 @@
   import { EditorView, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
   import type { DecorationSet, ViewUpdate } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
-  import type { Range } from '@codemirror/state';
+  import type { Range, Text } from '@codemirror/state';
   import { unifiedMergeView, getChunks, getOriginalDoc, rejectChunk } from '@codemirror/merge';
   import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
   import {
@@ -1312,6 +1312,14 @@
     });
   }
 
+  // CodeMirror splits on every line ending and joins with \n, so a CRLF file
+  // read back with doc.toString() never equals what is on disk and the tab
+  // shows as edited the moment it opens. The file's own ending is kept here
+  // and used whenever the text leaves the editor, so it also saves as CRLF.
+  const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+  let eol = eolOf(untrack(() => value));
+  const withEol = (doc: Text) => (eol === '\n' ? doc.toString() : doc.sliceString(0, doc.length, eol));
+
   $effect(() => {
     if (!host) return;
     const initialDoc = untrack(() => value);
@@ -1525,7 +1533,7 @@
         ]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
-            value = u.state.doc.toString();
+            value = withEol(u.state.doc);
             pushOutline(u.view);
             // The ladder holds document offsets; an edit invalidates them.
             resetSelectionHistory(u.view);
@@ -2000,9 +2008,9 @@
   $effect(() => {
     const v = value;
     if (!view) return;
-    const current = view.state.doc.toString();
-    if (current !== v) {
-      view.dispatch({ changes: { from: 0, to: current.length, insert: v } });
+    if (withEol(view.state.doc) !== v) {
+      eol = eolOf(v);
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v } });
     }
   });
 

@@ -1502,6 +1502,10 @@
   // Search editor: a tab of every result for one query. VS Code allows many,
   // so each gets a fresh counter key rather than reusing an open one.
   let searchSeq = 1;
+  // The search editor opened last takes keyboard focus once, in its query box,
+  // so typing starts at once. Cleared after use so a tab switch back does not
+  // pull focus out of wherever the user put it.
+  let focusSearchPath = $state<string | null>(null);
   const searchTabName = (q: string) => `Search: ${q.length > 30 ? q.slice(0, 30) + '…' : q || '(empty)'}`;
   function openSearchEditor(opts: Partial<SearchOpts> = {}) {
     const used = new Set(groups.flatMap((g) => g.tabs.map((t) => t.path)));
@@ -1514,6 +1518,7 @@
     home.tabs.push(tab);
     home.activePath = tab.path;
     activeGroupId = home.id;
+    focusSearchPath = tab.path;
   }
 
   // Ctrl+Shift+Cmd+F: ask the search panel for its query first; it answers by
@@ -2758,6 +2763,8 @@
                       search={at.search}
                       {folder}
                       viewKey={at.path}
+                      autofocus={focusSearchPath === at.path}
+                      onFocused={() => { focusSearchPath = null; }}
                       onChange={(next) => { at.search = next; at.name = searchTabName(next.q); }}
                       onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />

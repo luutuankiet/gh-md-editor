@@ -24,12 +24,16 @@
     search,
     folder = '',
     viewKey,
+    autofocus = false,
+    onFocused,
     onChange,
     onOpen,
   }: {
     search: SearchOpts;
     folder?: string;
     viewKey: string;
+    autofocus?: boolean;
+    onFocused?: () => void;
     onChange: (next: SearchOpts) => void;
     onOpen: (path: string, line: number, col?: [number, number]) => void;
   } = $props();
@@ -38,6 +42,7 @@
   // tab, which is what the session snapshot persists.
   // svelte-ignore state_referenced_locally
   let draft = $state<SearchOpts>({ ...search });
+  let qInput: HTMLInputElement | null = $state(null);
   let running = $state(false);
   let error = $state<string | null>(null);
   let summary = $state('');
@@ -396,6 +401,10 @@
       }),
     });
     run();
+    // A freshly opened editor puts the cursor in its query box, text selected
+    // so a seeded query is overtyped. Deferred a frame: the chord's keydown is
+    // still being handled and focus would otherwise land back where it was.
+    if (autofocus) requestAnimationFrame(() => { qInput?.focus(); qInput?.select(); onFocused?.(); });
   });
 
   onDestroy(() => {
@@ -425,7 +434,7 @@
 <div class="se">
   <div class="se-head">
     <div class="row">
-      <input class="q" placeholder="Search" bind:value={draft.q} onkeydown={onKeyInput} oninput={onTypeInput} spellcheck="false" />
+      <input class="q" placeholder="Search" bind:this={qInput} bind:value={draft.q} onkeydown={onKeyInput} oninput={onTypeInput} spellcheck="false" />
       <button class:on={draft.matchCase} title="Match Case" onclick={() => commit({ matchCase: !draft.matchCase })}>Aa</button>
       <button class:on={draft.word} title="Match Whole Word" onclick={() => commit({ word: !draft.word })}><u>ab</u></button>
       <button class:on={draft.regex} title="Use Regular Expression" onclick={() => commit({ regex: !draft.regex })}>.*</button>

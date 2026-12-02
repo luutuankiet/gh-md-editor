@@ -44,6 +44,7 @@
   import { PLAIN_TEXT } from '../../lib/lang-mode-list';
   import { expandSelection, shrinkSelection, resetSelectionHistory } from '../../lib/expand-selection';
   import { formatDocumentText } from '../../lib/format-doc';
+  import { formatViaServer } from '../../lib/lsp/features';
   import {
     wrapFor, toggleWrapFor, tabViewOf, patchTabView,
     pinnedLangFor, autoLangFor, setAutoLangFor, pinLangFor, unpinLangFor,
@@ -1096,6 +1097,9 @@
   }
 
   function formatDocument(vw: EditorView): boolean {
+    // A language server that formats this file wins, as in VS Code; the
+    // built-in JSON formatter is the fallback when none does.
+    if (formatViaServer(vw)) return true;
     const before = vw.state.doc.toString();
     const outcome = formatDocumentText(before, filename);
     if (!outcome.ok) { showNotice(outcome.message); return true; }

@@ -337,7 +337,7 @@ export const renameSymbol: Command = (view) => {
 
 // LSP formatting when the server offers it; otherwise the tab's own formatter
 // (bound to the same chord at a lower precedence) runs.
-const formatViaServer: Command = (view) => {
+export const formatViaServer: Command = (view) => {
   const plugin = LSPPlugin.get(view);
   if (!plugin || !plugin.client.serverCapabilities?.documentFormattingProvider) return false;
   return lspFormat(view);

@@ -106,7 +106,7 @@ function looksLikeJson(filename: string, text: string): boolean {
 export function formatDocumentText(text: string, filename: string): FormatOutcome {
   if (!text.trim()) return { ok: false, message: 'Nothing to format' };
   if (!looksLikeJson(filename, text)) {
-    return { ok: false, message: 'Format Document currently supports JSON only' };
+    return { ok: false, message: 'No formatter for this file: start a language server that formats it (Language Servers panel), or open JSON' };
   }
   try {
     return { ok: true, text: formatJson(text) };

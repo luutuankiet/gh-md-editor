@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toClipboard } from '../lib/clipboard';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
   import MarkdownTab from './server/MarkdownTab.svelte';
@@ -253,6 +254,8 @@
     { label: 'Show Outline', run: () => { layout.showLeft = true; sideView = 'explorer'; toggleOutline(true); } },
     { label: 'New Untitled File', hint: 'Alt+N', run: () => newUntitledTab() },
     { label: 'Change Language Mode', hint: 'active code editor', run: changeLanguageMode },
+    { label: 'Copy Path of Active File', hint: 'absolute', run: () => void copyActivePath(false) },
+    { label: 'Copy Relative Path of Active File', hint: 'from the workspace folder', run: () => void copyActivePath(true) },
     { label: 'Format Document', hint: 'Shift+Alt+F', run: () => window.dispatchEvent(new CustomEvent('gmd:format-document')) },
     { label: 'Select All Occurrences', hint: 'Mod+Shift+D', run: () => window.dispatchEvent(new CustomEvent('gmd:select-all-occurrences')) },
     { label: 'Compare Active File With…', run: () => { if (compareSource()) browse = { mode: 'compare', action: 'same' }; } },
@@ -1669,6 +1672,21 @@
 
   // Not a ref at all: the file on disk, editable, with its history and its
   // grammar — the same thing the explorer opens.
+  // VS Code's Copy Path / Copy Relative Path: the relative form is from the
+  // workspace folder (?folder=) when the file sits inside it.
+  async function copyActivePath(relative: boolean) {
+    const t = activeTab;
+    if (!t || t.untitled || !['code', 'md', 'media'].includes(t.kind)) return;
+    let text: string;
+    if (!relative) {
+      text = toAbsPath(t.path);
+    } else {
+      const ws = folder.replace(/\/+$/, '');
+      text = ws && t.path.startsWith(ws + '/') ? t.path.slice(ws.length + 1) : t.path;
+    }
+    await toClipboard(text);
+  }
+
   function openActiveDiffFile() {
     const t = activeTab;
     if (!t || t.kind !== 'diff' || !t.git || !t.git.path) return;

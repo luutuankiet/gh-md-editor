@@ -119,6 +119,24 @@
     log.text = await fetchLspLog(e.id);
   }
 
+  // Palette commands act on the active file's server, or the only one running.
+  $effect(() => {
+    const on = (ev: Event) => {
+      const action = (ev as CustomEvent<{ action: string }>).detail?.action;
+      const running = servers.filter((s) => s.state !== 'exited');
+      const target = current ?? (running.length === 1 ? running[0] : null);
+      if (!target) {
+        alert(running.length ? 'More than one language server is running. Open a file one of them serves, then run this again.' : 'No language server is running.');
+        return;
+      }
+      if (action === 'restart') void act(() => restartLanguageServer(target.id));
+      else if (action === 'stop') void act(() => stopLanguageServer(target.id, true));
+      else if (action === 'log') void openLog(target);
+    };
+    window.addEventListener('gmd:lsp-command', on);
+    return () => window.removeEventListener('gmd:lsp-command', on);
+  });
+
   async function reloadLog() {
     if (!log) return;
     log.text = await fetchLspLog(log.id);

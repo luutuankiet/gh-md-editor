@@ -62,6 +62,13 @@
     open = false;
   }
 
+  // The palette's "Python: Select Interpreter".
+  $effect(() => {
+    const on = () => show();
+    window.addEventListener('gmd:select-interpreter', on);
+    return () => window.removeEventListener('gmd:select-interpreter', on);
+  });
+
   async function choose(p: string | null) {
     busy = true;
     error = '';

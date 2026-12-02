@@ -270,6 +270,10 @@
     // The palette has no sub-list, so the bare command narrows the palette to
     // the per-kind entries below; each of those then asks for the folder.
     { label: 'Start Language Server…', hint: 'TypeScript or Python', run: () => qoShow('>Start Language Server: ') },
+    { label: 'Python: Select Interpreter', run: () => window.dispatchEvent(new CustomEvent('gmd:select-interpreter')) },
+    { label: 'Language Server: Restart', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'restart' } })) },
+    { label: 'Language Server: Stop', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'stop' } })) },
+    { label: 'Language Server: Show Log', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'log' } })) },
   ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([

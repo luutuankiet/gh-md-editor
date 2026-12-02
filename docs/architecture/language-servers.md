@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-11-12
+verified: 2026-12-02
 ---
 
 # Language servers (LSP bridge and client)
@@ -16,25 +16,29 @@ done by a bridge in `server/index.mjs`.
 
 | file | symbol / line | what it is |
 |---|---|---|
-| `server/index.mjs` | `LSP_KINDS` ~3439 | the three kinds, their binaries and their download fallback |
-| `server/index.mjs` | `lspAnswerServerRequest` ~3625 | answers the server's own requests |
-| `server/index.mjs` | `lspSchedulePull` ~3660 | pull-to-push diagnostics, TypeScript 7 only |
-| `server/index.mjs` | `lspFromServer` ~3685, `lspFromBrowser` ~3715 | the two directions of the bridge |
-| `server/index.mjs` | `lspStart` ~3770, `lspStop` ~3854 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
-| `server/index.mjs` | `lspWss.on('connection')` ~3987 | the WebSocket data plane and socket takeover |
+| `server/index.mjs` | `LSP_KINDS` ~3655 | the eight kinds, their binaries, download fallback, settings sections and defaults |
+| `server/index.mjs` | `lspEffectiveSettings` ~4660, `lspConfigSection` | the settings tree a server is answered from |
+| `server/index.mjs` | `lspAnswerServerRequest` ~5028 | answers the server's own requests |
+| `server/index.mjs` | `lspSchedulePull` ~5062 | pull-to-push diagnostics, TypeScript 7 only |
+| `server/index.mjs` | `lspFromServer` ~5094, `lspFromBrowser` ~5158 | the two directions of the bridge |
+| `server/index.mjs` | `lspStart` ~5233, `lspStop` ~5364 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
+| `server/index.mjs` | `lspWss.on('connection')` ~5992 | the WebSocket data plane and socket takeover |
 | `src/lib/lsp-control.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
 | `src/components/server/LspPanel.svelte` | | the bottom panel: list, memory, Stop |
 | `src/lib/lsp/client.ts` | `refreshServers`, `lspFor`, `attach` | one `LSPClient` per running server, for the whole page |
 | `src/lib/lsp/actions.ts` | `lspDefinition`, `lspReferences` | requests the editor makes itself, 4 s timeout |
 | `src/lib/lsp/error-lens.ts` | `errorLens`, `lineHasDiagnostic` | inline diagnostics after the line end |
 | `src/lib/lsp/peek.ts` | `peekInline`, `showPeek` | the inline peek under the line, shared by Peek Definition, Find All References and the codelens: a nested read-only editor with the main editor's theme and the file's language on the left, hits grouped by file on the right; picking a row swaps the left pane, Enter or double-click opens it, Escape closes |
-| `src/components/server/CodeTab.svelte` | `lspCompartment` ~1131 | per-tab attach |
+| `src/components/server/CodeTab.svelte` | `lspCompartment` | per-tab attach |
+| `src/lib/lsp/inlay.ts` | | inlay hints for the visible lines plus 40 either side, 300 ms after typing or scrolling, gated by `editor.inlayHints.enabled` |
+| `src/lib/save-participants.ts` | | `editor.formatOnSave` and `editor.codeActionsOnSave` on the `gmd:before-save` event, at most 1.5 s per save |
 
 ## The bridge (server)
 
 **Kinds.** `tsgo` is TypeScript 7 (`tsc --lsp --stdio`; a local `tsc` only counts
 if `tsc --version` reports 7 or later), `ty` is `ty server`, `basedpyright` is
-`basedpyright-langserver --stdio`. Resolution is `<folder>/node_modules/.bin`,
+`basedpyright-langserver --stdio`. The other five are `yaml`, `json`,
+`dockerfile`, `bash` and `gopls`. Resolution is `<folder>/node_modules/.bin`,
 then `PATH`. When neither has it, `POST /api/lsp` answers `409 {needsDownload,
 command}` with the `npx` or `uvx` line it would run, and the browser asks before
 retrying with `allowDownload: true`.
@@ -53,8 +57,13 @@ pull support. Later attaches get the cached result and their `initialized` is
 swallowed: a server accepts only one `initialize`.
 
 **Server requests are answered by the bridge,** because the stock client refuses
-all of them. `workspace/configuration` gets `null` per item, except basedpyright's
-`python.analysis` and `basedpyright.analysis`, which get an `exclude` list;
+all of them. `workspace/configuration` is answered from the server's effective settings tree,
+built in this order: the kind's defaults, values the bridge derives for the
+folder (basedpyright's `exclude` list), the settings.json sections the kind
+lists, then the workspace's own store. A dotted section walks the tree; a
+missing key gets `null`. Saving a settings file through the editor re-sends the
+tree with `workspace/didChangeConfiguration`; an edit made outside the editor
+reaches the server on the next such save or a restart;
 `workspace/workspaceFolders` gets the root; registration and progress requests get
 `null`. `workspace/applyEdit` and `window/showMessageRequest` are forwarded to the
 browser.

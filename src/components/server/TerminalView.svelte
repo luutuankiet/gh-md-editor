@@ -170,11 +170,34 @@
     // column inside TUIs.
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
     const linkHint = `Follow link (${mac ? 'cmd' : 'ctrl'} + click)`;
+    // A link to a file in the workspace this tab shows opens right here; any
+    // other link gets a new tab (which hands itself to a matching tab if one
+    // exists, see src/lib/link-handoff.ts).
+    const follow = (ev: MouseEvent, uri: string) => {
+      if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
+      try {
+        const u = new URL(uri, location.href);
+        const here = new URLSearchParams(location.search).get('folder') ?? '';
+        const file = u.searchParams.get('file');
+        const norm = (f: string) => f.replace(/\/+$/, '');
+        if (u.origin === location.origin && file && norm(u.searchParams.get('folder') ?? '') === norm(here)) {
+          const hash = u.hash.replace(/^#/, '');
+          const line = u.searchParams.get('line') ?? (/^L\d+(-L?\d+)?$/i.test(hash) ? hash : null);
+          window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file, line } }));
+          return;
+        }
+      } catch { /* not a URL: let the browser have it */ }
+      window.open(uri, '_blank', 'noopener');
+    };
+    // OSC 8 hyperlinks (the ones a CLI prints with hidden targets) take the
+    // same path rather than xterm's default confirm-and-open.
+    t.options.linkHandler = {
+      activate: (ev, text) => follow(ev, text),
+      hover: () => { root?.setAttribute('title', linkHint); },
+      leave: () => { root?.removeAttribute('title'); },
+    };
     t.loadAddon(new WebLinksAddon(
-      (ev, uri) => {
-        if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
-        window.open(uri, '_blank', 'noopener');
-      },
+      (ev, uri) => follow(ev, uri),
       {
         hover: () => { root?.setAttribute('title', linkHint); },
         leave: () => { root?.removeAttribute('title'); },

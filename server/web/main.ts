@@ -6,13 +6,55 @@ import 'markdown-it-github-alerts/styles/github-base.css';
 import 'markdown-it-github-alerts/styles/github-colors-light.css';
 import 'markdown-it-github-alerts/styles/github-colors-dark-class.css';
 import { injectPreviewThemes } from '@gmd/lib/preview-theme';
+import { tryHandoff } from '@gmd/lib/link-handoff';
 
 // Same preview-theme injection contract as src/main.ts — the markdown
 // cockpit's per-pane theming depends on both scoped stylesheets existing.
 injectPreviewThemes();
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-});
+// A link to a file (?file=) is first offered to a tab of this browser that
+// already shows the same workspace; only when none takes it does this tab
+// boot the IDE. `newtab=1` skips the offer.
+function bootIde() {
+  mount(App, { target: document.getElementById('app')! });
+}
 
-export default app;
+function handedOffNotice(file: string, folder: string) {
+  const host = document.getElementById('app')!;
+  host.innerHTML = '';
+  const box = document.createElement('div');
+  box.style.cssText = 'font:14px system-ui,sans-serif;padding:24px;color:#ccc;background:#1e1e1e;height:100vh;box-sizing:border-box';
+  const msg = document.createElement('p');
+  msg.textContent = `Opened ${file} in your other tab for ${folder || 'the root'}.`;
+  const close = document.createElement('button');
+  close.textContent = 'Close this tab';
+  close.onclick = () => window.close();
+  const here = document.createElement('button');
+  here.textContent = 'Open here instead';
+  here.style.marginLeft = '8px';
+  here.onclick = () => {
+    const u = new URL(location.href);
+    u.searchParams.set('newtab', '1');
+    location.replace(u.toString());
+  };
+  box.append(msg, close, here);
+  host.append(box);
+  document.title = `Opened in other tab: ${file}`;
+}
+
+const q = new URLSearchParams(location.search);
+const file = q.get('file');
+const hash = location.hash.replace(/^#/, '');
+if (file && q.get('newtab') !== '1') {
+  const folder = q.get('folder') ?? '';
+  const line = q.get('line') ?? (/^L\d+(-L?\d+)?$/i.test(hash) ? hash : null);
+  void tryHandoff(folder, { file, line }).then((taken) => {
+    if (!taken) return bootIde();
+    handedOffNotice(file, folder);
+    // Allowed while this tab's history has one entry, which an opened link has.
+    window.close();
+  }, bootIde);
+} else {
+  bootIde();
+}
+

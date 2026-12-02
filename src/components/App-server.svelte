@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toClipboard } from '../lib/clipboard';
+  import { startHandoffResponder } from '../lib/link-handoff';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
   import MarkdownTab from './server/MarkdownTab.svelte';
@@ -1010,7 +1011,7 @@
     const leaf = leafOf(title) || 'gh-md-editor';
     const anchor = rootInfo?.host ? `${rootInfo.host}:${leaf}` : leaf;
     const name = activeTab?.name;
-    document.title = name ? `${name} — ${anchor}` : anchor;
+    document.title = (linkFlash ? '● ' : '') + (name ? `${name} — ${anchor}` : anchor);
   });
 
   // Size of the active buffer in the unit that matters when it is headed for a
@@ -1191,23 +1192,48 @@
     if (!b || b === a) return { line: a };
     return { line: Math.min(a, b), endLine: Math.max(a, b) };
   }
+  function openLinked(file: string, lineSpec: string | null) {
+    const ws = folder.replace(/\/+$/, '');
+    const rel = file.replace(/^\/+/, '');
+    const path = ws ? `${ws}/${rel}` : rel;
+    const { line, endLine } = parseLineSpec(lineSpec);
+    void openFile(path, { pinned: true, line, endLine });
+  }
   function openFromUrl() {
     const q = new URLSearchParams(location.search);
     const file = q.get('file');
     if (!file) return;
-    const ws = folder.replace(/\/+$/, '');
-    const rel = file.replace(/^\/+/, '');
-    const path = ws ? `${ws}/${rel}` : rel;
     const hash = location.hash.replace(/^#/, '');
     const fromHash = /^L\d+(-L?\d+)?$/i.test(hash);
-    const { line, endLine } = parseLineSpec(q.get('line') ?? (fromHash ? hash : null));
+    const lineSpec = q.get('line') ?? (fromHash ? hash : null);
     q.delete('file');
     q.delete('line');
+    q.delete('newtab');
     const qs = q.toString();
     history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
-    void openFile(path, { pinned: true, line, endLine });
+    openLinked(file, lineSpec);
   }
   void restoreSession().then(openFromUrl);
+
+  // Links opened in another tab of this browser for this same workspace are
+  // handed here (src/lib/link-handoff.ts). The browser will not let this tab
+  // raise itself, so its title carries a dot for a few seconds instead.
+  let linkFlash = $state(false);
+  let linkFlashTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const onLink = (e: Event) => {
+      const d = (e as CustomEvent).detail as { file?: string; line?: string | null } | null;
+      if (d?.file) openLinked(d.file, d.line ?? null);
+    };
+    window.addEventListener('gmd:open-link', onLink);
+    return () => window.removeEventListener('gmd:open-link', onLink);
+  });
+  $effect(() => startHandoffResponder(folder, ({ file, line }) => {
+    openLinked(file, line);
+    linkFlash = true;
+    clearTimeout(linkFlashTimer);
+    linkFlashTimer = setTimeout(() => { linkFlash = false; }, 6000);
+  }));
 
   function isDirty(t: Tab): boolean {
     return !t.binary && !t.error && t.content !== t.savedContent;

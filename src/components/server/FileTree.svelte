@@ -663,6 +663,29 @@
     showToast(paths.length === 1 ? 'Copied full path.' : `Copied ${paths.length} full paths.`);
   }
 
+  // Relative to the open workspace, as VS Code's Copy Relative Path is.
+  async function copyRelPath(paths: string[]) {
+    menu = null;
+    await toClipboard(paths.map(stripFolder).join('\n'));
+    showToast(paths.length === 1 ? 'Copied relative path.' : `Copied ${paths.length} relative paths.`);
+  }
+
+  // An address that opens this file in this IDE on any browser that can reach
+  // the host (a folder opens as its own workspace). The access token is left
+  // out on purpose: a link is meant to be pasted, the cookie already carries it.
+  function ideLink(p: string, dir: boolean): string {
+    const enc = (s: string) => encodeURIComponent(s).replace(/%2F/g, '/');
+    const base = `${location.origin}${location.pathname}`;
+    if (dir) return `${base}?folder=${enc(p)}`;
+    return `${base}?folder=${enc(folder)}&file=${enc(stripFolder(p))}`;
+  }
+
+  async function copyLink(paths: string[], dir: boolean) {
+    menu = null;
+    await toClipboard(paths.map((p) => ideLink(p, dir && paths.length === 1)).join('\n'));
+    showToast(paths.length === 1 ? 'Copied link.' : `Copied ${paths.length} links.`);
+  }
+
   // Destructive and irreversible — confirmation is mandatory, and the server
   // re-validates every path anyway (and refuses the workspace root).
   async function deleteEntries(paths: string[]) {
@@ -1316,6 +1339,12 @@
     </button>
     <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyFullPath(menu.paths)}>
       Copy full path{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
+    </button>
+    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyRelPath(menu.paths)}>
+      Copy relative path{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
+    </button>
+    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyLink(menu.paths, menu.type === 'dir')}>
+      Copy link{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
     </button>
     <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && download(menu.paths)}>
       Download{#if menu.paths.length > 1}&nbsp;({menu.paths.length}&nbsp;as zip){:else if menu.type === 'dir'}&nbsp;as zip{/if}

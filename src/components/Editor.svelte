@@ -61,7 +61,7 @@
   const rulerExtra: RulerSource[] = [
     (st) => {
       const ranges = wordMatchRanges(st);
-      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'center' as const, color: RULER_COLORS.word }));
+      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'full' as const, color: RULER_COLORS.word }));
     },
   ];
 

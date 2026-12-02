@@ -73,6 +73,7 @@
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
   import { runBeforeSave } from '../lib/save-participants';
+  import { toggleInlayHints } from '../lib/lsp/inlay';
   import { filterLangModes } from '../lib/lang-mode-list';
 
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
@@ -263,6 +264,7 @@
     { label: 'Toggle Hidden Values', hint: '.env files', run: () => window.dispatchEvent(new CustomEvent('gmd:toggle-cloak')) },
     { label: 'Toggle Git Blame', hint: 'code editors', run: toggleBlame },
     { label: 'Toggle Inline Blame', hint: 'current line, code editors', run: toggleInlineBlame },
+    { label: 'Toggle Inlay Hints', hint: 'this session, inverts editor.inlayHints.enabled', run: toggleInlayHints },
     // The app-wide default, not the active tab: Alt/Opt+Z stays per tab, and a
     // tab that already has its own override keeps it.
     { label: 'Toggle Word Wrap Default', hint: 'all editors', run: () => wrapPref.toggle() },

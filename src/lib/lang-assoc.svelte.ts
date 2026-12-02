@@ -92,6 +92,8 @@ export function loadLangAssociations(force = false): Promise<void> {
       if (JSON.stringify(ed) !== JSON.stringify({ global: editorSettings.global, languages: editorSettings.languages })) {
         editorSettings.global = ed.global;
         editorSettings.languages = ed.languages;
+        // Editors that read these on their own schedule (inlay hints) ask again.
+        window.dispatchEvent(new CustomEvent('gmd:inlay-hints-changed'));
       }
       langAssoc.errors = body.errors ?? [];
       for (const e of langAssoc.errors) console.warn(`language associations: ${e.file}: ${e.error}`);

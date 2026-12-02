@@ -19,6 +19,7 @@ import { pathForUri, type Conn } from './client';
 import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRange } from './diag-store.svelte';
 import { lineHasDiagnostic } from './error-lens';
 import { liveText, setTabText, tabOwns } from './doc-share';
+import { inlayHints } from './inlay';
 
 type TextEdit = { range: LspRange; newText: string };
 type LspCommand = { title: string; command: string; arguments?: unknown[] };
@@ -526,6 +527,7 @@ export function lspFeatures(serverId: string): LSPClientExtension {
           codeActionLiteralSupport: { codeActionKind: { valueSet: ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll'] } },
         },
         rename: { prepareSupport: false },
+        inlayHint: { dynamicRegistration: false },
       },
       workspace: { applyEdit: true, workspaceEdit: { documentChanges: true } },
     },
@@ -544,6 +546,7 @@ export function lspFeatures(serverId: string): LSPClientExtension {
       linter(null, { tooltipFilter: () => [] }),
       hoverCard,
       bulbGutter,
+      inlayHints,
       theme,
       Prec.high(keymap.of([
         { key: 'Mod-.', run: quickFix, preventDefault: true },

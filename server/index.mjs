@@ -566,6 +566,7 @@ async function apiFilePut(req, res) {
     }
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
+    lspSettingsFileSaved(abs);
   } catch (e) {
     sendJson(res, 500, { error: String(e.message ?? e) });
   }
@@ -4303,6 +4304,7 @@ async function apiSettingsPut(req, res) {
   next.finally(() => { if (settingsChains.get(file) === next) settingsChains.delete(file); }).catch(() => {});
   try {
     const r = await next;
+    if (r.changed) lspSettingsFileSaved(file);
     return sendJson(res, 200, { ok: true, ...r, path: toClientPath(file) });
   } catch (e) {
     return sendJson(res, e.status ?? 500, { error: String(e?.message ?? e) });
@@ -4581,12 +4583,63 @@ function lspUpdateSettings(wsAbs, mutate) {
   return next;
 }
 
-// defaults, then what the bridge derives for this folder, then the user's own.
+// Every first key segment some server reads its settings under.
+const LSP_SECTIONS = new Set(Object.values(LSP_KINDS).flatMap((k) => k.sections ?? []));
+
+// Server settings from the settings.json files, in the same order as
+// collectSettings (VS Code user, this editor's user, workspace; later wins).
+// Flat keys such as `basedpyright.analysis.typeCheckingMode` and nested
+// objects both become one tree.
+async function lspFileSettings(wsAbs) {
+  let tree = {};
+  for (const file of langAssocFiles(wsAbs)) {
+    let doc;
+    try { doc = parseJsonc(await fs.readFile(file, 'utf8')); } catch { continue; }
+    if (!isPlainObj(doc)) continue;
+    for (const [key, value] of Object.entries(doc)) {
+      const parts = key.split('.');
+      if (!LSP_SECTIONS.has(parts[0]) || parts.some((p) => !p || UNSAFE_KEYS.has(p))) continue;
+      let patch = value === null ? undefined : value;
+      for (let i = parts.length - 1; i >= 0; i--) patch = { [parts[i]]: patch };
+      tree = lspMergeFile(tree, patch);
+    }
+  }
+  return tree;
+}
+
+// Like lspMergePatch, but null is a value, not a delete; files only add.
+function lspMergeFile(target, patch, derived) {
+  if (patch === undefined) return target;
+  if (Array.isArray(patch) && Array.isArray(target) && Array.isArray(derived)) {
+    // An array the bridge also derives (basedpyright's exclude) is extended,
+    // so a user's list cannot drop the ignored folders.
+    return [...new Set([...target, ...patch])];
+  }
+  if (!isPlainObj(patch)) return patch;
+  const out = isPlainObj(target) ? { ...target } : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (UNSAFE_KEYS.has(k)) continue;
+    out[k] = lspMergeFile(out[k], v, isPlainObj(derived) ? derived[k] : undefined);
+  }
+  return out;
+}
+
+// The stored settings plus the settings.json tree, for lspEffectiveSettings.
+async function lspLoadSettings(wsAbs) {
+  const [stored, files] = await Promise.all([lspReadSettings(wsAbs), lspFileSettings(wsAbs)]);
+  return { ...stored, files };
+}
+
+// defaults, then what the bridge derives for this folder, then settings.json,
+// then the per-workspace store.
 function lspEffectiveSettings(kind, settings, folderAbs, ignored) {
   const spec = LSP_KINDS[kind];
   const ignoredRel = ignored.map((d) => path.relative(folderAbs, d).split(path.sep).join('/'));
   const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel }) : {};
-  return lspMergePatch(lspMergePatch(spec.defaults ?? {}, derived), settings.servers?.[kind] ?? {});
+  const files = {};
+  for (const sec of spec.sections ?? []) if (settings.files && Object.hasOwn(settings.files, sec)) files[sec] = settings.files[sec];
+  const base = lspMergeFile(lspMergePatch(spec.defaults ?? {}, derived), files, derived);
+  return lspMergePatch(base, settings.servers?.[kind] ?? {});
 }
 
 // workspace/configuration: a dotted section walks the tree; no section is the
@@ -5170,7 +5223,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     resolved = { cmd: runner, args: spec.download.args, via: spec.download.via };
   }
   const ignored = await lspIgnoredDirs(folderAbs);
-  const stored = await lspReadSettings(workspaceAbs);
+  const stored = await lspLoadSettings(workspaceAbs);
   const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored);
   // Its own process group, so npx/uvx and whatever they start die together.
   const child = spawn(resolved.cmd, resolved.args, {
@@ -5559,7 +5612,7 @@ async function apiLspLog(res, id) {
 }
 
 async function lspSettingsView(workspaceAbs) {
-  const settings = await lspReadSettings(workspaceAbs);
+  const settings = await lspLoadSettings(workspaceAbs);
   const effective = {};
   for (const kind of Object.keys(LSP_KINDS)) {
     const live = [...lspServers.values()].find((s) => s.kind === kind && s.workspaceAbs === workspaceAbs && s.state !== 'exited');
@@ -5641,10 +5694,21 @@ async function apiLspSettingsPatch(req, res) {
   return sendJson(res, 200, await lspSettingsView(workspaceAbs));
 }
 
+// A settings.json was written: its servers get the new tree. A user file
+// touches every workspace, a .vscode/settings.json only its own folder.
+function lspSettingsFileSaved(abs) {
+  const isUser = abs === userSettingsFile() || vscodeUserSettingsFiles().includes(abs);
+  const isWs = path.basename(abs) === 'settings.json' && path.basename(path.dirname(abs)) === '.vscode';
+  if (!isUser && !isWs) return;
+  const wsAbs = isWs ? path.dirname(path.dirname(abs)) : null;
+  const workspaces = new Set([...lspServers.values()].map((s) => s.workspaceAbs).filter((w) => !wsAbs || w === wsAbs));
+  for (const w of workspaces) void lspApplySettings(w).catch((e) => console.error(`language server settings: ${e.message}`));
+}
+
 // Every live server of this workspace gets the new tree: pushed for those
 // that read the push (JSON), and a nudge to pull again for the rest.
 async function lspApplySettings(workspaceAbs) {
-  const settings = await lspReadSettings(workspaceAbs);
+  const settings = await lspLoadSettings(workspaceAbs);
   for (const s of lspServers.values()) {
     if (s.workspaceAbs !== workspaceAbs || s.state === 'exited' || s.state === 'stopping') continue;
     s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored);

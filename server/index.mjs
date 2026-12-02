@@ -1848,9 +1848,12 @@ function apiSearch(req, res, params) {
     if (!named('.env')) args.push('--glob', '!**/.env', '--glob', '!**/.env.*');
   }
   args.push('--glob', '!**/.git/**', '--glob', '!.git');
-  args.push('--', query, dir);
+  // rg anchors a glob with a slash at its working directory, so it runs inside
+  // the searched folder: Airflow/dags then means that folder of the workspace,
+  // as in VS Code, rather than a path from the server root that never matches.
+  args.push('--', query, '.');
 
-  const rg = spawn(rgBin || 'rg', args, { cwd: ROOT });
+  const rg = spawn(rgBin || 'rg', args, { cwd: dir });
 
   res.writeHead(200, {
     'content-type': 'application/x-ndjson; charset=utf-8',
@@ -1916,7 +1919,7 @@ function apiSearch(req, res, params) {
       if (ev.type === 'begin') {
         // Held back until the first match actually lands, so the client never
         // renders an empty file header.
-        pendingFile = toClientPath(path.resolve(ROOT, rgText(ev.data.path)));
+        pendingFile = toClientPath(path.resolve(dir, rgText(ev.data.path)));
         curFile = pendingFile;
         fileMatches = 0;
         pendingCtx = [];

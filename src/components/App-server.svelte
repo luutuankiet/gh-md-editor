@@ -871,10 +871,10 @@
   $effect(() => {
     const onOpenRequest = (e: Event) => {
       const d = (e as CustomEvent).detail as
-        { kind?: string; path?: string; reuse?: boolean; line?: number; word?: string } | null;
+        { kind?: string; path?: string; reuse?: boolean; line?: number; word?: string; col?: [number, number] } | null;
       if (!d?.path) return;
       if (d.kind === 'folder') openWorkspaceIn(d.path, d.reuse ? 'same' : 'tab');
-      else void openFile(d.path, { pinned: true, line: d.line, word: d.word });
+      else void openFile(d.path, { pinned: true, line: d.line, word: d.word, col: d.col });
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
     return () => window.removeEventListener('gmd:open-request', onOpenRequest);

@@ -51,8 +51,8 @@ function bodyHeight(lineHeight: number) {
   return Math.min(maxBody(), Math.max(MIN_BODY, h));
 }
 
-function openAt(path: string, line: number, word?: string) {
-  window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path, line, word } }));
+function openAt(path: string, line: number, word?: string, col?: [number, number]) {
+  window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path, line, word, col } }));
 }
 
 function splitPath(path: string) {
@@ -467,6 +467,18 @@ class Peek {
           if (pos == null) return false;
           e.preventDefault();
           void this.gotoDef(v, pos);
+          return true;
+        },
+        // As in VS Code, a double-click in the peeked file opens it in its own
+        // editor with the clicked word selected. It goes by column, not by
+        // word: a word makes the opener jump to that symbol's declaration.
+        dblclick: (e, v) => {
+          if (e.button !== 0) return false;
+          const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos == null) return false;
+          const ln = v.state.doc.lineAt(pos);
+          const w = v.state.wordAt(pos) ?? { from: pos, to: pos };
+          openAt(path, ln.number, undefined, [w.from - ln.from, w.to - ln.from]);
           return true;
         },
       }),

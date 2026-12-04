@@ -1,60 +1,58 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { EditorView } from '@codemirror/view';
+  import { EditorView } from '@codemirror/view';
+  import { Compartment, StateEffect, StateField } from '@codemirror/state';
+  import type { Extension } from '@codemirror/state';
+  import type { Chunk } from '@codemirror/merge';
   import CodeTab from './CodeTab.svelte';
   import MergePane from './MergePane.svelte';
-  import type { PaneAction } from './MergePane.svelte';
   import { wrapFor, toggleWrapFor, patchTabView, tabViewOf } from '../../lib/tab-view-state.svelte';
   import { splitter } from '../../lib/split-handle';
+  import { parseRegions, placeSpans, remap, applyRegion, contentOf, isUnhandled, stateLabel, chunksOf, mapPos, changedRanges, fillersFor } from '../../lib/merge-regions';
+  import type { Region, Side, Span } from '../../lib/merge-regions';
+  import { mergeDecorations, mergeTheme } from '../../lib/cm-merge-editor';
+  import type { DecoInput, LensItem, LensRegion } from '../../lib/cm-merge-editor';
 
-  let { repo, path, viewKey = '' }: { repo: string; path: string; viewKey?: string } = $props();
+  let { repo, path, viewKey = '', onclose = undefined }: { repo: string; path: string; viewKey?: string; onclose?: () => void } = $props();
 
   // Git reports paths relative to its own checkout; the file and show
   // endpoints are anchored at the workspace root.
   const full = $derived(repo && repo !== '.' ? `${repo}/${path}` : path);
 
-  interface Conflict {
-    // Offsets into the result document, marker lines included, so accepting a
-    // side is one splice that takes the markers with it.
-    start: number;
-    end: number;
-    // Each side already ends in a newline when it has content, so the splice
-    // never has to reason about line endings.
-    ours: string;
-    theirs: string;
-    // Only present when the file was written with the diff3 conflict style;
-    // the merge is still resolvable without it, just with less context.
-    base: string | null;
-    oursLabel: string;
-    theirsLabel: string;
-  }
+  type Slot = 'ours' | 'theirs' | 'base';
 
   let base = $state<string | null>(null);
   let ours = $state<string | null>(null);
   let theirs = $state<string | null>(null);
   let result = $state('');
   let saved = $state('');
+  // The text `regions` currently describes. Plain, not reactive: the tab's own
+  // actions set it before the buffer changes, so the watcher below only remaps
+  // edits that came from somewhere else (typing, undo, paste).
+  let tracked = '';
+  let regions = $state.raw<Region[]>([]);
   let mtimeMs = 0;
   let error = $state('');
   let notice = $state('');
   let loading = $state(true);
   let current = $state(0);
   let busy = $state(false);
+  let menuOpen = $state(false);
   let root = $state<HTMLDivElement | null>(null);
-  let revealSeq = 0;
-  let reveal = $state<{ line: number; seq: number } | null>(null);
+  let shas = $state<{ current: string; incoming: string; base: string } | null>(null);
+  let branch = $state('');
+  let showBase = $state(untrack(() => (viewKey ? tabViewOf(viewKey)?.showBase === true : false)));
+  // Started from the clock, not zero: CodeTab remembers the last reveal it
+  // applied per view key across remounts, and a counter restarting at zero
+  // would collide with it and have the first jumps after a remount dropped.
+  let revealSeq = Date.now();
+  let reveal = $state<{ line: number; seq: number; select?: { from: number; to: number } } | null>(null);
+  let resultTick = $state(0);
 
-  // One switch for all four panes of this tab — the three references and the
-  // editable result — which is the whole point of it living outside them. Other
-  // tabs keep their own.
   const wrap = $derived(wrapFor(viewKey));
-
   const dirty = $derived(result !== saved);
   const leaf = $derived(path.slice(path.lastIndexOf('/') + 1));
 
-  // The three sides come from git's index rather than from the markers in the
-  // file: the markers only carry the conflicting regions, and the whole point
-  // of this view is to see each version entire.
   async function showStage(stage: number): Promise<string | null> {
     const r = await fetch(`/api/git/show?path=${encodeURIComponent(full)}&stage=${stage}`);
     const d = await r.json();
@@ -62,10 +60,23 @@
     return d.content as string;
   }
 
+  async function loadShas() {
+    try {
+      const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
+      const d = await r.json();
+      if (!r.ok) return;
+      shas = d.conflictShas ?? null;
+      branch = typeof d.branch === 'string' ? d.branch : '';
+    } catch {
+      // Headers just go without the shas.
+    }
+  }
+
   async function load() {
     loading = true;
     error = '';
     notice = '';
+    void loadShas();
     try {
       const [b, o, t, f] = await Promise.all([
         showStage(1),
@@ -78,19 +89,23 @@
       theirs = t;
       if (f.binary) { error = 'This file is binary.'; return; }
       if (typeof f.content !== 'string') { error = f.error ?? 'cannot read the working copy'; return; }
+      const rs = parseRegions(f.content);
+      placeSpans(rs, f.content, o, t, b);
+      // Before `result`, so the watcher sees nothing to remap.
+      tracked = f.content;
+      regions = rs;
       result = f.content;
       saved = f.content;
       mtimeMs = f.mtimeMs ?? 0;
-      // Which conflict was open when the tab was last left, applied after the
-      // buffer rather than at construction: a freshly mounted tab parses an
-      // empty document, and the clamp further down would fold any index into
-      // zero before the real file had arrived.
-      const wanted = viewKey ? (tabViewOf(viewKey)?.conflict ?? 0) : 0;
-      if (wanted > 0) current = Math.min(wanted, Math.max(0, conflicts.length - 1));
-      // Staging the file removes its stage entries, so an already-resolved
-      // file lands here with no sides to compare. Say so rather than showing
-      // three empty panes.
       if (o === null && t === null) notice = 'This file is not in a merge conflict. The working copy is shown below.';
+      const wanted = viewKey ? (tabViewOf(viewKey)?.conflict ?? -1) : -1;
+      // The saved index only counts while that conflict is still open: a fresh
+      // merge of the same file would otherwise reopen on an old position.
+      const firstOpen = Math.max(0, rs.findIndex((r) => isUnhandled(r, f.content)));
+      const first = wanted >= 0 && wanted < rs.length && isUnhandled(rs[wanted], f.content) ? wanted : firstOpen;
+      current = first;
+      // Two frames: the panes mount on this tick and measure on the next.
+      if (rs.length) requestAnimationFrame(() => requestAnimationFrame(() => show(first)));
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -98,293 +113,307 @@
     }
   }
 
-  // Reads of `full` inside load() are deliberately untracked: the effect must
-  // depend on the path alone, never on the state load() writes.
   $effect(() => {
     void full;
     untrack(() => { void load(); });
   });
 
-  // Reparsed from the document on every keystroke rather than tracked as
-  // positions, so hand-editing the markers can never desynchronise the list
-  // from what is actually in the buffer.
-  function parseConflicts(text: string): Conflict[] {
-    const out: Conflict[] = [];
-    let off = 0;
-    let start = -1;
-    let oursLines: string[] = [];
-    let baseLines: string[] | null = null;
-    let theirsLines: string[] = [];
-    let oursLabel = '';
-    let side: 'ours' | 'base' | 'theirs' | null = null;
-    for (const line of text.split('\n')) {
-      const len = line.length + 1;
-      if (line.startsWith('<<<<<<<')) {
-        start = off;
-        oursLines = [];
-        baseLines = null;
-        theirsLines = [];
-        oursLabel = line.slice(7).trim();
-        side = 'ours';
-      } else if (side && line.startsWith('|||||||')) {
-        baseLines = [];
-        side = 'base';
-      } else if (side && line.startsWith('=======')) {
-        side = 'theirs';
-      } else if (side && line.startsWith('>>>>>>>')) {
-        const join = (ls: string[]) => (ls.length ? `${ls.join('\n')}\n` : '');
-        out.push({
-          start,
-          // Clamped: a conflict that ends the file has no newline after its
-          // closing marker.
-          end: Math.min(text.length, off + len),
-          ours: join(oursLines),
-          theirs: join(theirsLines),
-          base: baseLines === null ? null : join(baseLines),
-          oursLabel: oursLabel || 'current',
-          theirsLabel: line.slice(7).trim() || 'incoming',
-        });
-        side = null;
-      } else if (side === 'ours') oursLines.push(line);
-      else if (side === 'base' && baseLines) baseLines.push(line);
-      else if (side === 'theirs') theirsLines.push(line);
-      off += len;
-    }
-    return out;
-  }
-
-  const conflicts = $derived(parseConflicts(result));
-  const active = $derived(conflicts[current] ?? null);
-
-  // Tints every conflict still in the buffer, brightest on the selected one,
-  // so the result reads as a list of outstanding work rather than as a wall of
-  // angle brackets.
-  const marks = $derived(conflicts.map((c, i) => ({
-    from: c.start,
-    to: c.end,
-    cls: i === current ? 'cm-conflictBlockActive' : 'cm-conflictBlock',
-  })));
-
-  // Resolving the last conflict must not leave the counter pointing past the
-  // end. `current` is written but never tracked here — tracking it would make
-  // the effect reschedule itself.
+  // Edits that did not come from the tab's own actions.
   $effect(() => {
-    const n = conflicts.length;
-    untrack(() => { if (current > 0 && current >= n) current = Math.max(0, n - 1); });
+    const r = result;
+    untrack(() => {
+      if (r === tracked) return;
+      regions = remap(tracked, r, regions);
+      tracked = r;
+      if (current >= regions.length) current = Math.max(0, regions.length - 1);
+    });
   });
 
-  // Held outside the component so the selection survives the tab switch that
-  // destroys it. Skipped while loading, when `current` is still the zero a
-  // fresh mount starts at rather than anything the reader chose.
   $effect(() => {
     const i = current;
     const stillLoading = loading;
     untrack(() => { if (viewKey && !stillLoading) patchTabView(viewKey, { conflict: i }); });
   });
 
-  // Where a conflicting region sits inside a full side. The text came out of
-  // that side verbatim, so an exact search is enough — and searching forward
-  // from the previous conflict keeps repeated lines matching in order.
-  function locate(doc: string | null, needle: string, from: number): [number, number] | null {
-    if (!doc || !needle) return null;
-    let i = doc.indexOf(needle, from);
-    if (i < 0) i = doc.indexOf(needle);
-    return i < 0 ? null : [i, i + needle.length];
+  const unhandled = $derived(regions.filter((r) => isUnhandled(r, result)).length);
+
+  function resultView(): EditorView | null {
+    const el = root?.querySelector('.result-editor .cm-editor');
+    return el instanceof HTMLElement ? EditorView.findFromDOM(el) : null;
   }
 
-  const spans = $derived.by(() => {
-    const c = active;
-    if (!c) return { ours: null, theirs: null, base: null };
-    let po = 0;
-    let pt = 0;
-    let pb = 0;
-    for (let i = 0; i < current; i++) {
-      const a = locate(ours, conflicts[i].ours, po);
-      if (a) po = a[1];
-      const b = locate(theirs, conflicts[i].theirs, pt);
-      if (b) pt = b[1];
-      const d = locate(base, conflicts[i].base ?? '', pb);
-      if (d) pb = d[1];
-    }
-    return {
-      ours: locate(ours, c.ours, po),
-      theirs: locate(theirs, c.theirs, pt),
-      base: locate(base, c.base ?? '', pb),
-    };
-  });
+  // Through the Result editor when it holds the text these offsets describe,
+  // so every action lands in its undo history like a hand edit.
+  function commit(old: string, next: string, changes: { from: number; to: number; insert: string }[]) {
+    const v = resultView();
+    if (v && v.state.doc.toString() === old) v.dispatch({ changes });
+    else result = next;
+  }
+
+  function act(i: number, patch: Partial<Pick<Region, 'sel' | 'ignored' | 'manual'>>) {
+    if (!regions[i]) return;
+    const old = tracked;
+    const out = applyRegion(old, regions, i, patch);
+    tracked = out.result;
+    regions = out.regions;
+    current = i;
+    commit(old, out.result, [out.change]);
+  }
+
+  // One transaction: changes stay in the old document's coordinates.
+  function actAll(patchOf: (r: Region) => Partial<Pick<Region, 'sel' | 'ignored' | 'manual'>> | null) {
+    const old = tracked;
+    const before = regions;
+    let text = old;
+    let rs = regions;
+    const changes: { from: number; to: number; insert: string }[] = [];
+    before.forEach((r, i) => {
+      const p = patchOf(r);
+      if (!p) return;
+      const out = applyRegion(text, rs, i, p);
+      text = out.result;
+      rs = out.regions;
+      changes.push({ from: r.from, to: r.to, insert: out.change.insert });
+    });
+    if (!changes.length) return;
+    tracked = text;
+    regions = rs;
+    commit(old, text, changes);
+  }
+
+  const toggle = (i: number, s: Side) => {
+    const r = regions[i];
+    if (!r) return;
+    act(i, { sel: r.sel.includes(s) ? r.sel.filter((x) => x !== s) : [...r.sel, s], ignored: false });
+  };
+
+  function navList(): number[] {
+    const open = regions.map((r, i) => (isUnhandled(r, tracked) ? i : -1)).filter((i) => i >= 0);
+    return open.length ? open : regions.map((_, i) => i);
+  }
 
   function go(delta: number) {
-    if (!conflicts.length) return;
-    current = (current + delta + conflicts.length) % conflicts.length;
-    show(current);
+    const list = navList();
+    if (!list.length) return;
+    const next = delta > 0
+      ? (list.find((i) => i > current) ?? list[0])
+      : ([...list].reverse().find((i) => i < current) ?? list[list.length - 1]);
+    show(next);
   }
 
+  const paneViews = new Map<Slot, EditorView>();
+  let navUntil = 0;
+
+  // Every pane to the conflict, the Result selected on it, and scroll sync
+  // held off while those programmatic scrolls settle, so no pane's echo can
+  // drag the others off target.
   function show(i: number) {
-    const c = conflicts[i];
-    if (!c) return;
-    let line = 1;
-    for (let k = 0; k < c.start; k++) if (result[k] === '\n') line++;
-    reveal = { line, seq: ++revealSeq };
-  }
-
-  // An ordinary edit to the buffer, which is what makes every accept undoable
-  // with the editor's own history and saved by the same button as a hand edit.
-  type Pick = 'ours' | 'theirs' | 'both' | 'both-theirs' | 'base';
-
-  function replacement(c: Conflict, pick: Pick): string {
-    if (pick === 'ours') return c.ours;
-    if (pick === 'theirs') return c.theirs;
-    if (pick === 'both') return c.ours + c.theirs;
-    if (pick === 'both-theirs') return c.theirs + c.ours;
-    return c.base ?? '';
-  }
-
-  function accept(pick: Pick) {
-    const c = active;
-    if (!c) return;
-    result = result.slice(0, c.start) + replacement(c, pick) + result.slice(c.end);
-  }
-
-  // Back to front so that each splice leaves the offsets of the conflicts
-  // still to come untouched.
-  function acceptAll(pick: Pick) {
-    const cs = conflicts;
-    if (!cs.length) return;
-    let next = result;
-    for (let i = cs.length - 1; i >= 0; i--) {
-      const c = cs[i];
-      next = next.slice(0, c.start) + replacement(c, pick) + next.slice(c.end);
+    const r = regions[i];
+    if (!r) return;
+    current = i;
+    navUntil = performance.now() + 400;
+    for (const [slot, v] of paneViews) {
+      const sp = r.spans[slot];
+      if (sp) v.dispatch({ effects: EditorView.scrollIntoView(Math.min(sp[0], v.state.doc.length), { y: 'center' }) });
     }
-    result = next;
-    current = 0;
+    let line = 1;
+    for (let k = 0; k < r.from && k < tracked.length; k++) if (tracked.charCodeAt(k) === 10) line++;
+    reveal = { line, seq: ++revealSeq, select: { from: r.from, to: r.from } };
   }
 
-  // Accepting neither side means the region goes back to what both branches
-  // started from, which is only knowable when the markers carry an ancestor
-  // section — that is, when the file was written in the diff3 conflict style.
-  const canIgnore = $derived(active?.base !== null && active?.base !== undefined);
-  const IGNORE_TITLE = 'Take neither change: restore this region to the common ancestor';
-  const IGNORE_BLOCKED = 'Needs the diff3 conflict style — these markers carry no common ancestor to restore';
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'F3' && e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      go(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape' && menuOpen) menuOpen = false;
+  }
 
-  const currentActions = $derived.by<PaneAction[]>(() => (active ? [
-    { label: 'Accept Current', title: 'Replace this conflict with the version from this branch', run: () => accept('ours') },
-    { label: 'Accept Combination (Current First)', title: 'Keep both versions, this branch first', run: () => accept('both') },
-    { label: 'Ignore', title: canIgnore ? IGNORE_TITLE : IGNORE_BLOCKED, run: () => accept('base'), disabled: !canIgnore },
-  ] : []));
+  function toggleBase() {
+    showBase = !showBase;
+    if (viewKey) patchTabView(viewKey, { showBase });
+  }
 
-  const incomingActions = $derived.by<PaneAction[]>(() => (active ? [
-    { label: 'Accept Incoming', title: 'Replace this conflict with the version being merged in', run: () => accept('theirs') },
-    { label: 'Accept Combination (Incoming First)', title: 'Keep both versions, incoming first', run: () => accept('both-theirs') },
-    { label: 'Ignore', title: canIgnore ? IGNORE_TITLE : IGNORE_BLOCKED, run: () => accept('base'), disabled: !canIgnore },
-  ] : []));
+  // Codelens for a reference pane: every conflict gets its strip, not just
+  // the selected one.
+  function sideDeco(slot: Slot): DecoInput {
+    const out: LensRegion[] = [];
+    regions.forEach((r, i) => {
+      const sp = r.spans[slot];
+      if (!sp) return;
+      const handled = !isUnhandled(r, result);
+      let items: LensItem[] = [];
+      if (slot !== 'base') {
+        const s: Side = slot;
+        const other: Side = s === 'theirs' ? 'ours' : 'theirs';
+        const name = s === 'theirs' ? 'Incoming' : 'Current';
+        const canIgnore = r.base !== null;
+        items = [
+          { label: '', title: `Include the ${name.toLowerCase()} side in the result`, checkbox: true, checked: r.sel.includes(s), run: () => toggle(i, s) },
+          { label: `Accept ${name}`, title: `Replace this conflict with the ${name.toLowerCase()} version`, run: () => act(i, { sel: [s], ignored: false }) },
+          { label: `Accept Combination (${name} First)`, title: `Keep both versions, ${name.toLowerCase()} first`, run: () => act(i, { sel: [s, other], ignored: false }) },
+          { label: 'Ignore', title: canIgnore ? 'Take neither change: restore this region to the common ancestor' : 'No common ancestor is available for this region', disabled: !canIgnore, run: () => act(i, { sel: [], ignored: true }) },
+        ];
+      }
+      out.push({ from: sp[0], to: sp[1], active: i === current, handled, items });
+    });
+    return { regions: out };
+  }
 
-  const baseActions = $derived.by<PaneAction[]>(() => (active?.base ? [
-    { label: 'Accept Base', title: 'Replace this conflict with the common ancestor, discarding both changes', run: () => accept('base') },
-  ] : []));
+  const changedOurs = $derived(base !== null && ours !== null ? changedRanges(base, ours) : []);
+  const changedTheirs = $derived(base !== null && theirs !== null ? changedRanges(base, theirs) : []);
+  // Fillers level Incoming with Current; the base pane is not aligned.
+  const fillers = $derived(ours !== null && theirs !== null ? fillersFor(ours, theirs) : { a: [], b: [] });
+  const decoOurs = $derived<DecoInput>({ ...sideDeco('ours'), changed: changedOurs, fillers: fillers.a });
+  const decoTheirs = $derived<DecoInput>({ ...sideDeco('theirs'), changed: changedTheirs, fillers: fillers.b });
+  const decoBase = $derived<DecoInput>(sideDeco('base'));
 
-  // Lockstep scrolling across the reference panes and the result. The three
-  // sides are different lengths, so this matches by fraction rather than by
-  // line: exact alignment is not on offer, but keeping four panes roughly in
-  // the same neighbourhood is most of the value.
-  const paneViews = new Map<string, EditorView>();
-  let syncing = false;
-  let fracTimer: ReturnType<typeof setTimeout> | undefined;
-  let restoreTimer: ReturnType<typeof setTimeout> | undefined;
-  let restored = false;
-  let restoring = false;
+  // Faint marks only, for the overview ruler lane; the boxes and lenses on
+  // the Result come from the compartment appended below.
+  const marks = $derived(regions.map((r) => ({ from: r.from, to: r.to, cls: 'cm-mrgMark' })));
 
-  $effect(() => () => {
-    clearTimeout(fracTimer);
-    clearTimeout(restoreTimer);
+  // Appended to CodeTab's editor from outside rather than threaded through
+  // its props, so the general code editor carries no merge-specific code.
+  const resultComp = new Compartment();
+
+  function resultDeco(text: string): Extension {
+    const lens: LensRegion[] = regions.map((r, i) => {
+      const open = isUnhandled(r, text);
+      return {
+        from: r.from,
+        to: r.to,
+        active: i === current,
+        handled: !open,
+        items: [
+          { label: stateLabel(r, text), title: 'How this conflict is resolved so far', text: true, run: () => {} },
+          { label: 'Reset', title: 'Put the conflict markers back', disabled: open && !r.manual && contentOf(r) === r.original, run: () => act(i, { sel: [], ignored: false }) },
+        ],
+      };
+    });
+    // A field, not a function of the view: CodeMirror refuses block widgets
+    // (the lenses) from anything computed per view, and it maps them through
+    // hand edits until the next reconfigure.
+    const field = StateField.define({
+      create: (s) => mergeDecorations(s.doc, { regions: lens }),
+      update: (d, tr) => d.map(tr.changes),
+      provide: (f) => EditorView.decorations.from(f),
+    });
+    return [mergeTheme, field];
+  }
+
+  let tickTries = 0;
+  $effect(() => {
+    const text = result;
+    void regions;
+    void current;
+    void resultTick;
+    if (loading) return;
+    untrack(() => {
+      const v = resultView();
+      if (!v) {
+        // CodeTab builds its editor a frame or two after it mounts.
+        if (tickTries++ < 60) requestAnimationFrame(() => { resultTick++; });
+        return;
+      }
+      tickTries = 0;
+      const ext = resultDeco(text);
+      if (resultComp.get(v.state) === undefined) v.dispatch({ effects: StateEffect.appendConfig.of(resultComp.of(ext)) });
+      else v.dispatch({ effects: resultComp.reconfigure(ext) });
+      watchResultScroll(v);
+    });
   });
 
-  // Keyed by slot rather than collected in a set: a side can unmount on its
-  // own when it turns out not to exist in that version, and a set would have
-  // to guess which entry that was.
-  function registerPane(v: EditorView | null, slot: 'ours' | 'base' | 'theirs') {
-    if (v) {
-      paneViews.set(slot, v);
-      restorePanes();
-    } else paneViews.delete(slot);
+  // Line-aligned sync scroll. Current is the hub: every other version is
+  // diffed against it once, and a position travels source -> Current ->
+  // target through those diffs, so a line lands opposite its counterpart
+  // however much the versions differ in length.
+  const chunkCache = new Map<string, { a: string; b: string; chunks: readonly Chunk[] }>();
+  function chunksTo(slot: string, hub: string, text: string): readonly Chunk[] {
+    const c = chunkCache.get(slot);
+    if (c && c.a === hub && c.b === text) return c.chunks;
+    const chunks = chunksOf(hub, text);
+    chunkCache.set(slot, { a: hub, b: text, chunks });
+    return chunks;
   }
 
-  // Put the reference panes back where they were left. Deliberately not the
-  // result pane: that one is a code editor and restores itself from a document
-  // anchor, which keeps pointing at the same text across the wrap and font
-  // changes a fraction drifts under.
-  //
-  // Retried rather than applied once, because CodeMirror reports no scrollable
-  // span until it has laid the document out, and a fraction of zero span is a
-  // silent scroll to the top that reads as "the position was never saved".
-  function restorePanes() {
-    if (restored || !viewKey) return;
-    restored = true;
-    const frac = untrack(() => tabViewOf(viewKey)?.frac) ?? 0;
-    if (frac <= 0) return;
-    restoring = true;
-    let left = 25;
-    let lastSpan = -1;
-    // A beat after the last write, so the scroll events it queued land while the
-    // guard is still up rather than being read back as a position the reader
-    // chose. Without it the restore feeds itself.
-    const finish = () => { restoreTimer = setTimeout(() => { restoring = false; }, 200); };
-    const attempt = () => {
-      const views = [...paneViews.values()];
-      const probe = views[0]?.scrollDOM;
-      const span = probe ? probe.scrollHeight - probe.clientHeight : 0;
-      if (span > 0) {
-        // The same guard the lockstep sync uses: these writes fire scroll events
-        // of their own, and without it the panes would drive each other.
-        syncing = true;
-        for (const v of views) mirror(v.scrollDOM, frac, 0);
-        requestAnimationFrame(() => { syncing = false; });
-        // CodeMirror's scroll height starts as an estimate and shrinks as real
-        // line heights replace guessed ones. A fraction applied against the
-        // inflated figure lands too far down the file, and the position read
-        // back from there is a larger fraction than the one that was saved — a
-        // drift that compounds every time the tab is rebuilt. Measured at about
-        // one percent of the document per rebuild before this loop waited for
-        // the height to stop moving.
-        if (span === lastSpan) { finish(); return; }
-        lastSpan = span;
-      }
-      if (left-- > 0) restoreTimer = setTimeout(attempt, 60);
-      else finish();
-    };
-    restoreTimer = setTimeout(attempt, 0);
+  function textOf(slot: string): string | null {
+    if (slot === 'result') return tracked;
+    return slot === 'ours' ? ours : slot === 'theirs' ? theirs : base;
   }
 
-  function resultScroller(): HTMLElement | null {
-    return root?.querySelector('.result-editor .cm-scroller') ?? null;
+  function mapBetween(from: string, to: string, pos: number): number {
+    const hub = ours ?? tracked;
+    const src = textOf(from);
+    const dst = textOf(to);
+    if (src === null || dst === null) return pos;
+    // Lines Current lacks (an Incoming-only block) have no hub position, so
+    // between two non-Current versions diff them directly.
+    if (from !== 'ours' && to !== 'ours' && src !== hub && dst !== hub) {
+      return mapPos(chunksTo(`${from}>${to}`, src, dst), pos, true, dst.length);
+    }
+    const hubPos = from === 'ours' || src === hub ? pos : mapPos(chunksTo(from, hub, src), pos, false, hub.length);
+    return to === 'ours' || dst === hub ? hubPos : mapPos(chunksTo(to, hub, dst), hubPos, true, dst.length);
   }
 
-  function mirror(el: HTMLElement, frac: number, left: number) {
-    const span = el.scrollHeight - el.clientHeight;
-    el.scrollTop = span > 0 ? frac * span : 0;
-    el.scrollLeft = left;
-  }
-
-  function syncFrom(src: EditorView) {
-    if (syncing) return;
+  let syncing = false;
+  function syncFrom(srcSlot: string, src: EditorView) {
+    if (syncing || performance.now() < navUntil) return;
     syncing = true;
-    const s = src.scrollDOM;
-    const span = s.scrollHeight - s.clientHeight;
-    const frac = span > 0 ? s.scrollTop / span : 0;
-    // Only ever reached from a pane the reader actually scrolled — the mirrored
-    // writes below bounce off the guard above — so this records a deliberate
-    // position rather than an echo of one.
-    if (viewKey && !restoring) {
-      clearTimeout(fracTimer);
-      fracTimer = setTimeout(() => patchTabView(viewKey, { frac }), 150);
+    const rect = src.scrollDOM.getBoundingClientRect();
+    const h = rect.top - src.documentTop;
+    const b = src.lineBlockAtHeight(Math.max(0, h));
+    const off = h - b.top;
+    const targets: [string, EditorView][] = [...paneViews];
+    const rv = resultView();
+    if (rv) targets.push(['result', rv]);
+    for (const [slot, tv] of targets) {
+      if (tv === src) continue;
+      const mapped = Math.min(tv.state.doc.length, mapBetween(srcSlot, slot, b.from));
+      const blk = tv.lineBlockAt(mapped);
+      const tr = tv.scrollDOM.getBoundingClientRect();
+      const k = tv.documentTop - tr.top + tv.scrollDOM.scrollTop;
+      tv.scrollDOM.scrollTop = k + blk.top + Math.min(Math.max(0, off), blk.height);
+      tv.scrollDOM.scrollLeft = src.scrollDOM.scrollLeft;
     }
-    for (const v of paneViews.values()) {
-      if (v !== src) mirror(v.scrollDOM, frac, s.scrollLeft);
+    // Two frames: the writes above fire scroll events of their own.
+    requestAnimationFrame(() => requestAnimationFrame(() => { syncing = false; }));
+  }
+
+  let watchedResult: EditorView | null = null;
+  const onResultScroll = () => { if (watchedResult) syncFrom('result', watchedResult); };
+  function watchResultScroll(v: EditorView) {
+    if (watchedResult === v) return;
+    watchedResult?.scrollDOM.removeEventListener('scroll', onResultScroll);
+    watchedResult = v;
+    v.scrollDOM.addEventListener('scroll', onResultScroll, { passive: true });
+  }
+  $effect(() => () => { watchedResult?.scrollDOM.removeEventListener('scroll', onResultScroll); });
+
+  function registerPane(v: EditorView | null, slot: Slot) {
+    if (v) paneViews.set(slot, v);
+    else paneViews.delete(slot);
+    // Show Base mounts the pane after load: line it up with Current, else it
+    // opens at the top of the file.
+    if (v && !loading && slot !== 'ours') {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const hub = paneViews.get('ours');
+        if (hub && paneViews.get(slot) === v) syncFrom('ours', hub);
+      }));
     }
-    const rs = resultScroller();
-    if (rs) mirror(rs, frac, s.scrollLeft);
-    // Released on the next frame: the mirrored writes fire their own scroll
-    // events, and without the guard the panes would drive each other forever.
-    requestAnimationFrame(() => { syncing = false; });
+  }
+
+  function acceptAll(s: Side) {
+    menuOpen = false;
+    actAll((r) => (isUnhandled(r, tracked) ? { sel: [s], ignored: false } : null));
+  }
+
+  function resetAll() {
+    menuOpen = false;
+    actAll((r) => (r.sel.length || r.ignored || r.manual ? { sel: [], ignored: false } : null));
+  }
+
+  function openFile() {
+    window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { path: full } }));
   }
 
   async function save(): Promise<boolean> {
@@ -413,10 +442,13 @@
     }
   }
 
-  // Staging is what actually clears the conflict as far as git is concerned:
-  // it collapses the three index entries into one.
+  // Staging is what clears the conflict as far as git is concerned: it
+  // collapses the three index entries into one. Then the tab has done its job.
   async function complete() {
-    if (conflicts.length && !window.confirm(`${conflicts.length} conflict${conflicts.length > 1 ? 's are' : ' is'} still marked in this file. Mark it resolved anyway?`)) return;
+    const stray = /^(<<<<<<<|>>>>>>>)/m.test(result);
+    if ((unhandled || stray) && !window.confirm(unhandled
+      ? `${unhandled} conflict${unhandled > 1 ? 's remain' : ' remains'} unresolved in this file. Complete the merge anyway?`
+      : 'Conflict markers are still in this file. Complete the merge anyway?')) return;
     if (!(await save())) return;
     busy = true;
     try {
@@ -427,20 +459,26 @@
       });
       const d = await r.json();
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; return; }
-      notice = 'Resolved and staged. Finish the merge from the Source Control panel.';
       window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+      // The next merge of this file starts from its first conflict.
+      if (viewKey) patchTabView(viewKey, { conflict: -1 });
+      if (onclose) onclose();
+      else notice = 'Resolved and staged. Finish the merge from the Source Control panel.';
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
       busy = false;
     }
   }
+
+  const theirsLabel = $derived(regions[0]?.theirsLabel ?? '');
 </script>
 
-{#snippet pane(title: string, label: string, text: string | null, span: [number, number] | null, actions: PaneAction[], slot: 'ours' | 'base' | 'theirs')}
+{#snippet pane(title: string, sha: string, label: string, text: string | null, deco: DecoInput, slot: Slot)}
   <div class="pane">
     <div class="pane-head">
       <span class="pane-title">{title}</span>
+      {#if sha}<span class="sha">{sha}</span>{/if}
       <span class="pane-label" title={label}>{label}</span>
     </div>
     {#if text === null}
@@ -449,33 +487,38 @@
       <MergePane
         {text}
         filename={leaf}
-        {span}
         {wrap}
-        {actions}
-        reveal={current}
+        {deco}
         onview={(v) => registerPane(v, slot)}
-        onscroll={syncFrom}
+        onscroll={(v) => syncFrom(slot, v)}
       />
     {/if}
   </div>
 {/snippet}
 
-<div class="merge" bind:this={root}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="merge" bind:this={root} onkeydowncapture={onKey}>
   <div class="bar">
     <span class="file" title={full}>{leaf}</span>
-    {#if conflicts.length}
-      <span class="counter">Conflict {current + 1} of {conflicts.length}</span>
-      <button type="button" class="btn" onclick={() => go(-1)} title="Previous conflict">↑</button>
-      <button type="button" class="btn" onclick={() => go(1)} title="Next conflict">↓</button>
-      <button type="button" class="btn" onclick={() => acceptAll('ours')} title="Resolve every remaining conflict with this branch's version">All current</button>
-      <button type="button" class="btn" onclick={() => acceptAll('theirs')} title="Resolve every remaining conflict with the incoming version">All incoming</button>
-    {:else if !loading}
-      <span class="counter clean">No conflicts remain</span>
+    {#if regions.length}
+      <button type="button" class="btn" onclick={() => go(-1)} title="Previous conflict (Shift+Alt+F3)">↑</button>
+      <button type="button" class="btn" onclick={() => go(1)} title="Next conflict (Alt+F3)">↓</button>
+      <span class="counter">Conflict {Math.min(current + 1, regions.length)} of {regions.length}</span>
     {/if}
     <span class="spacer"></span>
-    <button type="button" class="btn" class:on={wrap} onclick={() => toggleWrapFor(viewKey)} title="Word wrap in this tab, all four panes (Alt/Opt+Z)">Wrap</button>
-    <button type="button" class="btn" disabled={busy || !dirty} onclick={() => void save()}>{dirty ? 'Save' : 'Saved'}</button>
-    <button type="button" class="btn primary" disabled={busy} onclick={() => void complete()} title="Save and stage, which is what clears the conflict in git">Complete Merge</button>
+    <button type="button" class="btn" class:on={showBase} onclick={toggleBase} title="Show the common ancestor between Incoming and Current">Show Base</button>
+    <button type="button" class="btn" class:on={wrap} onclick={() => toggleWrapFor(viewKey)} title="Word wrap in this tab, all panes (Alt/Opt+Z)">Wrap</button>
+    <button type="button" class="btn" onclick={openFile} title="Open this file in the text editor">Open File</button>
+    <div class="menu-wrap">
+      <button type="button" class="btn" class:on={menuOpen} onclick={() => (menuOpen = !menuOpen)} title="More actions" aria-haspopup="menu" aria-expanded={menuOpen}>...</button>
+      {#if menuOpen}
+        <div class="menu" role="menu">
+          <button type="button" role="menuitem" disabled={!unhandled} onclick={() => acceptAll('theirs')}>Accept All Incoming</button>
+          <button type="button" role="menuitem" disabled={!unhandled} onclick={() => acceptAll('ours')}>Accept All Current</button>
+          <button type="button" role="menuitem" disabled={!regions.length} onclick={resetAll}>Reset All</button>
+        </div>
+      {/if}
+    </div>
   </div>
   {#if error}<div class="banner err">{error}</div>{/if}
   {#if notice}<div class="banner">{notice}</div>{/if}
@@ -483,31 +526,33 @@
     <div class="banner">Loading…</div>
   {:else}
     <div class="panes">
-      {@render pane('Current', active?.oursLabel ?? 'in this branch', ours, spans.ours, currentActions, 'ours')}
-      <div class="gmd-split-handle x" use:splitter={{ axis: 'x', key: 'ghmd.merge.oursBase' }}></div>
-      <!-- The ancestor is always shown — seeing what the line started as is
-           most of why this view exists — but it can only be accepted when the
-           markers carry an ancestor section to accept, which is to say when
-           the file was written in the diff3 conflict style. Offering the
-           button otherwise would splice in nothing and read as a delete. -->
-      {@render pane('Base', 'common ancestor', base, spans.base, baseActions, 'base')}
-      <div class="gmd-split-handle x" use:splitter={{ axis: 'x', key: 'ghmd.merge.baseTheirs' }}></div>
-      {@render pane('Incoming', active?.theirsLabel ?? 'being merged in', theirs, spans.theirs, incomingActions, 'theirs')}
+      {@render pane('Incoming', shas?.incoming ?? '', theirsLabel || 'being merged in', theirs, decoTheirs, 'theirs')}
+      {#if showBase}
+        <div class="gmd-split-handle x" use:splitter={{ axis: 'x', key: 'ghmd.merge.theirsBase' }}></div>
+        {@render pane('Base', shas?.base ?? '', 'common ancestor', base, decoBase, 'base')}
+      {/if}
+      <div class="gmd-split-handle x" use:splitter={{ axis: 'x', key: 'ghmd.merge.baseOurs' }}></div>
+      {@render pane('Current', shas?.current ?? '', branch || regions[0]?.oursLabel || 'this branch', ours, decoOurs, 'ours')}
     </div>
-    <!-- The conflict row is a fixed share of the height and the result takes
-         the rest, so this boundary moves a flex-basis rather than trading grow
-         between two flexible siblings. -->
     <div
       class="gmd-split-handle y"
-      use:splitter={{ axis: 'y', mode: 'basis', key: 'ghmd.merge.resultSplit', initial: 0.38 }}
+      use:splitter={{ axis: 'y', mode: 'basis', key: 'ghmd.merge.resultSplit', initial: 0.45 }}
     ></div>
     <div class="result">
       <div class="pane-head">
         <span class="pane-title">Result</span>
-        <span class="pane-label">working copy — edit freely</span>
+        <span class="pane-label" title={full}>{full}</span>
+        {#if regions.length}
+          <span class="remaining" class:clean={!unhandled}>{unhandled ? `${unhandled} Conflict${unhandled > 1 ? 's' : ''} Remaining` : 'No Conflicts Remaining'}</span>
+        {/if}
       </div>
       <div class="result-editor">
         <CodeTab bind:value={result} filename={leaf} gitPath="" {reveal} {marks} {viewKey} />
+      </div>
+      <div class="foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn" disabled={busy || !dirty} onclick={() => void save()}>{dirty ? 'Save' : 'Saved'}</button>
+        <button type="button" class="btn complete" disabled={busy} onclick={() => void complete()} title="Save, stage the file (which clears the conflict in git) and close this tab">Complete Merge</button>
       </div>
     </div>
   {/if}
@@ -524,7 +569,7 @@
     font-size: 12px;
     color: #c5c8c6;
   }
-  .bar {
+  .bar, .foot {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -533,9 +578,9 @@
     background: #272727;
     border-bottom: 1px solid #404040;
   }
+  .foot { border-bottom: none; border-top: 1px solid #404040; }
   .file { font-weight: 600; }
   .counter { color: #949494; }
-  .counter.clean { color: #81c995; }
   .spacer { flex: 1 1 auto; }
   .btn {
     font: inherit;
@@ -548,8 +593,34 @@
   }
   .btn:hover:not(:disabled) { background: #3a3a3a; }
   .btn:disabled { opacity: 0.5; cursor: default; }
-  .btn.primary { border-color: #e58520; }
   .btn.on { border-color: #e58520; color: #e58520; }
+  .btn.complete { background: #0e639c; border-color: #0e639c; color: #fff; padding: 3px 12px; }
+  .btn.complete:hover:not(:disabled) { background: #1177bb; }
+  .menu-wrap { position: relative; }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 2px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: 4px 0;
+    background: #252526;
+    border: 1px solid #454545;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  }
+  .menu button {
+    font: inherit;
+    text-align: left;
+    padding: 3px 12px;
+    background: transparent;
+    border: none;
+    color: #c5c8c6;
+    cursor: pointer;
+  }
+  .menu button:hover:not(:disabled) { background: #04395e; }
+  .menu button:disabled { color: #5a5a5a; cursor: default; }
   .banner {
     flex: 0 0 auto;
     padding: 3px 8px;
@@ -559,7 +630,7 @@
   }
   .banner.err { color: #f28b82; }
   .panes {
-    flex: 0 0 38%;
+    flex: 0 0 45%;
     min-height: 0;
     display: flex;
     gap: 1px;
@@ -595,6 +666,7 @@
     border-bottom: 1px solid #404040;
   }
   .pane-title { font-weight: 600; }
+  .sha { font-family: var(--gmd-editor-font-family, ui-monospace, monospace); color: #b0b0b0; }
   .pane-label {
     flex: 1 1 auto;
     min-width: 0;
@@ -603,6 +675,8 @@
     white-space: nowrap;
     color: #949494;
   }
+  .remaining { color: #e58520; white-space: nowrap; }
+  .remaining.clean { color: #81c995; }
   .pane-empty {
     flex: 1 1 0;
     padding: 8px;

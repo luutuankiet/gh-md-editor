@@ -5,7 +5,7 @@
   // is either a fact or a button — nothing decorative.
   import { formatTokens } from '../../lib/token-estimate';
   import LspStatus from './LspStatus.svelte';
-  import PythonInterpreter from './PythonInterpreter.svelte';
+  import ToolchainPicker from './ToolchainPicker.svelte';
   import SchemaPicker from './SchemaPicker.svelte';
   import { totals } from '../../lib/lsp/diag-store.svelte';
 
@@ -351,7 +351,8 @@
 
   <span class="gap"></span>
 
-  <PythonInterpreter path={lspPath} />
+  <ToolchainPicker kind="python" path={lspPath} />
+  <ToolchainPicker kind="go" path={lspPath} />
   <SchemaPicker path={lspPath} />
   <LspStatus path={lspPath} />
 

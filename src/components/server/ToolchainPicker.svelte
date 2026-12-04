@@ -1,8 +1,55 @@
+<script lang="ts" module>
+  // One picker per toolchain kind. Each kind's server routes answer the same
+  // view shape: {selected, auto, current, candidates, warning}.
+  export type ToolchainKind = 'python' | 'go';
+
+  type KindSpec = {
+    matches: (path: string) => boolean;
+    list: string;
+    select: string;
+    event: string;
+    noun: string;
+    statusEmpty: string;
+    statusTitle: string;
+    autoNote: string;
+    browseLabel: string;
+    browsePlaceholder: string;
+  };
+
+  const KINDS: Record<ToolchainKind, KindSpec> = {
+    python: {
+      matches: (p) => /\.pyi?$/i.test(p),
+      list: '/api/python/interpreters',
+      select: '/api/python/interpreter',
+      event: 'gmd:select-interpreter',
+      noun: 'Interpreter',
+      statusEmpty: 'Select Interpreter',
+      statusTitle: 'Choose the Python interpreter the language server analyses against',
+      autoNote: 'Not chosen: the language server finds this one by itself',
+      browseLabel: 'Browse for an interpreter or a venv folder…',
+      browsePlaceholder: 'Path to a Python interpreter or a venv folder: absolute, ~/…, or relative to the workspace',
+    },
+    go: {
+      matches: (p) => /\.go$/i.test(p) || /(^|\/)go\.(mod|sum|work)$/.test(p),
+      list: '/api/go/toolchains',
+      select: '/api/go/toolchain',
+      event: 'gmd:select-go',
+      noun: 'Go Environment',
+      statusEmpty: 'Choose Go Environment',
+      statusTitle: 'Choose the go toolchain gopls builds and type-checks with',
+      autoNote: 'Not chosen: gopls uses the go on PATH',
+      browseLabel: 'Browse for a go binary or a GOROOT folder…',
+      browsePlaceholder: 'Path to a go binary or a GOROOT folder: absolute, ~/…, or relative to the workspace',
+    },
+  };
+</script>
+
 <script lang="ts">
   import { currentWorkspace } from '../../lib/lsp-control.svelte';
+  import PathBrowser from './PathBrowser.svelte';
 
   // Root-relative path of the active code editor; '' when none.
-  let { path }: { path: string } = $props();
+  let { path, kind }: { path: string; kind: ToolchainKind } = $props();
 
   type Candidate = { path: string; display: string; version: string; name: string; kind: string; label: string };
   type View = {
@@ -13,10 +60,11 @@
     warning: string | null;
   };
 
-  let isPython = $derived(/\.pyi?$/i.test(path));
+  let spec = $derived(KINDS[kind]);
+  let applies = $derived(spec.matches(path));
   let view = $state<View | null>(null);
   let open = $state(false);
-  let mode = $state<'list' | 'path'>('list');
+  let mode = $state<'list' | 'browse'>('list');
   let query = $state('');
   let active = $state(0);
   let error = $state('');
@@ -25,18 +73,18 @@
 
   async function load() {
     try {
-      const r = await fetch(`/api/python/interpreters?workspace=${encodeURIComponent(currentWorkspace())}`, { cache: 'no-store' });
+      const r = await fetch(`${spec.list}?workspace=${encodeURIComponent(currentWorkspace())}`, { cache: 'no-store' });
       if (r.ok) view = (await r.json()) as View;
     } catch { /* keep the last view */ }
   }
 
-  // Reloaded whenever a Python file becomes active and when the picker opens,
-  // so a config file that starts overriding the choice shows up without a reload.
+  // Reloaded whenever a matching file becomes active and when the picker
+  // opens, so a config file that starts overriding the choice shows up.
   $effect(() => {
-    if (isPython && path) void load();
+    if (applies && path) void load();
   });
 
-  type Item = { kind: 'candidate'; c: Candidate } | { kind: 'enter' } | { kind: 'clear' };
+  type Item = { kind: 'candidate'; c: Candidate } | { kind: 'browse' } | { kind: 'clear' };
 
   let items = $derived.by((): Item[] => {
     const q = query.trim().toLowerCase();
@@ -44,7 +92,7 @@
       .filter((c) => !q || c.label.toLowerCase().includes(q) || c.display.toLowerCase().includes(q))
       .map((c) => ({ kind: 'candidate', c }));
     if (view?.selected) list.push({ kind: 'clear' });
-    list.push({ kind: 'enter' });
+    list.push({ kind: 'browse' });
     return list;
   });
 
@@ -62,18 +110,19 @@
     open = false;
   }
 
-  // The palette's "Python: Select Interpreter".
+  // The palette command ("Python: Select Interpreter", "Go: Choose Go Environment").
   $effect(() => {
+    const ev = spec.event;
     const on = () => show();
-    window.addEventListener('gmd:select-interpreter', on);
-    return () => window.removeEventListener('gmd:select-interpreter', on);
+    window.addEventListener(ev, on);
+    return () => window.removeEventListener(ev, on);
   });
 
   async function choose(p: string | null) {
     busy = true;
     error = '';
     try {
-      const r = await fetch('/api/python/interpreter', {
+      const r = await fetch(spec.select, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ workspace: currentWorkspace(), path: p }),
@@ -96,27 +145,20 @@
   function pick(it: Item) {
     if (it.kind === 'candidate') void choose(it.c.path);
     else if (it.kind === 'clear') void choose(null);
-    else {
-      mode = 'path';
-      query = '';
-      error = '';
-      queueMicrotask(() => input?.focus());
-    }
+    else { mode = 'browse'; error = ''; }
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (mode === 'path') { mode = 'list'; query = ''; error = ''; } else close();
-      return;
-    }
-    if (mode === 'path') {
-      if (e.key === 'Enter' && query.trim()) { e.preventDefault(); void choose(query.trim()); }
-      return;
-    }
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); }
     else if (e.key === 'Enter') { e.preventDefault(); const it = items[active]; if (it) pick(it); }
+  }
+
+  function backToList() {
+    mode = 'list';
+    error = '';
+    queueMicrotask(() => input?.focus());
   }
 
   $effect(() => {
@@ -124,17 +166,15 @@
     if (mode === 'list' && active >= items.length) active = Math.max(0, items.length - 1);
   });
 
-  let statusText = $derived(view?.current ? view.current.label : 'Select Interpreter');
+  let statusText = $derived(view?.current ? view.current.label : spec.statusEmpty);
   let statusTitle = $derived(
     (view?.warning ? `Warning: ${view.warning}\n` : '') +
-      (view?.current
-        ? `${view.current.display}${view.auto ? '\nNot chosen: the language server finds this one by itself' : ''}`
-        : 'Choose the Python interpreter the language server analyses against'),
+      (view?.current ? `${view.current.display}${view.auto ? `\n${spec.autoNote}` : ''}` : spec.statusTitle),
   );
 </script>
 
-{#if isPython && view}
-  <button type="button" class="seg py" class:warn={!!view.warning} title={statusTitle} onclick={show}>
+{#if applies && view}
+  <button type="button" class="seg" class:warn={!!view.warning} title={statusTitle} onclick={show}>
     {#if view.warning}<span class="warn-icon" aria-hidden="true">⚠</span>{/if}
     <span>{statusText}</span>
   </button>
@@ -143,18 +183,18 @@
 {#if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scrim" onmousedown={close}></div>
-  <div class="pick" role="dialog" aria-label="Select Python interpreter">
-    <input
-      bind:this={input}
-      bind:value={query}
-      onkeydown={onKey}
-      placeholder={mode === 'path'
-        ? 'Path to a Python interpreter or a venv folder, then Enter'
-        : `Select Interpreter (current: ${view?.current?.label ?? 'none'})`}
-      spellcheck="false"
-      autocomplete="off"
-      disabled={busy}
-    />
+  <div class="pick" role="dialog" aria-label={`Select ${spec.noun}`}>
+    {#if mode === 'list'}
+      <input
+        bind:this={input}
+        bind:value={query}
+        onkeydown={onKey}
+        placeholder={`Select ${spec.noun} (current: ${view?.current?.label ?? 'none'})`}
+        spellcheck="false"
+        autocomplete="off"
+        disabled={busy}
+      />
+    {/if}
     {#if view?.warning}
       <div class="banner">⚠ {view.warning}</div>
     {/if}
@@ -180,11 +220,20 @@
               <span class="label">Use the language server's own default</span>
             {:else}
               <span class="mark">+</span>
-              <span class="label">Enter interpreter path…</span>
+              <span class="label">{spec.browseLabel}</span>
             {/if}
           </button>
         {/each}
       </div>
+    {:else}
+      <PathBrowser
+        start="./"
+        base={currentWorkspace()}
+        exec
+        placeholder={spec.browsePlaceholder}
+        onPick={(p) => void choose(p)}
+        onCancel={backToList}
+      />
     {/if}
   </div>
 {/if}

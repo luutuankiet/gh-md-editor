@@ -349,9 +349,19 @@ function ignoredNames(dir, entries) {
 // Directory listing for the workspace browser. Unlike /api/tree this speaks
 // ABSOLUTE paths and may leave the served root — its whole job is picking
 // the next anchor. Dotfolders are listed, as VS Code's remote dialog does.
+// ?path= may be absolute, `~` or `~/x` (the server user's home), or relative:
+// relative to ?base= (a served-root path such as the workspace) when given,
+// else to the root. ?exec=1 adds `exec: true|false` on file entries, for the
+// toolchain pickers that want executables. Like the workspace picker this
+// deliberately lists outside the served root; auth is the usual token.
 async function apiBrowse(res, params) {
-  const raw = params.get('path') || ROOT;
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ROOT, raw);
+  let raw = params.get('path') || '';
+  const home = os.homedir();
+  if (home && (raw === '~' || raw.startsWith('~/'))) raw = path.join(home, raw.slice(1));
+  const baseRaw = params.get('base');
+  const base = baseRaw ? resolveSafe(baseRaw) ?? ROOT : ROOT;
+  const abs = !raw ? base : path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(base, raw);
+  const wantExec = params.get('exec') === '1';
   let dirents;
   try {
     dirents = await fs.readdir(abs, { withFileTypes: true });
@@ -366,7 +376,11 @@ async function apiBrowse(res, params) {
     if (e.isSymbolicLink()) {
       try { type = (await fs.stat(path.join(abs, e.name))).isDirectory() ? 'dir' : 'file'; } catch { type = 'file'; }
     }
-    out.push({ name: e.name, type });
+    const entry = { name: e.name, type };
+    if (wantExec && type === 'file') {
+      try { await fs.access(path.join(abs, e.name), fsConstants.X_OK); entry.exec = true; } catch { entry.exec = false; }
+    }
+    out.push(entry);
   }
   out.sort((a, b) =>
     (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) ||
@@ -1476,6 +1490,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/lsp/schema-resolve' && req.method === 'GET') return await apiSchemaResolve(res, url.searchParams);
     if (url.pathname === '/api/python/interpreters' && req.method === 'GET') return await apiPyInterpreters(res, url.searchParams);
     if (url.pathname === '/api/python/interpreter' && req.method === 'POST') return await apiPySelect(req, res);
+    if (url.pathname === '/api/go/toolchains' && req.method === 'GET') return await apiGoToolchains(res, url.searchParams);
+    if (url.pathname === '/api/go/toolchain' && req.method === 'POST') return await apiGoSelect(req, res);
     if (url.pathname === '/api/version' && req.method === 'GET') return await apiVersion(res);
     if (url.pathname === '/api/upgrade' && req.method === 'POST') return apiUpgrade(res);
     if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'unknown endpoint' });
@@ -3133,6 +3149,24 @@ async function apiGitStatus(res, params) {
     const raw = msgPath ? await fs.readFile(msgPath, 'utf8').catch(() => '') : '';
     mergeMessage = raw.split('\n').filter((l) => !l.startsWith('#')).join('\n').trim();
   }
+  // Short shas for the merge editor's pane headers (Current, Incoming, Base).
+  // Asked only while something is unmerged, so an ordinary status refresh
+  // spawns no extra git processes. The incoming side is whichever operation
+  // left the conflict: a merge, a cherry-pick, a revert or a rebase step.
+  let conflictShas = null;
+  if (conflicts.length) {
+    const short = (ref) => {
+      const r = git(['rev-parse', '--short', '--verify', '--quiet', ref], abs);
+      return r.code === 0 ? r.out.trim() : '';
+    };
+    const incomingRef = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD'].find((r) => short(r));
+    const mb = incomingRef ? git(['merge-base', 'HEAD', incomingRef], abs) : null;
+    conflictShas = {
+      current: short('HEAD'),
+      incoming: incomingRef ? short(incomingRef) : '',
+      base: mb && mb.code === 0 ? short(mb.out.trim()) : '',
+    };
+  }
   return sendJson(res, 200, {
     repo: repoRel,
     branch: s.branch,
@@ -3145,6 +3179,7 @@ async function apiGitStatus(res, params) {
     conflicts,
     merging,
     mergeMessage,
+    conflictShas,
   });
 }
 
@@ -3721,6 +3756,8 @@ wss.on('connection', (ws, req) => {
 //                the panel only
 //   tools        [{bin, gives, install}] helpers the server runs from PATH;
 //                the status bar says which are missing
+//   spawnEnv({shared})  async; extra environment for the process, from a
+//                toolchain chosen per workspace (gopls: shared.go.binary)
 const LSP_KINDS = {
   tsgo: {
     label: 'TypeScript 7 (tsgo)',
@@ -3893,6 +3930,9 @@ const LSP_KINDS = {
     marker: 'go.mod',
     sections: ['gopls'],
     defaults: {},
+    // shared.go.binary (the Go picker): its bin dir goes first on PATH and
+    // GOROOT is set, so gopls builds and type-checks with that toolchain.
+    spawnEnv: goSpawnEnv,
   },
   'rust-analyzer': {
     label: 'Rust (rust-analyzer)',
@@ -5337,11 +5377,15 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
   const ignored = await lspIgnoredDirs(folderAbs);
   const stored = await lspLoadSettings(workspaceAbs);
   const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored);
+  // A toolchain chosen in the picker (gopls: the go binary) reaches the
+  // server as environment, not settings.
+  const extraEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
   // Its own process group, so npx/uvx and whatever they start die together.
   const child = spawn(resolved.cmd, resolved.args, {
     cwd: folderAbs,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
+    ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
   });
   const s = {
     id: `lsp${++lspSeq}`,
@@ -5386,6 +5430,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     openDocs() { return this.socket?.docs ?? new Set(); },
   };
   lspLog(s, 'bridge', `start ${s.command} (via ${s.via}) in ${path.basename(folderAbs) || folderAbs}`);
+  if (extraEnv?.GOROOT) lspLog(s, 'bridge', `go toolchain: GOROOT=${extraEnv.GOROOT}`);
   child.on('spawn', () => { if (s.state === 'starting') s.state = 'running'; });
   child.on('error', (e) => {
     const m = String(e?.message ?? e);
@@ -6073,6 +6118,167 @@ async function apiPySelect(req, res) {
   }
   await lspApplySettings(workspaceAbs);
   return sendJson(res, 200, await pyInterpreterView(workspaceAbs));
+}
+
+// --- Go toolchain picker -------------------------------------------------------
+//   GET  /api/go/toolchains?workspace=  → same shape as the Python view
+//   POST /api/go/toolchain {workspace, path|null} → saves the absolute `go`
+//        binary in shared.go.binary and restarts this workspace's gopls, which
+//        reads the toolchain from PATH and GOROOT at start (goSpawnEnv).
+
+function goRun(bin, args) {
+  return new Promise((resolve) => {
+    let out = '';
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    let p;
+    try {
+      p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch { return finish(''); }
+    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* gone */ } finish(''); }, 3000);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => { clearTimeout(t); finish(''); });
+    p.on('close', (code) => { clearTimeout(t); finish(code === 0 ? out : ''); });
+  });
+}
+
+async function goIsExec(p) {
+  try {
+    if (!(await fs.stat(p)).isFile()) return false;
+    await fs.access(p, fsConstants.X_OK);
+    return true;
+  } catch { return false; }
+}
+
+// `go version go1.22.3 linux/amd64` → `1.22.3`; '' when it is not a go.
+async function goVersion(bin) {
+  return ((await goRun(bin, ['version'])).match(/go version go(\S+)/) ?? [])[1] ?? '';
+}
+
+// PATH first (what gopls gets with nothing chosen), then the usual install
+// places: /usr/local/go, ~/sdk/go* and ~/go/bin/go1.x (golang.org/dl), and
+// the GOROOT the PATH go reports.
+async function goCandidates(workspaceAbs) {
+  const home = os.homedir();
+  const exe = process.platform === 'win32' ? 'go.exe' : 'go';
+  const found = []; // {path, kind}
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    const p = path.join(dir, exe);
+    if (await goIsExec(p)) found.push({ path: p, kind: 'PATH' });
+  }
+  const pathGo = found[0]?.path;
+  if (pathGo) {
+    const goroot = (await goRun(pathGo, ['env', 'GOROOT'])).trim();
+    if (goroot) found.push({ path: path.join(goroot, 'bin', exe), kind: 'GOROOT' });
+  }
+  found.push({ path: path.join('/usr/local/go/bin', exe), kind: 'system' });
+  for (const d of await pyListDirs('/usr/lib')) if (/^go(-|lang|$)/.test(path.basename(d))) found.push({ path: path.join(d, 'bin', exe), kind: 'system' });
+  if (home) {
+    for (const d of await pyListDirs(path.join(home, 'sdk'))) if (/^go/.test(path.basename(d))) found.push({ path: path.join(d, 'bin', exe), kind: 'sdk' });
+    try {
+      for (const name of await fs.readdir(path.join(home, 'go', 'bin'))) {
+        if (/^go(\d[\w.]*)?(\.exe)?$/.test(name)) found.push({ path: path.join(home, 'go', 'bin', name), kind: 'go/bin' });
+      }
+    } catch { /* no ~/go/bin */ }
+  }
+  const seenReal = new Set();
+  const out = [];
+  for (const c of found) {
+    if (!(await goIsExec(c.path))) continue;
+    let real = c.path;
+    try { real = await fs.realpath(c.path); } catch { /* keep */ }
+    if (seenReal.has(real)) continue;
+    seenReal.add(real);
+    out.push(c);
+    if (out.length >= 20) break;
+  }
+  const withVersion = await Promise.all(out.map(async (c) => ({ ...c, version: await goVersion(c.path) })));
+  return withVersion
+    .filter((c) => c.version)
+    .map((c) => ({ ...c, name: '', display: pyDisplay(c.path, workspaceAbs), label: `Go ${c.version} (${c.kind})` }));
+}
+
+// gopls's environment for the chosen go: GOROOT from the binary itself, and
+// its bin dir first on PATH. A golang.org/dl wrapper (~/go/bin/go1.22.0) is
+// not named `go`, so GOROOT/bin is what makes `go` resolve to it.
+async function goSpawnEnv({ shared }) {
+  const bin = shared?.go?.binary;
+  if (typeof bin !== 'string' || !bin || !(await goIsExec(bin))) return null;
+  const goroot = (await goRun(bin, ['env', 'GOROOT'])).trim();
+  const dirs = [...new Set([goroot ? path.join(goroot, 'bin') : null, path.dirname(bin)].filter(Boolean))];
+  const env = { PATH: [...dirs, process.env.PATH ?? ''].join(path.delimiter) };
+  if (goroot) env.GOROOT = goroot;
+  return env;
+}
+
+async function goToolchainView(workspaceAbs) {
+  const [settings, candidates] = await Promise.all([lspReadSettings(workspaceAbs), goCandidates(workspaceAbs)]);
+  const selected = typeof settings.shared?.go?.binary === 'string' ? settings.shared.go.binary : null;
+  let current = null;
+  if (selected) {
+    current = candidates.find((c) => c.path === selected) ?? null;
+    if (!current) {
+      const version = await goVersion(selected);
+      current = { path: selected, kind: 'custom', version, name: '', display: pyDisplay(selected, workspaceAbs), label: version ? `Go ${version} (custom)` : 'Go (missing)' };
+    }
+  } else {
+    current = candidates.find((c) => c.kind === 'PATH') ?? null;
+  }
+  const warning = selected && !current.version ? `${selected} no longer runs; gopls falls back to the go on PATH.` : null;
+  return { workspace: toClientPath(workspaceAbs), selected, auto: !selected, current, candidates, warning };
+}
+
+async function apiGoToolchains(res, params) {
+  const workspaceAbs = lspWorkspaceAbs(params.get('workspace'));
+  if (!workspaceAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
+  return sendJson(res, 200, await goToolchainView(workspaceAbs));
+}
+
+async function apiGoSelect(req, res) {
+  const body = await lspReadJson(req, res);
+  if (!body) return;
+  if (!isPlainObj(body)) return sendJson(res, 400, { error: 'body must be a JSON object' });
+  const unknown = Object.keys(body).filter((k) => !['workspace', 'path'].includes(k));
+  if (unknown.length) return sendJson(res, 400, { error: `unknown field: ${unknown.join(', ')}` });
+  const workspaceAbs = lspWorkspaceAbs(body.workspace);
+  if (!workspaceAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
+  let binary = null;
+  if (body.path !== null && body.path !== undefined) {
+    if (typeof body.path !== 'string' || !body.path.trim()) return sendJson(res, 400, { error: 'path must be a string or null' });
+    // Same rules as the Python picker: ~ is home, a bare name is looked up on
+    // PATH, anything else is against the workspace. A folder stands for the
+    // go inside it (a GOROOT or its bin).
+    let p = body.path.trim();
+    if (p === '~' || p.startsWith('~/')) p = path.join(os.homedir(), p.slice(1));
+    if (!/[\\/]/.test(p)) p = findOnPath(p) ?? p;
+    p = path.resolve(workspaceAbs, p);
+    let st = null;
+    try { st = await fs.stat(p); } catch { /* missing */ }
+    if (st?.isDirectory()) {
+      const inDir = [path.join(p, 'bin', 'go'), path.join(p, 'go')];
+      p = '';
+      for (const c of inDir) if (await goIsExec(c)) { p = c; break; }
+    } else if (!(await goIsExec(p))) p = '';
+    if (!p || !(await goVersion(p))) return sendJson(res, 400, { error: `no Go toolchain at ${body.path} (\`go version\` did not answer)` });
+    binary = p;
+  }
+  try {
+    await lspUpdateSettings(workspaceAbs, (cur) => {
+      cur.shared = lspMergePatch(cur.shared, { go: { binary } });
+      return cur;
+    });
+  } catch (e) {
+    return sendJson(res, 500, { error: `could not save settings: ${e.message}` });
+  }
+  // gopls takes the toolchain from its environment, so only a restart applies it.
+  let restarted = 0;
+  for (const s of [...lspServers.values()]) {
+    if (s.kind !== 'gopls' || s.workspaceAbs !== workspaceAbs || s.state === 'exited' || s.state === 'stopping') continue;
+    await lspStop(s);
+    const r = await lspEnsure(s.kind, s.folderAbs, s.allowDownload, s.workspaceAbs);
+    if (r.server) { lspLog(r.server, 'bridge', `restarted for a new go toolchain (replaces ${s.id})`); restarted++; }
+  }
+  return sendJson(res, 200, { ...(await goToolchainView(workspaceAbs)), restarted });
 }
 
 // A newer attach replaces the older socket; the server itself never notices.

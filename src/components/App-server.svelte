@@ -1090,9 +1090,22 @@
     };
   }
 
+  // Two browser tabs on one folder share this key. A tab writes only when its
+  // own snapshot has changed since its last write: otherwise a forgotten tab
+  // replays its old tab list over the one in use, on its reload or close and
+  // whenever a file it shows changes on disk (that re-runs the effect below
+  // with an identical snapshot), and the next refresh of the tab in use
+  // brings back the forgotten tab's files instead of its own.
+  let sessionWritten = '';
+  function writeSession(json: string) {
+    if (json === sessionWritten) return;
+    try { localStorage.setItem(SESSION_KEY, json); sessionWritten = json; } catch { /* quota — drop */ }
+  }
+
   function saveSessionNow() {
     if (!sessionRestored) return;
-    try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessionSnapshot())); } catch { /* quota — drop */ }
+    clearTimeout(sessionTimer);
+    writeSession(JSON.stringify(sessionSnapshot()));
   }
 
   $effect(() => {
@@ -1101,15 +1114,13 @@
     const json = JSON.stringify(sessionSnapshot());
     if (!sessionRestored) return;
     clearTimeout(sessionTimer);
-    sessionTimer = setTimeout(() => {
-      try { localStorage.setItem(SESSION_KEY, json); } catch { /* quota — drop */ }
-    }, 400);
+    sessionTimer = setTimeout(() => writeSession(json), 400);
   });
 
   async function restoreSession() {
     let snap: any = null;
     try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { /* corrupt — fresh start */ }
-    if (!snap?.groups?.length) { sessionRestored = true; return; }
+    if (!snap?.groups?.length) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
     const restored: Group[] = [];
     for (const g of snap.groups) {
       const grp: Group = { id: g.id, size: g.size ?? 1, tabs: [], activePath: null };
@@ -1174,6 +1185,9 @@
     }
     if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare') sideView = snap.sideView;
     if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp') bottomView = snap.bottomView;
+    // What came back counts as written: until this tab changes something, it
+    // has nothing of its own to save over another tab's newer snapshot.
+    sessionWritten = JSON.stringify(sessionSnapshot());
     sessionRestored = true;
   }
   // A deep link: ?folder=<ws>&file=<path in ws>[&line=N or &line=N-M] opens

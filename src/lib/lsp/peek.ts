@@ -162,6 +162,22 @@ class Peek {
     box.append(this.head, body, grip);
     this.dom = box;
 
+    // The box sits inside the outer editor's DOM, so without this every
+    // pointer move over the peek also reaches the outer editor's hover
+    // handling. That editor reads a move over a widget as a hover on the line
+    // the widget hangs from, so it opened its own card for that line next to
+    // the peek's card. The card then stayed put: the pointer never left the
+    // outer editor, and the peek's own card counts as inside it. Moves stop
+    // here, after the peek's editor has seen them, and entering the box tells
+    // the outer editor the pointer has left, which closes its card and drops
+    // a hover it was about to open.
+    // A move with a button held is a drag, which CodeMirror follows from the
+    // document, so those still go through.
+    box.addEventListener('mousemove', (e) => { if (e.buttons === 0) e.stopPropagation(); });
+    box.addEventListener('mouseenter', () => {
+      outer.dom.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }));
+    });
+
     this.inner = new EditorView({
       parent: left,
       state: EditorState.create({ doc: '' }),

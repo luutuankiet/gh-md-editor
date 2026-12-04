@@ -88,6 +88,13 @@ export default defineConfig({
   build: {
     outDir: path.join(__dirname, 'dist', 'web'),
     emptyOutDir: true,
+    // Vite's default target (es2020) makes esbuild rewrite `x ||= {}` for old
+    // browsers, and while minifying it drops the `let x` that goes with it:
+    // xterm's requestMode (DECRQM) became `void 0||(i={})`, an assignment to
+    // an undeclared variable, which throws in a module. vim sends DECRQM at
+    // startup, the throw killed xterm's write loop, and the terminal froze
+    // for good, keys still reaching the shell. es2022 leaves `||=` alone.
+    target: 'es2022',
     // Never inline an asset into the JS chunk. The file-icon set is ~1200
     // SVGs; at the 4 KB default most of them were base64'd into the critical
     // bundle, which every client pays for on first paint even though only a

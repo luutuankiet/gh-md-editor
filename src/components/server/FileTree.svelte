@@ -129,15 +129,59 @@
     }));
   }
 
+  // The folders left open survive a reload, per workspace, as in VS Code.
+  // Nothing is written until the saved list has been replayed: the tree starts
+  // fully collapsed, and saving that first would erase the list it is about to
+  // read. A folder that no longer exists is skipped and drops out on the next
+  // write.
+  const expandedKey = (f: string) => `ghmd.explorer:${f}`;
+  const MAX_SAVED_EXPANDED = 300;
+  let expandedRestored = $state(false);
+
+  function readExpanded(f: string): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(expandedKey(f)) ?? '[]');
+      return Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
   $effect(() => {
     const f = folder;
     rootError = '';
+    expandedRestored = false;
     fetchChildren(f)
       // The reveal effect below usually fires first, on a reload while `roots`
       // is still empty, finds no ancestor and gives up. Run it again now that
       // the top level exists, or the restored file stays hidden in the tree.
-      .then((nodes) => { roots = nodes; void reveal(activePath); })
+      .then(async (nodes) => {
+        roots = nodes;
+        await reveal(activePath);
+        // collectExpanded wrote parents before children, so each folder's
+        // parent is open by the time it is asked for.
+        // expandPath walks whatever `roots` holds now, so a background sync
+        // or a refresh that swaps the tree midway does not stop the replay;
+        // stopping early would let the save below drop the unreplayed rest.
+        for (const p of readExpanded(f)) {
+          if (folder !== f) return;
+          await expandPath(p);
+        }
+        expandedRestored = true;
+      })
       .catch((err) => { rootError = err instanceof Error ? err.message : String(err); });
+  });
+
+  // refresh() collapses everything and walks it back open; the half-open
+  // states on the way are not worth saving.
+  $effect(() => {
+    const open = collectExpanded(roots);
+    if (!expandedRestored || refreshing) return;
+    const key = expandedKey(untrack(() => folder));
+    try {
+      if (open.length) localStorage.setItem(key, JSON.stringify(open.slice(0, MAX_SAVED_EXPANDED)));
+      else localStorage.removeItem(key);
+    } catch { /* storage full or blocked: the tree still works, it just forgets */ }
   });
 
   // Node paths carry the workspace-folder prefix; guides and reveal both

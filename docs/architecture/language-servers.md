@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-02
+verified: 2026-12-04
 ---
 
 # Language servers (LSP bridge and client)
@@ -16,14 +16,14 @@ done by a bridge in `server/index.mjs`.
 
 | file | symbol / line | what it is |
 |---|---|---|
-| `server/index.mjs` | `LSP_KINDS` ~3655 | the eight kinds, their binaries, download fallback, settings sections and defaults |
-| `server/index.mjs` | `lspEffectiveSettings` ~4660, `lspConfigSection` | the settings tree a server is answered from |
-| `server/index.mjs` | `lspAnswerServerRequest` ~5028 | answers the server's own requests |
-| `server/index.mjs` | `lspSchedulePull` ~5062 | pull-to-push diagnostics, TypeScript 7 only |
-| `server/index.mjs` | `lspFromServer` ~5094, `lspFromBrowser` ~5158 | the two directions of the bridge |
-| `server/index.mjs` | `lspStart` ~5233, `lspStop` ~5364 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
-| `server/index.mjs` | `lspWss.on('connection')` ~5992 | the WebSocket data plane and socket takeover |
-| `src/lib/lsp-control.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
+| `server/index.mjs` | `LSP_KINDS` ~3927 | the eight kinds, their binaries, download fallback, settings sections and defaults |
+| `server/index.mjs` | `lspEffectiveSettings` ~4925, `lspConfigSection` | the settings tree a server is answered from |
+| `server/index.mjs` | `lspAnswerServerRequest` ~5293 | answers the server's own requests |
+| `server/index.mjs` | `lspSchedulePull` ~5327 | pull-to-push diagnostics, TypeScript 7 only |
+| `server/index.mjs` | `lspFromServer` ~5359, `lspFromBrowser` ~5423 | the two directions of the bridge |
+| `server/index.mjs` | `lspStart` ~5498, `lspStop` ~5634 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
+| `server/index.mjs` | `lspWss.on('connection')` ~6403 | the WebSocket data plane and socket takeover |
+| `src/lib/lsp-control.svelte.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
 | `src/components/server/LspPanel.svelte` | | the bottom panel: list, memory, Stop |
 | `src/lib/lsp/client.ts` | `refreshServers`, `lspFor`, `attach` | one `LSPClient` per running server, for the whole page |
 | `src/lib/lsp/actions.ts` | `lspDefinition`, `lspReferences` | requests the editor makes itself, 4 s timeout |
@@ -36,9 +36,10 @@ done by a bridge in `server/index.mjs`.
 ## The bridge (server)
 
 **Kinds.** `tsgo` is TypeScript 7 (`tsc --lsp --stdio`; a local `tsc` only counts
-if `tsc --version` reports 7 or later), `ty` is `ty server`, `basedpyright` is
-`basedpyright-langserver --stdio`. The other five are `yaml`, `json`,
-`dockerfile`, `bash` and `gopls`. Resolution is `<folder>/node_modules/.bin`,
+if `tsc --version` reports 7 or later) and `ty` is `ty server`, the only Python
+server (basedpyright was removed, see
+[ADR 0008](../adr/0008-ty-is-the-only-python-language-server.md)). The other six
+are `yaml`, `json`, `dockerfile`, `bash`, `gopls` and `rust-analyzer`. Resolution is `<folder>/node_modules/.bin`,
 then `PATH`. When neither has it, `POST /api/lsp` answers `409 {needsDownload,
 command}` with the `npx` or `uvx` line it would run, and the browser asks before
 retrying with `allowDownload: true`.
@@ -47,19 +48,22 @@ retrying with `allowDownload: true`.
 process tree; `POST /api/lsp {kind, folder, allowDownload?}` starts one (a second
 POST for the same kind and folder gets the running entry); `DELETE
 /api/lsp?id=` stops it. The WebSocket upgrade on `/api/lsp?id=` carries one
-JSON-RPC body per text message, with the same auth as `/api/pty`.
+JSON-RPC body per text message, with the same auth as `/api/pty`. A remembered
+autostart entry for a kind the registry no longer has is skipped when the
+workspace settings are read, and dropped on their next write; a stored
+`servers.<kind>` block or a settings.json key for such a kind is kept and never
+read. A `POST` naming one answers `400 unknown kind`.
 
 **`initialize` patching.** The first `initialize` is forwarded with
 `workspace.configuration` and `workspace.workspaceFolders` forced on, the served
 folder as the only workspace folder, and `textDocument.diagnostic` **deleted**,
-because ty and basedpyright stop pushing diagnostics when the client advertises
-pull support. Later attaches get the cached result and their `initialized` is
+because ty stops pushing diagnostics when the client advertises pull support. Later attaches get the cached result and their `initialized` is
 swallowed: a server accepts only one `initialize`.
 
 **Server requests are answered by the bridge,** because the stock client refuses
 all of them. `workspace/configuration` is answered from the server's effective settings tree,
 built in this order: the kind's defaults, values the bridge derives for the
-folder (basedpyright's `exclude` list), the settings.json sections the kind
+folder (ty's Python interpreter), the settings.json sections the kind
 lists, then the workspace's own store. A dotted section walks the tree; a
 missing key gets `null`. Saving a settings file through the editor re-sends the
 tree with `workspace/didChangeConfiguration`; an edit made outside the editor
@@ -71,18 +75,18 @@ browser.
 **Pull to push, TypeScript 7 only.** TS 7 answers only `textDocument/diagnostic`;
 the client only renders `textDocument/publishDiagnostics`. For `tsgo`, 400 ms
 after a `didOpen` or `didChange` settles, the bridge sends its own pull (ids
-`bridge-<n>`) and turns the result into a push. ty and basedpyright also
-advertise `diagnosticProvider`, but they push as well, so pulling for them would
-show every diagnostic twice.
+`bridge-<n>`) and turns the result into a push. ty also advertises
+`diagnosticProvider`, but it pushes as well, so pulling for it would show every
+diagnostic twice.
 
 **Gitignore filter.** At start the bridge lists ignored directories with `git
 ls-files --others --ignored --exclude-standard --directory`. Results of
 definition, declaration, type definition, implementation, references and
 workspace symbol requests drop locations inside them, and pushed diagnostics for
 ignored files are dropped. A definition that would filter down to nothing keeps
-its original answer. This filter, not the basedpyright `exclude` reply, is what
-keeps ignored folders out: measured, basedpyright still indexed every file under
-them with the exclude in place.
+its original answer. This filter is the only thing that keeps ignored folders
+out: the bridge sends no server an exclude list, and a server's own exclude
+setting is no guarantee it stops indexing a folder.
 
 **Socket takeover.** One socket per server. A newer attach closes the older one
 with code **4000**; the bridge first sends `didClose` for every document the old

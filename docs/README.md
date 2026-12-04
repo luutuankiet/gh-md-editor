@@ -15,7 +15,7 @@ something is implemented.
 
 | page | covers | verified |
 |---|---|---|
-| [Language servers (LSP bridge and client)](architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-02 |
+| [Language servers (LSP bridge and client)](architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-04 |
 | [Release and delivery](architecture/release-and-delivery.md) | which manifest publishes what, what a v* tag triggers, and how a running server upgrades itself | 2026-08-20 |
 | [The server HTTP surface](architecture/server-http-surface.md) | where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified | 2026-11-30 |
 | [Source-line mapping and reveal-counterpart](architecture/source-line-mapping.md) | how a preview element knows which markdown line produced it, and why the panes do not scroll together | 2026-08-20 |
@@ -65,5 +65,6 @@ it with a new one rather than editing it.
 - [References come only from the language server](adr/0005-references-come-only-from-the-language-server.md)
 - [Language server settings live outside the project](adr/0006-language-server-settings-live-outside-the-project.md)
 - [No VS Code extension host, for now](adr/0007-no-vscode-extension-host-for-now.md)
+- [ty is the only Python language server](adr/0008-ty-is-the-only-python-language-server.md)
 
 <!-- END GENERATED INDEX -->

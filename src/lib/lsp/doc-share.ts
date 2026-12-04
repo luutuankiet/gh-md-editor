@@ -51,6 +51,11 @@ export function liveText(path: string): string | null {
   return host?.content(path) ?? null;
 }
 
+/** The buffer of the open tab for `path`, mounted editors aside; null when no tab has it. */
+export function tabText(path: string): string | null {
+  return host?.content(path) ?? null;
+}
+
 /** True when an open tab owns `path`, so its save is the tab's save. */
 export function tabOwns(path: string): boolean {
   return hasMain(path) || host?.content(path) != null;

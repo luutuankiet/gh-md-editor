@@ -27,8 +27,11 @@ export const mono = {
   bg: '#1e1e1e',
   fg: '#c5c8c6',
   caret: '#c07020',
-  selection: 'rgba(103,107,113,0.50)',
-  activeLine: '#303030',
+  selection: 'rgba(66,100,146,0.55)',          // focused: clearly stronger, steel blue
+  selectionInactive: 'rgba(103,107,113,0.30)', // unfocused: plain grey, weaker
+  // Translucent on purpose: CodeMirror draws the selection layer beneath line
+  // backgrounds, so an opaque active line hid the selection on the cursor line.
+  activeLine: 'rgba(255,255,255,0.07)',
   gutterFg: '#606060',            // inherited
   gutterActiveFg: '#949494',
   border: '#303030',
@@ -49,7 +52,7 @@ export const mono = {
   indentGuide: '#505037',
   indentGuideActive: '#707057',
   findMatch: 'rgba(71,71,161,0.50)',        // inherited
-  findMatchActive: 'rgba(103,103,206,0.50)', // inherited
+  findMatchActive: 'rgba(98,98,205,0.62)',   // brighter than findMatch so the current hit stands out
 };
 
 // Token palette, named by role rather than by hue so the tag map below reads
@@ -162,7 +165,7 @@ export const monokaiChrome = EditorView.theme({
   },
   '.cm-activeLine': { backgroundColor: mono.activeLine },
   '.cm-activeLineGutter': { backgroundColor: mono.activeLine, color: mono.gutterActiveFg },
-  '.cm-selectionBackground, ::selection': { backgroundColor: `${mono.selection} !important` },
+  '.cm-selectionBackground, ::selection': { backgroundColor: `${mono.selectionInactive} !important` },
   '&.cm-focused .cm-selectionBackground': { backgroundColor: `${mono.selection} !important` },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: mono.caret, borderLeftWidth: '2px' },
   '.cm-selectionMatch': { backgroundColor: mono.findMatch },
@@ -173,9 +176,9 @@ export const monokaiChrome = EditorView.theme({
     outline: `1px solid ${mono.indentGuideActive}`,
   },
   '.cm-foldPlaceholder': {
-    backgroundColor: mono.surface,
-    border: `1px solid ${mono.border}`,
-    color: mono.muted,
+    backgroundColor: '#3c3c3c',
+    border: '1px solid #5a5a5a',
+    color: '#d0d0d0',
   },
   '.cm-panels': { backgroundColor: mono.surface, color: mono.fg },
   '.cm-panel.cm-search': {

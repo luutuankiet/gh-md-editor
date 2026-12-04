@@ -42,7 +42,6 @@ const FALLBACK: LspKindSpec[] = [
     globs: {},
   },
   { kind: 'ty', label: 'Python (ty)', extensions: { py: 'python', pyi: 'python' }, filenames: {}, globs: {} },
-  { kind: 'basedpyright', label: 'Python (basedpyright)', extensions: { py: 'python', pyi: 'python' }, filenames: {}, globs: {} },
   { kind: 'yaml', label: 'YAML (yaml-language-server)', extensions: { yml: 'yaml', yaml: 'yaml' }, filenames: {}, globs: {} },
   { kind: 'json', label: 'JSON (vscode-json-language-server)', extensions: { json: 'json', jsonc: 'jsonc' }, filenames: {}, globs: {} },
   {
@@ -191,10 +190,13 @@ export function restartLanguageServer(id: string): Promise<string | null> {
 /** The server's stderr and window/logMessage lines, as plain text. */
 export async function fetchLspLog(id: string): Promise<string> {
   try {
-    const r = await fetch(`/api/lsp/log?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+    const r = await fetch(`/api/lsp/log?server=${encodeURIComponent(id)}`, { cache: 'no-store' });
     return r.ok ? await r.text() : `log unavailable: HTTP ${r.status}`;
   } catch (e) {
-    return String((e as Error)?.message ?? e);
+    // A thrown fetch never reached the server. The query is `server=`, not
+    // `id=`, because EasyPrivacy blocks any URL containing `/log?id=`; say so
+    // in case some other content blocker has a rule of its own.
+    return `${String((e as Error)?.message ?? e)}\n\nThe request never reached the server. A content blocker (uBlock Origin, for example) may have stopped it; allow this site in it and try again.`;
   }
 }
 

@@ -37,7 +37,7 @@ interface RangeL { start: Pos; end: Pos }
 interface DocSymbol { name: string; kind: number; range: RangeL; selectionRange: RangeL; children?: DocSymbol[] }
 interface SymInfo { name: string; kind: number; location: { range: RangeL } }
 // `exact` is false when the server gave only a whole range (flat
-// SymbolInformation, as basedpyright sends): its start is the `def` or the
+// SymbolInformation, as some servers send): its start is the `def` or the
 // decorator, where asking for references finds nothing.
 interface Sym { name: string; line: number; at: LspPosition; exact: boolean }
 

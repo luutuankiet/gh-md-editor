@@ -86,10 +86,10 @@ export const lightEditorTheme = EditorView.theme({
     border: 'none',
     borderRight: '1px solid #d0d7de',
   },
-  '.cm-activeLine': { backgroundColor: 'rgba(208,215,222,0.20)' },
-  '.cm-activeLineGutter': { backgroundColor: 'rgba(208,215,222,0.40)' },
-  '.cm-selectionBackground, ::selection': { backgroundColor: '#b6d6fb !important' },
-  '.cm-focused .cm-selectionBackground': { backgroundColor: '#b6d6fb !important' },
+  '.cm-activeLine': { backgroundColor: 'rgba(208,215,222,0.55)' },
+  '.cm-activeLineGutter': { backgroundColor: 'rgba(208,215,222,0.70)' },
+  '.cm-selectionBackground, ::selection': { backgroundColor: '#d8e3ef !important' },
+  '&.cm-focused .cm-selectionBackground': { backgroundColor: '#a8cdf8 !important' },
   '.cm-cursor': { borderLeftColor: '#1f2328' },
   // Search panel chrome — light background, dark text.
   '.cm-panel.cm-search': {

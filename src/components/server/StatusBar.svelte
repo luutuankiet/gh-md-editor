@@ -12,6 +12,8 @@
   type Repo = {
     repo: string;
     branch?: string;
+    // The tracking branch, '' when the branch has never been published.
+    upstream?: string;
     ahead?: number;
     behind?: number;
     changes?: number;
@@ -209,6 +211,29 @@
   });
 
   let current = $derived(repos.find((r) => r.repo === anchor) ?? null);
+
+  // The sync segment: pull, then push, in one click, as VS Code's does. The
+  // server publishes a branch with no upstream when it has exactly one remote
+  // to go to. Failures land in the toast, since this bar has nowhere else to
+  // put a sentence.
+  let syncing = $state(false);
+  async function sync(repo: string) {
+    if (syncing) return;
+    syncing = true;
+    try {
+      const r = await fetch('/api/git/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo, op: 'sync' }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) showToast(`Sync failed: ${d.error ?? `HTTP ${r.status}`}`);
+    } catch (e) {
+      showToast(`Sync failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    syncing = false;
+    window.dispatchEvent(new CustomEvent('gmd:git-changed'));
+  }
   // A broken checkout stays anchored on purpose — it is still the folder that
   // was opened, and the row for it is the only place that can say what is
   // wrong and what to type. What must not happen is the git panels going on
@@ -313,9 +338,22 @@
       >
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v2a3 3 0 0 1-3 3H5" /><circle cx="5" cy="2.6" r="1.4" /><circle cx="5" cy="13.4" r="1.4" /><circle cx="11" cy="2.6" r="1.4" /></svg>
         <span class="branch">{cur.branch || 'detached'}</span>
-        {#if cur.behind}<span class="num">↓{cur.behind}</span>{/if}
-        {#if cur.ahead}<span class="num">↑{cur.ahead}</span>{/if}
       </button>
+      <!-- The ahead and behind counts live on their own button so clicking
+           them syncs, while the branch name beside it still switches branch. -->
+      {#if cur.branch && cur.branch !== 'HEAD (no branch)'}
+        <button
+          type="button"
+          class="seg"
+          disabled={syncing}
+          title={cur.upstream ? `Sync with ${cur.upstream}: pull, then push` : 'Publish this branch to its remote'}
+          onclick={() => void sync(cur.repo)}
+        >
+          {#if syncing}<span class="num">syncing…</span>
+          {:else if !cur.upstream}<span class="num">☁</span>
+          {:else}<span class="num">⟳{#if cur.behind} ↓{cur.behind}{/if}{#if cur.ahead} ↑{cur.ahead}{/if}</span>{/if}
+        </button>
+      {/if}
       {#if cur.changes}
         <span class="seg flat" title="{cur.changes} changed file{cur.changes === 1 ? '' : 's'}">● {cur.changes}</span>
       {/if}

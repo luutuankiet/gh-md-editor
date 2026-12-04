@@ -1,6 +1,8 @@
 <script lang="ts">
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
+  import { EditorView } from '@codemirror/view';
+  import { gotoLine } from '@codemirror/search';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
   import MarkdownTab from './server/MarkdownTab.svelte';
@@ -36,6 +38,11 @@
     stale?: boolean;
     binary?: boolean;
     error?: string;
+    // A reload could not read this file back (missing, refused, server down).
+    // The tab is kept so nothing is lost: with a saved draft it shows the
+    // draft as unsaved edits, without one it shows the error. The next
+    // freshness check tries the read again and clears this when it works.
+    restoreFailed?: string;
     // A blank Alt+N buffer never written to disk. `path` is a synthetic
     // `untitled:` key until Save As assigns a real one.
     untitled?: boolean;
@@ -72,6 +79,7 @@
   import type { OutlineNode } from '../lib/code-outline';
   import { wrapPref } from '../lib/wrap-pref.svelte';
   import { initTabViewState, toggleWrapFor, renameTabView, tabViewOf, patchTabView, pinnedLangFor, autoLangFor } from '../lib/tab-view-state.svelte';
+  import { renameHistory, pruneHistory } from '../lib/tab-history';
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
   import { runBeforeSave } from '../lib/save-participants';
@@ -136,6 +144,12 @@
   // The language list has no sigil, as in VS Code: it is only ever opened for
   // one code tab, whose view key is held here while it is on screen.
   let qoLangKey = $state<string | null>(null);
+  // `:` is go to line, as in VS Code (`:40`, `:40:7`), except while the ref
+  // picker is on screen: only openRefPicker (the status bar branch button and
+  // the Checkout Branch command) turns this on, so a typed `:40` can never
+  // offer to create a branch. Which repository the picker acts on is filled in
+  // before the modal opens; the modal itself stays repo-agnostic.
+  let qoRefPicker = $state(false);
   let qoMode = $derived(
     qoLangKey !== null
       ? 'lang'
@@ -146,13 +160,13 @@
         : qoQuery.startsWith('@')
           ? 'symbol'
           : qoQuery.startsWith(':')
-            ? 'ref'
+            ? qoRefPicker ? 'ref' : 'line'
             : 'file'
   );
   let qoTerm = $derived(qoMode === 'lang' ? qoQuery.trim() : qoQuery.replace(/^[>#@:]\s*/, '').trim());
 
-  // `:` is the ref picker. Which repository it acts on is filled in before the
-  // modal opens — the modal itself stays repo-agnostic.
+  // Which repository the ref picker acts on is filled in before the modal
+  // opens; the modal itself stays repo-agnostic.
   type RefRow = { name: string; kind: 'local' | 'remote' | 'tag'; sha: string; author: string; when: string; subject: string };
   let qoRefRepo = $state('');
   let qoRefHead = $state('');
@@ -260,6 +274,7 @@
     { label: "Open Diff's File at This Commit", hint: 'active diff, side shown', run: () => openActiveDiffAt('this') },
     { label: "Open Diff's File at Base Commit", hint: 'active diff, old side', run: () => openActiveDiffAt('base') },
     { label: "Open Diff's File", hint: 'active diff, working copy', run: openActiveDiffFile },
+    { label: 'Go to Line…', hint: 'Mod+G in an editor, or : in quick open', run: () => qoShow(':') },
     { label: 'Checkout Branch…', hint: 'anchored repository', run: () => void openRefPicker(gitAnchor) },
     { label: 'Toggle Hidden Values', hint: '.env files', run: () => window.dispatchEvent(new CustomEvent('gmd:toggle-cloak')) },
     { label: 'Toggle Git Blame', hint: 'code editors', run: toggleBlame },
@@ -306,7 +321,7 @@
   async function qoSearch() {
     // Commands and symbols are filtered in memory; only files and folders
     // involve the server.
-    if (qoMode === 'cmd' || qoMode === 'symbol' || qoMode === 'ref' || qoMode === 'lang') { qoSel = 0; return; }
+    if (qoMode === 'cmd' || qoMode === 'symbol' || qoMode === 'ref' || qoMode === 'lang' || qoMode === 'line') { qoSel = 0; return; }
     // Pin the mode at request time: the box can flip between send and receive.
     const mode = qoMode === 'folder' ? 'folder' : 'file';
     if (!qoTerm) {
@@ -443,6 +458,7 @@
           const next = remap(t.path);
           if (next === t.path) continue;
           renameTabView(t.path, next);
+          renameHistory(t.path, next);
           t.path = next;
           t.name = next.split('/').pop() ?? t.name;
         }
@@ -453,6 +469,11 @@
     };
     window.addEventListener('gmd:paths-moved', on);
     return () => window.removeEventListener('gmd:paths-moved', on);
+  });
+
+  // A closed tab's undo history is let go, whichever close path removed it.
+  $effect(() => {
+    pruneHistory(new Set(groups.flatMap((g) => g.tabs.map((t) => t.path))));
   });
 
   function flattenOutline(
@@ -503,7 +524,8 @@
       // The typed name doubles as a new-branch offer, but only while it is not
       // already a ref — otherwise the create row shadows the one meant to be
       // picked.
-      if (qoTerm && !qoRefs.some((r) => r.name === qoTerm)) {
+      // Never for a bare number: that is a line number typed out of habit.
+      if (qoTerm && !/^\d+(:\d*)?$/.test(qoTerm) && !qoRefs.some((r) => r.name === qoTerm)) {
         items.unshift({
           key: `ref:new:${qoTerm}`,
           label: `Create branch “${qoTerm}”`,
@@ -513,6 +535,21 @@
         });
       }
       return items;
+    }
+    if (qoMode === 'line') {
+      const m = /^(\d+)(?::(\d*))?$/.exec(qoTerm);
+      const t = activeTab;
+      if (!m || !t || (t.kind !== 'code' && t.kind !== 'md') || t.binary || t.error) return [];
+      const line = Math.max(1, Number(m[1]));
+      const col = m[2] ? Math.max(1, Number(m[2])) : 0;
+      return [{
+        key: `line:${line}:${col}`,
+        label: col ? `Go to line ${line}, column ${col}` : `Go to line ${line}`,
+        detail: t.name,
+        glyph: ':',
+        // Columns are 1-based here, as typed; the reveal wants a 0-based offset.
+        run: () => { t.reveal = { line, seq: ++revealSeq, ...(col ? { col: [col - 1, col - 1] as [number, number] } : {}) }; },
+      }];
     }
     if (qoMode === 'symbol') {
       const needle = qoTerm.toLowerCase();
@@ -580,9 +617,11 @@
         ? 'Type a folder path to open as a workspace'
         : qoMode === 'symbol'
           ? 'Type a symbol name from the active file'
+          : qoMode === 'line'
+            ? 'Type a line number, or line:column, to go to in the active editor'
           : qoMode === 'ref'
             ? `Switch branch in ${qoRefRepo || 'this repository'} — type a new name to create one`
-            : 'Search files by name — > commands, # folders, @ symbols'
+            : 'Search files by name; > commands, # folders, @ symbols, : go to line'
   );
 
   // Never a blank panel: every empty-list case says why it is empty.
@@ -593,6 +632,8 @@
         ? 'Searching…'
         : qoMode === 'lang'
           ? 'No matching languages'
+          : qoMode === 'line'
+          ? qoLineStatus()
           : qoMode === 'ref'
           ? 'No branches or tags in this repository'
           : qoMode === 'symbol'
@@ -604,6 +645,14 @@
               : 'No recently opened files yet — type to search'
   );
 
+  // A function, not inline: activeTab is declared further down this script.
+  function qoLineStatus() {
+    const t = activeTab;
+    return t && (t.kind === 'code' || t.kind === 'md')
+      ? `Type a line number to go to in ${t.name}, optionally line:column`
+      : 'Open a text file to go to a line in it';
+  }
+
   // Ref picker. The status bar owns which repository is anchored and hands it
   // over; refs are fetched after the modal is already on screen so a cold git
   // call never delays it.
@@ -612,6 +661,7 @@
     qoRefs = [];
     qoRefHead = '';
     qoShow(':');
+    qoRefPicker = true;
     try {
       const r = await fetch(`/api/git/refs?repo=${encodeURIComponent(repo)}`);
       const d = await r.json();
@@ -637,12 +687,12 @@
         // where the modal earns its place back on screen — the message is
         // actionable and the list is still the right next thing to touch.
         qoError = d.error ?? `HTTP ${r.status}`;
-        qoOpen = true;
+        qoOpenModal();
         return;
       }
     } catch (e) {
       qoError = e instanceof Error ? e.message : String(e);
-      qoOpen = true;
+      qoOpenModal();
       return;
     }
     // Status bar, source control and the change gutters all refresh off this
@@ -660,21 +710,55 @@
 
   function qoShow(prefix: string) {
     qoLangKey = null;
+    qoRefPicker = false;
     qoQuery = prefix;
     qoResults = [];
     qoError = '';
     qoSel = 0;
-    qoOpen = true;
+    qoOpenModal();
     void qoSearch();
   }
 
+  // Where focus was before the modal took it, so closing hands the caret back
+  // instead of leaving it on <body> (where the next keystroke goes nowhere).
+  let qoReturnFocus: HTMLElement | null = null;
+
+  function qoOpenModal() {
+    if (!qoOpen) {
+      const a = document.activeElement;
+      qoReturnFocus = a instanceof HTMLElement && a !== document.body ? a : null;
+    }
+    qoOpen = true;
+  }
+
+  function qoRestoreFocus() {
+    const prev = qoReturnFocus;
+    qoReturnFocus = null;
+    if (prev?.isConnected) prev.focus({ preventScroll: true });
+    // The old element may be gone or hidden (a tab switched under the modal),
+    // and focus() on a hidden element silently does nothing. A frame later,
+    // after any picked action has placed its own focus, fall back to the
+    // active group's editor if focus is still nowhere.
+    requestAnimationFrame(() => {
+      if (qoOpen) return;
+      const a = document.activeElement;
+      if (a && a !== document.body) return;
+      const gi = groups.findIndex((g) => g.id === activeGroupId);
+      const sec = document.querySelectorAll<HTMLElement>('.groups > section.group')[gi];
+      sec?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true });
+    });
+  }
+
   function qoClose() {
+    const wasOpen = qoOpen;
     qoOpen = false;
     qoLangKey = null;
+    qoRefPicker = false;
     qoQuery = '';
     qoResults = [];
     qoError = '';
     qoSel = 0;
+    if (wasOpen) qoRestoreFocus();
   }
 
   // The language list for one code tab, keyed the way CodeTab keys its view
@@ -686,7 +770,7 @@
     qoResults = [];
     qoError = '';
     qoSel = 0;
-    qoOpen = true;
+    qoOpenModal();
   }
 
   // Palette entry: the active tab of the focused group, and only when that tab
@@ -913,17 +997,44 @@
   }
   const LAYOUT_KEY = 'ghmd.layout';
   const layoutDefaults: LayoutState = { leftW: 260, rightW: 320, bottomH: 220, outlineH: 240, showLeft: true, showRight: false, showBottom: false };
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+  // The same limits startDrag applies. A size saved on a large monitor and
+  // reloaded on a small window (or a hand-edited / corrupt value) would
+  // otherwise push the editor off screen with no handle left to drag back.
+  function fitLayoutSizes(l: LayoutState) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const fit = (v: unknown, dflt: number, lo: number, hi: number) =>
+      Math.round(clamp(typeof v === 'number' && Number.isFinite(v) ? v : dflt, lo, hi));
+    const leftW = fit(l.leftW, layoutDefaults.leftW, 140, w * 0.5);
+    const rightW = fit(l.rightW, layoutDefaults.rightW, 160, w * 0.6);
+    const bottomH = fit(l.bottomH, layoutDefaults.bottomH, 80, h * 0.8);
+    const outlineH = fit(l.outlineH, layoutDefaults.outlineH, 80, h * 0.7);
+    // Assign only on change so an idle resize does not rewrite localStorage.
+    if (l.leftW !== leftW) l.leftW = leftW;
+    if (l.rightW !== rightW) l.rightW = rightW;
+    if (l.bottomH !== bottomH) l.bottomH = bottomH;
+    if (l.outlineH !== outlineH) l.outlineH = outlineH;
+  }
+
   function loadLayout(): LayoutState {
+    let l: LayoutState;
     try {
-      return { ...layoutDefaults, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') };
+      l = { ...layoutDefaults, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') };
     } catch {
-      return { ...layoutDefaults };
+      l = { ...layoutDefaults };
     }
+    fitLayoutSizes(l);
+    return l;
   }
   let layout = $state<LayoutState>(loadLayout());
   $effect(() => { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); });
-
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  $effect(() => {
+    const on = () => fitLayoutSizes(layout);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  });
 
   // One drag handler for edges AND the corner joint: the dims flags pick which
   // dimensions follow the pointer (corner = right + bottom simultaneously).
@@ -943,14 +1054,22 @@
       // less height, not more.
       if (dims.outline) layout.outlineH = clamp(outlineH - (ev.clientY - startY), 80, window.innerHeight * 0.7);
     };
+    // A drag can also end without a pointerup: the browser cancels it (touch
+    // turned into a scroll, a system gesture) or the window loses focus
+    // mid-drag. Without these the resize cursor and the no-select body stay
+    // stuck and the panel keeps following the pointer.
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   }
 
   let rootInfo = $state<{ root: string; sep: string; host?: string } | null>(null);
@@ -1096,11 +1215,39 @@
   // whenever a file it shows changes on disk (that re-runs the effect below
   // with an identical snapshot), and the next refresh of the tab in use
   // brings back the forgotten tab's files instead of its own.
+  //
+  // A changed snapshot is not enough on its own either: a tab in the
+  // background still changes (a link handed to it opens a file there, a
+  // watcher reloads a buffer) and its whole tab list would land on the key.
+  // So only the tab the person is using writes: visible and focused. Anything
+  // else parks the snapshot and writes it the moment that tab is used again,
+  // at which point it is the one in use and its list is the right one to keep.
   let sessionWritten = '';
+  let sessionPending: string | null = null;
+  function sessionTabInUse() {
+    return document.visibilityState === 'visible' && document.hasFocus();
+  }
   function writeSession(json: string) {
-    if (json === sessionWritten) return;
+    if (json === sessionWritten) { sessionPending = null; return; }
+    if (!sessionTabInUse()) { sessionPending = json; return; }
+    sessionPending = null;
     try { localStorage.setItem(SESSION_KEY, json); sessionWritten = json; } catch { /* quota — drop */ }
   }
+  function flushPendingSession() {
+    if (sessionPending !== null && sessionTabInUse()) writeSession(sessionPending);
+  }
+  $effect(() => {
+    window.addEventListener('focus', flushPendingSession);
+    window.addEventListener('pointerdown', flushPendingSession, true);
+    window.addEventListener('keydown', flushPendingSession, true);
+    document.addEventListener('visibilitychange', flushPendingSession);
+    return () => {
+      window.removeEventListener('focus', flushPendingSession);
+      window.removeEventListener('pointerdown', flushPendingSession, true);
+      window.removeEventListener('keydown', flushPendingSession, true);
+      document.removeEventListener('visibilitychange', flushPendingSession);
+    };
+  });
 
   function saveSessionNow() {
     if (!sessionRestored) return;
@@ -1117,7 +1264,17 @@
     sessionTimer = setTimeout(() => writeSession(json), 400);
   });
 
+  // Yield before doing anything, and always switch saving on at the end.
+  // This runs from the component's own script, and a snapshot whose tabs need
+  // no fetch (only Settings, say) used to restore without a single await, so
+  // it ran before the rest of the script had declared `SETTINGS_TAB` and threw.
+  // `sessionRestored` then stayed false, and nothing that tab did afterwards
+  // was ever saved: every reload brought back the same stale snapshot.
   async function restoreSession() {
+    await Promise.resolve();
+    try { await restoreSessionInner(); } finally { sessionRestored = true; }
+  }
+  async function restoreSessionInner() {
     let snap: any = null;
     try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { /* corrupt — fresh start */ }
     if (!snap?.groups?.length) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
@@ -1152,10 +1309,31 @@
           // code was opened as text on purpose.
           tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'media', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0 };
         } else {
+          // A failed read used to drop the tab, and the draft with it: the next
+          // snapshot no longer listed the tab, so a server blip during a reload
+          // threw away unsaved work for good. Only a file that is gone with
+          // nothing unsaved in it is dropped now.
+          let res: Response | null = null;
+          let data: any = null;
+          let fail = '';
           try {
-            const res = await fetch(`/api/file?path=${encodeURIComponent(st.path)}`);
-            if (!res.ok) continue; // vanished since last session — drop the tab
-            const data = await res.json();
+            res = await fetch(`/api/file?path=${encodeURIComponent(st.path)}`);
+            data = await res.json().catch(() => ({}));
+            if (!res.ok) fail = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
+          } catch { fail = 'server unreachable'; }
+          const name = st.name ?? baseName(st.path);
+          if (fail) {
+            if (typeof st.draft === 'string') {
+              // savedContent '' and mtimeMs 0 keep the draft dirty, and a save
+              // with base 0 still gets the server's overwrite check if the
+              // file turns out to exist after all.
+              tab = { path: st.path, name, kind: kindOf(name), pinned: true, content: st.draft, savedContent: '', mtimeMs: 0, restoreFailed: fail };
+            } else if (res?.status === 404) {
+              continue; // vanished since last session, nothing unsaved: drop the tab
+            } else {
+              tab = { path: st.path, name, kind: kindOf(name), pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, error: fail, restoreFailed: fail };
+            }
+          } else {
             if (data.binary) {
               tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'code', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: data.mtimeMs ?? 0, binary: true };
             } else {
@@ -1169,7 +1347,7 @@
                 mtimeMs: data.mtimeMs,
               };
             }
-          } catch { continue; }
+          }
         }
         if (tab && st.sticky) { tab.sticky = true; tab.pinned = true; }
         if (tab) grp.tabs.push(tab);
@@ -1259,12 +1437,45 @@
   // editor, so undo history survives), a dirty one is only flagged. Nothing is
   // ever overwritten behind the user's back — that conflict still surfaces at
   // save time through the 409 the server already returns.
+  // A tab whose read failed on reload: try again. With a draft, the disk copy
+  // only becomes the saved baseline under the draft, which stays as unsaved
+  // edits; without one the tab simply loads.
+  // Paths with a PUT in flight; see revalidateTab.
+  const savingPaths = new Set<string>();
+
+  async function retryRestore(tab: Tab) {
+    try {
+      const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        tab.restoreFailed = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
+        return;
+      }
+      if (tab.error) {
+        tab.error = undefined;
+        if (data.binary) tab.binary = true;
+        else { tab.content = data.content; tab.savedContent = data.content; }
+      } else if (!data.binary) {
+        tab.savedContent = data.content;
+      }
+      tab.mtimeMs = data.mtimeMs ?? 0;
+      tab.restoreFailed = undefined;
+    } catch { tab.restoreFailed = 'server unreachable'; }
+  }
+
   async function revalidateTab(tab: Tab) {
+    if (tab.restoreFailed) return retryRestore(tab);
     if (tab.untitled || tab.binary || tab.error || tab.kind === 'diff' || !tab.mtimeMs) return;
+    // A save in flight changes the file under this read. Without these two
+    // checks the save's own write reads as someone else's, and the periodic
+    // poll would raise the stale bar on a buffer that is mid-save.
+    if (savingPaths.has(tab.path)) return;
+    const base = tab.mtimeMs;
     try {
       const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (savingPaths.has(tab.path) || tab.mtimeMs !== base) return;
       if (data.binary || typeof data.mtimeMs !== 'number' || data.mtimeMs === tab.mtimeMs) return;
       if (isDirty(tab)) { tab.stale = true; return; }
       tab.content = data.content;
@@ -1330,6 +1541,46 @@
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('gmd:git-refresh', onFocus);
     };
+  });
+
+  // Focus and visibility only catch changes made in another window. A command
+  // run in the built-in terminal, or an agent writing files, changes disk
+  // while this window keeps focus, so nothing used to notice until the user
+  // clicked away and back. A light poll covers that: every few seconds, while
+  // the page is on screen, re-check the visible tabs (a dirty buffer is only
+  // flagged stale, never overwritten), ask the explorer to re-list the folders
+  // it has open, and compare git's status with the last answer. Git listeners
+  // are told only when that answer moved, so an idle repository costs one
+  // status call per tick and repaints nothing.
+  const POLL_MS = 3000;
+  let lastGitStatus = '';
+  let lastGitRepo = '';
+  async function pollGit() {
+    const repo = gitBlocked ? '' : gitAnchor;
+    if (!repo) { lastGitStatus = ''; lastGitRepo = ''; return; }
+    try {
+      const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
+      const text = r.ok ? await r.text() : `HTTP ${r.status}`;
+      // A repository switch already refreshes everything on its own; the
+      // first answer for a repository is a baseline, not a change.
+      const changed = repo === lastGitRepo && lastGitStatus !== '' && text !== lastGitStatus;
+      lastGitRepo = repo;
+      lastGitStatus = text;
+      if (changed) {
+        window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+        window.dispatchEvent(new CustomEvent('gmd:git-changed'));
+      }
+    } catch { /* server restarting: the next tick tries again */ }
+  }
+  $effect(() => {
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      revalidateVisible();
+      window.dispatchEvent(new CustomEvent('gmd:sync-explorer'));
+      void pollGit();
+    };
+    const id = setInterval(tick, POLL_MS);
+    return () => clearInterval(id);
   });
 
   function baseName(p: string): string {
@@ -1886,12 +2137,18 @@
     if (tab.ro) return;
     if (tab.untitled) { saveAs = { tab }; return; }
     if (tab.kind === 'code') await runBeforeSave(tab.path);
-    const put = (baseMtimeMs: number) =>
-      fetch('/api/file', {
+    // The text actually sent. Typing goes on while the request is in flight,
+    // and marking `tab.content` as saved afterwards would call those keystrokes
+    // saved when the file on disk never got them.
+    let sent = tab.content;
+    const put = (baseMtimeMs: number) => {
+      sent = tab.content;
+      return fetch('/api/file', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: tab.path, content: tab.content, baseMtimeMs }),
+        body: JSON.stringify({ path: tab.path, content: sent, baseMtimeMs }),
       });
+    };
 
     // A save that fails silently is worse than one that fails loudly: the tab
     // keeps its dirty mark, the user reads that as rendering lag, and the edit
@@ -1901,6 +2158,7 @@
       window.alert(`Could not save ${tab.name}: ${d.error ?? `HTTP ${r.status}`}`);
     };
 
+    savingPaths.add(tab.path);
     try {
       const res = await put(tab.mtimeMs);
       if (res.ok) {
@@ -1910,8 +2168,9 @@
         }
         const data = await res.json();
         tab.mtimeMs = data.mtimeMs;
-        tab.savedContent = tab.content;
+        tab.savedContent = sent;
         tab.stale = false;
+        tab.restoreFailed = undefined;
         return;
       }
       if (res.status !== 409) return await failed(res);
@@ -1921,19 +2180,21 @@
         if (!res2.ok) return await failed(res2);
         const d2 = await res2.json();
         tab.mtimeMs = d2.mtimeMs;
-        tab.savedContent = tab.content;
+        tab.savedContent = sent;
         tab.stale = false;
+        tab.restoreFailed = undefined;
       } else {
-        // Discard local edits, take the disk version.
-        tab.content = data.content;
-        tab.savedContent = data.content;
-        tab.mtimeMs = data.mtimeMs;
-        tab.stale = false;
+        // Keep the edits. Cancel used to swap the disk version into the
+        // buffer, which threw away everything unsaved with no way back; the
+        // stale bar offers that same reload as a choice instead.
+        tab.stale = true;
       }
     } catch (e) {
       // A dropped connection lands here — otherwise an unhandled rejection and
       // no sign anywhere that the file is still unsaved.
       window.alert(`Could not save ${tab.name}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      savingPaths.delete(tab.path);
     }
   }
 
@@ -1958,6 +2219,7 @@
     // The synthetic `untitled:` key just became a real path; carry the tab's
     // wrap and scroll across so it does not visibly reset on being named.
     renameTabView(oldPath, relPath);
+    renameHistory(oldPath, relPath);
     tab.name = baseName(relPath);
     // The new name decides the language now. A detected one is dropped, and a
     // pin survives only when the name maps to no language (`notes` pinned to
@@ -2119,14 +2381,22 @@
       groups[gi - 1].size = na;
       groups[gi].size = a + b - na;
     };
+    // A drag can also end without a pointerup: the browser cancels it (touch
+    // turned into a scroll, a system gesture) or the window loses focus
+    // mid-drag. Without these the resize cursor and the no-select body stay
+    // stuck and the panel keeps following the pointer.
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   }
 
   // ---- Tab drag & drop: drop on another group's strip/center to move the tab;
@@ -2426,9 +2696,22 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB') {
         e.preventDefault();
         layout.showLeft = !layout.showLeft;
+      } else if (
+        (e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyG' &&
+        (e.target as HTMLElement | null)?.closest?.('section.group .cm-editor')
+      ) {
+        // Go to line, VS Code's Ctrl/Cmd+G, while an editor in the editor area
+        // has focus; Ctrl/Cmd+Alt+G (CodeMirror's own binding) lands here too.
+        // It has to run from this capture listener: the preventDefault below
+        // is what CodeMirror checks before running any key binding of its own.
+        e.preventDefault();
+        const host = (e.target as HTMLElement).closest('section.group .cm-editor') as HTMLElement;
+        const v = EditorView.findFromDOM(host);
+        if (v) gotoLine(v);
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyG') {
         // Source control, with or without Shift: VS Code ships Cmd+Shift+G and
-        // the bare chord is ours. CodeMirror's find-next binding for Mod-g is
+        // the bare chord is ours outside an editor (inside one it is go to line,
+        // the branch above). CodeMirror's find-next binding for Mod-g is
         // filtered out of both editor keymaps precisely so it cannot fire
         // alongside this one — it preventDefaults but never stops propagation.
         e.preventDefault();
@@ -2794,7 +3077,7 @@
             <div class="resizer v" onpointerdown={(e) => startGroupDrag(e, gi)}></div>
           {/if}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <section class="group" style="flex: {g.size} 1 0%" onpointerdown={() => { activeGroupId = g.id; }}>
+          <section class="group" style="flex: {g.size} 1 0%" onpointerdown={() => { activeGroupId = g.id; }} onfocusin={() => { if (activeGroupId !== g.id) activeGroupId = g.id; }}>
             <div
               class="tabstrip"
               role="tablist"
@@ -2880,8 +3163,17 @@
                       <button type="button" onclick={() => { at.stale = false; }}>Dismiss</button>
                     </div>
                   {/if}
+                  {#if at.restoreFailed && !at.error}
+                    <div class="stalebar">
+                      <span>Could not read {at.name} back after reload ({at.restoreFailed}). Showing your unsaved draft; saving writes it to disk.</span>
+                      <button type="button" onclick={() => void retryRestore(at)}>Retry</button>
+                    </div>
+                  {/if}
                   {#if at.error}
-                    <div class="placeholder">Cannot open {at.name}: {at.error}</div>
+                    <div class="placeholder">
+                      Cannot open {at.name}: {at.error}
+                      {#if at.restoreFailed}<button type="button" onclick={() => void retryRestore(at)}>Retry</button>{/if}
+                    </div>
                   {:else if at.kind === 'media'}
                     <MediaTab
                       path={at.path}
@@ -2913,7 +3205,7 @@
                   {:else if at.kind === 'md'}
                     <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} />
                   {:else}
-                    <CodeTab bind:value={at.content} filename={at.fileName ?? at.name} gitPath={at.untitled || at.ro ? '' : at.path} {folder} reveal={at.reveal ?? null} readOnly={!!at.ro} viewKey={at.path} />
+                    <CodeTab bind:value={at.content} filename={at.fileName ?? at.name} gitPath={at.untitled || at.ro ? '' : at.path} {folder} reveal={at.reveal ?? null} readOnly={!!at.ro} viewKey={at.path} historyKey={at.path} />
                   {/if}
                 {:else}
                   <div class="placeholder">Open a file from the tree.</div>
@@ -3491,12 +3783,15 @@
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
-    background: transparent;
+    background: #353535;
   }
+  /* Active tab matches the editor surface; the underline is orange only in the
+     group that holds focus, grey in the others. */
   .tab.active {
     background: #1e1e1e;
-    box-shadow: inset 0 -2px 0 #e58520;
+    box-shadow: inset 0 -2px 0 #7a7a7a;
   }
+  .group:focus-within .tab.active { box-shadow: inset 0 -2px 0 #e58520; }
   .tab.preview .tab-name { font-style: italic; }
   .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tab-dir {

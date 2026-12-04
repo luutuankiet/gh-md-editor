@@ -223,6 +223,9 @@ export async function applyWorkspaceEdit(client: LSPClient, edit: WorkspaceEdit)
       failed.push(path);
     }
   }
+  // Background tabs edited above are parked open on the server (client.ts);
+  // send their new buffers now rather than at the next keystroke or request.
+  if (client.connected) client.sync();
   window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
   return failed.length ? { applied: false, failureReason: `could not edit ${failed.join(', ')}` } : { applied: true };
 }

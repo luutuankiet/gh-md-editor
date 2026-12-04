@@ -15,11 +15,12 @@ import {
   type Transport,
   type WorkspaceFile,
 } from '@codemirror/lsp-client';
-import type { Extension, Text } from '@codemirror/state';
+import { ChangeSet, Text, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { errorLens } from './error-lens';
 import { answerServerRequest, lspFeatures } from './features';
 import { dropServer } from './diag-store.svelte';
+import { tabText } from './doc-share';
 import { autostartFor, lspLanguageFor, lspListUrl, setLspKinds } from '../lsp-control.svelte';
 
 // Not exported by the package; recovered from the method that returns it.
@@ -128,6 +129,10 @@ export function isIgnored(path: string): Promise<boolean> {
 
 class GmdFile implements WorkspaceFile {
   views: EditorView[];
+  // Set while the file has no editor but its tab is still open: the tab
+  // buffer text the server was last given, so an unchanged buffer is a
+  // cheap reference compare.
+  parkedText: string | null = null;
   constructor(public uri: string, public languageId: string, public version: number, public doc: Text, view: EditorView) {
     this.views = [view];
   }
@@ -139,6 +144,13 @@ class GmdFile implements WorkspaceFile {
 // The stock workspace refuses a second view on one file; split editors and the
 // merge view can show the same path twice, so this one counts views and syncs
 // from the first. Cross-file jumps go through the shell's open-request event.
+//
+// A file stays open on the server for as long as its tab is open, not only
+// while its editor is mounted (only the active tab of a group has one). With
+// no editor the file is parked: the tab's buffer is what the server sees,
+// re-read on every sync. Closing it on a tab switch made the server read the
+// file from disk, so an unsaved buffer (a rename applied to a tab in the
+// background) showed false errors in the files that import it.
 class GmdWorkspace extends Workspace {
   files: GmdFile[] = [];
   private versions: Record<string, number> = Object.create(null);
@@ -147,9 +159,44 @@ class GmdWorkspace extends Workspace {
     return (this.versions[uri] = (this.versions[uri] ?? -1) + 1);
   }
 
+  private tabBuffer(uri: string): string | null {
+    const path = pathForUri(uri);
+    return path == null ? null : tabText(path);
+  }
+
+  private drop(file: GmdFile) {
+    this.files = this.files.filter((f) => f !== file);
+    if (this.client.connected) this.client.didClose(file.uri);
+  }
+
+  // A parked file's tab buffer against what the server has: the whole text
+  // goes over when it moved, and the file is closed once its tab is gone.
+  // Lazy on purpose: the client syncs before every request, and the shell has
+  // no tab-closed event to hook.
+  private syncParked(file: GmdFile): WorkspaceFileUpdate | null {
+    const buf = this.tabBuffer(file.uri);
+    if (buf == null) { this.drop(file); return null; }
+    if (buf === file.parkedText) return null;
+    file.parkedText = buf;
+    // Split as EditorState splits a doc, so a later editor's text compares equal.
+    const doc = Text.of(buf.split(/\r\n?|\n/));
+    if (doc.eq(file.doc)) return null;
+    const prevDoc = file.doc;
+    const changes = ChangeSet.of([{ from: 0, to: prevDoc.length, insert: doc }], prevDoc.length);
+    file.doc = doc;
+    file.version = this.next(file.uri);
+    return { changes, file, prevDoc };
+  }
+
   syncFiles(): readonly WorkspaceFileUpdate[] {
     const out: WorkspaceFileUpdate[] = [];
-    for (const file of this.files) {
+    // A copy: syncParked can drop files from the list.
+    for (const file of [...this.files]) {
+      if (!file.views.length) {
+        const u = this.syncParked(file);
+        if (u) out.push(u);
+        continue;
+      }
       const view = file.views[0];
       const plugin = view && LSPPlugin.get(view);
       if (!plugin) continue;
@@ -165,7 +212,27 @@ class GmdWorkspace extends Workspace {
 
   openFile(uri: string, languageId: string, view: EditorView) {
     const have = this.files.find((f) => f.uri === uri);
-    if (have) { have.views.push(view); return; }
+    if (have) {
+      const wasParked = !have.views.length;
+      have.views.push(view);
+      if (!wasParked) return;
+      // Back on screen. The new editor starts from the tab buffer, which can
+      // be ahead of the server; send it whole so the editor's own changes
+      // apply on top of the same text. A notification, not a syncFiles entry:
+      // the client reads file.doc when it sends, so two entries for one file
+      // in one sync would both carry the later text.
+      have.parkedText = null;
+      if (view.state.doc.eq(have.doc)) return;
+      have.doc = view.state.doc;
+      have.version = this.next(uri);
+      if (this.client.connected) {
+        this.client.notification('textDocument/didChange', {
+          textDocument: { uri, version: have.version },
+          contentChanges: [{ text: have.doc.toString() }],
+        });
+      }
+      return;
+    }
     const file = new GmdFile(uri, languageId, this.next(uri), view.state.doc, view);
     this.files.push(file);
     if (this.client.connected) this.client.didOpen(file);
@@ -182,8 +249,14 @@ class GmdWorkspace extends Workspace {
     file.views = file.views.filter((v) => v !== view);
     if (wasFirst) LSPPlugin.get(file.views[0])?.clear();
     if (file.views.length) return;
-    this.files = this.files.filter((f) => f !== file);
-    if (this.client.connected) this.client.didClose(uri);
+    // Its tab is still open (a tab switch): park it rather than close it, and
+    // send whatever the buffer holds that the server lacks.
+    if (this.tabBuffer(uri) != null) {
+      file.parkedText = null;
+      if (this.client.connected) this.client.sync();
+      return;
+    }
+    this.drop(file);
   }
 
   async displayFile(uri: string): Promise<EditorView | null> {

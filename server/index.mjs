@@ -238,8 +238,13 @@ function authorized(req, url) {
   if (url.searchParams.get('token') === auth) return true;
   if (req.headers['x-auth-token'] === auth) return true;
   const cookies = (req.headers.cookie ?? '').split(/;\s*/);
-  return cookies.includes(`gmd_token=${auth}`);
+  return cookies.includes(`${TOKEN_COOKIE}=${auth}`) || cookies.includes(`gmd_token=${auth}`);
 }
+// Cookies are scoped by host, not port, so two servers on one host with one
+// shared name kept overwriting each other's token and every call after that
+// failed with 401. The port in the name keeps them apart; the old name is still
+// read so pages opened before an upgrade stay signed in.
+const TOKEN_COOKIE = `gmd_token_${port}`;
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -1418,7 +1423,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (auth && url.searchParams.get('token') === auth) {
     // Persist the token so subsequent fetches/websockets authenticate via cookie.
-    res.setHeader('set-cookie', `gmd_token=${auth}; HttpOnly; SameSite=Strict; Path=/`);
+    res.setHeader('set-cookie', `${TOKEN_COOKIE}=${auth}; HttpOnly; SameSite=Strict; Path=/`);
   }
   try {
     if (url.pathname === '/api/root' && req.method === 'GET') return await apiRoot(res);
@@ -1479,7 +1484,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/lsp/restart' && req.method === 'POST') return await apiLspRestart(req, res);
     if (url.pathname === '/api/lsp/autostart' && req.method === 'POST') return await apiLspAutostart(req, res);
     if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'), url.searchParams.get('workspace'));
-    if (url.pathname === '/api/lsp/log' && req.method === 'GET') return await apiLspLog(res, url.searchParams.get('id'));
+    if (url.pathname === '/api/lsp/log' && req.method === 'GET') return await apiLspLog(res, url.searchParams.get('server') ?? url.searchParams.get('id'));
     if (url.pathname === '/api/lang-associations' && req.method === 'GET') return await apiLangAssociations(res, url.searchParams);
     if (url.pathname === '/api/settings' && req.method === 'GET') return await apiSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/settings' && req.method === 'PUT') return await apiSettingsPut(req, res);
@@ -2217,7 +2222,8 @@ async function apiEditLines(req, res) {
 //   GET  /api/git/compare?repo=&base=&mode=   changed files vs a base ref
 //   GET  /api/git/show?path=&stage=|&ref=     one file's committed content
 //   GET  /api/git/blame?path=                 who last touched each line
-//   POST /api/git/action           {op: stage|unstage|discard|apply|commit}
+//   POST /api/git/action           {op: stage|unstage|discard|apply|commit|
+//                                   continue|abort|fetch|pull|push|sync}
 const GIT_MAX = 16 * 1024 * 1024;
 const GIT_SKIP = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', '__pycache__']);
 
@@ -2258,6 +2264,103 @@ function gitAsync(args, cwd) {
       resolve({ code: code ?? -1, out, err: err.trim() });
     });
   });
+}
+
+// Git commands that may wait on something other than the disk: the network
+// (fetch, pull, push) or an editor (rebase --continue, cherry-pick --continue).
+// Nobody can answer a prompt from here, so every way git has of asking is shut:
+// GIT_TERMINAL_PROMPT=0 for https credentials, GIT_EDITOR=true so a continue
+// keeps the message git prepared, a new session so ssh has no terminal to read
+// a passphrase or host key answer from, and BatchMode when no ssh command is
+// configured. A credential helper or ssh agent still works, since neither
+// prompts. Async because a push can take seconds, and a spawnSync would stall
+// every other request for that long. The timeout is the backstop for whatever
+// still finds a way to wait.
+function gitRun(args, cwd, timeoutMs = 120_000) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' };
+  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH && git(['config', 'core.sshCommand'], cwd).code !== 0) {
+    env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+  }
+  return new Promise((resolve) => {
+    const p = spawn('git', ['--no-pager', ...args], {
+      cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+    });
+    let out = '';
+    let err = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, timeoutMs);
+    p.stdout.setEncoding('utf8');
+    p.stderr.setEncoding('utf8');
+    p.stdout.on('data', (d) => { if (out.length < GIT_MAX) out += d; });
+    p.stderr.on('data', (d) => { if (err.length < GIT_MAX) err += d; });
+    p.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ code: -1, out: '', err: e.code === 'ENOENT' ? 'git not found on PATH' : String(e.message ?? e) });
+    });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) return resolve({ code: -1, out, err: `git ${args[0]} gave no answer in ${timeoutMs / 1000} s and was stopped` });
+      resolve({ code: code ?? -1, out, err: err.trim() });
+    });
+  });
+}
+
+// The part of a failed git command's output a person can act on. git wraps its
+// reason in advice lines (`hint:`) and progress noise, and the panel has room
+// for a few lines at most, so those are dropped and the rest is capped.
+function gitError(r) {
+  const lines = `${r.err}\n${r.err ? '' : r.out}`.split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l && !l.startsWith('hint:'));
+  return lines.slice(0, 4).join('\n') || `git exited ${r.code}`;
+}
+
+// Which multi-step operation has stopped half way, read from the control files
+// git leaves behind. Porcelain status says nothing about any of them, and each
+// has its own continue and abort, so the panel needs the name, not a flag.
+// A rebase is checked first: it runs on the same sequencer machinery as a
+// cherry-pick, and when both could match, the rebase is what must be continued.
+// --git-path is asked rather than assuming .git/, so a worktree or a submodule
+// answers correctly.
+async function gitOperation(abs) {
+  const gitPath = (name) => {
+    const r = git(['rev-parse', '--git-path', name], abs);
+    const rel = r.code === 0 ? r.out.trim() : '';
+    return rel ? path.resolve(abs, rel) : null;
+  };
+  const exists = async (name) => {
+    const p = gitPath(name);
+    return p ? fs.stat(p).then(() => true, () => false) : false;
+  };
+  const read = async (name) => {
+    const p = gitPath(name);
+    return p ? (await fs.readFile(p, 'utf8').catch(() => '')).trim() : '';
+  };
+  if (await exists('rebase-merge')) {
+    const n = await read('rebase-merge/msgnum');
+    const of = await read('rebase-merge/end');
+    return { operation: 'rebase', step: n && of ? `${n}/${of}` : '', gitPath };
+  }
+  if (await exists('rebase-apply')) {
+    // `git am` keeps its state in the same directory; the file `applying`
+    // is how git itself tells the two apart.
+    const am = await exists('rebase-apply/applying');
+    const n = await read('rebase-apply/next');
+    const of = await read('rebase-apply/last');
+    return { operation: am ? 'am' : 'rebase', step: n && of ? `${n}/${of}` : '', gitPath };
+  }
+  if (await exists('MERGE_HEAD')) return { operation: 'merge', step: '', gitPath };
+  if (await exists('CHERRY_PICK_HEAD')) return { operation: 'cherry-pick', step: '', gitPath };
+  if (await exists('REVERT_HEAD')) return { operation: 'revert', step: '', gitPath };
+  // A multi-commit cherry-pick or revert whose stopped step was committed by
+  // hand: the *_HEAD file is gone but the rest of the list is still queued.
+  const todo = await read('sequencer/todo');
+  if (todo) {
+    const verb = todo.split('\n')[0].split(' ')[0];
+    if (verb === 'pick' || verb === 'p') return { operation: 'cherry-pick', step: '', gitPath };
+    if (verb === 'revert') return { operation: 'revert', step: '', gitPath };
+  }
+  return { operation: '', step: '', gitPath };
 }
 
 // Reject anything that could climb out of the repo before it reaches the CLI.
@@ -3000,7 +3103,7 @@ async function apiGitRepos(res, params) {
       return;
     }
     const s = parseStatus(st.out);
-    repos.push({ repo: rel, branch: s.branch, ahead: s.ahead, behind: s.behind, changes: s.files.length, ...extra });
+    repos.push({ repo: rel, branch: s.branch, upstream: s.upstream, ahead: s.ahead, behind: s.behind, changes: s.files.length, ...extra });
   };
 
   // The panels ask about the open workspace and want the cheap default scan.
@@ -3130,16 +3233,11 @@ async function apiGitStatus(res, params) {
     if (f.x !== ' ' && f.x !== '?') staged.push({ path: f.path, status: f.x, orig: f.orig });
     if (f.y !== ' ') changes.push({ path: f.path, status: f.y, untracked: false });
   }
-  // A merge in progress is invisible in porcelain output — it lives in the
-  // control files git leaves in the git directory. --git-path is asked rather
-  // than assuming .git/, so a worktree or a submodule answers correctly.
-  const gitPath = (name) => {
-    const r = git(['rev-parse', '--git-path', name], abs);
-    const rel = r.code === 0 ? r.out.trim() : '';
-    return rel ? path.resolve(abs, rel) : null;
-  };
-  const mergeHead = gitPath('MERGE_HEAD');
-  const merging = mergeHead ? await fs.stat(mergeHead).then(() => true, () => false) : false;
+  // A merge, rebase, cherry-pick or revert in progress is invisible in
+  // porcelain output; see gitOperation. `merging` stays for pages built
+  // against an older server, which only know that one.
+  const { operation, step: operationStep, gitPath } = await gitOperation(abs);
+  const merging = operation === 'merge';
   let mergeMessage = '';
   if (merging) {
     const msgPath = gitPath('MERGE_MSG');
@@ -3179,6 +3277,8 @@ async function apiGitStatus(res, params) {
     conflicts,
     merging,
     mergeMessage,
+    operation,
+    operationStep,
     conflictShas,
   });
 }
@@ -3464,10 +3564,72 @@ async function apiGitAction(req, res) {
       if (!msg && !body.amend) return sendJson(res, 400, { error: 'empty commit message' });
       const args = ['commit'];
       if (body.amend) args.push('--amend');
-      args.push('-m', msg || 'amend');
+      // An amend with an empty box keeps the previous message, as in VS Code.
+      if (msg) args.push('-m', msg);
+      else args.push('--no-edit');
+      // With paths, only those go into the commit and anything else already
+      // staged stays staged, which is what committing from one file's diff means.
+      if (paths.length) args.push('--only', '--', ...paths);
       const r = git(args, abs);
       if (r.code !== 0) return sendJson(res, 400, { error: (r.err || r.out || 'commit failed').split('\n')[0] });
       return sendJson(res, 200, { ok: true, detail: r.out.split('\n')[0] });
+    }
+    case 'continue':
+    case 'abort': {
+      // The operation is named by the caller and checked against what git says
+      // now, so a panel left showing a rebase that already finished cannot
+      // abort whatever was started since.
+      const { operation } = await gitOperation(abs);
+      if (!operation) return sendJson(res, 400, { error: 'nothing is in progress' });
+      if (body.operation && body.operation !== operation) {
+        return sendJson(res, 409, { error: `a ${operation} is in progress, not a ${body.operation}; refresh and try again` });
+      }
+      const r = await gitRun([operation, `--${body.op}`], abs);
+      return r.code === 0 ? sendJson(res, 200, { ok: true, detail: r.out.split('\n')[0] }) : sendJson(res, 400, { error: gitError(r) });
+    }
+    case 'fetch': {
+      const r = await gitRun(['fetch'], abs);
+      return r.code === 0 ? sendJson(res, 200, { ok: true }) : sendJson(res, 400, { error: gitError(r) });
+    }
+    case 'pull':
+    case 'push':
+    case 'sync': {
+      const head = git(['symbolic-ref', '--short', '-q', 'HEAD'], abs);
+      const branch = head.code === 0 ? head.out.trim() : '';
+      if (!branch) return sendJson(res, 400, { error: 'HEAD is detached; check out a branch first' });
+      const hasUpstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs).code === 0;
+      const push = async () => {
+        if (hasUpstream) return gitRun(['push'], abs);
+        // A branch nobody has pushed yet. With exactly one remote there is only
+        // one place it can go, so publish it there and remember the upstream,
+        // as VS Code's Publish Branch does. With several, picking one would be
+        // a guess about where someone's work belongs.
+        const remotes = git(['remote'], abs).out.split('\n').filter(Boolean);
+        if (remotes.length === 1) return gitRun(['push', '-u', remotes[0], branch], abs);
+        return {
+          code: 1,
+          out: '',
+          err: remotes.length
+            ? `${branch} has no upstream and there are ${remotes.length} remotes (${remotes.join(', ')}); publish it once from a terminal with git push -u <remote> ${branch}`
+            : 'this repository has no remote to push to',
+        };
+      };
+      if (body.op === 'push') {
+        const r = await push();
+        return r.code === 0 ? sendJson(res, 200, { ok: true }) : sendJson(res, 400, { error: gitError(r) });
+      }
+      if (!hasUpstream && body.op === 'pull') return sendJson(res, 400, { error: `${branch} has no upstream to pull from` });
+      // Sync is pull then push, the order VS Code uses: the push only goes out
+      // once the branch holds everything the remote already has.
+      if (hasUpstream) {
+        const r = await gitRun(['pull'], abs);
+        if (r.code !== 0) return sendJson(res, 400, { error: gitError(r) });
+        if (body.op === 'pull') return sendJson(res, 200, { ok: true });
+        const ahead = git(['rev-list', '--count', '@{u}..HEAD'], abs);
+        if (ahead.code === 0 && ahead.out.trim() === '0') return sendJson(res, 200, { ok: true });
+      }
+      const r = await push();
+      return r.code === 0 ? sendJson(res, 200, { ok: true }) : sendJson(res, 400, { error: gitError(r) });
     }
     default:
       return sendJson(res, 400, { error: `unknown op: ${String(body.op)}` });
@@ -3533,6 +3695,10 @@ const SCROLLBACK = 200_000;
 
 const sessions = new Map();
 let termSeq = 0;
+// Ids carry a per-process prefix so a restarted server never hands out an id
+// an open browser tab still holds for a dead shell: a reused `t1` made the
+// new terminal collide with the old tab of the same name.
+const termBoot = crypto.randomBytes(3).toString('hex');
 
 function createSession(cwd) {
   if (!pty) throw new Error(`terminal unavailable — node-pty is not installed (${ptyError})`);
@@ -3540,7 +3706,7 @@ function createSession(cwd) {
   // Assigned before the spawn, not after, because the shell needs it in its
   // environment: `code-gh` posts the id back, and that is how the server knows
   // which browser tab asked for the open.
-  const id = `t${++termSeq}`;
+  const id = `t${termBoot}-${++termSeq}`;
   // Login shell so the user's rc/profile chain loads — same feel as the
   // VS Code integrated terminal.
   const p = pty.spawn(shell, ['-l'], {
@@ -3719,7 +3885,7 @@ wss.on('connection', (ws, req) => {
 //   POST   /api/lsp/restart      {id} → entry of the new process
 //   POST   /api/lsp/autostart    {workspace, path} → {started:[entry]}
 //   GET    /api/lsp/offer?path=  → {offers:[{kind, label, folder, available, install}]}
-//   GET    /api/lsp/log?id=x     → text: stderr, window/logMessage, bridge events
+//   GET    /api/lsp/log?server=x → text: stderr, window/logMessage, bridge events
 //   GET    /api/lsp/schema-catalog → the SchemaStore catalog, cached on disk
 //   GET    /api/lsp/schema-resolve?workspace=&ref= → {url, name} for a schema
 //                                URL or a path (absolute, ~/, or workspace-relative)
@@ -3797,34 +3963,6 @@ const LSP_KINDS = {
       return typeof interpreter === 'string' && interpreter
         ? { ty: { configuration: { environment: { python: interpreter } } } }
         : {};
-    },
-  },
-  basedpyright: {
-    label: 'Python (basedpyright)',
-    language: 'python',
-    languages: ['python'],
-    extensions: { py: 'python', pyi: 'python' },
-    filenames: {},
-    globs: {},
-    bin: 'basedpyright-langserver',
-    args: ['--stdio'],
-    lookup: ['node_modules', 'path'],
-    download: { via: 'uvx', bin: 'uvx', args: ['--from', 'basedpyright', 'basedpyright-langserver', '--stdio'], package: 'basedpyright' },
-    sections: ['python', 'basedpyright'],
-    defaults: {},
-    derive({ shared, ignoredRel }) {
-      // Setting exclude replaces basedpyright's defaults, so they come back.
-      // Measured: this does not stop basedpyright indexing ignored folders
-      // (it still logs every file under them). lspFilterLocations is what
-      // keeps them out of results; never remove it on this account.
-      const exclude = ['**/node_modules', '**/__pycache__', '**/.*', ...ignoredRel];
-      const tree = {
-        python: { analysis: { exclude } },
-        basedpyright: { analysis: { exclude } },
-      };
-      const interpreter = shared?.python?.interpreter;
-      if (typeof interpreter === 'string' && interpreter) tree.python.pythonPath = interpreter;
-      return tree;
     },
   },
   yaml: {
@@ -4740,7 +4878,7 @@ const LSP_SECTIONS = new Set(Object.values(LSP_KINDS).flatMap((k) => k.sections 
 
 // Server settings from the settings.json files, in the same order as
 // collectSettings (VS Code user, this editor's user, workspace; later wins).
-// Flat keys such as `basedpyright.analysis.typeCheckingMode` and nested
+// Flat keys such as `yaml.schemaStore.enable` and nested
 // objects both become one tree.
 async function lspFileSettings(wsAbs) {
   let tree = {};
@@ -4763,8 +4901,8 @@ async function lspFileSettings(wsAbs) {
 function lspMergeFile(target, patch, derived) {
   if (patch === undefined) return target;
   if (Array.isArray(patch) && Array.isArray(target) && Array.isArray(derived)) {
-    // An array the bridge also derives (basedpyright's exclude) is extended,
-    // so a user's list cannot drop the ignored folders.
+    // An array the bridge also derives is extended, so a user's list cannot
+    // drop what the bridge put there.
     return [...new Set([...target, ...patch])];
   }
   if (!isPlainObj(patch)) return patch;
@@ -4918,9 +5056,9 @@ function lspUriIgnored(s, uri) {
   return s.ignored.some((d) => p === d || p.startsWith(d + path.sep));
 }
 
-// The only thing keeping gitignored folders out of navigation results:
-// basedpyright ignores the exclude sent through workspace/configuration, and
-// the bridge sends tsc none.
+// The only thing keeping gitignored folders out of navigation results: the
+// bridge sends no server an exclude list, and an exclude setting is no
+// guarantee a server stops indexing a folder.
 function lspFilterLocations(s, method, result) {
   if (!result || !s.ignored.length) return result;
   const uriOf = (x) => x?.targetUri ?? x?.uri ?? x?.location?.uri;
@@ -5014,7 +5152,7 @@ function lspFailForwarded(s, why) {
 // this notification; without it their import resolution stays as it was at
 // startup until a restart. The bridge advertises dynamic registration, and
 // once a server registers watchers it watches the server's folder, plus any
-// relative-pattern base outside it (pyright's library roots), and forwards
+// relative-pattern base outside it (a server's library roots), and forwards
 // every change. Servers filter by their own globs, so no glob matching here.
 // Package folders (site-packages, node_modules, Go's module cache) are
 // watched at their top level only: an install always creates a new
@@ -5232,9 +5370,9 @@ function lspFromServer(s, msg) {
     s.browserPending.delete(msg.id);
     if (method === 'initialize' && msg.result) {
       s.initResult = msg.result;
-      // Only TypeScript 7 needs pulling. ty and basedpyright advertise
-      // diagnosticProvider too but also push; pulling for them doubles every
-      // diagnostic in the editor.
+      // Only TypeScript 7 needs pulling. ty advertises diagnosticProvider
+      // too but also pushes; pulling for it doubles every diagnostic in the
+      // editor.
       s.pullDiagnostics = s.kind === 'tsgo' && !!msg.result.capabilities?.diagnosticProvider;
       s.state = 'running';
       lspLog(s, 'bridge', `initialized: ${msg.result.serverInfo?.name ?? s.kind} ${msg.result.serverInfo?.version ?? ''}`);
@@ -5299,7 +5437,7 @@ function lspFromBrowser(s, sock, msg) {
     caps.window = { ...(caps.window ?? {}), workDoneProgress: true };
     if (caps.textDocument) {
       caps.textDocument = { ...caps.textDocument };
-      // Advertised pull support makes ty and basedpyright stop pushing.
+      // Advertised pull support makes ty stop pushing.
       delete caps.textDocument.diagnostic;
     }
     params.capabilities = caps;
@@ -5415,7 +5553,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     bridgeSeq: 0,
     pullTimers: new Map(),
     // Last diagnostics per URI, replayed when a reattaching editor reopens a
-    // file: basedpyright does not publish again for a reopened, unchanged file.
+    // file: a server need not publish again for a reopened, unchanged file.
     diagCache: new Map(),
     // URIs the bridge closed on detach; the server's empty publish for them is
     // an artifact of the detach, not a fix, so it must not wipe the cache.
@@ -6025,34 +6163,14 @@ async function pyCandidates(workspaceAbs) {
   return out.map((c) => ({ ...c, display: pyDisplay(c.path, workspaceAbs), label: pyLabel(c) }));
 }
 
-// pyrightconfig.json or pyproject.toml [tool.pyright]/[tool.basedpyright]
-// setting venv/venvPath wins over python.pythonPath, so the picker would do nothing.
-async function pyConfigWarning(workspaceAbs) {
-  const keys = [];
-  try {
-    const raw = await fs.readFile(path.join(workspaceAbs, 'pyrightconfig.json'), 'utf8');
-    // pyright accepts comments in this file.
-    const json = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ''));
-    for (const k of ['venvPath', 'venv']) if (isPlainObj(json) && json[k] !== undefined) keys.push(`pyrightconfig.json sets ${k}`);
-  } catch { /* none or unreadable */ }
-  try {
-    const raw = await fs.readFile(path.join(workspaceAbs, 'pyproject.toml'), 'utf8');
-    let table = '';
-    for (const line of raw.split(/\r?\n/)) {
-      const h = line.match(/^\s*\[([^\]]+)\]\s*(#.*)?$/);
-      if (h) { table = h[1].trim(); continue; }
-      if (table !== 'tool.pyright' && table !== 'tool.basedpyright') continue;
-      const m = line.match(/^\s*(venvPath|venv)\s*=/);
-      if (m) keys.push(`pyproject.toml [${table}] sets ${m[1]}`);
-    }
-  } catch { /* none */ }
-  return keys.length ? `${keys.join('; ')}. That setting takes priority over the interpreter chosen here.` : null;
-}
-
+// No config-file warning for Python: ty sends the chosen interpreter as inline
+// settings, which ty ranks above ty.toml and pyproject [tool.ty], and ty
+// never reads pyrightconfig.json or [tool.pyright].
 async function pyInterpreterView(workspaceAbs) {
-  const [settings, candidates, warning] = await Promise.all([
-    lspReadSettings(workspaceAbs), pyCandidates(workspaceAbs), pyConfigWarning(workspaceAbs),
+  const [settings, candidates] = await Promise.all([
+    lspReadSettings(workspaceAbs), pyCandidates(workspaceAbs),
   ]);
+  const warning = null;
   const selected = typeof settings.shared?.python?.interpreter === 'string' ? settings.shared.python.interpreter : null;
   let current = null;
   if (selected) {
@@ -6065,7 +6183,7 @@ async function pyInterpreterView(workspaceAbs) {
       current = { ...c, display: pyDisplay(selected, workspaceAbs), label: pyLabel(c) };
     }
   } else {
-    // Nothing chosen: basedpyright uses <workspace>/.venv when present, else PATH.
+    // Nothing chosen: ty uses <workspace>/.venv when present, else PATH.
     current = candidates.find((c) => c.path.startsWith(path.join(workspaceAbs, '.venv') + path.sep))
       ?? candidates.find((c) => c.kind === 'global') ?? null;
   }
@@ -6089,7 +6207,7 @@ async function apiPySelect(req, res) {
   let interpreter = null;
   if (body.path !== null && body.path !== undefined) {
     if (typeof body.path !== 'string' || !body.path.trim()) return sendJson(res, 400, { error: 'path must be a string or null' });
-    // pyright rejects a bare `python`, so everything is made absolute here:
+    // A bare `python` is ambiguous to a server, so everything is made absolute here:
     // ~ is the home folder, a relative path is against the workspace, and a
     // venv folder stands for its interpreter.
     // A bare name such as python3 is looked up on PATH.

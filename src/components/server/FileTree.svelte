@@ -19,6 +19,9 @@
     expanded: boolean;
     loading: boolean;
     children: TreeNode[] | null;
+    // Why the last attempt to list this folder failed. Shown as a row under
+    // it; children stay null so the next expand asks again.
+    loadError?: string;
   }
 
   let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder }: {
@@ -130,7 +133,10 @@
     const f = folder;
     rootError = '';
     fetchChildren(f)
-      .then((nodes) => { roots = nodes; })
+      // The reveal effect below usually fires first, on a reload while `roots`
+      // is still empty, finds no ancestor and gives up. Run it again now that
+      // the top level exists, or the restored file stays hidden in the tree.
+      .then((nodes) => { roots = nodes; void reveal(activePath); })
       .catch((err) => { rootError = err instanceof Error ? err.message : String(err); });
   });
 
@@ -163,8 +169,8 @@
       if (!dir) return;
       if (dir.children === null && !dir.loading) {
         dir.loading = true;
-        try { dir.children = await fetchChildren(dir.path); }
-        catch { dir.children = []; }
+        try { dir.children = await fetchChildren(dir.path); dir.loadError = undefined; }
+        catch (err) { dir.loadError = err instanceof Error ? err.message : String(err); }
         finally { dir.loading = false; }
       }
       dir.expanded = true;
@@ -191,14 +197,71 @@
       node.loading = true;
       try {
         node.children = await fetchChildren(node.path);
-      } catch {
-        node.children = [];
+        node.loadError = undefined;
+      } catch (err) {
+        // An empty list here read as an empty folder, with no hint that the
+        // listing failed and no way to ask again. Leaving children null makes
+        // collapse-and-expand a retry, and the error row says what happened.
+        node.loadError = err instanceof Error ? err.message : String(err);
       } finally {
         node.loading = false;
       }
+    } else if (node.children) {
+      // A cached listing may predate changes made while the folder was shut;
+      // show it at once and correct it in place when the fresh one lands.
+      const cached = node.children;
+      void mergeLevel(node.path, cached).then((next) => { if (next && node.children === cached) node.children = next; }).catch(() => {});
     }
     node.expanded = true;
   }
+
+  // Keep the tree in step with disk without rebuilding it. Each open folder is
+  // re-listed and merged into the nodes already on screen: an entry that is
+  // still there keeps its node, so expansion, selection and scroll stay put,
+  // and nothing is reassigned when the listing has not moved. refresh() below
+  // rebuilds from scratch and is kept for the explicit command.
+  async function mergeLevel(path: string, old: TreeNode[]): Promise<TreeNode[] | null> {
+    const fresh = await fetchChildren(path);
+    const byPath = new Map(old.map((n) => [n.path, n]));
+    let changed = fresh.length !== old.length;
+    const out = fresh.map((f, i) => {
+      const o = byPath.get(f.path);
+      if (!o || o.type !== f.type) { changed = true; return f; }
+      if (old[i] !== o) changed = true;
+      if (o.ignored !== f.ignored) o.ignored = f.ignored;
+      return o;
+    });
+    for (const n of out) {
+      if (n.type !== 'dir' || !n.expanded || !n.children) continue;
+      try {
+        const sub = await mergeLevel(n.path, n.children);
+        if (sub) n.children = sub;
+      } catch { /* folder vanished or unreadable: its parent's listing drops it next tick */ }
+    }
+    return changed ? out : null;
+  }
+
+  let syncing = false;
+  async function sync() {
+    // Not while a name is being typed or rows are being dragged: a row moving
+    // under the pointer or the input would lose the gesture.
+    if (syncing || refreshing || editing || dragPaths.length) return;
+    syncing = true;
+    try {
+      const base = roots;
+      const next = await mergeLevel(folder, base);
+      // A refresh or folder switch that landed meanwhile owns the tree now.
+      if (next && roots === base) roots = next;
+      rootError = '';
+    } catch { /* server restarting: the next tick tries again */ }
+    finally { syncing = false; }
+  }
+
+  $effect(() => {
+    const on = () => { void sync(); };
+    window.addEventListener('gmd:sync-explorer', on);
+    return () => window.removeEventListener('gmd:sync-explorer', on);
+  });
 
   // Rows in the order they are painted, respecting collapsed folders — the
   // coordinate space a shift-range has to be computed in.
@@ -256,8 +319,8 @@
       const dir = nodes.find((n) => n.path === acc && n.type === 'dir');
       if (!dir) return;
       if (dir.children === null) {
-        try { dir.children = await fetchChildren(dir.path); }
-        catch { dir.children = []; }
+        try { dir.children = await fetchChildren(dir.path); dir.loadError = undefined; }
+        catch (err) { dir.loadError = err instanceof Error ? err.message : String(err); }
       }
       dir.expanded = true;
       nodes = dir.children ?? [];
@@ -268,11 +331,21 @@
   // (a terminal command, another session, an agent). The tree is rebuilt from
   // scratch, then the previously-open folders and the active file are walked
   // back open so the view looks untouched apart from the new reality.
-  async function refresh() {
+  async function refresh(moves: { from: string; to: string }[] = []) {
     if (refreshing) return;
     refreshing = true;
-    const open = collectExpanded(roots);
-    const keepActive = activeRow;
+    // After a rename or move the open folders live under their new names; the
+    // old paths no longer exist, so replaying them would collapse the moved
+    // folder and everything open inside it.
+    const follow = (p: string) => {
+      for (const m of moves) {
+        if (p === m.from) return m.to;
+        if (p.startsWith(`${m.from}/`)) return m.to + p.slice(m.from.length);
+      }
+      return p;
+    };
+    const open = collectExpanded(roots).map(follow);
+    const keepActive = activeRow ? follow(activeRow) : activeRow;
     try {
       roots = await fetchChildren(folder);
       rootError = '';
@@ -361,7 +434,20 @@
     editing = null;
     if (!ed) return;
     const name = ed.name.trim();
-    if (!name || name.includes('/')) return;
+    if (!name) return;
+    // Silently dropping a name with a slash read as "nothing happened". A new
+    // entry may carry one (a/b/c.txt): the server creates the folders between,
+    // as VS Code does. A rename may not, since that would be a move.
+    if (name.includes('/')) {
+      if (ed.mode === 'rename') {
+        showToast('A name cannot contain "/". Drag the item to move it to another folder.');
+        return;
+      }
+      if (name.split('/').some((s) => !s || s === '.' || s === '..')) {
+        showToast(`"${name}" is not a valid path: no empty, "." or ".." parts.`);
+        return;
+      }
+    }
     if (ed.mode === 'rename') {
       const to = joinIn(ed.parent, name);
       if (to === ed.path) return;
@@ -406,7 +492,7 @@
         window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
         selected = new Set(done.map((m) => m.to));
       }
-      await refresh();
+      await refresh(done);
       if (data.errors?.length) {
         showToast(`Moved ${done.length}, failed ${data.errors.length}: ${data.errors[0].error}`);
       } else if (done.length > 1) {
@@ -1136,7 +1222,12 @@
         if (e.key === 'Enter') { e.preventDefault(); void commitEdit(); }
         else if (e.key === 'Escape') { e.preventDefault(); editing = null; }
       }}
-      onblur={() => { editing = null; }}
+      onblur={() => {
+        // Clicking away keeps the typed name, as VS Code does. Enter and
+        // Escape both clear `editing` before this runs, so neither commits
+        // twice nor turns a cancel into a create.
+        void commitEdit();
+      }}
     />
   </div>
 {/snippet}
@@ -1196,6 +1287,17 @@
         {@render editRow(depth + 1)}
       {/if}
       {@render rows(node.children, depth + 1)}
+    {:else if node.type === 'dir' && node.expanded && node.loadError}
+      <button
+        type="button"
+        class="row load-error"
+        style="padding-left: {8 + (depth + 1) * treeIndent}px"
+        title="Click to try again"
+        onclick={() => { node.expanded = false; void toggleDir(node); }}
+      >
+        <span class="chevron"></span>
+        <span class="name">Could not list this folder: {node.loadError}. Click to retry.</span>
+      </button>
     {/if}
   {/each}
 {/snippet}
@@ -1502,9 +1604,9 @@
     white-space: nowrap;
     line-height: 20px;
   }
-  .row:hover { background: rgba(255, 255, 255, 0.07); }
-  .row.selected { background: rgba(229, 133, 32, 0.25); }
-  .row.active { background: rgba(255, 255, 255, 0.08); }
+  .row:hover { background: rgba(255, 255, 255, 0.06); }
+  .row.selected { background: rgba(229, 133, 32, 0.32); }
+  .row.active { background: rgba(255, 255, 255, 0.15); }
   .guide {
     position: absolute;
     top: 0;
@@ -1549,6 +1651,7 @@
   .row.cut { opacity: 0.45; }
   .row.cut .name { font-style: italic; }
   .loading { color: #949494; }
+  .load-error .name { color: #f28b82; white-space: normal; }
   .error {
     padding: 8px 12px;
     color: #ff7b72;

@@ -677,8 +677,8 @@ const theme = EditorView.baseTheme({
   // the file around it; the blue borders and header frame it as a peek.
   '.cm-peekCode .cm-editor': { height: '100%' },
   '.cm-peekCode .cm-editor.cm-focused': { outline: 'none' },
-  '&dark .cm-peekCode .cm-peekTarget': { backgroundColor: 'rgba(255, 255, 255, 0.07)' },
-  '&light .cm-peekCode .cm-peekTarget': { backgroundColor: 'rgba(0, 0, 0, 0.06)' },
+  '&dark .cm-peekCode .cm-peekTarget': { backgroundColor: 'rgba(255, 255, 255, 0.11)' },
+  '&light .cm-peekCode .cm-peekTarget': { backgroundColor: 'rgba(0, 0, 0, 0.10)' },
   '.cm-peekCode .cm-peekMatch': {
     backgroundColor: 'rgba(234, 92, 0, 0.33)',
     outline: '1px solid #f38518',
@@ -730,8 +730,8 @@ const theme = EditorView.baseTheme({
   },
   '&dark .cm-peekFile:hover, &dark .cm-peekHit:hover': { backgroundColor: '#2a2d2e' },
   '&light .cm-peekFile:hover, &light .cm-peekHit:hover': { backgroundColor: '#e8e8e8' },
-  '&dark .cm-peekHit.sel': { backgroundColor: '#04395e', color: '#ffffff' },
-  '&light .cm-peekHit.sel': { backgroundColor: '#cce4f7' },
+  '&dark .cm-peekHit.sel': { backgroundColor: '#0e5a8f', color: '#ffffff' },
+  '&light .cm-peekHit.sel': { backgroundColor: '#b6d6fb' },
   '.cm-peekHitMark': {
     backgroundColor: 'rgba(234, 92, 0, 0.33)',
     color: 'inherit',

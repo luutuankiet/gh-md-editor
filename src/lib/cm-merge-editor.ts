@@ -171,11 +171,11 @@ const ORANGE_ON = 'rgba(229, 133, 32, 1)';
 const GREEN = 'rgba(129, 201, 149, 0.6)';
 
 export const mergeTheme = EditorView.theme({
-  '.cm-mrgChanged': { backgroundColor: 'rgba(129, 201, 149, 0.10)' },
-  '.cm-mrgBox': { boxShadow: `inset 1px 0 0 ${ORANGE}, inset -1px 0 0 ${ORANGE}`, backgroundColor: 'rgba(229, 133, 32, 0.05)' },
+  '.cm-mrgChanged': { backgroundColor: 'rgba(129, 201, 149, 0.16)' },
+  '.cm-mrgBox': { boxShadow: `inset 1px 0 0 ${ORANGE}, inset -1px 0 0 ${ORANGE}`, backgroundColor: 'rgba(229, 133, 32, 0.13)' },
   '.cm-mrgBoxTop': { borderTop: `1px solid ${ORANGE}` },
   '.cm-mrgBoxBottom': { borderBottom: `1px solid ${ORANGE}` },
-  '.cm-mrgBox.cm-mrgActive': { boxShadow: `inset 2px 0 0 ${ORANGE_ON}, inset -1px 0 0 ${ORANGE_ON}`, backgroundColor: 'rgba(229, 133, 32, 0.10)' },
+  '.cm-mrgBox.cm-mrgActive': { boxShadow: `inset 2px 0 0 ${ORANGE_ON}, inset -1px 0 0 ${ORANGE_ON}`, backgroundColor: 'rgba(229, 133, 32, 0.22)' },
   '.cm-mrgBoxTop.cm-mrgActive': { borderTopColor: ORANGE_ON },
   '.cm-mrgBoxBottom.cm-mrgActive': { borderBottomColor: ORANGE_ON },
   '.cm-mrgBox.cm-mrgHandled': { boxShadow: `inset 1px 0 0 ${GREEN}, inset -1px 0 0 ${GREEN}`, backgroundColor: 'transparent' },

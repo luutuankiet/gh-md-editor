@@ -13,7 +13,8 @@
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
   import type { Range, Text } from '@codemirror/state';
   import { unifiedMergeView, getChunks, getOriginalDoc, rejectChunk } from '@codemirror/merge';
-  import { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
+  import { history, historyField, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
+  import { saveHistory, takeHistory } from '../../lib/tab-history';
   import {
     indentOnInput,
     LanguageDescription,
@@ -560,7 +561,11 @@
     );
   }
 
-  let { value = $bindable(''), filename, gitPath = '', folder = '', reveal = null, marks = [], readOnly = false, viewKey = '' }: {
+  let { value = $bindable(''), filename, gitPath = '', folder = '', reveal = null, marks = [], readOnly = false, viewKey = '', historyKey = '' }: {
+    // Set by the IDE shell to the tab's path: the undo history is kept under it
+    // across tab switches (src/lib/tab-history.ts). Empty for editors that are
+    // not a tab of their own, such as the merge view's Result pane.
+    historyKey?: string;
     value?: string;
     filename: string;
     // Which tab this editor belongs to, for the state the tab remembers on its
@@ -1335,8 +1340,12 @@
   $effect(() => {
     if (!host) return;
     const initialDoc = untrack(() => value);
+    // Captured once: on a rename the old view is torn down after the prop has
+    // already moved, and its save has to go under the name it was built with.
+    const histKey = untrack(() => historyKey);
+    const savedHistory = takeHistory(histKey, initialDoc);
 
-    const state = EditorState.create({
+    const config = {
       doc: initialDoc,
       extensions: [
         // Read at creation like the document itself: a tab never changes from
@@ -1405,9 +1414,9 @@
             outline: '1px solid rgba(229, 192, 32, 0.55)',
             borderRadius: '2px',
           },
-          '.cm-conflictBlock': { backgroundColor: 'rgba(229, 133, 32, 0.07)' },
+          '.cm-conflictBlock': { backgroundColor: 'rgba(229, 133, 32, 0.14)' },
           '.cm-conflictBlockActive': {
-            backgroundColor: 'rgba(229, 133, 32, 0.13)',
+            backgroundColor: 'rgba(229, 133, 32, 0.22)',
             boxShadow: 'inset 2px 0 0 rgba(229, 133, 32, 0.7)',
           },
         }),
@@ -1733,7 +1742,17 @@
           '.gmd-peek-new': { background: 'rgba(72, 126, 2, 0.25)' },
         }),
       ],
-    });
+    };
+    // Coming back to a tab rebuilds the editor; the stored state brings back
+    // its undo stack and selection. A broken entry just means a fresh history.
+    let state: EditorState;
+    try {
+      state = savedHistory
+        ? EditorState.fromJSON(savedHistory, config, { history: historyField })
+        : EditorState.create(config);
+    } catch {
+      state = EditorState.create(config);
+    }
 
     // This effect must have ZERO reactive dependencies. It writes `view`, so
     // any tracked read of `view` inside it (applyLanguage's guard used to run
@@ -1757,6 +1776,9 @@
     return () => {
       cancelAnimationFrame(focusFrame);
       cancelAnimationFrame(crumbFrame);
+      if (histKey) {
+        try { saveHistory(histKey, created.state.doc.toString(), created.state.toJSON({ history: historyField })); } catch { /* nothing to keep */ }
+      }
       created.destroy();
       untrack(() => {
         if (view === created) view = null;

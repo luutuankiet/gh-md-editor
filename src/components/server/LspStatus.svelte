@@ -138,6 +138,21 @@
     return () => window.removeEventListener('gmd:lsp-command', on);
   });
 
+  // Escape closes the topmost of the two popups. Capture phase, so an editor
+  // or panel underneath does not also act on the same key.
+  $effect(() => {
+    if (!menuOpen && !log) return;
+    const on = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (log) log = null;
+      else menuOpen = false;
+    };
+    window.addEventListener('keydown', on, true);
+    return () => window.removeEventListener('keydown', on, true);
+  });
+
   async function reloadLog() {
     if (!log) return;
     log.text = await fetchLspLog(log.id);

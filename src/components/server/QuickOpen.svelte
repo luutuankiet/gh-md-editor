@@ -170,7 +170,7 @@
     cursor: pointer;
     text-align: left;
   }
-  .qo-item.sel { background: #04395e; }
+  .qo-item.sel { background: #0e5a8f; }
   .qo-icon { width: 16px; height: 16px; flex: 0 0 16px; }
   .qo-glyph { width: 16px; flex: 0 0 16px; text-align: center; color: #949494; }
   .qo-name { white-space: nowrap; }

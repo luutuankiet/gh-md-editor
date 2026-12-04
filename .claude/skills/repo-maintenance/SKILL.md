@@ -58,6 +58,7 @@ it with a new one rather than editing it.
 - [References come only from the language server](../../../docs/adr/0005-references-come-only-from-the-language-server.md)
 - [Language server settings live outside the project](../../../docs/adr/0006-language-server-settings-live-outside-the-project.md)
 - [No VS Code extension host, for now](../../../docs/adr/0007-no-vscode-extension-host-for-now.md)
+- [ty is the only Python language server](../../../docs/adr/0008-ty-is-the-only-python-language-server.md)
 
 <!-- END GENERATED INDEX -->
 

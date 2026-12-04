@@ -26,7 +26,10 @@
   // renders the two groups it does know about.
   // `merging` and `mergeMessage` are optional for the same reason as
   // `conflicts`: a page left open against an older server still renders.
-  interface GitStatus { repo: string; branch: string; upstream: string; ahead: number; behind: number; empty: boolean; staged: FileRow[]; changes: FileRow[]; conflicts?: FileRow[]; merging?: boolean; mergeMessage?: string }
+  // `operation` names whatever stopped half way (merge, rebase, cherry-pick,
+  // revert, am), with `operationStep` as "2/5" for a rebase. Optional for the
+  // same reason again; without it only a merge is ever shown.
+  interface GitStatus { repo: string; branch: string; upstream: string; ahead: number; behind: number; empty: boolean; staged: FileRow[]; changes: FileRow[]; conflicts?: FileRow[]; merging?: boolean; mergeMessage?: string; operation?: string; operationStep?: string }
 
   let status = $state<GitStatus | null>(null);
   let error = $state('');
@@ -117,6 +120,71 @@
     if (await action({ op: 'commit', message, amend })) {
       message = '';
       amend = false;
+      amendStash = null;
+    }
+  }
+
+  // Ticking amend with an empty box offers the commit being amended, as VS
+  // Code does, so the edit starts from the old message instead of from
+  // nothing. Whatever was in the box is kept aside and put back on untick,
+  // unless it has been edited since, in which case the edit wins.
+  let amendStash: { before: string; filled: string } | null = null;
+  async function toggleAmend(on: boolean) {
+    amend = on;
+    if (!on) {
+      if (amendStash && message === amendStash.filled) message = amendStash.before;
+      amendStash = null;
+      return;
+    }
+    if (message.trim() || !repo) return;
+    try {
+      // The log names HEAD; the commit endpoint holds its full message, body
+      // included, which the log's subject line alone would cut off.
+      const q = `repo=${encodeURIComponent(repo)}`;
+      const lr = await fetch(`/api/git/log?${q}&limit=1`);
+      const head = lr.ok ? (await lr.json()).head : '';
+      if (!head) return;
+      const cr = await fetch(`/api/git/commit?${q}&sha=${head}`);
+      const c = cr.ok ? await cr.json() : null;
+      const last = c ? [c.subject, c.body].filter(Boolean).join('\n\n') : '';
+      // The box may have been typed into, or amend unticked, while this was
+      // in flight; either way the answer is no longer wanted.
+      if (!last || !amend || message.trim()) return;
+      amendStash = { before: message, filled: last };
+      message = last;
+    } catch {
+      // No message to offer; the empty box still amends with --no-edit.
+    }
+  }
+
+  // Pull, push, fetch and sync. They can take seconds, so the panel says which
+  // one is running rather than just greying out.
+  let netOp = $state('');
+  let menuOpen = $state(false);
+  const NET_LABEL: Record<string, string> = { pull: 'Pulling', push: 'Pushing', fetch: 'Fetching', sync: 'Syncing' };
+  async function remoteOp(op: 'pull' | 'push' | 'fetch' | 'sync') {
+    menuOpen = false;
+    if (busy) return;
+    netOp = op;
+    await action({ op });
+    netOp = '';
+  }
+
+  // Continue and Abort for whatever stopped half way. A merge continues
+  // through the commit box, because its message is the one in the box; the
+  // others continue with the message git already prepared for that step.
+  const OP_LABEL: Record<string, string> = { merge: 'Merging', rebase: 'Rebasing', 'cherry-pick': 'Cherry-picking', revert: 'Reverting', am: 'Applying patches' };
+  function continueOp() {
+    const op = status?.operation || (status?.merging ? 'merge' : '');
+    if (op === 'merge') void commit();
+    else if (op) void action({ op: 'continue', operation: op });
+  }
+  function abortOp() {
+    const op = status?.operation || (status?.merging ? 'merge' : '');
+    if (!op) return;
+    const what = op === 'am' ? 'patch series' : op;
+    if (window.confirm(`Abort the ${what} in progress? Changes made while resolving it are thrown away.`)) {
+      void action({ op: 'abort', operation: op });
     }
   }
 
@@ -299,32 +367,65 @@
       title={repo ? 'Anchored repository — change it in the status bar' : 'No repository is anchored for this workspace'}
     >{repo || 'no repository'}</span>
     <button type="button" class="icon-btn" title="Git Graph" disabled={!repo} onclick={() => onOpenGraph(repo)}>⎇</button>
-    <button type="button" class="icon-btn" title="Refresh" onclick={() => void refresh()}>⟳</button>
+    <button type="button" class="icon-btn" title="Refresh" onclick={() => window.dispatchEvent(new CustomEvent('gmd:git-changed'))}>⟳</button>
+    <div class="more">
+      <button type="button" class="icon-btn" title="More actions: pull, push, fetch" disabled={!repo} onclick={() => (menuOpen = !menuOpen)}>⋯</button>
+      {#if menuOpen}
+        <!-- A click anywhere outside closes it; the backdrop is that click. -->
+        <div class="more-backdrop" role="presentation" onclick={() => (menuOpen = false)}></div>
+        <div class="more-menu" role="menu">
+          <button type="button" role="menuitem" disabled={busy} onclick={() => void remoteOp('pull')}>Pull</button>
+          <button type="button" role="menuitem" disabled={busy} onclick={() => void remoteOp('push')}>{status?.upstream ? 'Push' : 'Publish branch'}</button>
+          <button type="button" role="menuitem" disabled={busy} onclick={() => void remoteOp('fetch')}>Fetch</button>
+          <button type="button" role="menuitem" disabled={busy} onclick={() => void remoteOp('sync')}>Sync (pull, then push)</button>
+        </div>
+      {/if}
+    </div>
   </div>
   {#if status}
     <div class="branchline" title={status.upstream ? `upstream ${status.upstream}` : 'no upstream'}>
       <span class="branch">⎇ {status.branch || '(detached)'}</span>
-      {#if status.ahead}<span class="ab">↑{status.ahead}</span>{/if}
-      {#if status.behind}<span class="ab">↓{status.behind}</span>{/if}
+      <!-- The counts are the sync button, as in VS Code: they are the reason
+           to press it. With no upstream the same spot publishes the branch. -->
+      <button
+        type="button"
+        class="sync-btn"
+        disabled={busy || !status.branch || status.branch === 'HEAD (no branch)'}
+        title={status.upstream
+          ? `Sync with ${status.upstream}: pull, then push`
+          : 'Publish this branch to its remote'}
+        onclick={() => void remoteOp('sync')}
+      >
+        {#if netOp}{NET_LABEL[netOp]}…{:else if !status.upstream}☁ publish{:else}⟳{#if status.behind} ↓{status.behind}{/if}{#if status.ahead} ↑{status.ahead}{/if}{/if}
+      </button>
     </div>
   {/if}
-  {#if status?.merging}
+  {#if status?.operation || status?.merging}
+    {@const op = status.operation || 'merge'}
+    {@const left = status.conflicts?.length ?? 0}
     <div class="mergeline">
-      <span class="mergetag">Merging</span>
+      <span class="mergetag">{OP_LABEL[op] ?? op}{status.operationStep ? ` ${status.operationStep}` : ''}</span>
       <span class="mergehint">
-        {status.conflicts?.length
-          ? `${status.conflicts.length} conflict${status.conflicts.length > 1 ? 's' : ''} left`
-          : 'all conflicts resolved'}
+        {left ? `${left} conflict${left > 1 ? 's' : ''} left` : 'all conflicts resolved'}
       </span>
       <button
         type="button"
         class="continue-btn"
-        disabled={busy || !!status.conflicts?.length || !message.trim()}
-        title={status.conflicts?.length
-          ? 'Resolve every conflict first — open one from the list below'
-          : 'Commit the merge with the message below'}
-        onclick={() => void commit()}
+        disabled={busy || !!left || (op === 'merge' && !message.trim())}
+        title={left
+          ? 'Resolve every conflict first, from the list below'
+          : op === 'merge'
+            ? 'Commit the merge with the message below'
+            : `Continue the ${op} with the message git prepared for this step`}
+        onclick={continueOp}
       >Continue</button>
+      <button
+        type="button"
+        class="continue-btn"
+        disabled={busy}
+        title="Abort the {op} and return to where it started"
+        onclick={abortOp}
+      >Abort</button>
     </div>
   {/if}
   <!-- Never over a repository nobody chose. With no anchor the commit button
@@ -339,7 +440,7 @@
       onkeydown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void commit(); } }}
     ></textarea>
     <div class="commit-row">
-      <label class="amend"><input type="checkbox" bind:checked={amend} /> amend</label>
+      <label class="amend"><input type="checkbox" checked={amend} onchange={(e) => void toggleAmend(e.currentTarget.checked)} /> amend</label>
       <button
         type="button"
         class="commit-btn"
@@ -443,7 +544,6 @@
     overflow: hidden;
   }
   .branch { overflow: hidden; text-overflow: ellipsis; }
-  .ab { color: #e58520; }
   .commitbox {
     flex: 0 0 auto;
     padding: 6px 8px;
@@ -495,6 +595,9 @@
     border-radius: 4px;
     color: #f28b82;
     font-size: 11px;
+    /* Pull and push failures are git's own words over a few lines. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     word-break: break-word;
   }
   .scm-lists {
@@ -577,6 +680,45 @@
     line-height: 1.2;
   }
   .icon-btn:hover { background: #444444; color: #c5c8c6; }
+  .icon-btn:disabled { opacity: 0.5; cursor: default; }
+  .more { position: relative; }
+  .more-backdrop { position: fixed; inset: 0; z-index: 20; }
+  .more-menu {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 21;
+    min-width: 170px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 0;
+    background: #252526;
+    border: 1px solid #454545;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+  .more-menu button {
+    border: none;
+    background: transparent;
+    color: #c5c8c6;
+    text-align: left;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .more-menu button:hover:not(:disabled) { background: #04395e; }
+  .more-menu button:disabled { opacity: 0.5; cursor: default; }
+  .sync-btn {
+    border: none;
+    background: transparent;
+    color: #e58520;
+    font: inherit;
+    padding: 0 4px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .sync-btn:hover:not(:disabled) { background: #444444; }
+  .sync-btn:disabled { opacity: 0.6; cursor: default; }
   .empty {
     padding: 16px;
     color: #949494;

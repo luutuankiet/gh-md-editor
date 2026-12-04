@@ -1106,7 +1106,7 @@
     cursor: pointer;
   }
   .shit:hover { background: #272727; color: #c5c8c6; }
-  .shit.current { background: #04395e; color: #e0e0e0; }
+  .shit.current { background: #0e5a8f; color: #e0e0e0; }
   .sresults:focus { outline: none; }
   .sresults:focus .shit.current { box-shadow: inset 0 0 0 1px #007fd4; }
   /* Dismiss sits right of the replace button, which shifts left when shown. */

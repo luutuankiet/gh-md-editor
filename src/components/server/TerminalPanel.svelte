@@ -76,14 +76,17 @@
       // width re-attracts so a nudged rail can be restored by feel.
       railW = raw < 48 ? 0 : Math.abs(raw - 168) < 24 ? 168 : Math.round(raw);
     };
+    // A cancelled pointer (touch scroll, OS gesture) ends the drag like a release.
     const up = (ev: PointerEvent) => {
-      bar.releasePointerCapture(ev.pointerId);
+      if (bar.hasPointerCapture(ev.pointerId)) bar.releasePointerCapture(ev.pointerId);
       bar.removeEventListener('pointermove', move);
       bar.removeEventListener('pointerup', up);
+      bar.removeEventListener('pointercancel', up);
       persistRail();
     };
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
   }
 
   async function api(path: string, init?: RequestInit) {
@@ -121,7 +124,9 @@
       error = null;
       const target = cwd ?? folder;
       const t = await api(`/api/terminals${target ? `?cwd=${encodeURIComponent(target)}` : ''}`, { method: 'POST' });
-      terms = [...terms, t];
+      // Never two entries with one id: the list is keyed by id, and a duplicate
+      // (an older server reusing ids) breaks the whole panel.
+      terms = [...terms.filter((x) => x.id !== t.id), t];
       activeId = t.id;
     } catch (e) {
       error = String((e as Error)?.message ?? e);
@@ -156,6 +161,29 @@
   // workspace tab used to open a shell at load whether or not anyone asked.
   $effect(() => {
     if (visible) ensureBooted();
+  });
+
+  // The list was read once at boot, so a shell opened from another window on
+  // the same server never showed up here. Coming back to the window (focus or
+  // tab shown again) picks up new sessions; entries already here are kept, and
+  // ones the server lost report that themselves through their own socket.
+  async function refreshList() {
+    if (!booted) return;
+    try {
+      const { terminals } = await api('/api/terminals');
+      const have = new Set(terms.map((t) => t.id));
+      const added = ((terminals ?? []) as Term[]).filter((t) => !have.has(t.id));
+      if (added.length) terms = [...terms, ...added];
+    } catch { /* offline: try again next time */ }
+  }
+  $effect(() => {
+    const onVis = () => { if (document.visibilityState === 'visible') refreshList(); };
+    window.addEventListener('focus', refreshList);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', refreshList);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   });
 
   // Ctrl/Cmd+Shift+` — new terminal, VS Code's binding. Dispatched by the app
@@ -196,10 +224,12 @@
   <div class="tbody">
     <div class="tviews">
       {#each terms as t (t.id)}
-        <!-- A clean exit closes the tab, the way a terminal emulator does.
-             Anything else — a nonzero status, a signal, a dropped socket —
-             keeps it, so the failure and the output around it stay readable. -->
-        <TerminalView id={t.id} visible={visible && t.id === activeId} onexit={(code, signal) => { if (code === 0 && !signal) drop(t.id); }} />
+        <!-- A clean exit closes the tab, the way a terminal emulator does, and so
+             does an exit the user just asked for (`exit` or Ctrl+D), whose code
+             is only the last command's status. Anything else (a nonzero status
+             with no input before it, a signal, a dropped socket) keeps the tab,
+             so the failure and the output around it stay readable. -->
+        <TerminalView id={t.id} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
       {#if terms.length === 0 && booted}
         <div class="tempty">

@@ -37,20 +37,26 @@
   }: {
     id: string;
     visible?: boolean;
-    onexit?: (code: number | null, signal: number) => void;
+    // `byUser` is true when the user sent input just before the exit (typing
+    // `exit`, Ctrl+D), so the panel can tell a deliberate exit from a crash.
+    onexit?: (code: number | null, signal: number, byUser: boolean) => void;
   } = $props();
 
   let root = $state<HTMLDivElement | null>(null);
-  let status = $state<'connecting' | 'live' | 'gone'>('connecting');
+  let status = $state<'connecting' | 'live' | 'reconnecting' | 'gone'>('connecting');
   // Why the session ended. Kept on screen rather than letting the tab vanish:
   // a shell that died on an error printed the reason a line or two above, and
   // a panel that goes black without saying anything reads as a crash.
-  let exit = $state<{ code: number | null; signal: number; lost: boolean } | null>(null);
+  // `lost` is a dropped socket (retrying); `orphan` is a reconnect that found
+  // the server no longer knows this shell, usually because it was restarted.
+  let exit = $state<{ code: number | null; signal: number; lost: boolean; orphan?: boolean } | null>(null);
   const exitNote = $derived(
     !exit
       ? ''
+      : exit.orphan
+        ? 'This shell no longer exists on the server (it was probably restarted). Its output is kept; close the tab to discard it.'
       : exit.lost
-        ? 'Connection to this shell was lost — its output is kept. Close the tab to discard it.'
+        ? 'Connection to this shell was lost. Reconnecting... its output is kept.'
         : exit.signal
           ? `Shell killed by signal ${exit.signal}.`
           : exit.code === null
@@ -224,44 +230,85 @@
     fit = f;
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/api/pty?id=${encodeURIComponent(sessionId)}`);
-    ws.onopen = () => {
-      status = 'live';
-      ws.send(JSON.stringify({ t: 'r', cols: t.cols, rows: t.rows }));
-      // Untracked deliberately: reading `visible` bare made this creation
-      // effect depend on it, so every terminal tab switch tore down the xterm
-      // and its socket and rebuilt them — the "connecting…" hang that also lost
-      // the scrollback.
-      if (untrack(() => visible)) t.focus();
+    const url = `${proto}://${location.host}/api/pty?id=${encodeURIComponent(sessionId)}`;
+    // The socket is only a view onto the pty: a drop (sleep, Wi-Fi change,
+    // server hiccup) leaves the shell running, so the tab reattaches on its own
+    // with backoff instead of sitting on a dead socket until it is closed.
+    let ws: WebSocket | null = null;
+    let disposed = false;
+    let everOpened = false;
+    let retryDelay = 500;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastInputAt = 0;
+    const send = (msg: object) => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
-    ws.onmessage = (ev) => {
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg.t === 'd') t.write(msg.d);
-      else if (msg.t === 'open') {
-        // `code-gh` ran in this shell and the server pushed the request back
-        // down this socket. The editor shell owns tabs and workspaces, so hand
-        // it over as an event rather than reaching across from here.
-        window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: msg }));
-      }
-      else if (msg.t === 'x') {
-        status = 'gone';
-        exit = { code: msg.code ?? null, signal: msg.signal ?? 0, lost: false };
-        onexit?.(msg.code ?? null, msg.signal ?? 0);
-      }
-    };
-    ws.onclose = () => {
-      if (status !== 'gone') {
-        status = 'gone';
-        // The socket died, which says nothing about the pty behind it — the
-        // server may still be holding a live session. Reporting it as a lost
-        // connection rather than an exit keeps that distinction visible.
+    const connect = () => {
+      const sock = new WebSocket(url);
+      ws = sock;
+      const reattach = everOpened;
+      // On a reattach the server replays its whole output buffer as the first
+      // data frame. Clearing the screen right before it lands keeps the output
+      // from showing twice; waiting for that frame (rather than clearing on
+      // open) keeps the old output if the server answers "no such shell".
+      let pendingReset = reattach;
+      sock.onopen = () => {
+        if (ws !== sock) return;
+        everOpened = true;
+        retryDelay = 500;
+        status = 'live';
+        if (exit?.lost) exit = null;
+        send({ t: 'r', cols: t.cols, rows: t.rows });
+        // Untracked deliberately: reading `visible` bare made this creation
+        // effect depend on it, so every terminal tab switch tore down the xterm
+        // and its socket and rebuilt them, the "connecting…" hang that also lost
+        // the scrollback.
+        if (untrack(() => visible)) t.focus();
+      };
+      sock.onmessage = (ev) => {
+        if (ws !== sock) return;
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.t === 'd') {
+          if (pendingReset) { pendingReset = false; t.reset(); }
+          t.write(msg.d);
+        }
+        else if (msg.t === 'open') {
+          // `code-gh` ran in this shell and the server pushed the request back
+          // down this socket. The editor shell owns tabs and workspaces, so hand
+          // it over as an event rather than reaching across from here.
+          window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: msg }));
+        }
+        else if (msg.t === 'x') {
+          status = 'gone';
+          // A real exit always carries `signal`; the server's "unknown session"
+          // reply does not. On a reattach that means the shell is gone (server
+          // restart), not that it exited cleanly, so the tab stays with its
+          // output instead of being closed as a code-0 exit.
+          if (reattach && msg.signal === undefined) {
+            exit = { code: null, signal: 0, lost: true, orphan: true };
+            return;
+          }
+          exit = { code: msg.code ?? null, signal: msg.signal ?? 0, lost: false };
+          onexit?.(msg.code ?? null, msg.signal ?? 0, Date.now() - lastInputAt < 2000);
+        }
+      };
+      sock.onclose = () => {
+        if (ws !== sock || disposed || status === 'gone') return;
+        // The socket died, which says nothing about the pty behind it: the
+        // server may still be holding a live session. Reported as a lost
+        // connection, not an exit, while the retry runs.
+        status = 'reconnecting';
         exit = { code: null, signal: 0, lost: true };
-        onexit?.(null, 0);
-      }
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { if (!disposed) connect(); }, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10_000);
+      };
     };
+    connect();
     t.onData((d) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'd', d }));
+      lastInputAt = Date.now();
+      send({ t: 'd', d });
     });
 
     // xterm carried a translation from 2016 that turned Alt+Arrow into word
@@ -295,6 +342,20 @@
         openFind();
         return false;
       }
+      // Ctrl+Shift+C / Ctrl+Shift+V copy and paste off the Mac, as in VS Code
+      // and most Linux terminals; plain Ctrl+C has to stay the interrupt.
+      // Paste is left to the browser's own paste event on xterm's textarea
+      // (no clipboard permission needed): returning false only stops xterm
+      // from sending ^V to the shell.
+      if (!mac && ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && (ev.code === 'KeyC' || ev.code === 'KeyV')) {
+        ev.stopPropagation();
+        if (ev.code === 'KeyC') {
+          ev.preventDefault();
+          const sel = t.getSelection();
+          if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
+        }
+        return false;
+      }
       // A full-screen program owns its own keymap: Ctrl+U is half a page up in
       // vim and less, and an escape-prefixed word motion would drop vim out of
       // insert mode. Only the shell prompt gets the rewrite — anything drawing
@@ -310,7 +371,8 @@
       // cancelling the browser default is this handler's job.
       ev.preventDefault();
       ev.stopPropagation();
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'd', d: seq }));
+      lastInputAt = Date.now();
+      send({ t: 'd', d: seq });
       return false;
     });
 
@@ -319,15 +381,15 @@
     const ro = new ResizeObserver(() => {
       if (!root || root.clientHeight === 0) return; // hidden — refit on reveal
       f.fit();
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ t: 'r', cols: t.cols, rows: t.rows }));
-      }
+      send({ t: 'r', cols: t.cols, rows: t.rows });
     });
     ro.observe(root);
 
     return () => {
+      disposed = true;
+      clearTimeout(retryTimer);
       ro.disconnect();
-      ws.close();
+      ws?.close();
       t.dispose();
       term = null;
       fit = null;

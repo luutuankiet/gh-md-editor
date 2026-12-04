@@ -41,7 +41,7 @@
   import { restoreScrollTop } from '../../lib/cm-scroll-anchor';
   import { EditorState } from '@codemirror/state';
   import type { Extension } from '@codemirror/state';
-  import { MergeView, unifiedMergeView, getChunks } from '@codemirror/merge';
+  import { MergeView, unifiedMergeView, getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
   import { mountRuler, viewMarks, diffSideMarks, unifiedDiffPlaced, cachedSearchMatches, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
@@ -666,6 +666,10 @@
       }),
       keymap.of([
         { key: 'Mod-s', preventDefault: true, run: () => { void save(); return true; } },
+        // VS Code's next and previous change keys. Each side of a split view
+        // carries its own chunk list, so these work from either column.
+        { key: 'Alt-F5', preventDefault: true, run: goToNextChunk },
+        { key: 'Shift-Alt-F5', preventDefault: true, run: goToPreviousChunk },
         ...searchKeymap.filter((b) => b.key !== 'Mod-g' && b.key !== 'Shift-Mod-g'),
         ...defaultKeymap,
         ...historyKeymap,
@@ -703,6 +707,17 @@
       : 'Stop flagging this chunk as a change in this view';
     el.addEventListener('click', action);
     return el;
+  }
+
+  // The toolbar's change arrows. A click leaves focus on the button, so the
+  // command runs against the editable side (or the only view, inline) and
+  // focus moves there, which is where the caret it placed is visible and
+  // where Alt+F5 keeps working for the next step.
+  function gotoChunk(dir: 1 | -1) {
+    const target = mv?.b ?? uv;
+    if (!target) return;
+    (dir > 0 ? goToNextChunk : goToPreviousChunk)(target);
+    target.focus();
   }
 
   function unifiedExt(original: string): Extension {
@@ -954,7 +969,7 @@
       const sd = await s.json();
       if (!s.ok) { saveErr = sd.error ?? `HTTP ${s.status}`; return; }
       if (alsoCommit) {
-        const c = await post({ op: 'commit', repo, message: commitMsg });
+        const c = await post({ op: 'commit', repo, message: commitMsg, paths: [path] });
         const cd = await c.json();
         if (!c.ok) { saveErr = cd.error ?? `HTTP ${c.status}`; return; }
         commitMsg = '';
@@ -1069,6 +1084,12 @@
             onclick={() => onOpenFile?.(repo, path)}
           >&#8615; file</button>
         {/if}
+      </span>
+    {/if}
+    {#if shownView !== 'hunks'}
+      <span class="viewtoggle">
+        <button type="button" title="Previous change (Shift+Alt+F5)" aria-label="Previous change" onclick={() => gotoChunk(-1)}>&#8593;</button>
+        <button type="button" title="Next change (Alt+F5)" aria-label="Next change" onclick={() => gotoChunk(1)}>&#8595;</button>
       </span>
     {/if}
     <span class="viewtoggle">
@@ -1267,14 +1288,14 @@
      and lines added or removed whole (cm-wholeChangedLine, see
      cm-merge-whole-lines.ts) show the line tint alone. */
   .difftab :global(.cm-changedLine),
-  .difftab :global(.cm-inlineChangedLine) { background: rgba(46, 160, 67, 0.10); }
+  .difftab :global(.cm-inlineChangedLine) { background: rgba(46, 160, 67, 0.18); }
   .difftab :global(.cm-merge-a .cm-changedLine),
-  .difftab :global(.cm-deletedChunk) { background: rgba(248, 81, 73, 0.10); }
+  .difftab :global(.cm-deletedChunk) { background: rgba(248, 81, 73, 0.16); }
   .difftab :global(.cm-insertedLine),
   .difftab :global(.cm-deletedLine) { background: none; text-decoration: none; }
-  .difftab :global(.cm-changedText) { background: rgba(46, 160, 67, 0.22); }
+  .difftab :global(.cm-changedText) { background: rgba(46, 160, 67, 0.38); }
   .difftab :global(.cm-merge-a .cm-changedText),
-  .difftab :global(.cm-deletedText) { background: rgba(248, 81, 73, 0.20); }
+  .difftab :global(.cm-deletedText) { background: rgba(248, 81, 73, 0.34); }
   .difftab :global(.cm-wholeChangedLine .cm-changedText),
   .difftab :global(.cm-deletedChunk .cm-deletedLine:not(:has(> del > span:not(.cm-deletedText))) .cm-deletedText) {
     background: none;

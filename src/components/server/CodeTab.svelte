@@ -1345,7 +1345,12 @@
     const histKey = untrack(() => historyKey);
     const savedHistory = takeHistory(histKey, initialDoc);
 
-    const config = {
+    // Untracked as a whole: the gutter, prefs, indent and sticky builders read
+    // settings.json reactively, and a tracked read here rebuilt the view when
+    // the settings arrived just after mount. The new view came up without its
+    // grammar, since the language effect saw nothing to change. Live settings
+    // edits reach the editor through the reconfigure effect further up.
+    const config = untrack(() => ({
       doc: initialDoc,
       extensions: [
         // Read at creation like the document itself: a tab never changes from
@@ -1742,7 +1747,7 @@
           '.gmd-peek-new': { background: 'rgba(72, 126, 2, 0.25)' },
         }),
       ],
-    };
+    }));
     // Coming back to a tab rebuilds the editor; the stored state brings back
     // its undo stack and selection. A broken entry just means a fresh history.
     let state: EditorState;

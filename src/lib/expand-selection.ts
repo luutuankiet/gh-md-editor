@@ -1,14 +1,11 @@
 import { EditorSelection, type EditorState, type SelectionRange } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { selectParentSyntax } from '@codemirror/commands';
+import { syntaxTree } from '@codemirror/language';
+import type { SyntaxNode } from '@lezer/common';
 
 // Shrink is only meaningful as the inverse of expand, so each view keeps the
 // ladder it climbed. Keyed weakly: a closed tab's view is garbage either way.
 const history = new WeakMap<EditorView, { from: number; to: number }[]>();
-
-function sameRange(a: { from: number; to: number }, b: { from: number; to: number }) {
-  return a.from === b.from && a.to === b.to;
-}
 
 // Push a rung onto a view's ladder. Exported so a pane with its own expand
 // command (the markdown pane, whose heading-section logic is not reusable
@@ -58,56 +55,186 @@ function indentBlock(state: EditorState, range: SelectionRange) {
   return block;
 }
 
-// The whole line, as an intermediate rung between a word and a syntax node.
-function lineRange(state: EditorState, range: SelectionRange) {
-  const from = state.doc.lineAt(range.from).from;
-  const to = state.doc.lineAt(range.to).to;
-  if (from >= range.from && to <= range.to) return null;
+type Span = { from: number; to: number };
+
+const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+const CLOSE: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+// How far either side of the selection the bracket scan looks. Pairs that open
+// before the window are missed, which only costs the outermost rungs of a
+// very long file; the indent block and whole-document rungs still follow.
+const WINDOW = 50_000;
+
+const STRING_NODE = /string|quoted/i;
+const SKIP_NODE = /string|comment|regexp|quoted/i;
+
+// Shrink a span past surrounding whitespace, so "inside the brackets" is the
+// text itself rather than the newline and indentation around it.
+function trimSpan(text: string, offset: number, from: number, to: number): Span {
+  while (from < to && /\s/.test(text[from - offset])) from++;
+  while (to > from && /\s/.test(text[to - 1 - offset])) to--;
   return { from, to };
 }
 
-// Grow the selection by one structural step. The ladder, in order: word →
-// line → enclosing syntax node (repeatedly, as the caller presses again) →
-// indentation block → whole document. Each rung is only taken when the one
-// before it produced no growth, so grammars with real trees never touch the
-// heuristics and grammars without one still climb.
+// Every bracket pair in a window around the selection, found by one forward
+// pass. Brackets inside strings, comments and regexes are ignored when the
+// grammar marks them; a file with no grammar treats every bracket as code.
+// Each pair also collects the commas that sit directly inside it, which is
+// how one argument or one dict entry becomes a rung of its own.
+function bracketPairs(state: EditorState, sel: Span) {
+  const from = Math.max(0, sel.from - WINDOW);
+  const to = Math.min(state.doc.length, sel.to + WINDOW);
+  const text = state.sliceDoc(from, to);
+  const skip = new Uint8Array(text.length);
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: (n) => {
+      if (!SKIP_NODE.test(n.name)) return;
+      for (let i = Math.max(n.from, from); i < Math.min(n.to, to); i++) skip[i - from] = 1;
+      return false;
+    },
+  });
+  const pairs: { open: number; close: number; commas: number[] }[] = [];
+  const stack: { ch: string; at: number; commas: number[] }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (skip[i]) continue;
+    const ch = text[i];
+    if (OPEN[ch]) stack.push({ ch, at: from + i, commas: [] });
+    else if (CLOSE[ch]) {
+      // A stray closer pops back to its own opener if there is one; an
+      // unmatched one is ignored rather than allowed to wreck the stack.
+      let k = stack.length - 1;
+      while (k >= 0 && stack[k].ch !== CLOSE[ch]) k--;
+      if (k < 0) continue;
+      const top = stack[k];
+      stack.length = k;
+      pairs.push({ open: top.at, close: from + i, commas: top.commas });
+    } else if (ch === ',' && stack.length) stack[stack.length - 1].commas.push(from + i);
+  }
+  return { pairs, text, offset: from };
+}
+
+// Quote pairs on the selection's line, for files with no grammar at all. With
+// a grammar the string node is the authority, since a line scan cannot tell
+// `'sql/" + x + "'` (two strings) from one string.
+function lineQuotes(state: EditorState, sel: Span): Span[] {
+  const line = state.doc.lineAt(sel.from);
+  if (sel.to > line.to) return [];
+  const out: Span[] = [];
+  const open: Record<string, number> = {};
+  for (let i = 0; i < line.text.length; i++) {
+    const ch = line.text[i];
+    if (ch !== '"' && ch !== "'" && ch !== '`') continue;
+    if (i > 0 && line.text[i - 1] === '\\') continue;
+    if (open[ch] === undefined) open[ch] = i;
+    else {
+      const a = line.from + open[ch];
+      const b = line.from + i + 1;
+      out.push({ from: a + 1, to: b - 1 }, { from: a, to: b });
+      delete open[ch];
+    }
+  }
+  return out;
+}
+
+// Inside of a string node: past any prefix (r, b, f, u...) and the quote run,
+// including Python's triple quotes.
+function stringInner(text: string, from: number): Span | null {
+  const m = /^([A-Za-z]{0,2})("""|'''|"|'|`)/.exec(text);
+  if (!m) return null;
+  const q = m[2];
+  if (text.length < m[0].length + q.length || !text.endsWith(q)) return null;
+  return { from: from + m[0].length, to: from + text.length - q.length };
+}
+
+// Every range a press could grow to, before picking the smallest. The sources,
+// after VS Code's smart select: the word, each enclosing syntax node, the
+// inside of each enclosing string, the inside and the whole of each enclosing
+// bracket pair, the comma-separated item inside it, and the selection's lines
+// without their indentation.
+export function expansionCandidates(state: EditorState, sel: Span): Span[] {
+  const out: Span[] = [];
+  const doc = state.doc;
+
+  if (sel.from === sel.to) {
+    const word = state.wordAt(sel.from);
+    if (word && !word.empty) out.push({ from: word.from, to: word.to });
+  }
+
+  const tree = syntaxTree(state);
+  const seen = new Set<unknown>();
+  const starts = [
+    tree.resolveInner(sel.from, 1),
+    tree.resolveInner(sel.from, -1),
+    tree.resolveInner(sel.to, -1),
+    tree.resolveInner(sel.to, 1),
+  ];
+  for (const start of starts) {
+    for (let n: SyntaxNode | null = start; n && n.parent; n = n.parent) {
+      if (n.from > sel.from || n.to < sel.to) continue;
+      const key = `${n.from}:${n.to}:${n.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ from: n.from, to: n.to });
+      if (STRING_NODE.test(n.name) && n.to - n.from <= WINDOW) {
+        const inner = stringInner(state.sliceDoc(n.from, n.to), n.from);
+        if (inner) out.push(inner);
+      }
+    }
+  }
+  if (tree.length === 0) out.push(...lineQuotes(state, sel));
+
+  const { pairs, text, offset } = bracketPairs(state, sel);
+  for (const p of pairs) {
+    if (p.open > sel.from || p.close + 1 < sel.to) continue;
+    out.push({ from: p.open, to: p.close + 1 });
+    out.push(trimSpan(text, offset, p.open + 1, p.close));
+    if (p.commas.length) {
+      const edges = [p.open, ...p.commas, p.close];
+      for (let i = 0; i + 1 < edges.length; i++) {
+        if (edges[i] < sel.from && edges[i + 1] >= sel.to) {
+          out.push(trimSpan(text, offset, edges[i] + 1, edges[i + 1]));
+          break;
+        }
+      }
+    }
+  }
+
+  const first = doc.lineAt(sel.from);
+  const last = doc.lineAt(sel.to);
+  const lines = trimSpan(doc.sliceString(first.from, last.to), first.from, first.from, last.to);
+  out.push(lines);
+
+  return out.filter(
+    (c) => c.from <= sel.from && c.to >= sel.to && (c.from < sel.from || c.to > sel.to) && c.to > c.from,
+  );
+}
+
+// The smallest range that strictly contains the selection, or null when only
+// the fallbacks (indent block, whole document) are left.
+export function nextExpansion(state: EditorState, sel: Span): Span | null {
+  let best: Span | null = null;
+  for (const c of expansionCandidates(state, sel)) {
+    if (!best || c.to - c.from < best.to - best.from) best = c;
+  }
+  return best;
+}
+
+// Grow the selection by one structural step: the smallest candidate above,
+// then the indentation block (for grammars with flat trees), then the whole
+// document.
 export function expandSelection(view: EditorView): boolean {
   const before = view.state.selection.main;
   const doc = view.state.doc;
 
-  const push = (next: { from: number; to: number }) => {
+  const push = (next: Span) => {
     recordExpansion(view, before);
     view.dispatch({ selection: EditorSelection.single(next.from, next.to), scrollIntoView: true });
     return true;
   };
 
-  // Empty selection: take the word under the cursor first — without this the
-  // first press jumps straight to a whole statement and feels imprecise.
-  if (before.empty) {
-    const word = view.state.wordAt(before.head);
-    if (word && !word.empty) return push({ from: word.from, to: word.to });
-    const line = lineRange(view.state, before);
-    if (line) return push(line);
-  }
-
-  // Ask the grammar. Dispatches internally, so read the result and undo the
-  // move if it turns out not to have grown — the fallbacks below need the
-  // original selection to reason from.
-  selectParentSyntax(view);
-  const afterSyntax = view.state.selection.main;
-  const grewBySyntax =
-    !sameRange(afterSyntax, before) && afterSyntax.from <= before.from && afterSyntax.to >= before.to;
-  if (grewBySyntax) {
-    recordExpansion(view, before);
-    return true;
-  }
-  if (!sameRange(afterSyntax, before)) {
-    // Moved sideways rather than outwards — put it back before falling through.
-    view.dispatch({ selection: EditorSelection.single(before.from, before.to) });
-  }
-
-  const line = lineRange(view.state, before);
-  if (line) return push(line);
+  const next = nextExpansion(view.state, before);
+  if (next) return push(next);
 
   const block = indentBlock(view.state, before);
   if (block) return push(block);

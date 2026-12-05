@@ -1498,19 +1498,18 @@
           // the chord outright rather than depending on list order luck.
           // Deliberately NOT bound to Mod-, which is Cmd on macOS and would
           // shadow the platform-native select-to-line-start/end.
-          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: expandSelection },
-          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
+          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // VS Code's own chord for the same pair on Windows/Linux. Left off
           // macOS, where Alt+Shift+Arrow is native select-word-left/right.
-          { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: expandSelection },
-          { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: expandSelection },
+          { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // macOS swallows Ctrl+Shift+Arrow at the window-server level, so the
           // chord above never reaches the page there. Adding Cmd clears it
-          // while keeping left = expand on every platform — deliberately the
-          // inverse of VS Code's mac default, because one mental model across
-          // three operating systems beats matching each one's local habit.
-          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: expandSelection },
-          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          // while keeping right = expand, left = shrink on every platform, the
+          // same direction as VS Code's Shift+Alt+Right.
+          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
+          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // Select all occurrences of the selection, the all-at-once form of
           // Mod-d. Bound twice on purpose: Shift+D is the chord asked for, and
           // Shift+L is VS Code's own — some browsers claim Shift+D for

@@ -8,7 +8,7 @@
   import { matchCountBadge } from '../lib/search-count';
   import { selectAllOccurrences } from '../lib/select-occurrences';
   import { multiCursorMouse } from '../lib/cm-multi-cursor';
-  import { recordExpansion, shrinkSelection, resetSelectionHistory } from '../lib/expand-selection';
+  import { recordExpansion, shrinkSelection, resetSelectionHistory, nextExpansion } from '../lib/expand-selection';
   import { wordHighlight, wordMatchRanges } from '../lib/word-highlight';
   import { markdown as markdownLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { languages as codeLanguages } from '@codemirror/language-data';
@@ -245,11 +245,21 @@
     return { from: start, to: end };
   }
 
-  // Same chord as the code editor, so the two panes agree: Left grows the
-  // selection, Right walks it back. This pane grows by heading section rather
-  // than by syntax node, but it feeds the shared ladder so Right still works.
+  // Same chord as the code editor, so the two panes agree: Right grows the
+  // selection, Left walks it back. This pane grows by heading section rather
+  // than by syntax node, but it feeds the shared ladder so Left still works.
   function expandHere(vw: EditorView): boolean {
     const before = vw.state.selection.main;
+    // Inside a section, take the same fine steps as the code editor (word,
+    // inside brackets or quotes, list item, line, syntax node) while they stay
+    // within the section; the section rungs take over once they would not.
+    const bounds = findSectionBounds(vw.state, before.head);
+    const next = nextExpansion(vw.state, before);
+    if (next && (!bounds || (next.from >= bounds.from && next.to <= bounds.to))) {
+      recordExpansion(vw, { from: before.from, to: before.to });
+      vw.dispatch({ selection: EditorSelection.single(next.from, next.to), scrollIntoView: true });
+      return true;
+    }
     const grew = selectParentOrSection(vw);
     if (grew) recordExpansion(vw, { from: before.from, to: before.to });
     return grew;
@@ -456,16 +466,16 @@
           { key: 'Mod-0', preventDefault: true, run: (vw) => { resetFontSize(vw); return true; } },
           // Deliberately NOT bound to Mod-, which is Cmd on macOS and would
           // shadow the platform-native select-to-line-start/end.
-          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: expandHere },
-          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
+          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // VS Code's own chord for the same pair on Windows/Linux. Left off
           // macOS, where Alt+Shift+Arrow is native select-word-left/right.
-          { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: expandHere },
-          { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: expandHere },
+          { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // macOS swallows Ctrl+Shift+Arrow at the window-server level; adding
-          // Cmd clears it while keeping left = expand on every platform.
-          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: expandHere },
-          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: shrinkSelection },
+          // Cmd clears it while keeping right = expand on every platform.
+          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
+          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // Select all occurrences — see the note in CodeTab for why this is
           // bound to both Shift+D and Shift+L.
           { key: 'Mod-Shift-d', preventDefault: true, run: selectAllOccurrences },

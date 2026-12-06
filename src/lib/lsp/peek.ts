@@ -29,6 +29,9 @@ export interface PeekSpec {
   name: string; // the symbol, boxed in the preview when a hit carries no columns
   hits: PeekHit[]; // sorted by path, then line
   truncated?: boolean;
+  // Where the symbol is defined, when the caller asked the server. References
+  // open on the row at this spot, so the first thing read is the source.
+  def?: { path: string; line: number; col?: number };
   here: string; // path of the outer buffer, whose live text is used for it
   theme: Extension; // the outer editor's theme bundle, so the colours match
 }
@@ -76,6 +79,42 @@ function colsOf(hit: PeekHit, text: string, name: string): [number, number] | nu
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const m = new RegExp(`(?<![\\w$])${esc}(?![\\w$])`).exec(text);
   return m ? [m.index, m.index + name.length] : null;
+}
+
+// A row that declares, imports or assigns the symbol rather than only using
+// it: a declaring keyword before the name with no `=` in between (so
+// `const x = name` is a use), or an `=` right after it, past an optional type.
+const DECL_BEFORE = /(?:^|[^\w$.])(?:import|from|def|class|function|func|fn|const|let|var|val|type|interface|enum|struct|trait|module)\b[^=]*$/;
+const ASSIGN_AFTER = /^\s*(?::[^=;,)]*)?=(?![=>])/;
+function declares(hit: PeekHit, name: string): boolean {
+  const c = colsOf(hit, hit.text, name);
+  return !!c && (DECL_BEFORE.test(hit.text.slice(0, c[0])) || ASSIGN_AFTER.test(hit.text.slice(c[1])));
+}
+
+// The row a references peek opens on, so the code pane shows the symbol's
+// source first: the definition's row when it is among the hits; else, in the
+// file shown first (the one asked from, when it has hits), the earliest row
+// that declares, imports or assigns it; else the row under the caret
+// (`caretLine`), then the first in the file asked from, as VS Code does.
+// A definition peek's rows are the definitions already.
+function initialSel(spec: PeekSpec, caretLine?: number): number {
+  const hits = spec.hits;
+  if (spec.kind === 'refs') {
+    const d = spec.def;
+    if (d) {
+      const same = (h: PeekHit) => h.path === d.path && h.line === d.line;
+      let i = hits.findIndex((h) => same(h) && (d.col == null || h.cols?.[0]?.[0] === d.col));
+      if (i < 0) i = hits.findIndex(same);
+      if (i >= 0) return i;
+    }
+    const shown = hits.some((h) => h.path === spec.here) ? spec.here : hits[0]?.path;
+    const i = hits.findIndex((h) => h.path === shown && declares(h, spec.name));
+    if (i >= 0) return i;
+  }
+  if (caretLine == null) return 0;
+  let sel = hits.findIndex((h) => h.path === spec.here && h.line === caretLine);
+  if (sel < 0) sel = hits.findIndex((h) => h.path === spec.here);
+  return Math.max(0, sel);
 }
 
 // --- the left pane's target line and boxed word -----------------------------
@@ -237,7 +276,7 @@ class Peek {
     const at = this.outer.state.field(field, false)?.at ?? this.spec.at;
     const spec = { ...next, at };
     // Unsaved edits to files with no tab travel with the peek.
-    ui.set(spec, { sel: 0, folded: new Set(), cache: this.st.cache, mtime: this.st.mtime, dirty: this.st.dirty });
+    ui.set(spec, { sel: initialSel(spec), folded: new Set(), cache: this.st.cache, mtime: this.st.mtime, dirty: this.st.dirty });
     this.outer.dispatch({ effects: setPeek.of(spec) });
   }
 
@@ -577,14 +616,8 @@ class PeekWidget extends WidgetType {
     let st = ui.get(this.spec);
     const first = !st;
     if (!st) {
-      // Start on the hit the peek was opened from, as VS Code does, so the
-      // first thing shown is the line under the caret rather than whichever
-      // file sorts first.
       const line = view.state.doc.lineAt(Math.min(this.spec.at, view.state.doc.length)).number;
-      const hits = this.spec.hits;
-      let sel = hits.findIndex((h) => h.path === this.spec.here && h.line === line);
-      if (sel < 0) sel = hits.findIndex((h) => h.path === this.spec.here);
-      st = { sel: Math.max(0, sel), folded: new Set(), cache: new Map(), mtime: new Map(), dirty: new Set() };
+      st = { sel: initialSel(this.spec, line), folded: new Set(), cache: new Map(), mtime: new Map(), dirty: new Set() };
       ui.set(this.spec, st);
     }
     this.peek = new Peek(this.spec, st, view);

@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-04
+verified: 2026-12-06
 ---
 
 # Language servers (LSP bridge and client)
@@ -24,7 +24,7 @@ done by a bridge in `server/index.mjs`.
 | `server/index.mjs` | `lspStart` ~5498, `lspStop` ~5634 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
 | `server/index.mjs` | `lspWss.on('connection')` ~6403 | the WebSocket data plane and socket takeover |
 | `src/lib/lsp-control.svelte.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
-| `src/components/server/LspPanel.svelte` | | the bottom panel: list, memory, Stop |
+| `src/components/server/LspPanel.svelte` | | the bottom panel: every workspace's servers (`GET /api/lsp` without `?workspace=`), this workspace's first; Start, Restart, Stop for any of them |
 | `src/lib/lsp/client.ts` | `refreshServers`, `lspFor`, `attach` | one `LSPClient` per running server, for the whole page |
 | `src/lib/lsp/actions.ts` | `lspDefinition`, `lspReferences` | requests the editor makes itself, 4 s timeout |
 | `src/lib/lsp/error-lens.ts` | `errorLens`, `lineHasDiagnostic` | inline diagnostics after the line end |
@@ -86,7 +86,11 @@ workspace symbol requests drop locations inside them, and pushed diagnostics for
 ignored files are dropped. A definition that would filter down to nothing keeps
 its original answer. This filter is the only thing that keeps ignored folders
 out: the bridge sends no server an exclude list, and a server's own exclude
-setting is no guarantee it stops indexing a folder.
+setting is no guarantee it stops indexing a folder. An ignored folder with a file
+open under it is not filtered (`lspUriIgnored`): the user is working there.
+Only folders strictly below the server's folder count; when the server's folder
+is itself inside an ignored folder, git refuses the listing (exit 128) and
+nothing is filtered.
 
 **Socket takeover.** One socket per server. A newer attach closes the older one
 with code **4000**; the bridge first sends `didClose` for every document the old
@@ -102,8 +106,9 @@ stop in the panel), because retrying on a timer would evict the other window in
 turn, forever. Any other close retries after 3 s.
 
 `lspFor(path)` picks the server whose folder holds the file and whose kind
-matches the extension, deepest folder winning, and returns nothing for a
-gitignored file. `CodeTab.svelte` reconfigures `lspCompartment` with the
+matches the extension, deepest folder winning. A gitignored file is served like
+any other; a server only gets `didOpen` for files the user opens, so this never
+makes it index an ignored folder. `CodeTab.svelte` reconfigures `lspCompartment` with the
 returned extension (completion, hover, signature help, `serverDiagnostics()`,
 Error Lens), skips read-only and untitled tabs, and clears lint state when the
 server goes away, since that state lives outside the compartment.

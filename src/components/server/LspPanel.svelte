@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LSP_KINDS, lspLabel, lspListUrl, missingInstall, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
+  import { currentWorkspace, LSP_KINDS, lspLabel, lspListAllUrl, missingInstall, restartLanguageServer, sameWorkspace, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
 
   let { visible, folder }: { visible: boolean; folder: string } = $props();
 
@@ -8,23 +8,50 @@
     kind: string;
     language: string;
     folder: string;
+    workspace: string;
     pid: number | null;
     rssMB: number | null;
-    state: 'starting' | 'running' | 'exited';
+    state: 'starting' | 'running' | 'exited' | 'stopped';
+    status?: string;
     resolvedVia: string;
     command: string;
     exitCode?: number | null;
   };
 
+  // Every workspace's servers. Each workspace still runs its own processes;
+  // this panel only lists and controls them all from one place.
   let servers = $state<Entry[]>([]);
+  // Servers stopped from this panel. The server forgets a stopped process, so
+  // they are kept here (until the page reloads) to be started again.
+  let stopped = $state<Entry[]>([]);
   let error = $state('');
   let busy = $state('');
   let kind = $state<LspKind>('tsgo');
   let install = $derived(missingInstall(LSP_KINDS.find((k) => k.kind === kind)));
 
+  const here = (e: Entry) => sameWorkspace(e.workspace, currentWorkspace());
+  const keyOf = (e: Entry) => `${e.kind}\0${e.folder}\0${e.workspace}`;
+  const wsName = (w: string) => (sameWorkspace(w, '') ? '(served root)' : w);
+
+  // This workspace first, then the others by name; within one, by folder.
+  type Group = { workspace: string; here: boolean; rows: Entry[] };
+  let groups = $derived.by(() => {
+    const live = new Set(servers.map(keyOf));
+    const all = [...servers, ...stopped.filter((e) => !live.has(keyOf(e)))];
+    const by = new Map<string, Group>();
+    for (const e of all) {
+      const g = [...by.values()].find((x) => sameWorkspace(x.workspace, e.workspace));
+      if (g) g.rows.push(e);
+      else by.set(e.workspace, { workspace: e.workspace, here: here(e), rows: [e] });
+    }
+    const out = [...by.values()];
+    for (const g of out) g.rows.sort((a, b) => a.folder.localeCompare(b.folder) || a.kind.localeCompare(b.kind));
+    return out.sort((a, b) => Number(b.here) - Number(a.here) || a.workspace.localeCompare(b.workspace));
+  });
+
   async function refresh() {
     try {
-      const r = await fetch(lspListUrl(), { cache: 'no-store' });
+      const r = await fetch(lspListAllUrl(), { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       servers = d.servers ?? [];
@@ -49,29 +76,38 @@
     return () => clearInterval(t);
   });
 
-  async function start() {
-    busy = 'start';
+  async function run(id: string, fn: () => Promise<string | null>) {
+    busy = id;
     error = '';
     try {
-      const e = await startLanguageServer(kind, folder);
+      const e = await fn();
       if (e) error = e;
+      return !e;
     } finally {
       busy = '';
     }
   }
 
-  // Stopping here also forgets it for this workspace, so it stays off until
-  // started again.
-  async function stop(id: string) {
-    busy = id;
-    error = '';
-    try {
-      const e = await stopLanguageServer(id, true);
-      if (e) error = e;
-    } finally {
-      busy = '';
+  const start = () => run('start', () => startLanguageServer(kind, folder));
+
+  // Stopping here also forgets it for its workspace, so it stays off until
+  // started again (from this list, or by hand).
+  async function stop(e: Entry) {
+    const wasLive = e.state !== 'exited';
+    if (await run(e.id, () => stopLanguageServer(e.id, true)) && wasLive) {
+      stopped = [...stopped.filter((x) => keyOf(x) !== keyOf(e)), { ...e, id: `stopped:${keyOf(e)}`, state: 'stopped', status: 'stopped', pid: null, rssMB: null }];
     }
   }
+
+  // Starting again remembers it for its own workspace, as a start there would.
+  async function startAgain(e: Entry) {
+    if (await run(e.id, () => startLanguageServer(e.kind as LspKind, e.folder, e.workspace))) {
+      stopped = stopped.filter((x) => keyOf(x) !== keyOf(e));
+    }
+  }
+
+  const restart = (e: Entry) => run(e.id, () => restartLanguageServer(e.id));
+  const dismiss = (e: Entry) => { stopped = stopped.filter((x) => keyOf(x) !== keyOf(e)); };
 </script>
 
 <div class="lsp">
@@ -87,8 +123,8 @@
   {#if install}
     <div class="hint">{lspLabel(kind)} is not on PATH and is never downloaded. Install it with <code>{install}</code>, then Refresh.</div>
   {/if}
-  {#if !servers.length}
-    <div class="empty">No language servers running. Start one here or with the palette command "Start Language Server…". Nothing starts on its own.</div>
+  {#if !groups.length}
+    <div class="empty">No language servers running in any workspace. Start one here or with the palette command "Start Language Server…". Nothing starts on its own.</div>
   {:else}
     <div class="list">
       <div class="row head">
@@ -100,20 +136,32 @@
         <span class="c-state">State</span>
         <span class="spacer"></span>
       </div>
-      {#each servers as s (s.id)}
-        <div class="row" title={s.command}>
-          <span class="c-folder">{s.folder || '(root)'}</span>
-          <span class="c-lang">{s.language}</span>
-          <span class="c-kind">{lspLabel(s.kind)}</span>
-          <span class="c-via">{s.resolvedVia}</span>
-          <span class="c-mem">{s.rssMB != null ? `${s.rssMB} MB` : '-'}</span>
-          <span class="c-state st-{s.state}">{s.state}{s.state === 'exited' && s.exitCode != null ? ` (${s.exitCode})` : ''}</span>
-          <span class="spacer"></span>
-          <button type="button" disabled={busy === s.id} onclick={() => void stop(s.id)}>{s.state === 'exited' ? 'Remove' : 'Stop'}</button>
+      {#each groups as g (g.workspace)}
+        <div class="ws" class:here={g.here} title="Workspace {wsName(g.workspace)}">
+          <span class="ws-name">{wsName(g.workspace)}</span>
+          {#if g.here}<span class="ws-tag">this workspace</span>{/if}
         </div>
+        {#each g.rows as s (s.id)}
+          <div class="row" class:here={g.here} title={s.command}>
+            <span class="c-folder">{s.folder || '(root)'}</span>
+            <span class="c-lang">{s.language}</span>
+            <span class="c-kind">{lspLabel(s.kind)}</span>
+            <span class="c-via">{s.resolvedVia}</span>
+            <span class="c-mem">{s.rssMB != null ? `${s.rssMB} MB` : '-'}</span>
+            <span class="c-state st-{s.state}">{s.status ?? s.state}{s.state === 'exited' && s.exitCode != null ? ` (${s.exitCode})` : ''}</span>
+            <span class="spacer"></span>
+            {#if s.state === 'stopped'}
+              <button type="button" disabled={busy === s.id} title="Start it again for workspace {wsName(s.workspace)}" onclick={() => void startAgain(s)}>Start</button>
+              <button type="button" title="Drop it from this list" onclick={() => dismiss(s)}>Dismiss</button>
+            {:else}
+              <button type="button" disabled={busy === s.id} title="Stop it and start a new process with the same settings" onclick={() => void restart(s)}>{s.state === 'exited' ? 'Start' : 'Restart'}</button>
+              <button type="button" disabled={busy === s.id} title="Stop it and do not start it again for its workspace" onclick={() => void stop(s)}>{s.state === 'exited' ? 'Remove' : 'Stop'}</button>
+            {/if}
+          </div>
+        {/each}
       {/each}
     </div>
-    <div class="hint">One server per language and folder, shared by every editor tab. A server keeps running when its tabs close; stop it here.</div>
+    <div class="hint">Every workspace runs its own servers; this list shows them all, this workspace's first. One server per language and folder in a workspace, shared by its editor tabs. A server keeps running when its tabs close; stop it here.</div>
   {/if}
 </div>
 
@@ -188,6 +236,27 @@
   .c-mem { flex: 0 0 70px; text-align: right; }
   .c-state { flex: 0 0 80px; }
   .st-running { color: #81c995; }
+  .st-stopped { color: #8a8a8a; }
+  .ws {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 2px;
+    color: #8a8a8a;
+    font-size: 11px;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .ws.here { color: #c5c8c6; }
+  .ws-tag {
+    font-family: inherit;
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: rgba(229, 133, 32, 0.15);
+    color: #e58520;
+  }
+  .row.here { box-shadow: inset 2px 0 0 #e58520; }
+  .row:not(.here):not(.head) { opacity: 0.8; }
   .st-starting { color: #e5c07b; }
   .st-exited { color: #f28b82; }
   .spacer { flex: 1 1 0; }

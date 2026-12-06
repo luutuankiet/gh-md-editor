@@ -59,6 +59,12 @@ docs/                    this catalogue
 `scripts/ship.sh` is not executable — always invoke it as `bash scripts/ship.sh`.
 It hard-fails without `--yes` when stdin is not a terminal, and it refuses to
 release unless `releases/vX.Y.Z.md` already exists.
+
+A release is done when the `publish-npm.yml` run for its tag is green. The new
+version then takes **30 minutes to an hour** to show on the npm registry (the
+package is large), so a missing version right after a green run is expected:
+don't poll npm or re-run the publish. The owner checks npm themselves.
+
 <!-- The appendable seam. Everything ABOVE this comment belongs to the project and
      is never touched on a re-run; everything below is the standard block. Append
      it to whatever AGENTS.md already says. Never replace. The literal string

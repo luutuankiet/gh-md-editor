@@ -5043,17 +5043,33 @@ function lspIgnoredDirs(folderAbs) {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0) return resolve([]);
-      const dirs = out.split('\0').filter((p) => p.endsWith('/')).map((p) => path.join(folderAbs, p.slice(0, -1)));
+      // Only folders strictly below this one: an entry naming the folder
+      // itself or a parent would hide every result the server gives. (When
+      // the folder sits inside an ignored folder, git refuses the listing
+      // outright, exit 128, and nothing is filtered.)
+      const dirs = out.split('\0').filter((p) => p.endsWith('/')).map((p) => path.join(folderAbs, p.slice(0, -1)))
+        .filter((d) => d.startsWith(folderAbs + path.sep));
       resolve(dirs);
     });
   });
 }
 
+// An ignored folder stops being ignored for a server while the editor has a
+// file under it open: the user is working there, so that file's diagnostics
+// and the folder's navigation results are wanted. Nothing else under it is
+// ever opened, so the server still only sees what the user opens.
 function lspUriIgnored(s, uri) {
   if (!s.ignored.length || typeof uri !== 'string' || !uri.startsWith('file:')) return false;
   let p;
   try { p = fileURLToPath(uri); } catch { return false; }
-  return s.ignored.some((d) => p === d || p.startsWith(d + path.sep));
+  const dir = s.ignored.find((d) => p === d || p.startsWith(d + path.sep));
+  if (!dir) return false;
+  for (const o of s.openDocs()) {
+    try {
+      if (fileURLToPath(o).startsWith(dir + path.sep)) return false;
+    } catch {}
+  }
+  return true;
 }
 
 // The only thing keeping gitignored folders out of navigation results: the
@@ -5408,7 +5424,12 @@ function lspFromServer(s, msg) {
   }
   if (msg.method === 'textDocument/publishDiagnostics') {
     const uri = msg.params?.uri;
-    if (lspUriIgnored(s, uri)) return;
+    if (lspUriIgnored(s, uri)) {
+      // Closed and ignored again: a cached publish from while it was open
+      // must not replay on the next open.
+      if (!s.detachClosed.has(uri)) s.diagCache.delete(uri);
+      return;
+    }
     const empty = !msg.params?.diagnostics?.length;
     if (s.detachClosed.has(uri)) {
       s.detachClosed.delete(uri);

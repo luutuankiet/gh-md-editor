@@ -100,31 +100,6 @@ export function pathForUri(uri: string): string | null {
   return abs.slice(base.length + 1);
 }
 
-// --- gitignore ---------------------------------------------------------------
-// The explorer already asks git which entries are ignored (`ignored` on each
-// /api/tree entry, from `git check-ignore`, which also answers for files under
-// an ignored folder). The same listing answers here, one fetch per folder.
-
-const ignoreCache = new Map<string, Promise<Set<string>>>();
-
-export function isIgnored(path: string): Promise<boolean> {
-  const cut = path.lastIndexOf('/');
-  const dir = cut < 0 ? '' : path.slice(0, cut);
-  const name = path.slice(cut + 1);
-  let set = ignoreCache.get(dir);
-  if (!set) {
-    set = fetch(`/api/tree?path=${encodeURIComponent(dir)}`)
-      .then((r) => (r.ok ? r.json() : { entries: [] }))
-      .then((j: { entries?: { name: string; ignored?: boolean }[] }) =>
-        new Set((j.entries ?? []).filter((e) => e.ignored).map((e) => e.name)))
-      .catch(() => new Set<string>());
-    ignoreCache.set(dir, set);
-    // Short-lived: a .gitignore edit should not need a reload to take effect.
-    setTimeout(() => ignoreCache.delete(dir), 30_000);
-  }
-  return set.then((s) => s.has(name));
-}
-
 // --- workspace ---------------------------------------------------------------
 
 class GmdFile implements WorkspaceFile {
@@ -483,7 +458,13 @@ export function connFor(path: string): Conn | null {
   return best;
 }
 
-/** The editor extension for `path`, or null when no server covers it or it is gitignored. */
+/**
+ * The editor extension for `path`, or null when no server covers it. A
+ * gitignored file is served like any other: the user opened it, and a server
+ * only ever gets didOpen for files the user opens, so this never makes a
+ * server index an ignored folder. The bridge keeps ignored folders out of
+ * navigation results unless a file under them is open.
+ */
 export async function lspFor(path: string): Promise<{ conn: Conn; uri: string; extension: Extension } | null> {
   if (!path) return null;
   const conn = connFor(path);
@@ -495,7 +476,6 @@ export async function lspFor(path: string): Promise<{ conn: Conn; uri: string; e
     void autostartFor(path);
     return null;
   }
-  if (await isIgnored(path)) return null;
   const uri = uriFor(conn, path);
   return { conn, uri, extension: conn.client.plugin(uri, id) };
 }

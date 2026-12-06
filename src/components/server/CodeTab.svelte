@@ -633,18 +633,27 @@
   let peekSeq = 0;
 
   // `load` asks the language server for the locations; `pos` is where the
-  // peek hangs. The peek opens even for a single hit.
-  async function openPeek(name: string, pos: number, load: () => Promise<LspLoc[]>, on?: EditorView) {
+  // peek hangs. The peek opens even for a single hit. `def`, asked alongside,
+  // finds the definition the peek opens on; it never fails the peek, and once
+  // the references are in it gets a short grace rather than its full timeout.
+  async function openPeek(
+    name: string, pos: number, load: () => Promise<LspLoc[]>, on?: EditorView,
+    def?: () => Promise<LspLoc | null>,
+  ) {
     const vw = on ?? view;
     if (!gitPath || !vw) return;
     const seq = ++peekSeq;
+    const defP = def ? def().catch(() => null) : Promise.resolve(null);
     try {
       const hits = (await hitsFromLocs(await load()))
         .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
       if (seq !== peekSeq || view !== vw) return;
       if (!hits.length) { showNotice('No references found'); return; }
+      const d = await Promise.race([defP, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+      if (seq !== peekSeq || view !== vw) return;
       showPeek(vw, pos, {
         kind: 'refs', name, hits, here: gitPath,
+        def: d ? { path: d.path, line: d.line, col: d.col } : undefined,
         theme: isDark ? darkBundle : lightBundle,
       });
     } catch (e) {
@@ -1032,7 +1041,8 @@
     const name = vw.state.sliceDoc(w.from, w.to);
     const ls = lsp;
     if (!ls) { showNotice('Find All References needs a language server for this file'); return; }
-    void openPeek(name, pos, () => lspReferences(ls.conn, ls.uri, vw, pos));
+    void openPeek(name, pos, () => lspReferences(ls.conn, ls.uri, vw, pos), undefined,
+      async () => (await lspDefinition(ls.conn, ls.uri, vw, pos))[0] ?? null);
   }
 
   // Right-click menu. Positioned in viewport coordinates, so it sits wherever

@@ -123,6 +123,17 @@ export function currentWorkspace(): string {
 // The servers list for this window: only servers its own workspace started.
 export const lspListUrl = () => `/api/lsp?workspace=${encodeURIComponent(currentWorkspace())}`;
 
+// Every workspace's servers, for the panel that manages them all. Never for
+// picking a server to talk to: a window only uses its own workspace's.
+export const lspListAllUrl = () => '/api/lsp';
+
+// A workspace as the list entries name it ('.' for the served root) or as
+// ?folder= does ('' for it), in one form for comparing.
+export function sameWorkspace(a: string, b: string): boolean {
+  const norm = (w: string) => w.replace(/^\.?\/+|\/+$/g, '').replace(/^\.$/, '');
+  return norm(a) === norm(b);
+}
+
 const changed = () => window.dispatchEvent(new CustomEvent('gmd:lsp-changed'));
 
 // Starts one server for `folder` (relative to the served root, '' = root) and
@@ -130,8 +141,9 @@ const changed = () => window.dispatchEvent(new CustomEvent('gmd:lsp-changed'));
 // opens. When nothing is installed locally the server answers 409 with the
 // npx/uvx line it would run; that only happens after the user agrees to it.
 // Resolves to an error message, or null on success or on a declined download.
-export async function startLanguageServer(kind: LspKind, folder: string): Promise<string | null> {
-  const workspace = currentWorkspace();
+// `workspace` defaults to this window's; the LSP panel passes another one to
+// start a server for a different workspace.
+export async function startLanguageServer(kind: LspKind, folder: string, workspace: string = currentWorkspace()): Promise<string | null> {
   const post = (allowDownload: boolean) =>
     fetch('/api/lsp', {
       method: 'POST',

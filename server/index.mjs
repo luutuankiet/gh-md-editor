@@ -331,7 +331,10 @@ async function apiTree(res, params) {
     (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) ||
     a.name.localeCompare(b.name)
   );
-  const ignored = ignoredNames(abs, out);
+  // ws= is the open workspace. Older clients omit it and keep the old answer.
+  const wsAbs = params.has('ws') ? resolveSafe(params.get('ws') || '.') : null;
+  const bounded = wsAbs && (abs === wsAbs || abs.startsWith(wsAbs + path.sep)) && wsIgnoredByParent(wsAbs);
+  const ignored = ignoredNames(abs, out, bounded ? path.dirname(wsAbs) : '');
   for (const e of out) if (ignored.has(e.name)) e.ignored = true;
   sendJson(res, 200, { entries: out });
 }
@@ -340,15 +343,39 @@ async function apiTree(res, params) {
 // NUL-delimited paths from stdin and echoes back only the ignored ones, so a
 // single call answers the whole level. Exit 1 (nothing matched) and 128 (not
 // a work tree) are both silent no-ops — a folder outside any repo simply has
-// nothing to dim.
-function ignoredNames(dir, entries) {
+// nothing to dim. `ceiling` stops git looking for a repository above it, so
+// an enclosing repo's rules cannot reach below it (wsIgnoredByParent).
+function ignoredNames(dir, entries, ceiling) {
   const set = new Set();
   if (!entries.length) return set;
   const input = entries.map((e) => e.name).join('\0') + '\0';
-  const r = git(['check-ignore', '--stdin', '-z'], dir, input);
+  const r = git(['check-ignore', '--stdin', '-z'], dir, input, ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : undefined);
   if (r.code !== 0) return set;
   for (const name of r.out.split('\0')) if (name) set.add(name);
   return set;
+}
+
+// The workspace root is the ignore boundary. A workspace opened on a folder
+// that its enclosing repo ignores (an agent's scratch folder under tmp/, say)
+// is browsed as a project of its own, so the enclosing repo's rules must not
+// reach into it. Left alone, the explorer dimmed every row, source control
+// showed the whole enclosing repo, and a pattern in the enclosing .gitignore
+// (*.csv, logs/) hid files from search and quick open. Callers bound git with
+// GIT_CEILING_DIRECTORIES at the workspace's parent and rg with
+// --no-ignore-parent; rules inside the workspace (its own .gitignore for rg,
+// nested repos for git) still apply. A workspace that is not ignored gets
+// false and behaves exactly as before. Cached briefly: the tree asks on every
+// listing.
+const wsIgnoredCache = new Map(); // wsAbs → {at, v}
+function wsIgnoredByParent(wsAbs) {
+  if (!wsAbs) return false;
+  const hit = wsIgnoredCache.get(wsAbs);
+  if (hit && Date.now() - hit.at < 10_000) return hit.v;
+  const up = path.dirname(wsAbs);
+  // Exit 0 is ignored; 1 is not; 128 is "not inside a work tree".
+  const v = up !== wsAbs && git(['check-ignore', '-q', '--', path.basename(wsAbs)], up).code === 0;
+  wsIgnoredCache.set(wsAbs, { at: Date.now(), v });
+  return v;
 }
 
 // Directory listing for the workspace browser. Unlike /api/tree this speaks
@@ -892,15 +919,27 @@ async function apiDownload(res, params) {
 const QUICKOPEN_CAP = 50;
 const FILELIST_TTL = 10_000;
 const FILELIST_CAP = 50_000;
-const fileListCache = new Map(); // baseAbs → {at, files, truncated}
+const fileListCache = new Map(); // baseAbs (+ '\0ignored') → {at, files, truncated}
 
-function listFiles(baseAbs) {
-  const hit = fileListCache.get(baseAbs);
+// withIgnored: the folder picker's listing, which must offer gitignored folders
+// too (tmp/ holding an agent's work is exactly what gets opened as a
+// workspace). Git rules are lifted as in search with ignored=1, and the same
+// heavy folders stay out so it costs about what the plain listing does.
+function listFiles(baseAbs, withIgnored = false) {
+  const key = withIgnored ? baseAbs + '\0ignored' : baseAbs;
+  const hit = fileListCache.get(key);
   if (hit && Date.now() - hit.at < FILELIST_TTL) return Promise.resolve(hit);
   return new Promise((resolve) => {
     // --follow: a symlinked directory is part of the workspace the same way
     // the explorer now treats it as one, so quick open must see through it.
-    const child = spawn(rgBin || 'rg', ['--files', '--follow'], { cwd: baseAbs });
+    const args = ['--files', '--follow'];
+    // The workspace root is the ignore boundary (wsIgnoredByParent).
+    if (wsIgnoredByParent(baseAbs)) args.push('--no-ignore-parent');
+    if (withIgnored) {
+      args.push('--no-ignore-vcs');
+      for (const d of IGNORED_HEAVY_DIRS) args.push('--glob', `!**/${d}/**`);
+    }
+    const child = spawn(rgBin || 'rg', args, { cwd: baseAbs });
     let buf = '';
     let truncated = false;
     // A missing rg used to resolve to an empty list with no error, so quick
@@ -910,7 +949,7 @@ function listFiles(baseAbs) {
       const files = buf.split('\n').filter(Boolean);
       if (files.length > FILELIST_CAP) { files.length = FILELIST_CAP; truncated = true; }
       const entry = { at: Date.now(), files, truncated, error };
-      fileListCache.set(baseAbs, entry);
+      fileListCache.set(key, entry);
       resolve(entry);
     };
     child.stdout.on('data', (d) => {
@@ -1112,7 +1151,7 @@ async function apiQuickOpen(res, params) {
   const baseAbs = resolveSafe(params.get('path') || '.');
   if (!baseAbs) return sendJson(res, 400, { error: 'path escapes root' });
   const q = (params.get('q') ?? '').trim();
-  const { files, truncated, error } = await listFiles(baseAbs);
+  const { files, truncated, error } = await listFiles(baseAbs, params.get('dirs') === '1');
   if (error) return sendJson(res, 200, { files: [], truncated: false, error });
   // dirs=1 -> the command palette's folder picker. The directory set is derived
   // from the already-cached `rg --files` listing (every ancestor of every file,
@@ -1655,6 +1694,8 @@ function apiDefs(req, res, params) {
     // overload set; more of the same file crowds out other candidates.
     '--max-count', '4',
     '--max-columns', '400',
+    // The workspace root is the ignore boundary (wsIgnoredByParent).
+    ...(wsIgnoredByParent(dir) ? ['--no-ignore-parent'] : []),
     '-e', definitionPattern(name),
     '--', dir || '.',
   ], { cwd: ROOT });
@@ -1870,6 +1911,9 @@ function apiSearch(req, res, params) {
     if (!named('.env')) args.push('--glob', '!**/.env', '--glob', '!**/.env.*');
   }
   args.push('--glob', '!**/.git/**', '--glob', '!.git');
+  // The workspace root is the ignore boundary (wsIgnoredByParent): a folder the
+  // enclosing repo ignores is searched by its own rules only.
+  if (wsIgnoredByParent(dir)) args.push('--no-ignore-parent');
   // rg anchors a glob with a slash at its working directory, so it runs inside
   // the searched folder: Airflow/dags then means that folder of the workspace,
   // as in VS Code, rather than a path from the server root that never matches.
@@ -2227,10 +2271,12 @@ async function apiEditLines(req, res) {
 const GIT_MAX = 16 * 1024 * 1024;
 const GIT_SKIP = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', '__pycache__']);
 
-function git(args, cwd, input) {
+function git(args, cwd, input, env) {
   // --no-pager matters even for plumbing: a configured pager would otherwise
   // swallow stdout the moment someone sets core.pager globally.
-  const r = spawnSync('git', ['--no-pager', ...args], { cwd, encoding: 'utf8', maxBuffer: GIT_MAX, input });
+  const r = spawnSync('git', ['--no-pager', ...args], {
+    cwd, encoding: 'utf8', maxBuffer: GIT_MAX, input, env: env ? { ...process.env, ...env } : undefined,
+  });
   if (r.error) {
     const msg = r.error.code === 'ENOENT' ? 'git not found on PATH' : String(r.error.message ?? r.error);
     return { code: -1, out: '', err: msg };
@@ -2564,7 +2610,7 @@ function listWorktrees(ownerAbs) {
   return out;
 }
 
-async function findRepos(baseAbs = ROOT, depth = 2) {
+async function findRepos(baseAbs = ROOT, depth = 2, climb = true) {
   const found = [];
   const seen = new Set();
   const add = (abs, info) => {
@@ -2581,7 +2627,7 @@ async function findRepos(baseAbs = ROOT, depth = 2) {
       // directory further up behind a child that git refuses to open.
       if (info.kind !== 'worktree-broken') break;
     }
-    if (abs === ROOT) break;
+    if (abs === ROOT || !climb) break;
     const up = path.dirname(abs);
     if (up === abs) break; // filesystem root — dirname('/') is '/'
     abs = up;
@@ -3119,7 +3165,10 @@ async function apiGitRepos(res, params) {
   // deep scan exists for the picker walking the workspace it was given.
   const depth = insideRoot(baseAbs) ? wanted : Math.min(2, wanted);
 
-  for (const hit of await findRepos(baseAbs, depth)) {
+  // A workspace its enclosing repo ignores is not part of that repo's work
+  // (wsIgnoredByParent): no climb, so the panel shows the repos inside it, or
+  // "no repository", rather than the enclosing repo's whole status.
+  for (const hit of await findRepos(baseAbs, depth, !wsIgnoredByParent(baseAbs))) {
     const { abs, kind, name, gitdir, owner } = hit;
     // A submodule whose git directory is absent is not a repository this
     // server can do anything with, and it is emphatically not a worktree to be

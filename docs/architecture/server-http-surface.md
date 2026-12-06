@@ -1,7 +1,7 @@
 ---
 title: The server HTTP surface
 covers: where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified
-verified: 2026-11-30
+verified: 2026-12-06
 ---
 
 # The server HTTP surface
@@ -91,7 +91,33 @@ search for good. Because a wide-open scan can be expensive, that mode also
 excludes `node_modules` (unless the include glob names it), caps rg at 4
 threads and kills it after 30 s, reporting `truncated`. The exclude glob is
 pushed **after** the user's globs because rg lets the last matching glob win.
-Quick open and `/api/defs` still respect `.gitignore`.
+Quick open and `/api/defs` still respect `.gitignore`. The quick open folder
+picker (`/api/quickopen?dirs=1`) is the exception: it lists with
+`--no-ignore-vcs` and the same heavy-folder excludes, so a gitignored folder
+such as `tmp/<topic>` can be picked and opened as a workspace.
+
+## The workspace root is the ignore boundary
+
+A workspace opened on a folder its enclosing repo ignores (`<repo>/tmp/<topic>`
+with `tmp/` in the repo's `.gitignore`) behaves as a project of its own.
+`wsIgnoredByParent(wsAbs)` in `server/index.mjs` asks git once, from the
+workspace's parent, whether the workspace itself is ignored (cached 10 s). When
+it is:
+
+| feature | what changes |
+|---|---|
+| explorer (`/api/tree`) | the client sends `ws=<folder>`; `git check-ignore` runs with `GIT_CEILING_DIRECTORIES` at the workspace's parent, so nothing is dimmed except inside nested repos |
+| search, quick open, `/api/defs` | rg gets `--no-ignore-parent`; the workspace's own `.gitignore` files and nested repos' rules still apply |
+| source control (`/api/git/repos`) | no climb to the enclosing checkout: nested repos are listed, otherwise "no repository" |
+
+Without this the explorer dimmed every row (git reports everything under an
+ignored folder as ignored), source control showed the enclosing repo's whole
+status, and a pattern in the enclosing `.gitignore` (`*.csv`) hid files from
+search. A workspace that is not ignored gets `false` and behaves as before,
+including a subfolder workspace, where the repo's rules keep applying. The
+explorer does not apply the workspace's own `.gitignore` (git has no repo to
+read it from there); search and quick open do. Language servers use their own
+mechanism, see `language-servers.md`.
 
 ## Replace addresses the results on screen
 

@@ -111,7 +111,9 @@
   // cached on the node afterwards. Paths reported up (and sent to the API)
   // are always root-relative: the `folder` prefix is baked in at node creation.
   async function fetchChildren(path: string): Promise<TreeNode[]> {
-    const res = await fetch(`/api/tree?path=${encodeURIComponent(path)}`);
+    // ws: the workspace root is the ignore boundary, so a workspace opened on
+    // a gitignored folder (tmp/<topic>) is not dimmed by the repo around it.
+    const res = await fetch(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { msg = (await res.json()).error ?? msg; } catch { /* keep status */ }

@@ -24,6 +24,7 @@ import { bracketMatching, codeFolding, foldGutter, foldService, indentUnit } fro
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
 import { highlightSelectionMatches } from '@codemirror/search';
+import { occurrenceSource, overviewRulerSource } from './cm-overview-ruler';
 import { setting } from './settings-schema.svelte';
 import { indentFoldService } from './fold-indent';
 import { indentRainbow } from './indent-rainbow';
@@ -164,6 +165,14 @@ function rulers(cols: { col: number; color?: string }[]): Extension {
 
 // ---- everything else -----------------------------------------------------
 
+// Clicking into a word marks its other occurrences inline and as ticks on the
+// overview ruler, as VS Code does; a selection marks its text the same way.
+// Shared by every editor surface (code tab, peek, diff, merge, search editor).
+export function occurrenceHighlight(lang: string | null = null): Extension {
+  if (setting<boolean>('editor.occurrencesHighlight', lang) === false) return [];
+  return [highlightSelectionMatches({ highlightWordAroundCursor: true }), overviewRulerSource.of(occurrenceSource)];
+}
+
 export function prefsExtensions(lang: string | null): Extension {
   const out: Extension[] = [];
   const hl = setting<string>('editor.renderLineHighlight');
@@ -172,7 +181,7 @@ export function prefsExtensions(lang: string | null): Extension {
   out.push(drawSelection({ cursorBlinkRate: setting<string>('editor.cursorBlinking') === 'solid' ? 0 : 1200 }));
   if (setting<string>('editor.matchBrackets') !== 'never') out.push(bracketMatching());
   // Clicking into a word marks its other occurrences, as VS Code does.
-  if (setting<boolean>('editor.occurrencesHighlight', lang) !== false) out.push(highlightSelectionMatches({ highlightWordAroundCursor: true }));
+  out.push(occurrenceHighlight(lang));
   if (setting<string>('editor.autoClosingBrackets', lang) !== 'never') {
     out.push(closeBrackets(), Prec.high(keymap.of(closeBracketsKeymap)));
   }

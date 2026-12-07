@@ -4,11 +4,12 @@
 // What stays per pane is what depends on that pane: the tab's word-wrap
 // toggle, its save, go to definition and the peeks it opens.
 
-import type { Extension } from '@codemirror/state';
+import { Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { indentOnInput, foldKeymap } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
+import { acceptCompletion } from '@codemirror/autocomplete';
 import { expandSelection, shrinkSelection, resetSelectionHistory } from './expand-selection';
 import { selectAllOccurrences } from './select-occurrences';
 import { multiCursorMouse } from './cm-multi-cursor';
@@ -139,5 +140,12 @@ export function editingCore(): Extension {
 
 /** The shared keys as one keymap. Declare the pane's own keymap before it to win a chord. */
 export function editingKeymap(): Extension {
-  return keymap.of(editingKeys as KeyBinding[]);
+  return [acceptOnTab, keymap.of(editingKeys as KeyBinding[])];
 }
+
+// Tab accepts the highlighted suggestion while the completion list is open,
+// as in VS Code; with no list open acceptCompletion returns false and Tab falls
+// through to indentWithTab (or to the next snippet field). Highest precedence
+// so an open list also beats snippet-field Tab, matching VS Code, where the
+// suggest widget takes Tab before the snippet does.
+const acceptOnTab: Extension = Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }]));

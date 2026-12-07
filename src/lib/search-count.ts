@@ -83,7 +83,9 @@ class MatchCount implements PluginValue {
   }
 
   private sync() {
-    const field = this.view.dom.querySelector('.cm-search input[name=search]');
+    // This view's own panel only: a peek nested inside the editor carries a
+    // find box of its own, which a plain descendant query would find first.
+    const field = this.view.dom.querySelector(':scope > .cm-panels .cm-search input[name=search]');
     if (!field) {
       this.badge?.remove();
       this.badge = null;

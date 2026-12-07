@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-06
+verified: 2026-12-07
 ---
 
 # Language servers (LSP bridge and client)
@@ -28,8 +28,9 @@ done by a bridge in `server/index.mjs`.
 | `src/lib/lsp/client.ts` | `refreshServers`, `lspFor`, `attach` | one `LSPClient` per running server, for the whole page |
 | `src/lib/lsp/actions.ts` | `lspDefinition`, `lspReferences` | requests the editor makes itself, 4 s timeout |
 | `src/lib/lsp/error-lens.ts` | `errorLens`, `lineHasDiagnostic` | inline diagnostics after the line end |
-| `src/lib/lsp/peek.ts` | `peekInline`, `showPeek` | the inline peek under the line, shared by Peek Definition, Find All References and the codelens: a nested read-only editor with the main editor's theme and the file's language on the left, hits grouped by file on the right; picking a row swaps the left pane, Enter or double-click opens it, Escape closes |
+| `src/lib/lsp/peek.ts` | `peekInline`, `showPeek` | the inline peek under the line, shared by Peek Definition, Find All References and the codelens: an editable nested editor on the left (theme, language, settings-driven gutters and display, and the main editor's keys and find box from `src/lib/editor-core.ts`; Mod+S saves; F12 opens the definition in a tab, Alt+F12 or Mod+click and Shift+F12 re-aim the peek), hits grouped by file on the right; picking a row swaps the left pane, Enter or double-click opens it, F4 / Shift+F4 step through the hits, Tab moves from the list to the code; Escape closes the find box first, then the peek |
 | `src/components/server/CodeTab.svelte` | `lspCompartment` | per-tab attach |
+| `src/lib/editor-core.ts` | `editingCore`, `editingKeymap`, `editingTheme` | the editing keys (expand / shrink selection, multi-cursor, find, fold, Tab indent), find box and bracket styling shared by the main editor and the peek's code pane; a pane's own keymap goes before `editingKeymap` to win a chord |
 | `src/lib/lsp/inlay.ts` | | inlay hints for the visible lines plus 40 either side, 300 ms after typing or scrolling, gated by `editor.inlayHints.enabled` |
 | `src/lib/save-participants.ts` | | `editor.formatOnSave` and `editor.codeActionsOnSave` on the `gmd:before-save` event, at most 1.5 s per save |
 

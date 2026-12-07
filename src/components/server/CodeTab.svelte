@@ -13,26 +13,22 @@
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
   import type { Range, Text } from '@codemirror/state';
   import { unifiedMergeView, getChunks, getOriginalDoc, rejectChunk } from '@codemirror/merge';
-  import { history, historyField, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
+  import { history, historyField } from '@codemirror/commands';
   import { saveHistory, takeHistory } from '../../lib/tab-history';
   import {
-    indentOnInput,
     LanguageDescription,
     syntaxHighlighting,
     defaultHighlightStyle,
-    foldKeymap,
     language,
     highlightingFor,
   } from '@codemirror/language';
   import { highlightTree } from '@lezer/highlight';
   import { TAB_DND_MIME, PATH_DND_MIME } from '../../lib/dnd';
-  import { search, searchKeymap, getSearchQuery, searchPanelOpen } from '@codemirror/search';
-  import { matchCountBadge } from '../../lib/search-count';
+  import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { selectAllOccurrences } from '../../lib/select-occurrences';
-  import { multiCursorMouse } from '../../lib/cm-multi-cursor';
   import { dotenvCloak, setCloak, cloakState } from '../../lib/dotenv-cloak';
   import { isDotenvFile } from '../../lib/lang-dotenv';
-  import { wordHighlight, wordMatchRanges } from '../../lib/word-highlight';
+  import { wordMatchRanges } from '../../lib/word-highlight';
   import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
@@ -45,7 +41,6 @@
   import { LANGS, describeFor, shebangLang, detectPlan, acceptGuess, DETECT } from '../../lib/lang-detect';
   import { guessLanguage } from '../../lib/lang-model';
   import { PLAIN_TEXT } from '../../lib/lang-mode-list';
-  import { expandSelection, shrinkSelection, resetSelectionHistory } from '../../lib/expand-selection';
   import { formatDocumentText } from '../../lib/format-doc';
   import { formatViaServer } from '../../lib/lsp/features';
   import {
@@ -62,6 +57,7 @@
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
   import { peekInline, showPeek, hitsFromLocs } from '../../lib/lsp/peek';
+  import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
 
 
   // --- inline change gutter ---------------------------------------------------
@@ -1378,16 +1374,14 @@
         // Line numbers and fold arrows, from settings.json.
         gutterCompartment.of(gutterExtensions()),
         history(),
-        multiCursorMouse,
-        indentOnInput(),
         // Line highlight, cursor, brackets, guides, whitespace, rulers.
         prefsCompartment.of(prefsExtensions(untrack(() => languageIdFor(gitPath)))),
         indentCompartment.of(indentExtensions(untrack(() => languageIdFor(gitPath)), EditorState.create({ doc: initialDoc }).doc)),
         // Inert until the filename effect below arms it for a .env file.
         dotenvCloak,
-        search({ top: true }),
-        matchCountBadge,
-        wordHighlight,
+        // Multi-cursor, auto-indent, find box, word highlight: shared with
+        // the peek's code pane (lib/editor-core.ts).
+        editingCore(),
         // Empty until the file turns out to be tracked, and it carries the
         // change gutter with it — declared here so that gutter lands to the
         // right of the fold arrows and immediately left of the text, where VS
@@ -1406,20 +1400,10 @@
         lspCompartment.of([]),
         peekInline,
         themeCompartment.of(untrack(() => isDark) ? darkBundle : lightBundle),
-        // After the theme compartment on purpose: the syntax bundles ship their
-        // own faint .cm-matchingBracket rule, and later extensions win. Click a
-        // bracket and BOTH boundaries need to be obvious at a glance.
+        // Bracket match and find box styling, after the theme compartment on
+        // purpose (see lib/editor-core.ts).
+        editingTheme,
         EditorView.theme({
-          '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
-            backgroundColor: 'rgba(229, 133, 32, 0.35)',
-            outline: '1px solid rgba(84, 122, 255, 0.9)',
-            borderRadius: '2px',
-          },
-          '.cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket': {
-            backgroundColor: 'rgba(248, 81, 73, 0.25)',
-            outline: '1px solid rgba(248, 81, 73, 0.9)',
-            borderRadius: '2px',
-          },
           // Host-supplied marks. Faint for every conflict still in the buffer,
           // stronger for the one the merge toolbar is pointing at.
           // Where a go-to-definition landed. Loud enough to find with the eye
@@ -1503,48 +1487,15 @@
           },
         }),
         // No Mod-s here — the shell owns save.
+        // This tab's own chords, ahead of the shared set (editingKeymap below)
+        // so they win any chord both bind.
         keymap.of([
-          // Structural selection. Declared before defaultKeymap so these win
-          // the chord outright rather than depending on list order luck.
-          // Deliberately NOT bound to Mod-, which is Cmd on macOS and would
-          // shadow the platform-native select-to-line-start/end.
-          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-          // VS Code's own chord for the same pair on Windows/Linux. Left off
-          // macOS, where Alt+Shift+Arrow is native select-word-left/right.
-          { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-          { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-          // macOS swallows Ctrl+Shift+Arrow at the window-server level, so the
-          // chord above never reaches the page there. Adding Cmd clears it
-          // while keeping right = expand, left = shrink on every platform, the
-          // same direction as VS Code's Shift+Alt+Right.
-          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-          // Select all occurrences of the selection, the all-at-once form of
-          // Mod-d. Bound twice on purpose: Shift+D is the chord asked for, and
-          // Shift+L is VS Code's own — some browsers claim Shift+D for
-          // "bookmark all tabs" and never let the page see the keystroke.
-          // Declared here so it beats searchKeymap's own Mod-Shift-l below.
-          { key: 'Mod-Shift-d', preventDefault: true, run: selectAllOccurrences },
-          { key: 'Mod-Shift-l', preventDefault: true, run: selectAllOccurrences },
-          // Tab indents, Shift-Tab outdents. Without this nothing consumes Tab,
-          // so the browser falls back to native focus traversal and lands on the
-          // language picker in the corner instead of touching the document.
-          indentWithTab,
           // VS Code's Show Next / Previous Change: open the change peek on the
           // git change after or before the caret. Escape closes the peek before
           // defaultKeymap's Escape gets to collapse the selection.
           { key: 'Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, 1) },
           { key: 'Shift-Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, -1) },
           { key: 'Escape', run: closeChangePeeks },
-          ...defaultKeymap,
-          ...historyKeymap,
-          // Mod-g / Shift-Mod-g are dropped: CodeMirror calls preventDefault on
-          // them but never stops propagation, so the window-level panel toggle
-          // would fire in the same keystroke. Enter and Shift-Enter inside the
-          // find field still step through matches, so nothing is lost.
-          ...searchKeymap.filter((b) => b.key !== 'Mod-g' && b.key !== 'Shift-Mod-g'),
-          ...foldKeymap,
           { key: 'Alt-z', preventDefault: true, run: (vw) => { toggleWrap(vw); return true; } },
           // VS Code's Format Document chord, same on every platform.
           { key: 'Shift-Alt-f', preventDefault: true, run: formatDocument },
@@ -1566,12 +1517,13 @@
             run: (vw) => { void goToDefinition(vw, vw.state.selection.main.head); return true; },
           },
         ]),
+        // Expand / shrink selection, select all occurrences, Tab indent, the
+        // defaults, undo, find and fold: shared with the peek's code pane.
+        editingKeymap(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
             value = withEol(u.state.doc);
             pushOutline(u.view);
-            // The ladder holds document offsets; an edit invalidates them.
-            resetSelectionHistory(u.view);
             scheduleDetect();
           }
           if (
@@ -1590,54 +1542,7 @@
             lineHeight: 'var(--gmd-editor-line-height, 1.4)',
             overflow: 'auto',
           },
-          // Float the find box instead of docking it. Left in the flex flow a
-          // panel shrinks .cm-scroller, which both pushes the text down and
-          // desyncs the overview ruler: it scales by scroller
-          // clientHeight while the rail spans the full container, so every tick
-          // lands short by the panel's height. Out of flow fixes both at once.
-          // Ported from the markdown pane, which has floated since v0.7.0.
-          // Colors live in editor-theme.ts (Compartment-swapped light/dark).
-          '.cm-panels': { backgroundColor: 'transparent', border: 'none' },
-          '.cm-panels.cm-panels-top': { borderBottom: 'none' },
-          '.cm-panel.cm-search': {
-            position: 'absolute',
-            top: '8px',
-            right: '30px',
-            maxWidth: '460px',
-            padding: '6px 8px',
-            backdropFilter: 'blur(8px)',
-            WebkitBackdropFilter: 'blur(8px)',
-            borderRadius: '6px',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: '4px',
-            fontSize: '12px',
-            zIndex: '15',
-          },
-          '.cm-panel.cm-search input.cm-textfield': {
-            padding: '2px 6px',
-            fontSize: '12px',
-            minWidth: '180px',
-            borderRadius: '4px',
-          },
-          '.cm-panel.cm-search button[name]': {
-            padding: '2px 8px',
-            fontSize: '11px',
-            border: '1px solid transparent',
-            borderRadius: '3px',
-            background: 'transparent',
-            cursor: 'pointer',
-            color: 'inherit',
-          },
-          '.cm-panel.cm-search label': {
-            fontSize: '11px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '2px',
-          },
-          '.cm-panel.cm-search br': { display: 'none' },
+          // The find box's floating layout lives in editingTheme (lib/editor-core.ts).
         }),
         // Change gutter + peek panel. In the editor theme rather than the
         // component stylesheet because every element it targets is rendered by

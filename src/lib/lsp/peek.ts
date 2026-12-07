@@ -3,22 +3,27 @@
 // CodeMirror view carrying the main editor's theme and the file's language, so
 // the code reads in the same colours as the code around it. It is editable:
 // it shares its text with the file's tab when one is open (./doc-share), gets
-// the language server's hover and lens, and Mod+S saves that file. The
+// the language server's hover and lens, and Mod+S saves that file. Its
+// editing keys, find box, gutters and display settings come from the same
+// shared set as the main editor (../editor-core, ../editor-prefs). The
 // right pane lists every location grouped by file; picking a row swaps the
 // left pane to that file and line. Not the git change peek (`gmd-peek`), which
 // is a different widget entirely.
 
 import { StateField, StateEffect, Prec, EditorState, Text, Compartment, type Extension } from '@codemirror/state';
 import {
-  EditorView, Decoration, WidgetType, keymap, lineNumbers, ViewPlugin, drawSelection, highlightActiveLine,
+  EditorView, Decoration, WidgetType, keymap, ViewPlugin,
   type DecorationSet, type ViewUpdate,
 } from '@codemirror/view';
-import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
+import { history } from '@codemirror/commands';
+import { searchPanelOpen, closeSearchPanel } from '@codemirror/search';
 import { describeFor } from '../lang-detect';
+import { editingCore, editingKeymap, editingTheme } from '../editor-core';
+import { gutterExtensions, prefsExtensions, indentExtensions } from '../editor-prefs';
 import { shareDoc, liveText, tabOwns, saveViaTab, fromShare } from './doc-share';
-import { lspFor, type Conn } from './client';
+import { lspFor, languageIdFor, type Conn } from './client';
 import { referencesLens } from './lens';
-import { lspDefinition, type LspLoc } from './actions';
+import { lspDefinition, lspReferences, type LspLoc } from './actions';
 import { overviewRuler, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 
 export interface PeekHit { path: string; line: number; text: string; cols?: [number, number][] }
@@ -213,6 +218,9 @@ class Peek {
     // A move with a button held is a drag, which CodeMirror follows from the
     // document, so those still go through.
     box.addEventListener('mousemove', (e) => { if (e.buttons === 0) e.stopPropagation(); });
+    // Escape in the find box closes the box (the search panel's own binding)
+    // and then bubbles; it ends here so nothing further up acts on it too.
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
     box.addEventListener('mouseenter', () => {
       outer.dom.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }));
     });
@@ -302,14 +310,16 @@ class Peek {
     });
   }
 
-  // Mod+click on a symbol in the left pane: the peek moves to its definition.
-  private async gotoDef(v: EditorView, pos: number) {
+  // Mod+click or Alt+F12 on a symbol in the left pane: the peek moves to its
+  // definition. F12 (`full`) opens the definition in its own tab instead.
+  private async gotoDef(v: EditorView, pos: number, full = false) {
     const ls = this.ls;
     if (!ls) return;
     const hit = (await lspDefinition(ls.conn, ls.uri, v, pos).catch(() => []))[0];
     if (!hit) return;
     const w = v.state.wordAt(pos);
     const end = hit.endLine === hit.line ? hit.endCol : hit.col;
+    if (full) { openAt(hit.path, hit.line, undefined, [hit.col, end]); return; }
     this.move({
       ...this.spec,
       kind: 'def',
@@ -317,6 +327,29 @@ class Peek {
       hits: [{ path: hit.path, line: hit.line, text: '', cols: [[hit.col, end]] }],
       truncated: false,
     });
+  }
+
+  // Shift+F12 in the left pane: the peek shows the references of the symbol
+  // under the caret, as a peek inside VS Code's peek does.
+  private async refsAt(v: EditorView, pos: number) {
+    const ls = this.ls;
+    if (!ls) return;
+    const locs = await lspReferences(ls.conn, ls.uri, v, pos).catch(() => [] as LspLoc[]);
+    const hits = (await hitsFromLocs(locs)).sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
+    if (!hits.length) return;
+    const w = v.state.wordAt(pos);
+    this.move({ ...this.spec, kind: 'refs', name: w ? v.state.sliceDoc(w.from, w.to) : this.spec.name, hits, truncated: false, def: undefined });
+  }
+
+  // F4 / Shift+F4: the next or previous location, wrapping, as VS Code's
+  // Go to Next / Previous Reference. Walks the rows on screen; a folded group
+  // is skipped, and a peek with no list walks every hit.
+  step(dir: 1 | -1) {
+    const vis = this.list ? this.visible() : this.spec.hits.map((_, i) => i);
+    if (!vis.length) return;
+    const at = vis.indexOf(this.st.sel);
+    const next = at < 0 ? 0 : (at + dir + vis.length) % vis.length;
+    void this.select(vis[next]);
   }
 
   // Mod+S: through the file's tab when one is open (that is what clears its
@@ -448,6 +481,19 @@ class Peek {
       if (hit) openAt(hit.path, hit.line, this.spec.name);
       return;
     }
+    if (k === 'F4') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.step(e.shiftKey ? -1 : 1);
+      return;
+    }
+    // Tab moves to the code pane; Mod+clicking or clicking a row moves back.
+    if (k === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.inner?.focus();
+      return;
+    }
     if (k === 'ArrowLeft' || k === 'ArrowRight') {
       e.preventDefault();
       e.stopPropagation();
@@ -486,15 +532,22 @@ class Peek {
     }
   }
 
-  private innerExtensions(lang: Extension, path: string): Extension {
+  private innerExtensions(lang: Extension, path: string, doc: Text): Extension {
+    const langId = languageIdFor(path);
     return [
-      lineNumbers(),
+      // Line numbers and fold arrows, as settings.json has them.
+      gutterExtensions(),
       history(),
-      // The outer editor's drawSelection hides the native caret and selection
-      // in every .cm-line below it, these included; this pane draws its own.
-      drawSelection(),
-      highlightActiveLine(),
+      // Active line, cursor, brackets, guides, whitespace and rulers from
+      // settings.json. Its drawSelection matters beyond the setting: the outer
+      // editor's drawSelection hides the native caret and selection in every
+      // .cm-line below it, these included, so this pane draws its own.
+      prefsExtensions(langId),
+      indentExtensions(langId, doc),
+      // Wrapped when the editor it hangs in is.
+      this.outer.contentDOM.classList.contains('cm-lineWrapping') ? EditorView.lineWrapping : [],
       this.spec.theme,
+      editingTheme,
       innerTheme,
       lang,
       markField,
@@ -502,10 +555,21 @@ class Peek {
       shareDoc(path, 'peek'),
       this.lspSlot.of([]),
       Prec.highest(keymap.of([
-        { key: 'Escape', run: () => { this.close(); return true; } },
+        // As in VS Code: the first Escape closes the find box, the next the peek.
+        { key: 'Escape', run: (v) => { if (searchPanelOpen(v.state)) closeSearchPanel(v); else this.close(); return true; } },
         { key: 'Mod-s', preventDefault: true, run: () => { void this.save(path); return true; } },
+        { key: 'F4', preventDefault: true, run: () => { this.step(1); return true; } },
+        { key: 'Shift-F4', preventDefault: true, run: () => { this.step(-1); return true; } },
+        { key: 'F12', preventDefault: true, run: (v) => { void this.gotoDef(v, v.state.selection.main.head, true); return true; } },
+        { key: 'Alt-F12', preventDefault: true, run: (v) => { void this.gotoDef(v, v.state.selection.main.head); return true; } },
+        ...['Shift-F12', 'Shift-Alt-F12'].map((key) => ({
+          key, preventDefault: true, run: (v: EditorView) => { void this.refsAt(v, v.state.selection.main.head); return true; },
+        })),
       ])),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      // The main editor's keys: expand / shrink selection, multi-cursor, find
+      // (Mod+F, F3, Enter in the box), comment, indent, fold, undo.
+      editingCore(),
+      editingKeymap(),
       // A file with no open tab keeps its edits here until saved or discarded.
       EditorView.updateListener.of((u) => {
         if (!u.docChanged || tabOwns(path)) return;
@@ -558,10 +622,8 @@ class Peek {
         try { lang = desc.support ?? (await desc.load()); } catch { /* plain text */ }
       }
       if (seq !== this.seq || !this.inner) return;
-      inner.setState(EditorState.create({
-        doc: Text.of((content ?? `Could not load ${hit.path}`).split('\n')),
-        extensions: this.innerExtensions(lang, hit.path),
-      }));
+      const doc = Text.of((content ?? `Could not load ${hit.path}`).split('\n'));
+      inner.setState(EditorState.create({ doc, extensions: this.innerExtensions(lang, hit.path, doc) }));
       this.innerPath = hit.path;
       void this.attachLsp(hit.path);
     }

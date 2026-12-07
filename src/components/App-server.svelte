@@ -73,6 +73,9 @@
     // Present on kind === 'search' tabs (search editor): the query only. The
     // results are re-run from it on every mount, never stored.
     search?: SearchOpts;
+    // Search editor only: result lines edited and not yet written to their
+    // files. Not persisted; it drives the dirty dot and the close prompt.
+    edited?: boolean;
   }
 
   import OutlinePanel from './server/OutlinePanel.svelte';
@@ -1203,7 +1206,7 @@
           untitled: t.untitled,
           // Untitled buffers live nowhere else; dirty files carry their draft.
           content: t.untitled && t.content.length <= DRAFT_CAP ? t.content : undefined,
-          draft: !t.untitled && isDirty(t) && t.content.length <= DRAFT_CAP ? t.content : undefined,
+          draft: !t.untitled && t.kind !== 'search' && isDirty(t) && t.content.length <= DRAFT_CAP ? t.content : undefined,
         })),
       })),
     };
@@ -1429,6 +1432,7 @@
   }));
 
   function isDirty(t: Tab): boolean {
+    if (t.kind === 'search') return !!t.edited;
     return !t.binary && !t.error && t.content !== t.savedContent;
   }
 
@@ -2268,6 +2272,10 @@
     const tab = g.tabs[idx];
     if (!force && isDirty(tab) && !window.confirm(`${tab.name} has unsaved changes. Close anyway?`)) return;
     g.tabs.splice(idx, 1);
+    // A closed search editor's unsaved edits go with it. Cleared after the tab
+    // unmounts, since its teardown stores them, so a later tab given the same
+    // gmd-search:<n> name never shows them again.
+    if (tab.kind === 'search') setTimeout(() => { if (!groups.some((x) => x.tabs.some((t) => t.path === path))) patchTabView(path, { edits: undefined }); });
     if (g.activePath === path) {
       g.activePath = g.tabs[Math.min(idx, g.tabs.length - 1)]?.path ?? null;
     }
@@ -2821,6 +2829,16 @@
         void saveTab(t).then(() => window.dispatchEvent(new CustomEvent('gmd:git-refresh')));
         return true;
       },
+      dirty: (path) => {
+        const t = textTab(path);
+        return !!t && isDirty(t);
+      },
+      saveAndWait: async (path) => {
+        const t = textTab(path);
+        if (!t) return false;
+        await saveTab(t);
+        return !isDirty(t);
+      },
     });
     return () => {
       dropShareHost();
@@ -3194,6 +3212,7 @@
                       autofocus={focusSearchPath === at.path}
                       onFocused={() => { focusSearchPath = null; }}
                       onChange={(next) => { at.search = next; at.name = searchTabName(next.q); }}
+                      onDirty={(d) => { at.edited = d; }}
                       onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />
                   {:else if at.kind === 'settings'}

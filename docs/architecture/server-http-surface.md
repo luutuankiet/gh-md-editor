@@ -1,7 +1,7 @@
 ---
 title: The server HTTP surface
 covers: where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified
-verified: 2026-12-06
+verified: 2026-12-07
 ---
 
 # The server HTTP surface
@@ -122,6 +122,14 @@ mechanism, see `language-servers.md`.
 ## Replace addresses the results on screen
 
 `POST /api/replace` (`apiReplace` in `server/index.mjs`) never re-runs the search. The client sends the exact matches it is showing, by line and UTF-16 column, and the server re-finds each one with a JS regex built from the same query and options. A match whose span no longer lines up (the line was edited since the search, or Rust and JS regex disagree on the pattern) is counted as skipped, never written. Files are written one at a time through `commitTemp`, so symlinks and CRLF line endings survive, and a file that is not valid UTF-8 is refused. The client's preview uses a twin of the replacement rules in `src/lib/search-replace.ts`; change both together. After a replace the panel fires `gmd:git-refresh`, because no focus event follows a write the window made itself: clean open tabs reload, dirty ones get the "changed on disk" banner.
+
+## The search editor writes lines, guarded by their shown text
+
+`POST /api/edit-lines` (`apiEditLines` in `server/index.mjs`) takes `{files: [{path, lines: [{line, from, to}]}]}` from the search editor tab (`src/components/server/SearchEditorTab.svelte`). `from` is the line's text as the search showed it; a line whose text on disk is no longer `from` is skipped, never overwritten. Each file's reply carries `skippedLines: [{line, reason}]` (changed on disk, file now shorter, a line break in `to`, malformed), which the tab lists in its summary. Line endings, CRLF and a missing final newline included, are kept, and the write goes through `commitTemp`.
+
+The server is only half of it. A file open in a tab never reaches this endpoint: the search editor puts the lines into that tab's buffer through `src/lib/lsp/doc-share.ts` (`tabText`, `setTabText`) after checking them against the buffer, and saves through the tab's own save (`saveViaTabAndWait`, which is `saveTab` with its mtime conflict check). A tab that already had unsaved edits gets the lines but is not saved, so nothing the user did not ask to write reaches disk.
+
+Unsaved result edits survive a tab switch and a reload: the editor is destroyed on every switch and searches again on mount, so on destroy it stores them in the tab view state (`edits` in `src/lib/tab-view-state.svelte.ts`) and the next search lays each one back onto the line with the same path, line number and original text. Edits the new results do not show stay held, still count as unsaved and are still written by Apply; only Discard drops them.
 
 ## Scope is a parameter, never a re-derivation
 

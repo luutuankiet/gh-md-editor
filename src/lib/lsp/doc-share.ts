@@ -17,6 +17,10 @@ export interface ShareHost {
   setContent(path: string, text: string): boolean;
   /** Saves the open tab for `path`; false when no tab has it. */
   save(path: string): boolean;
+  /** True when the open tab for `path` has unsaved changes. */
+  dirty?(path: string): boolean;
+  /** Saves the open tab for `path` and resolves true once its buffer is on disk. */
+  saveAndWait?(path: string): Promise<boolean>;
 }
 
 type Role = 'main' | 'peek';
@@ -68,6 +72,17 @@ export function setTabText(path: string, text: string): boolean {
 
 export function saveViaTab(path: string): boolean {
   return host?.save(path) ?? false;
+}
+
+/** True when the open tab for `path` holds edits not yet on disk. */
+export function tabDirty(path: string): boolean {
+  return host?.dirty?.(path) ?? false;
+}
+
+/** Saves the open tab for `path` through the tab's own save (its conflict
+ *  check included); resolves false when no tab has it or the save failed. */
+export async function saveViaTabAndWait(path: string): Promise<boolean> {
+  return (await host?.saveAndWait?.(path)) ?? false;
 }
 
 function forward(u: ViewUpdate, path: string) {

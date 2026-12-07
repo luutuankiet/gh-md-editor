@@ -2188,7 +2188,8 @@ async function apiReplace(req, res) {
 // --- search editor: write edited result lines back -------------------------
 //
 //   POST /api/edit-lines  {files: [{path, lines: [{line, from, to}]}]}
-//   → {changed, files: [{path, changed, skipped, error?}]}
+//   → {changed, files: [{path, changed, skipped, skippedLines, error?}]}
+//   skippedLines: [{line, reason}], one per line not written.
 //
 // Each edited line names the text the search showed (from) and the text to
 // write (to). A line whose text on disk is no longer `from` is skipped, never
@@ -2205,11 +2206,15 @@ async function editLinesInFile(rel, lines) {
   }
   const parts = text.split(/(\r\n|\n|\r)/);
   let changed = 0;
-  let skipped = 0;
+  const skippedLines = [];
   for (const l of lines) {
     const idx = (l.line - 1) * 2;
-    if (!Number.isInteger(l.line) || l.line < 1 || typeof l.from !== 'string' || typeof l.to !== 'string'
-      || /[\r\n]/.test(l.to) || parts[idx] !== l.from) { skipped++; continue; }
+    let reason = null;
+    if (!Number.isInteger(l.line) || l.line < 1 || typeof l.from !== 'string' || typeof l.to !== 'string') reason = 'malformed edit';
+    else if (/[\r\n]/.test(l.to)) reason = 'a line break cannot be written';
+    else if (idx >= parts.length) reason = 'the file is now shorter';
+    else if (parts[idx] !== l.from) reason = 'the line changed on disk since the search';
+    if (reason) { skippedLines.push({ line: l.line, reason }); continue; }
     parts[idx] = l.to;
     changed++;
   }
@@ -2223,7 +2228,7 @@ async function editLinesInFile(rel, lines) {
       throw e;
     }
   }
-  return { path: rel, changed, skipped };
+  return { path: rel, changed, skipped: skippedLines.length, skippedLines };
 }
 
 async function apiEditLines(req, res) {

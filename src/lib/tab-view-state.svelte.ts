@@ -44,6 +44,11 @@ export interface TabViewState {
   // wrap or font size changes, and wrap is now per-tab and can differ from what
   // it was when the offset was written.
   anchor?: { line: number; off: number };
+  // Search editor: result lines edited and not yet written to their files.
+  // The editor is destroyed on every tab switch and its results re-run on
+  // mount, so the edits wait here and are laid back onto any line that still
+  // shows the same original text.
+  edits?: Array<{ path: string; line: number; orig: string; to: string }>;
   // Plain-DOM scrollers with no document behind them — the markdown preview,
   // the hunk columns, the commit rows — have nothing to anchor to, so they keep
   // pixels. `aux` is the second scroller in the tabs that have two.

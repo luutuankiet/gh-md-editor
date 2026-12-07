@@ -11,7 +11,7 @@
   //
   // The tab holds only the query. Results are re-derived on every mount (a
   // reload, a tab switch back) from /api/search, never cached.
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { EditorView, Decoration, WidgetType, keymap, drawSelection, type DecorationSet } from '@codemirror/view';
   import { Annotation, ChangeSet, EditorState, Transaction, StateEffect, StateField, type ChangeSpec, type Range } from '@codemirror/state';
   import { codeFolding, foldGutter, foldKeymap, foldService, foldAll, unfoldAll } from '@codemirror/language';
@@ -26,6 +26,7 @@
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
   import { DEFAULT_CONTEXT, IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
+  import { tabText, setTabText, tabDirty, saveViaTabAndWait } from '../../lib/lsp/doc-share';
 
   let {
     search,
@@ -35,6 +36,7 @@
     onFocused,
     onChange,
     onOpen,
+    onDirty,
   }: {
     search: SearchOpts;
     folder?: string;
@@ -43,6 +45,7 @@
     onFocused?: () => void;
     onChange: (next: SearchOpts) => void;
     onOpen: (path: string, line: number, col?: [number, number]) => void;
+    onDirty?: (dirty: boolean) => void;
   } = $props();
 
   // Header fields are a local draft; Enter (or a toggle) commits them to the
@@ -245,48 +248,161 @@
   let saving = $state(false);
   let saveNote = $state<string | null>(null);
 
+  // Splits text into lines and the breaks between them, so a line can be
+  // swapped without touching any line ending. Same split as the server's.
+  const splitKeep = (t: string) => t.split(/(\r\n|\n|\r)/);
+
+  // Writes every edited line into its file. A file open in a tab is edited in
+  // that tab's buffer and saved through the tab's own save, so the tab shows
+  // the change and its conflict check runs; any other file goes to the server,
+  // which writes a line only while it still reads as the search showed it.
+  // A line that no longer matches is skipped with its reason, never forced.
   async function saveEdits(): Promise<boolean> {
     if (!view || saving) return true;
     const v = view;
     const set = v.state.field(dirtyField);
-    if (!set.size) return true;
-    const byPath = new Map<string, Array<{ n: number; line: number; from: string; to: string }>>();
-    for (const n of set) {
+    if (!set.size && !waiting.length) return true;
+    // n: the doc line showing the edit; absent for an edit held off screen.
+    type Edit = { n?: number; line: number; from: string; to: string; held?: Held };
+    const byPath = new Map<string, Edit[]>();
+    const add = (path: string, e: Edit) => { const list = byPath.get(path) ?? []; list.push(e); byPath.set(path, list); };
+    const shownKeys = new Set<string>();
+    for (const n of [...set].sort((a, b) => a - b)) {
       const m = lineMap[n];
       if (!m || m.pre == null || m.orig == null) continue;
-      const to = v.state.doc.line(n).text.slice(m.pre);
-      const list = byPath.get(m.path) ?? [];
-      list.push({ n, line: m.line, from: m.orig, to });
-      byPath.set(m.path, list);
+      shownKeys.add(heldKey(m));
+      add(m.path, { n, line: m.line, from: m.orig, to: v.state.doc.line(n).text.slice(m.pre) });
     }
+    for (const h of waiting) if (!shownKeys.has(heldKey(h))) add(h.path, { line: h.line, from: h.orig, to: h.to, held: h });
     saving = true;
     saveNote = null;
+    let written = 0;
+    const writtenFiles = new Set<string>();
+    let inTabs = 0;
+    const inTabFiles = new Set<string>();
+    const skips: Array<{ path: string; line: number; why: string }> = [];
+    // Lines now in the file (or in its open tab): their shown text becomes the
+    // new original, so they stop reading as edited.
+    const landedHeld = new Set<Held>();
+    const landed = (l: Edit) => {
+      if (l.held) { landedHeld.add(l.held); return; }
+      const m = l.n == null ? null : lineMap[l.n];
+      if (m) m.orig = l.to;
+    };
     try {
-      const files = [...byPath].map(([path, lines]) => ({ path, lines: lines.map(({ line, from, to }) => ({ line, from, to })) }));
-      const res = await fetch('/api/edit-lines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ files }) });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) { saveNote = body?.error ?? `HTTP ${res.status}`; return true; }
-      // A line the server wrote now reads as the file does. A skipped line
-      // stays marked, so it is not lost.
-      let skipped = 0;
-      for (const r of body.files ?? []) {
-        const lines = byPath.get(r.path) ?? [];
-        if (r.skipped || r.error) { skipped += r.skipped ?? lines.length; continue; }
-        for (const l of lines) { const m = lineMap[l.n]; if (m) m.orig = l.to; }
+      const toServer: Array<[string, Edit[]]> = [];
+      for (const [path, lines] of byPath) {
+        const buf = tabText(path);
+        if (buf == null) { toServer.push([path, lines]); continue; }
+        const parts = splitKeep(buf);
+        const ok: Edit[] = [];
+        for (const l of lines) {
+          const idx = (l.line - 1) * 2;
+          if (parts[idx] !== l.from) { skips.push({ path, line: l.line, why: 'the open tab has different text on this line' }); continue; }
+          parts[idx] = l.to;
+          ok.push(l);
+        }
+        if (!ok.length) continue;
+        // A tab with unsaved edits of its own gets the lines in its buffer but
+        // is not saved: saving would also write edits nobody asked to write.
+        const hadEdits = tabDirty(path);
+        setTabText(path, parts.join(''));
+        ok.forEach(landed);
+        if (hadEdits) { inTabs += ok.length; inTabFiles.add(path); continue; }
+        if (await saveViaTabAndWait(path)) { written += ok.length; writtenFiles.add(path); }
+        else { inTabs += ok.length; inTabFiles.add(path); }
       }
-      if (view === v) v.dispatch({ effects: recheck.of(null) });
-      const nFiles = (body.files ?? []).filter((f: any) => f.changed).length;
-      saveNote = `Saved ${body.changed} line${body.changed === 1 ? '' : 's'} in ${nFiles} file${nFiles === 1 ? '' : 's'}`
-        + (skipped ? `; ${skipped} not saved because the file changed since the search (search again to refresh)` : '');
-      // Open tabs re-check the disk: clean ones reload, dirty ones warn.
-      window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+      if (toServer.length) {
+        const files = toServer.map(([path, lines]) => ({ path, lines: lines.map(({ line, from, to }) => ({ line, from, to })) }));
+        const res = await fetch('/api/edit-lines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ files }) });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+        for (const r of body.files ?? []) {
+          const lines = byPath.get(r.path) ?? [];
+          const bad = new Map<number, string>((r.skippedLines ?? []).map((s: { line: number; reason: string }) => [s.line, s.reason]));
+          for (const l of lines) {
+            const why = r.error ?? bad.get(l.line);
+            if (why) skips.push({ path: r.path, line: l.line, why });
+            else { landed(l); written++; writtenFiles.add(r.path); }
+          }
+        }
+      }
     } catch (e) {
-      saveNote = String((e as Error)?.message ?? e);
+      skips.push({ path: '', line: 0, why: String((e as Error)?.message ?? e) });
     } finally {
       saving = false;
     }
+    const s = (n: number) => (n === 1 ? '' : 's');
+    const parts: string[] = [];
+    parts.push(`Wrote ${written} line${s(written)} in ${writtenFiles.size} file${s(writtenFiles.size)}`);
+    if (inTabs) parts.push(`${inTabs} line${s(inTabs)} put into ${inTabFiles.size} open tab${s(inTabFiles.size)} with unsaved changes; save ${inTabFiles.size === 1 ? 'that tab' : 'those tabs'} to write them`);
+    if (skips.length) {
+      const why = skips.slice(0, 3).map((k) => (k.path ? `${shown(k.path)}:${k.line} ${k.why}` : k.why)).join('; ');
+      parts.push(`${skips.length} skipped (${why}${skips.length > 3 ? '; ...' : ''}); skipped lines stay marked`);
+    }
+    const note = parts.join('. ') + '.';
+    if (landedHeld.size) waiting = waiting.filter((h) => !landedHeld.has(h));
+    if (view !== v) return true;
+    v.dispatch({ effects: recheck.of(null) });
+    // Nothing left unsaved: search again so the results show the files as
+    // they now are. A skipped edit keeps the results as they are, so the
+    // edit is not lost; Discard searches again.
+    if (!v.state.field(dirtyField).size && !waiting.length && (written || inTabs)) run();
+    saveNote = note;
+    // Open tabs re-check the disk: clean ones reload, dirty ones warn.
+    window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
     return true;
   }
+
+  // Edited lines not in the document right now: edits made before the tab
+  // was left (the editor is destroyed on every tab switch and searches again
+  // on mount), and edits carried across a new search. Each search lays them
+  // back onto any line that shows the same file line with the same original
+  // text; the rest stay here, still counted as unsaved and still written by
+  // Apply. Only Discard drops them.
+  type Held = { path: string; line: number; orig: string; to: string };
+  // svelte-ignore state_referenced_locally
+  let waiting = $state<Held[]>(tabViewOf(viewKey)?.edits ?? []);
+  const heldKey = (e: { path: string; line: number }) => `${e.path}\n${e.line}`;
+  function pendingEdits(v: EditorView): Held[] {
+    const out: Held[] = [];
+    for (const n of [...v.state.field(dirtyField)].sort((a, b) => a - b)) {
+      const m = lineMap[n];
+      if (m && m.pre != null && m.orig != null) out.push({ path: m.path, line: m.line, orig: m.orig, to: v.state.doc.line(n).text.slice(m.pre) });
+    }
+    return out;
+  }
+  // Every unsaved edit, in the document or not; a line in the document wins.
+  function allEdits(v: EditorView | null): Held[] {
+    const byKey = new Map<string, Held>();
+    for (const e of waiting) byKey.set(heldKey(e), e);
+    if (v) for (const e of pendingEdits(v)) byKey.set(heldKey(e), e);
+    return [...byKey.values()];
+  }
+  function layBackEdits(v: EditorView) {
+    if (!waiting.length) return;
+    const at = new Map<string, number>();
+    lineMap.forEach((m, n) => { if (m && m.pre != null && m.orig != null) at.set(heldKey(m), n); });
+    const changes: ChangeSpec[] = [];
+    const rest: Held[] = [];
+    for (const e of waiting) {
+      const n = at.get(heldKey(e));
+      const m = n == null ? null : lineMap[n];
+      if (n == null || !m || m.orig !== e.orig) { rest.push(e); continue; }
+      const ln = v.state.doc.line(n);
+      changes.push({ from: ln.from + m.pre!, to: ln.to, insert: e.to });
+    }
+    waiting = rest;
+    // Not undoable: undo would otherwise step back past the restore and
+    // silently drop edits made before the search ran again.
+    if (changes.length) v.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+  }
+  // The tab's dirty dot: any unsaved edit, shown or held.
+  let wasDirty = false;
+  $effect(() => {
+    const d = dirtyCount + waiting.length > 0;
+    if (d !== wasDirty) { wasDirty = d; onDirty?.(d); }
+  });
 
   // One cache per page load: a grammar loads once however many tabs ask.
   const langCache = new Map<string, Promise<LanguageSupport | null>>();
@@ -323,8 +439,11 @@
   // cut: the server stopped at its per-file cap; the file has more matches.
   type FileHits = { path: string; hits: Hit[]; cut?: number };
 
-  function run() {
+  // discard: drop every unsaved edit; any other search keeps them (above).
+  function run(discard = false) {
     if (!view) return;
+    waiting = discard ? [] : allEdits(view);
+    if (discard) patchTabView(viewKey, { edits: undefined });
     ctrl?.abort();
     const my = ++gen;
     const o = { ...search };
@@ -417,6 +536,7 @@
       for (const p of pending) void highlightFile(my, p.f, p.lns, p.prefix);
       if (done && !restored) {
         restored = true;
+        layBackEdits(v);
         const a = tabViewOf(viewKey)?.anchor;
         if (a) requestAnimationFrame(() => view && my === gen && applyScrollAnchor(view, a));
       }
@@ -514,7 +634,8 @@
   // Re-run whenever the committed query changes (Enter, a toggle, a reload).
   $effect(() => {
     search.q; search.matchCase; search.word; search.regex; search.include; search.exclude; search.ignored; search.context; search.limit;
-    if (view) run();
+    // Untracked: run() reads the held edits, which must not trigger a search.
+    if (view) untrack(() => run());
   });
 
   onMount(() => {
@@ -541,7 +662,11 @@
           highlightSelectionMatches(),
           overviewRuler([matchTicks]),
           keymap.of([
-            { key: 'Enter', run: (v) => openAt(v.state.selection.main.head) },
+            // Enter is swallowed: result lines are editable and a line break
+            // cannot be written, so it neither adds a line nor opens the file.
+            // Mod+Enter opens, beside F12, a double-click and Mod+click.
+            { key: 'Enter', run: () => true },
+            { key: 'Mod-Enter', run: (v) => openAt(v.state.selection.main.head) },
             { key: 'F12', run: (v) => openAt(v.state.selection.main.head) },
             // VS Code's search editor keys: F4 selects matches (context lines
             // skipped), Ctrl+Shift+R searches again, Alt+L toggles context.
@@ -602,6 +727,8 @@
     if (view) {
       const anchor = readScrollAnchor(view);
       if (anchor) patchTabView(viewKey, { anchor });
+      const edits = allEdits(view);
+      patchTabView(viewKey, { edits: edits.length ? edits : undefined });
       view.destroy();
       view = null;
     }
@@ -651,15 +778,15 @@
         {:else if done.limit < MAX_LIMIT}<span>Showing the first {done.limit.toLocaleString()}. <button class="link" onclick={() => commit({ limit: nextLimit })}>Search again showing up to {nextLimit.toLocaleString()}</button></span>
         {:else}<span>Showing the first {done.limit.toLocaleString()}, the most a search returns.</span>{/if}
       {/if}
-      {#if dirtyCount}
-        <span class="dirty">{dirtyCount} edited line{dirtyCount === 1 ? '' : 's'}
-          <button class="link" disabled={saving} onclick={() => void saveEdits()}>Save to files</button>
-          <button class="link" disabled={saving} onclick={() => run()}>Discard</button></span>
+      {#if dirtyCount + waiting.length}
+        <span class="dirty">{dirtyCount + waiting.length} edited line{dirtyCount + waiting.length === 1 ? '' : 's'}{#if waiting.length && !running} ({waiting.length} not shown by this search){/if}
+          <button class="apply" disabled={saving} title="Write the edited lines into their files (Ctrl/Cmd+S)" onclick={() => void saveEdits()}>{saving ? 'Applying...' : 'Apply'}</button>
+          <button class="link" disabled={saving} title="Drop every unsaved edit and search again" onclick={() => run(true)}>Discard</button></span>
       {:else if saveNote}<span>{saveNote}</span>{/if}
       <span class="hint">
         <button class="link" title="Collapse all files (Ctrl+Alt+[)" onclick={() => view && foldAll(view)}>Collapse all</button>
         <button class="link" title="Expand all files (Ctrl+Alt+])" onclick={() => view && unfoldAll(view)}>Expand all</button>
-        Double-click to open; edit result text and Ctrl/Cmd+S to save it into the files</span>
+        Double-click, F12 or Ctrl/Cmd+Enter to open; edit result text, then Apply or Ctrl/Cmd+S to write it into the files</span>
     </div>
   </div>
   <div class="se-body" bind:this={host}>
@@ -683,7 +810,10 @@
   button.on { border-color: #007fd4; background: rgba(0, 127, 212, 0.25); color: #fff; }
   .status { font-size: 12px; color: #888; display: flex; gap: 12px; }
   .status .hint { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-  .status .dirty { color: #4daafc; display: flex; gap: 8px; }
+  .status .dirty { color: #4daafc; display: flex; gap: 8px; align-items: center; }
+  .status .apply { background: #0e639c; color: #fff; border-color: #0e639c; padding: 0 8px; }
+  .status .apply:hover { background: #1177bb; }
+  .status .apply:disabled { opacity: 0.6; cursor: default; }
   .err { color: #f48771; white-space: pre-wrap; font-family: var(--mono, monospace); }
   .status .link { background: none; border: 0; padding: 0; color: #4daafc; cursor: pointer; font: inherit; text-decoration: underline; }
   .se-body { flex: 1; min-height: 0; position: relative; }

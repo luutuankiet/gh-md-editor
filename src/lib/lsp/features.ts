@@ -407,8 +407,12 @@ const hoverCard = hoverTooltip(async (view, pos) => {
   const [hover, fixes] = await Promise.all([hoverP, fixesP]);
   // Checked again: the pointer may have entered a peek while the server answered.
   if (overPeek(view) || (!hover && !diags.length)) return null;
-  const from = diags.length ? Math.min(...diags.map((x) => x.from)) : pos;
-  const to = diags.length ? Math.max(...diags.map((x) => x.to)) : pos;
+  // Anchor on the whole word, as VS Code does. With pos == end the package
+  // closes the card as soon as the pointer crosses into the next character.
+  const word = view.state.wordAt(pos);
+  const from = Math.min(word?.from ?? pos, ...diags.map((x) => x.from));
+  const to = Math.max(word?.to ?? pos, ...diags.map((x) => x.to));
+  hoverAnchor.set(view, { from, to });
   return {
     pos: from, end: to, above: true,
     create() {
@@ -455,6 +459,38 @@ const hoverCard = hoverTooltip(async (view, pos) => {
     },
   };
 }, { hideOn: (tr) => tr.docChanged });
+
+// The package closes the card on any mousemove that is off the hovered word and
+// more than 4px outside the card, so reaching the card took pixel precision.
+// This capture-phase listener runs before the package's own handler and
+// swallows moves inside a forgiving corridor: the card plus 16px, the word plus
+// a little slack, and the whole band between the word and the card. Leaving the
+// corridor lets the move through and the package closes the card as before.
+const hoverAnchor = new WeakMap<EditorView, { from: number; to: number }>();
+const HOVER_SLACK = 16;
+const hoverCorridor = ViewPlugin.fromClass(class {
+  onMove: (e: MouseEvent) => void;
+  constructor(readonly view: EditorView) {
+    this.onMove = (e) => {
+      const card = view.dom.querySelector('.cm-tooltip-hover');
+      const anchor = hoverAnchor.get(view);
+      if (!card || !anchor || card.contains(e.target as Node)) return;
+      const a1 = view.coordsAtPos(anchor.from, 1), a2 = view.coordsAtPos(anchor.to, -1);
+      if (!a1 || !a2) return;
+      const A = { left: Math.min(a1.left, a2.left), right: Math.max(a1.right, a2.right), top: Math.min(a1.top, a2.top), bottom: Math.max(a1.bottom, a2.bottom) };
+      const T = card.getBoundingClientRect();
+      const x = e.clientX, y = e.clientY, s = HOVER_SLACK;
+      const inCard = x >= T.left - s && x <= T.right + s && y >= T.top - s && y <= T.bottom + s;
+      const inWord = x >= A.left - 8 && x <= A.right + 8 && y >= A.top - 2 && y <= A.bottom + 2;
+      const gapTop = Math.min(A.bottom, T.bottom), gapBot = Math.max(A.top, T.top);
+      const inGap = y >= gapTop && y <= gapBot
+        && x >= Math.min(A.left, T.left) - s && x <= Math.max(A.right, T.right) + s;
+      if (inCard || inWord || inGap) e.stopPropagation();
+    };
+    view.dom.addEventListener('mousemove', this.onMove, true);
+  }
+  destroy() { this.view.dom.removeEventListener('mousemove', this.onMove, true); }
+});
 
 // --- light bulb ----------------------------------------------------------------
 
@@ -553,6 +589,7 @@ export function lspFeatures(serverId: string): LSPClientExtension {
       // (lib/cm-overview-ruler.ts), on every editor that carries one.
       linter(null, { tooltipFilter: () => [] }),
       hoverCard,
+      hoverCorridor,
       bulbGutter,
       inlayHints,
       theme,

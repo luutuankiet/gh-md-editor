@@ -56,7 +56,7 @@
   import { referencesLens } from '../../lib/lsp/lens';
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
-  import { peekInline, showPeek, hitsFromLocs } from '../../lib/lsp/peek';
+  import { peekInline, showPeek, closePeek, hitsFromLocs } from '../../lib/lsp/peek';
   import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
 
 
@@ -823,6 +823,37 @@
     }, 1400);
   }
 
+  // Mod+click on a declaration's own name: the next reference to it in this
+  // file after the click, wrapping to the first. With none here but some in
+  // other files, the References peek opens instead. False when the server has
+  // nothing, so the caller lands on the definition as before.
+  async function nextReference(vw: EditorView, pos: number, w: { from: number; to: number }, word: string): Promise<boolean> {
+    const ls = lsp;
+    if (!ls) return false;
+    let locs: LspLoc[];
+    try { locs = await lspReferences(ls.conn, ls.uri, vw, pos); } catch { return false; }
+    if (view !== vw) return true;
+    const doc = vw.state.doc;
+    const here = locs
+      .filter((l) => l.path === gitPath && l.line <= doc.lines)
+      .map((l) => {
+        const ln = doc.line(l.line);
+        const from = Math.min(ln.from + l.col, ln.to);
+        return { from, to: l.endLine === l.line ? Math.min(ln.from + l.endCol, ln.to) : from };
+      })
+      .filter((r) => !(r.from <= w.to && w.from <= r.to))
+      .sort((a, b) => a.from - b.from);
+    if (here.length) {
+      landOn(vw, here.find((r) => r.from > w.to) ?? here[0]);
+      return true;
+    }
+    if (locs.length > 1) {
+      void openPeek(word, pos, async () => locs);
+      return true;
+    }
+    return false;
+  }
+
   // The import statement that brings `word` into this file, if there is one.
   // A workspace-wide declaration scan is a guess; an import is a fact, and in
   // a tree carrying worktrees or vendored copies the guess routinely resolves
@@ -853,6 +884,8 @@
     if (!w) return;
     const word = vw.state.sliceDoc(w.from, w.to);
     if (!/^[A-Za-z_$][\w$]*$/.test(word)) return;
+    // Navigating away ends an open peek, as in VS Code.
+    closePeek(vw);
 
     // A running language server knows; everything below is a guess. Any
     // failure or empty answer falls through to the guesses.
@@ -865,6 +898,9 @@
             const ln = vw.state.doc.line(Math.min(hit.line, vw.state.doc.lines));
             const from = Math.min(ln.from + hit.col, ln.to);
             const to = hit.endLine === hit.line ? Math.min(ln.from + hit.endCol, ln.to) : from;
+            // Already on the definition: go on to the symbol's next use in
+            // this file instead, VS Code's alternativeDefinitionCommand.
+            if (from <= w.to && w.from <= Math.max(from, to) && await nextReference(vw, pos, w, word)) return;
             landOn(vw, { from, to });
           } else {
             window.dispatchEvent(new CustomEvent('gmd:open-request', {

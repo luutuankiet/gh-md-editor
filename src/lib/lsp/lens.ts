@@ -31,6 +31,9 @@ const DEBOUNCE_MS = 300;
 const RETRY_MS = 1000;
 const EMPTY_RETRY_MS = 2000;
 const EMPTY_RETRIES = 4;
+// The row's fixed height in pixels, so the height CodeMirror estimates for a
+// row it has not drawn yet is the height it measures once it has.
+const LENS_H = 17;
 
 interface Pos { line: number; character: number }
 interface RangeL { start: Pos; end: Pos }
@@ -103,6 +106,7 @@ class LensWidget extends WidgetType {
     wrap.appendChild(link);
     return wrap;
   }
+  get estimatedHeight() { return LENS_H; }
   ignoreEvent() { return true; }
 }
 
@@ -273,7 +277,14 @@ export function referencesLens(opts: LensOpts): Extension {
   });
 
 
-  return [plugin, field, lensTheme];
+  // A revealed line counts its row as part of itself, as in VS Code: keep that
+  // much room at the top whenever the editor scrolls a target into view, or a
+  // line revealed at the top edge has its row (often drawn after the scroll)
+  // just above the viewport. Always on, not only once rows exist, because the
+  // rows of a freshly opened file arrive after its first reveal.
+  const margin = EditorView.scrollMargins.of(() => ({ top: LENS_H + 4 }));
+
+  return [plugin, field, lensTheme, margin];
 }
 
 const lensTheme = EditorView.baseTheme({
@@ -281,8 +292,12 @@ const lensTheme = EditorView.baseTheme({
   // anything louder would out-shout the code it annotates.
   '.cm-refLens': {
     paddingTop: '2px',
+    height: `${LENS_H}px`,
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    whiteSpace: 'nowrap',
     fontSize: '11px',
-    lineHeight: '1.3',
+    lineHeight: `${LENS_H - 2}px`,
     color: '#7a7a7a',
     userSelect: 'none',
     fontFamily: 'system-ui, sans-serif',

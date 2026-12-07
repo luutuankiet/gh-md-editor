@@ -275,6 +275,13 @@ class Peek {
     this.outer.requestMeasure();
   }
 
+  // Opening a location in the main editor ends the peek, as in VS Code. The
+  // location opens even when unsaved peek edits keep the peek up.
+  private openOut(path: string, line: number, word?: string, col?: [number, number]) {
+    if (confirmDiscard(this.st)) this.outer.dispatch({ effects: setPeek.of(null) });
+    openAt(path, line, word, col);
+  }
+
   close() {
     if (!confirmDiscard(this.st)) return;
     this.outer.dispatch({ effects: setPeek.of(null) });
@@ -321,7 +328,7 @@ class Peek {
     if (!hit) return;
     const w = v.state.wordAt(pos);
     const end = hit.endLine === hit.line ? hit.endCol : hit.col;
-    if (full) { openAt(hit.path, hit.line, undefined, [hit.col, end]); return; }
+    if (full) { this.openOut(hit.path, hit.line, undefined, [hit.col, end]); return; }
     this.move({
       ...this.spec,
       kind: 'def',
@@ -395,7 +402,7 @@ class Peek {
     h.textContent = '';
     const title = el('span', 'cm-peekTitle');
     title.title = 'Double-click to open';
-    title.ondblclick = () => hit && openAt(hit.path, hit.line, this.spec.name);
+    title.ondblclick = () => hit && this.openOut(hit.path, hit.line, this.spec.name);
     title.append(el('span', 'cm-peekBase', base));
     if (dir) title.append(el('span', 'cm-peekDir', dir));
     const n = this.spec.hits.length;
@@ -442,7 +449,7 @@ class Peek {
         );
         r.title = `${h.path}:${h.line} - Enter or double-click to open`;
         r.onclick = () => { void this.select(i); list.focus(); };
-        r.ondblclick = () => openAt(h.path, h.line, this.spec.name);
+        r.ondblclick = () => this.openOut(h.path, h.line, this.spec.name);
         list.append(r);
       }
     }
@@ -480,7 +487,7 @@ class Peek {
     if (k === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      if (hit) openAt(hit.path, hit.line, this.spec.name);
+      if (hit) this.openOut(hit.path, hit.line, this.spec.name);
       return;
     }
     if (k === 'F4') {
@@ -601,7 +608,7 @@ class Peek {
           if (pos == null) return false;
           const ln = v.state.doc.lineAt(pos);
           const w = v.state.wordAt(pos) ?? { from: pos, to: pos };
-          openAt(path, ln.number, undefined, [w.from - ln.from, w.to - ln.from]);
+          this.openOut(path, ln.number, undefined, [w.from - ln.from, w.to - ln.from]);
           return true;
         },
       }),
@@ -850,6 +857,18 @@ const escape = Prec.high(keymap.of([{
 }]));
 
 export const peekInline: Extension = [field, theme, escape, widthSync];
+
+/**
+ * Close the peek open in `view`, if any, as a navigation away from it does in
+ * VS Code. False when there was none or the user kept its unsaved edits.
+ */
+export function closePeek(view: EditorView): boolean {
+  const open = view.state.field(field, false);
+  if (!open) return false;
+  if (!confirmDiscard(ui.get(open.spec))) return false;
+  view.dispatch({ effects: setPeek.of(null) });
+  return true;
+}
 
 /** Open the peek under the line holding `pos`. */
 export function showPeek(view: EditorView, pos: number, spec: Omit<PeekSpec, 'at'>) {

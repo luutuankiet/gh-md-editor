@@ -7,6 +7,7 @@
   import { untrack } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
   import { setting } from '../../lib/settings-schema.svelte';
+  import { findPaths } from '../../lib/term-links';
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
@@ -215,6 +216,64 @@
         leave: () => { root?.removeAttribute('title'); },
       },
     ));
+    // File paths in the output (dbt's models/x.sql, tsc's src/a.ts(12,5),
+    // /abs/path:3:7) open as editor tabs on Cmd/Ctrl-click, as in VS Code.
+    // Only paths the server finds on disk get a link: it resolves relative ones
+    // against the shell's current directory. Answers are cached briefly, since
+    // a hover asks about every path on the line and the shell may cd away.
+    const fileHint = `Open file in editor (${mac ? 'cmd' : 'ctrl'} + click)`;
+    const pathCache = new Map<string, { at: number; v: Promise<string | null> }>();
+    const resolvePaths = (paths: string[]) => {
+      const now = Date.now();
+      const ask = [...new Set(paths)].filter((p) => !(now - (pathCache.get(p)?.at ?? 0) < 10_000));
+      if (ask.length) {
+        const qs = ask.map((p) => `&path=${encodeURIComponent(p)}`).join('');
+        const all = fetch(`/api/term-paths?term=${encodeURIComponent(sessionId)}${qs}`)
+          .then((r) => (r.ok ? r.json() : { found: {} }))
+          .then((j: { found?: Record<string, string> }) => j.found ?? {}, () => ({} as Record<string, string>));
+        for (const p of ask) pathCache.set(p, { at: now, v: all.then((f) => f[p] ?? null) });
+      }
+      return Promise.all(paths.map((p) => pathCache.get(p)!.v));
+    };
+    t.registerLinkProvider({
+      provideLinks(y, done) {
+        const bl = t.buffer.active.getLine(y - 1);
+        if (!bl) return done(undefined);
+        // String offset to 1-based cell column, so wide characters before a
+        // path do not shift its underline.
+        let text = '';
+        const colOf: number[] = [];
+        for (let x = 0; x < bl.length; x++) {
+          const cell = bl.getCell(x);
+          if (!cell || cell.getWidth() === 0) continue;
+          const ch = cell.getChars() || ' ';
+          for (let i = 0; i < ch.length; i++) colOf.push(x + 1);
+          text += ch;
+        }
+        colOf.push(bl.length + 1);
+        const hits = findPaths(text.trimEnd());
+        if (!hits.length) return done(undefined);
+        void resolvePaths(hits.map((h) => h.path)).then((found) => {
+          const links = hits.flatMap((h, i) => {
+            const target = found[i];
+            if (!target) return [];
+            return [{
+              range: { start: { x: colOf[h.start], y }, end: { x: colOf[h.end] - 1, y } },
+              text: text.slice(h.start, h.end),
+              decorations: { underline: true, pointerCursor: true },
+              activate: (ev: MouseEvent) => {
+                if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
+                const col: [number, number] | undefined = h.col ? [h.col - 1, h.col - 1] : undefined;
+                window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: target, line: h.line, col } }));
+              },
+              hover: () => { root?.setAttribute('title', fileHint); },
+              leave: () => { root?.removeAttribute('title'); },
+            }];
+          });
+          done(links.length ? links : undefined);
+        });
+      },
+    });
     // Width tables are a nicety; the shell behind them is not. A throw here
     // used to happen before the socket below was even created, which left the
     // panel saying "connecting…" forever with no way back.

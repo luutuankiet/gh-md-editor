@@ -1512,6 +1512,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/quickopen' && req.method === 'GET') return await apiQuickOpen(res, url.searchParams);
     if (url.pathname === '/api/open' && req.method === 'POST') return await apiOpen(req, res);
+    if (url.pathname === '/api/term-paths' && req.method === 'GET') return await apiTermPaths(res, url.searchParams);
     if (url.pathname === '/api/entry' && req.method === 'DELETE') return await apiDeleteEntry(res, url.searchParams);
     if (url.pathname === '/api/entry' && req.method === 'POST') return await apiCreateEntry(req, res);
     if (url.pathname === '/api/entry' && req.method === 'PATCH') return await apiMoveEntry(req, res);
@@ -3739,6 +3740,29 @@ async function apiOpen(req, res) {
   }
   if (!delivered) return sendJson(res, 409, { error: 'this terminal has no browser tab attached' });
   return sendJson(res, 200, { ok: true, kind, path: clientPath });
+}
+
+// GET /api/term-paths?term=<id>&path=<p>&path=<p> -> {found: {<p>: clientPath}}
+// Which of these paths, as printed in a terminal, name a file: the lookup
+// behind Cmd/Ctrl-click file links. A relative path resolves against the
+// shell's current directory (read live from /proc where there is one, else
+// the directory it started in), ~ against the server user's home. The reach
+// is the same as /api/file, which already opens absolute paths anywhere.
+async function apiTermPaths(res, params) {
+  const s = sessions.get(params.get('term') ?? '');
+  let cwd = s?.cwd ?? ROOT;
+  if (s?.pid) cwd = await fs.readlink(`/proc/${s.pid}/cwd`).catch(() => cwd);
+  const home = os.homedir();
+  const found = {};
+  for (const raw of params.getAll('path').slice(0, 64)) {
+    if (!raw) continue;
+    let p = raw;
+    if (home && (p === '~' || p.startsWith('~/'))) p = path.join(home, p.slice(1));
+    const abs = path.resolve(cwd, p);
+    const st = await fs.stat(abs).catch(() => null);
+    if (st?.isFile()) found[raw] = toClientPath(abs);
+  }
+  sendJson(res, 200, { found });
 }
 
 const wss = new WebSocketServer({ noServer: true });

@@ -294,6 +294,14 @@ export const SETTINGS: SettingDef[] = [
     desc: 'Whether the text cursor blinks.',
   },
   {
+    key: 'editor.occurrencesHighlight',
+    cat: 'Editor',
+    title: 'Occurrences Highlight',
+    type: 'boolean',
+    default: true,
+    desc: 'Highlight the other occurrences of the word the cursor is in, and of the selected text.',
+  },
+  {
     key: 'editor.folding',
     cat: 'Editor › Folding',
     title: 'Folding',

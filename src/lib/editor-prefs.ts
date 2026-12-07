@@ -23,6 +23,7 @@ import { EditorState, Prec, type Extension, type Text } from '@codemirror/state'
 import { bracketMatching, codeFolding, foldGutter, foldService, indentUnit } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
+import { highlightSelectionMatches } from '@codemirror/search';
 import { setting } from './settings-schema.svelte';
 import { indentFoldService } from './fold-indent';
 import { indentRainbow } from './indent-rainbow';
@@ -170,6 +171,8 @@ export function prefsExtensions(lang: string | null): Extension {
   if (hl === 'gutter' || hl === 'all') out.push(highlightActiveLineGutter());
   out.push(drawSelection({ cursorBlinkRate: setting<string>('editor.cursorBlinking') === 'solid' ? 0 : 1200 }));
   if (setting<string>('editor.matchBrackets') !== 'never') out.push(bracketMatching());
+  // Clicking into a word marks its other occurrences, as VS Code does.
+  if (setting<boolean>('editor.occurrencesHighlight', lang) !== false) out.push(highlightSelectionMatches({ highlightWordAroundCursor: true }));
   if (setting<string>('editor.autoClosingBrackets', lang) !== 'never') {
     out.push(closeBrackets(), Prec.high(keymap.of(closeBracketsKeymap)));
   }

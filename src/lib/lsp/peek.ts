@@ -25,6 +25,8 @@ import { lspFor, languageIdFor, type Conn } from './client';
 import { referencesLens } from './lens';
 import { lspDefinition, lspReferences, type LspLoc } from './actions';
 import { overviewRuler, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
+import { dotenvCloakArmed } from '../dotenv-cloak';
+import { isDotenvFile } from '../lang-dotenv';
 
 export interface PeekHit { path: string; line: number; text: string; cols?: [number, number][] }
 
@@ -550,6 +552,8 @@ class Peek {
       editingTheme,
       innerTheme,
       lang,
+      // .env values covered, as in the main editor; the file name decides.
+      dotenvCloakArmed(isDotenvFile(path.slice(path.lastIndexOf('/') + 1))),
       markField,
       overviewRuler([peekRulerSource]),
       shareDoc(path, 'peek'),

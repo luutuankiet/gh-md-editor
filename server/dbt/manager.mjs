@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDotenv, shellWords, buildRedactor } from './env.mjs';
 
 const BRIDGE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.py');
-const LAUNCH_KEYS = ['launchPrefix', 'pythonPath', 'dbtPath', 'profilesDir', 'target', 'profile', 'envFile', 'loadEnv', 'env', 'targetPath', 'autoStart'];
+const LAUNCH_KEYS = ['launchPrefix', 'pythonPath', 'dbtPath', 'profilesDir', 'target', 'profile', 'envFile', 'loadEnv', 'env', 'targetPath', 'autoStart', 'deferStatePath', 'liveCompile'];
 const SCRUB = ['PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'PYTHONSTARTUP'];
 const LOG_CAP = 2 * 1024 * 1024;
 
@@ -265,7 +265,52 @@ export function createDbtManager({ root, configHome }) {
     saveTimer.unref?.();
   }
 
+  // Live compile. mode: {incremental: 'auto'|'on'|'off', warehouse: 'cache'|'block'|'allow', defer: bool,
+  // favorState: bool, statePath}. Newest wins per path: while one compile of a path is in the bridge, only
+  // the latest waiting text is sent next and the ones it replaced resolve {superseded: true}.
+  let deferKey = '';
+  const lanes = new Map();
+  async function applyDefer(mode, s, signal) {
+    const statePath = mode.defer ? (mode.statePath || s.deferStatePath || '') : '';
+    if (mode.defer && !statePath) return 'defer is on but no state path is set (Launch settings: Defer state path)';
+    const key = statePath ? path.resolve(ws, statePath) + '|' + !!mode.favorState : '';
+    if (key === deferKey) return null;
+    if (key && !exists(path.join(path.resolve(ws, statePath), 'manifest.json'))) return 'defer state has no manifest.json at ' + statePath;
+    await request('defer', { statePath: key ? path.resolve(ws, statePath) : null, favorState: !!mode.favorState }, signal);
+    deferKey = key;
+    return null;
+  }
+  async function compileOnce(rel, text, mode, signal) {
+    const s = await readStore();
+    const deferNote = await applyDefer(mode, s, signal);
+    const inc = mode.incremental === 'on' ? true : mode.incremental === 'off' ? false : null;
+    const wh = mode.warehouse || s.liveCompile || 'cache';
+    const t0 = Date.now();
+    const r = await request('compile', { text, path: rel, incremental: inc, cache: wh === 'cache', block: wh === 'block' }, signal);
+    return { ...r, roundMs: Date.now() - t0, deferNote, defer: !!deferKey, favorState: deferKey.endsWith('|true'), warehouse: wh, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
+  }
+  function compile(p, text, mode = {}, signal) {
+    const raw = String(p || '');
+    const abs = path.isAbsolute(raw) && raw.startsWith(ws + path.sep) ? raw : path.join(ws, raw.replace(/^\/+/, ''));
+    const rel = path.relative(ws, abs).split(path.sep).join('/');
+    let lane = lanes.get(rel);
+    if (!lane) { lane = { busy: false, next: null }; lanes.set(rel, lane); }
+    return new Promise((resolve, reject) => {
+      if (lane.next) lane.next.resolve({ superseded: true });
+      lane.next = { text, mode, signal, resolve, reject };
+      pump(rel, lane);
+    });
+  }
+  function pump(rel, lane) {
+    if (lane.busy || !lane.next) return;
+    const job = lane.next; lane.next = null;
+    if (job.signal?.aborted) { job.reject(new Error('cancelled')); return pump(rel, lane); }
+    lane.busy = true;
+    compileOnce(rel, job.text, job.mode, job.signal).then(job.resolve, job.reject).finally(() => { lane.busy = false; if (lane.next) pump(rel, lane); else lanes.delete(rel); });
+  }
+
   function stop() {
+    deferKey = '';
     clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
     if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
@@ -307,7 +352,7 @@ export function createDbtManager({ root, configHome }) {
       present: present(), state: st.state, error: st.error, engine: st.engine,
       dbtVersion: r?.dbtVersion || st.detect?.version || null, adapterType: r?.adapterType || null,
       project: r?.project || null, profile: r?.profile || null, target: r?.target || null,
-      nodes: r?.nodes ?? null, counts: r?.counts || null, caps: r?.caps || null,
+      nodes: r?.nodes ?? null, counts: r?.counts || null, targets: r?.targets || [], caps: r?.caps || null,
       python: r?.python || python, dbt: st.detect?.dbt || resolveDbt(s, python),
       argv: st.argv || [...prefix, python || 'python', 'bridge.py', '--project-dir', ws],
       readyMs: st.readyMs, importMs: r?.importMs ?? null, loadMs: r?.loadMs ?? null, rssMb: child ? rssMb() : null,
@@ -332,6 +377,7 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'restart' && req.method === 'POST') { const b = await body(); stop(); await new Promise((r) => setTimeout(r, 400)); return sendJson(res, 200, await start(b, signal)); }
       if (p === 'stop' && req.method === 'POST') { stop(); st.error = null; st.state = 'off'; return sendJson(res, 200, await info()); }
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
+      if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
       if (p === 'clear-cache' && req.method === 'POST') { const r = await request('clear_icache', {}, signal); return sendJson(res, 200, r); }
       if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
       return sendJson(res, 404, { error: 'unknown dbt route' });

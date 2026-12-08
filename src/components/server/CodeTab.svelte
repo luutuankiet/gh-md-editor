@@ -31,6 +31,7 @@
   import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
+  import { dbt } from '../../lib/dbt/state.svelte';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
 
@@ -592,6 +593,13 @@
     // Purely decorative: nothing here changes the document.
     marks?: { from: number; to: number; cls: string }[];
   } = $props();
+  // dbt live compile: a Compile toggle on project .sql files while the engine runs. Open state is kept
+  // per path in localStorage so a reload brings the compiled pane back.
+  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !readOnly);
+  const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
+  let compiledOpen = $state(false);
+  $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });
+  function setCompiled(on: boolean) { compiledOpen = on; try { if (on) localStorage.setItem(compiledKey(), '1'); else localStorage.removeItem(compiledKey()); } catch {} }
 
   let host: HTMLDivElement;
   // $state so the reveal effect below re-runs once the view actually exists;
@@ -2030,6 +2038,9 @@
         </button>
       {/each}
     </div>
+    {#if dbtSql}
+      <button type="button" class="lang-picker dbt-compile" class:on={compiledOpen} title="Show compiled SQL (follows unsaved edits)" onclick={() => setCompiled(!compiledOpen)}>Compile</button>
+    {/if}
     <button
       type="button"
       class="lang-picker"
@@ -2039,8 +2050,13 @@
       aria-label="Syntax language: {selectedLanguage}{langAuto ? ' (auto)' : ''}"
     >{selectedLanguage}{langAuto ? ' (auto)' : ''}</button>
   </div>
-  <div class="code-body">
+  <div class="code-body" class:split={dbtSql && compiledOpen}>
     <div class="code-host" bind:this={host}></div>
+    {#if dbtSql && compiledOpen}
+      <div class="compiled-host">
+        {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} />{/await}
+      </div>
+    {/if}
     {#if ctxMenu}
       <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
         <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
@@ -2098,6 +2114,10 @@
     flex: 1;
     min-height: 0;
   }
+  .code-body.split { display: flex; }
+  .code-body.split .code-host { width: 50%; flex: 1 1 50%; min-width: 0; }
+  .compiled-host { flex: 1 1 50%; min-width: 0; height: 100%; }
+  .dbt-compile.on { color: #fff; background: #0e639c; }
   /* One row above the editor holding the symbol path and the language picker.
      The picker used to float over the top-right of the text, which put it on
      top of any line long enough to reach there. */

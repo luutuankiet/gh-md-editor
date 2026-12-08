@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dbt } from '../../lib/dbt/state.svelte';
   import { currentWorkspace, LSP_KINDS, lspLabel, lspListAllUrl, missingInstall, restartLanguageServer, sameWorkspace, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
   import { progress } from '../../lib/toasts.svelte';
 
@@ -138,6 +139,13 @@
         <span class="c-state">State</span>
         <span class="spacer"></span>
       </div>
+      {#if dbt.present}
+        <div class="ws dbt-row" title="dbt engine for this workspace (managed in the dbt panel)">
+          <span class="ws-name">dbt{dbt.version ? ' ' + dbt.version : ''} (core engine)</span>
+          <span class="ws-tag">{dbt.state}{dbt.target ? ' · target ' + dbt.target : ''}</span>
+          <button type="button" class="dbt-open" onclick={() => { dbt.openPanel++; }}>Open dbt panel</button>
+        </div>
+      {/if}
       {#each groups as g (g.workspace)}
         <div class="ws" class:here={g.here} title="Workspace {wsName(g.workspace)}">
           <span class="ws-name">{wsName(g.workspace)}</span>

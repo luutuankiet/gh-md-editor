@@ -1,6 +1,7 @@
 <script lang="ts">
   // dbt Info view: what was detected, how dbt is launched, and the engine controls.
   import { dbt, runDeps, startDbt } from '../../../lib/dbt/state.svelte';
+  import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
   import { progress } from '../../../lib/toasts.svelte';
   let { visible = false }: { visible?: boolean } = $props();
   let info = $state<any>(null);
@@ -35,7 +36,7 @@
   const post = (p: string) => fetch('/api/dbt/' + p, { method: 'POST' });
   function edit() {
     const s = info?.settings || {};
-    form = { launchPrefix: s.launchPrefix || '', pythonPath: s.pythonPath || '', dbtPath: s.dbtPath || '', profilesDir: s.profilesDir || '', target: s.target || '', profile: s.profile || '', envFile: s.envFile || '', targetPath: s.targetPath || '', loadEnv: s.loadEnv !== false, autoStart: !!s.autoStart };
+    form = { launchPrefix: s.launchPrefix || '', pythonPath: s.pythonPath || '', dbtPath: s.dbtPath || '', profilesDir: s.profilesDir || '', target: s.target || '', profile: s.profile || '', envFile: s.envFile || '', targetPath: s.targetPath || '', deferStatePath: s.deferStatePath || '', liveCompile: s.liveCompile || '', loadEnv: s.loadEnv !== false, autoStart: !!s.autoStart };
     editing = true;
   }
   async function save() {
@@ -47,6 +48,7 @@
     ['launchPrefix', 'Launch prefix', 'e.g. gcpx personal --'], ['pythonPath', 'Python', 'default: .venv/bin/python'], ['dbtPath', 'dbt executable', 'default: next to Python'],
     ['profilesDir', 'Profiles dir', 'default: project, else ~/.dbt'], ['target', 'Target', 'from profiles.yml'], ['profile', 'Profile', 'from dbt_project.yml'],
     ['envFile', '.env file', 'default: .env'], ['targetPath', 'Target path', 'default: target/gh-md-editor'],
+    ['deferStatePath', 'Defer state path', 'folder with a prod manifest.json'], ['liveCompile', 'Live compile warehouse access', 'cache (default) or block'],
   ];
 </script>
 
@@ -73,7 +75,7 @@
       <button onclick={edit}>Launch settings</button>
       {#if saved}<span class="muted">{saved}</span>{/if}
     </div>
-    {#if info.error}<p class="err">{info.error}</p>{/if}
+    {#if info.error}<p class="err">{#each errorParts(info.error) as p, i (i)}{#if p.path}<button type="button" class="lnk" title="Open {p.path}{p.line ? ':' + p.line : ''}" onclick={() => openErrorFile(info.workspace, p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</p>{/if}
     {#if editing}
       <form class="form" onsubmit={(e) => { e.preventDefault(); save(); }}>
         <p class="muted">Stored outside the workspace in {info.settingsFile}; a repo cannot change how dbt is launched.</p>

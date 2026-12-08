@@ -133,6 +133,12 @@ def compile_text(text, path, incremental=None, cache=False, block=False):
     try:
         sql = _compile_text(text, path)
         return {"sql": sql, "introspection": _probe["calls"]}
+    except Exception as e:
+        # Block mode: dbt wraps IntrospectionBlocked in its own compilation error, so report the blocked
+        # methods from the probe instead of the wrapped message alone.
+        blocked = sorted({c["method"] for c in _probe["calls"] if c.get("blocked")})
+        if blocked: return {"sql": None, "blocked": blocked, "error": str(e), "introspection": _probe["calls"]}
+        raise
     finally:
         _probe["on"] = False
         for m, s in patched: m.macro_sql = s
@@ -173,7 +179,17 @@ def _counts():
     c["source"] = len(manifest.sources); c["macro"] = len(manifest.macros)
     return c
 
-send({"event": "ready", "dbtVersion": dbt.version.__version__, "adapterType": config.credentials.type,
+def _targets():
+    # Target names of the active profile, for the run-mode Target picker. Best effort: [] on any failure.
+    try:
+        from dbt.config.profile import read_profile
+        from dbt.flags import get_flags
+        raw = read_profile(getattr(get_flags(), "PROFILES_DIR", None) or a.profiles_dir or a.project_dir)
+        return sorted(((raw or {}).get(config.profile_name) or {}).get("outputs", {}).keys())
+    except Exception:
+        return []
+
+send({"event": "ready", "targets": _targets(), "dbtVersion": dbt.version.__version__, "adapterType": config.credentials.type,
       "project": config.project_name, "nodes": len(manifest.nodes), "caps": caps, "python": sys.executable,
       "profile": config.profile_name, "target": config.target_name, "targetPath": config.target_path,
       "counts": _counts(),

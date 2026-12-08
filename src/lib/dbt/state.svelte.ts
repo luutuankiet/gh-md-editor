@@ -2,7 +2,29 @@
 // starts dbt (choice toast, the dbt panel, or autoStart in the launch settings).
 import { choice, error as errorToast, progress } from '../toasts.svelte';
 
-export const dbt = $state<{ present: boolean; state: string; openPanel: number }>({ present: false, state: 'off', openPanel: 0 });
+export const dbt = $state<{ present: boolean; state: string; openPanel: number; target: string | null; targets: string[]; version: string | null; workspace: string }>({ present: false, state: 'off', openPanel: 0, target: null, targets: [], version: null, workspace: '' });
+
+// Run mode for live compile, kept per browser. Target is not here: changing it restarts the engine.
+export type DbtMode = { incremental: 'auto' | 'on' | 'off'; warehouse: '' | 'cache' | 'block'; defer: boolean; favorState: boolean };
+const MODE_KEY = 'gmd:dbt-mode';
+export const dbtMode = $state<DbtMode>({ incremental: 'auto', warehouse: '', defer: false, favorState: true, ...(() => { try { return JSON.parse(localStorage.getItem(MODE_KEY) || '{}'); } catch { return {}; } })() });
+export function saveMode() { try { localStorage.setItem(MODE_KEY, JSON.stringify(dbtMode)); } catch {} }
+
+function noteInfo(info: { state?: string; target?: string | null; targets?: string[]; dbtVersion?: string | null; workspace?: string }) {
+  if (info.workspace) dbt.workspace = info.workspace;
+  if (info.state) dbt.state = info.state;
+  dbt.target = info.target ?? null; dbt.targets = info.targets ?? []; dbt.version = info.dbtVersion ?? null;
+}
+
+// Target switch: saved to the launch settings, then the engine restarts on it.
+export async function switchTarget(target: string) {
+  await fetch('/api/dbt/settings', { method: 'PUT', body: JSON.stringify({ target }), headers: { 'content-type': 'application/json' } });
+  return startDbt(true);
+}
+
+export async function refreshDbtInfo() {
+  try { noteInfo(await (await fetch('/api/dbt/info', { cache: 'no-store' })).json()); } catch {}
+}
 
 async function post(p: string, body: unknown, signal?: AbortSignal) {
   const r = await fetch('/api/dbt/' + p, { method: 'POST', body: JSON.stringify(body ?? {}), signal, headers: { 'content-type': 'application/json' } });
@@ -24,7 +46,7 @@ export async function startDbt(restart = false) {
     if (s.needsDeps) deps = (await choice('dbt packages are missing: install them with dbt deps?', ['Install', 'Skip'], { key: 'dbt-deps' })) === 'Install';
     dbt.state = 'parsing';
     const info = await progress(restart ? 'Restarting dbt' : 'Starting dbt (parsing the project)', (signal) => post(restart ? 'restart' : 'start', { deps }, signal), { key: 'dbt-start' });
-    dbt.state = info.state;
+    noteInfo(info);
     if (info.state === 'error') fail('dbt failed to start', info.error);
     return info;
   } catch (e) {
@@ -45,6 +67,7 @@ export async function dbtBoot() {
   try {
     const s = await (await fetch('/api/dbt/status', { cache: 'no-store' })).json();
     dbt.present = !!s.present; dbt.state = s.state;
+    if (s.state === 'ready') void refreshDbtInfo();
     if (!s.present || s.state !== 'off') return;
     if (s.autoStart) { void startDbt(); return; }
     if ((await choice('dbt project detected: start dbt?', ['Start dbt', 'Not now'], { key: 'dbt-detected' })) === 'Start dbt') void startDbt();

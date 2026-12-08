@@ -19,10 +19,11 @@
 // the opaque track covers the vertical one (see server/web/scrollbars.css).
 
 import { BlockType, ViewPlugin, type BlockInfo, type EditorView, type ViewUpdate } from '@codemirror/view';
-import { CharCategory, Facet, type EditorState, type Extension, type Text } from '@codemirror/state';
+import { Facet, type EditorState, type Extension, type Text } from '@codemirror/state';
 import { getChunks } from '@codemirror/merge';
-import { SearchCursor, getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search';
+import { getSearchQuery, searchPanelOpen, type SearchQuery } from '@codemirror/search';
 import { forEachDiagnostic } from '@codemirror/lint';
+import { wordMatchRanges } from './word-highlight';
 
 export type RulerLane = 'left' | 'center' | 'right' | 'full' | 'leftHalf' | 'rightHalf';
 
@@ -198,44 +199,13 @@ const searchSource: RulerSource = (state) => {
   return out;
 };
 
-// Ticks for the occurrence highlight: the word around an empty cursor (whole
-// words only) or the selected text, matching what highlightSelectionMatches
-// marks inline. That highlight only marks the visible lines, so this scans the
-// whole document, cached per document and query.
-export const occurrenceSource: RulerSource = (state) => {
-  if (state.selection.ranges.length > 1) return [];
-  const r = state.selection.main;
-  let query: string, whole = false;
-  if (r.empty) {
-    const w = state.wordAt(r.head);
-    if (!w) return [];
-    query = state.sliceDoc(w.from, w.to);
-    whole = true;
-  } else {
-    if (r.to - r.from > 200) return [];
-    query = state.sliceDoc(r.from, r.to);
-    if (!query.trim()) return [];
-  }
-  const key = (whole ? 'w:' : 's:') + query;
-  let hit = occurrenceCache.get(state.doc);
-  if (!hit || hit.key !== key) {
-    const isWord = state.charCategorizer(r.head);
-    const text = state.doc;
-    const froms: number[] = [];
-    const cur = new SearchCursor(text, query);
-    for (let m = cur.next(); !m.done && froms.length < MAX_PER_SOURCE; m = cur.next()) {
-      const { from, to } = m.value;
-      if (whole && ((from > 0 && isWord(text.sliceString(from - 1, from)) === CharCategory.Word)
-        || (to < text.length && isWord(text.sliceString(to, to + 1)) === CharCategory.Word))) continue;
-      froms.push(from);
-    }
-    hit = { key, froms };
-    occurrenceCache.set(state.doc, hit);
-  }
-  if (hit.froms.length < 2) return [];
-  return hit.froms.map((from) => ({ from, lane: 'center' as const, color: RULER_COLORS.word }));
+// Ticks for the word highlight (word-highlight.ts): every copy of a
+// double-clicked word, or of the word around the cursor where single click
+// counts too. Full width, as the code editor has always drawn them.
+export const wordSource: RulerSource = (state) => {
+  const ranges = wordMatchRanges(state);
+  return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'full' as const, color: RULER_COLORS.word }));
 };
-const occurrenceCache = new WeakMap<Text, { key: string; froms: number[] }>();
 
 const selectionSource: RulerSource = (state) =>
   state.selection.ranges.map((r) => ({ from: r.from, to: r.empty ? undefined : r.to, lane: 'full', color: RULER_COLORS.cursor, thin: r.empty }));

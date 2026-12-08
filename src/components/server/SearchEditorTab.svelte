@@ -18,7 +18,7 @@
   import { highlightTree } from '@lezer/highlight';
   import type { LanguageSupport } from '@codemirror/language';
   import { searchKeymap } from '@codemirror/search';
-  import { occurrenceHighlight } from '../../lib/editor-prefs';
+  import { wordOccurrences } from '../../lib/editor-prefs';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { monokaiCodeBundle, monokaiCodeHighlight } from '../../lib/monokai-dimmed';
   import { describeFor } from '../../lib/lang-detect';
@@ -660,7 +660,7 @@
           foldFiles,
           codeFolding({ placeholderText: '…' }),
           foldGutter(),
-          occurrenceHighlight(),
+          wordOccurrences(),
           overviewRuler([matchTicks]),
           keymap.of([
             // Enter is swallowed: result lines are editable and a line break

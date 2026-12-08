@@ -24,7 +24,7 @@ import { shareDoc, liveText, tabOwns, saveViaTab, fromShare } from './doc-share'
 import { lspFor, languageIdFor, type Conn } from './client';
 import { referencesLens } from './lens';
 import { lspDefinition, lspReferences, type LspLoc } from './actions';
-import { overviewRuler, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
+import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 import { dotenvCloakArmed } from '../dotenv-cloak';
 import { isDotenvFile } from '../lang-dotenv';
 
@@ -562,7 +562,7 @@ class Peek {
       // .env values covered, as in the main editor; the file name decides.
       dotenvCloakArmed(isDotenvFile(path.slice(path.lastIndexOf('/') + 1))),
       markField,
-      overviewRuler([peekRulerSource]),
+      overviewRuler([peekRulerSource, wordSource]),
       shareDoc(path, 'peek'),
       this.lspSlot.of([]),
       Prec.highest(keymap.of([

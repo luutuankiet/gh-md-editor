@@ -2,13 +2,13 @@
 // widened to match VS Code's own selection highlight. A selection that is
 // exactly one whole word (what a double-click makes) lights up the other
 // whole-word copies; any other non-blank selection inside one line lights up
-// its literal copies. Empty and multi-line selections clear it, which keeps
-// the plain cursor quiet: the old always-on cursor-word layer (removed in
-// v0.5.x as noise) is what this gating replaces.
+// its literal copies. Multi-line selections clear it. A plain cursor counts as
+// a double-click on its word only where cursorWordOccurrences is on (the
+// editor.occurrencesHighlight setting), so single and double click look alike.
 // Imports stay inside the vite ONE-CM-CORE dedupe graph.
 import { EditorView, Decoration, ViewPlugin } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
-import type { EditorState, Text } from '@codemirror/state';
+import { Facet, type EditorState, type Text } from '@codemirror/state';
 
 const MAX_MATCHES = 2000;
 // Longer selections are almost never repeated and cost a scan for nothing.
@@ -19,11 +19,22 @@ const MAX_LENGTH = 200;
 // decoration plugin below and the hosts' scrollbar tick rails.
 export function wordMatchRanges(state: EditorState): { from: number; to: number }[] {
   const sel = state.selection.main;
-  if (sel.empty || sel.to - sel.from > MAX_LENGTH) return [];
-  const text = state.sliceDoc(sel.from, sel.to);
-  if (!text.trim() || text.includes('\n')) return [];
-  const word = state.wordAt(sel.from);
-  const whole = !!word && word.from === sel.from && word.to === sel.to;
+  let text: string, whole: boolean;
+  if (sel.empty) {
+    // A plain cursor counts as a double-click on the word it sits in, when the
+    // editor.occurrencesHighlight setting turned that on for this view.
+    if (!state.facet(cursorWordOccurrences)) return [];
+    const w = state.wordAt(sel.head);
+    if (!w) return [];
+    text = state.sliceDoc(w.from, w.to);
+    whole = true;
+  } else {
+    if (sel.to - sel.from > MAX_LENGTH) return [];
+    text = state.sliceDoc(sel.from, sel.to);
+    if (!text.trim() || text.includes('\n')) return [];
+    const word = state.wordAt(sel.from);
+    whole = !!word && word.from === sel.from && word.to === sel.to;
+  }
   // Both the decoration plugin and the scrollbar ticks ask on every update;
   // the whole-document scan runs once per document, text and mode.
   const hit = cache.get(state.doc);
@@ -39,6 +50,10 @@ export function wordMatchRanges(state: EditorState): { from: number; to: number 
   cache.set(state.doc, { text, whole, ranges });
   return ranges;
 }
+// On in a view that wants the word around a plain cursor treated like a
+// double-clicked word (editor.occurrencesHighlight).
+export const cursorWordOccurrences = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
 const cache = new WeakMap<Text, { text: string; whole: boolean; ranges: { from: number; to: number }[] }>();
 
 const mark = Decoration.mark({ class: 'cm-gmd-word' });
@@ -61,7 +76,7 @@ const plugin = ViewPlugin.fromClass(
       this.decorations = build(view.state);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.selectionSet) this.decorations = build(u.state);
+      if (u.docChanged || u.selectionSet || u.transactions.some((t) => t.reconfigured)) this.decorations = build(u.state);
     }
   },
   { decorations: (v) => v.decorations },

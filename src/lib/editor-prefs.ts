@@ -23,8 +23,8 @@ import { EditorState, Prec, type Extension, type Text } from '@codemirror/state'
 import { bracketMatching, codeFolding, foldGutter, foldService, indentUnit } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
-import { highlightSelectionMatches } from '@codemirror/search';
-import { occurrenceSource, overviewRulerSource } from './cm-overview-ruler';
+import { overviewRulerSource, wordSource } from './cm-overview-ruler';
+import { cursorWordOccurrences, wordHighlight } from './word-highlight';
 import { setting } from './settings-schema.svelte';
 import { indentFoldService } from './fold-indent';
 import { indentRainbow } from './indent-rainbow';
@@ -165,12 +165,18 @@ function rulers(cols: { col: number; color?: string }[]): Extension {
 
 // ---- everything else -----------------------------------------------------
 
-// Clicking into a word marks its other occurrences inline and as ticks on the
-// overview ruler, as VS Code does; a selection marks its text the same way.
-// Shared by every editor surface (code tab, peek, diff, merge, search editor).
+// Clicking into a word marks its other copies exactly as double-clicking it
+// does: the word highlight (word-highlight.ts) and its ruler ticks treat the
+// word around a plain cursor as selected. The setting turns that off; the
+// double-click highlight stays either way.
 export function occurrenceHighlight(lang: string | null = null): Extension {
-  if (setting<boolean>('editor.occurrencesHighlight', lang) === false) return [];
-  return [highlightSelectionMatches({ highlightWordAroundCursor: true }), overviewRulerSource.of(occurrenceSource)];
+  return setting<boolean>('editor.occurrencesHighlight', lang) === false ? [] : cursorWordOccurrences.of(true);
+}
+
+// For panes built without editingCore(): the word highlight itself, its ticks
+// on an overviewRuler(), and the single-click switch.
+export function wordOccurrences(): Extension {
+  return [wordHighlight, overviewRulerSource.of(wordSource), occurrenceHighlight()];
 }
 
 export function prefsExtensions(lang: string | null): Extension {

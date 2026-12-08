@@ -5,7 +5,7 @@
   import { grammarFor } from '../../lib/lang-detect';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
   import { overviewRuler } from '../../lib/cm-overview-ruler';
-  import { occurrenceHighlight } from '../../lib/editor-prefs';
+  import { wordOccurrences } from '../../lib/editor-prefs';
   import { mergeDecorations, mergeTheme } from '../../lib/cm-merge-editor';
   import type { DecoInput } from '../../lib/cm-merge-editor';
 
@@ -43,7 +43,7 @@
         doc: untrack(() => text),
         extensions: [
           overviewRuler(),
-          occurrenceHighlight(),
+          wordOccurrences(),
           lineNumbers(),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),

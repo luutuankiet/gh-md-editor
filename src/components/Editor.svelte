@@ -9,7 +9,7 @@
   import { selectAllOccurrences } from '../lib/select-occurrences';
   import { multiCursorMouse } from '../lib/cm-multi-cursor';
   import { recordExpansion, shrinkSelection, resetSelectionHistory, nextExpansion } from '../lib/expand-selection';
-  import { wordHighlight, wordMatchRanges } from '../lib/word-highlight';
+  import { cursorWordOccurrences, wordHighlight, wordMatchRanges } from '../lib/word-highlight';
   import { markdown as markdownLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { languages as codeLanguages } from '@codemirror/language-data';
   import { PRELOADED_LANGS } from '../lib/md-code-langs';
@@ -18,7 +18,8 @@
   import { readScrollAnchor, applyScrollAnchor } from '../lib/cm-scroll-anchor';
   import type { EffectiveTheme, ThemeChoice } from '../lib/theme';
   import ThemeToggle from './ThemeToggle.svelte';
-  import { overviewRuler, RULER_COLORS, type RulerSource } from '../lib/cm-overview-ruler';
+  import { overviewRuler, wordSource, type RulerSource } from '../lib/cm-overview-ruler';
+  import { setting } from '../lib/settings-schema.svelte';
 
   // Fenced-code grammars resolved up front; see md-code-langs.ts for why.
   // Concat with the lazy descriptors from language-data so any OTHER language
@@ -58,12 +59,7 @@
   } = $props();
 
   // Double-click word matches on the ruler, as in the code editor.
-  const rulerExtra: RulerSource[] = [
-    (st) => {
-      const ranges = wordMatchRanges(st);
-      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'full' as const, color: RULER_COLORS.word }));
-    },
-  ];
+  const rulerExtra: RulerSource[] = [wordSource];
 
   let host: HTMLDivElement;
   let localView: EditorView | null = null;
@@ -394,6 +390,8 @@
         search({ top: true }),
         matchCountBadge,
         wordHighlight,
+        // Single click marks the word's copies as a double-click does.
+        untrack(() => setting<boolean>('editor.occurrencesHighlight')) === false ? [] : cursorWordOccurrences.of(true),
         untrack(() => ruler) ? overviewRuler(rulerExtra) : [],
         // Theme + highlight (Compartment, swappable on per-pane toggle). The
         // returned Extension bundles the light/dark HighlightStyle plus the

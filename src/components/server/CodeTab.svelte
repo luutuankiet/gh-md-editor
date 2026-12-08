@@ -28,8 +28,7 @@
   import { selectAllOccurrences } from '../../lib/select-occurrences';
   import { dotenvCloak, setCloak, cloakState } from '../../lib/dotenv-cloak';
   import { isDotenvFile } from '../../lib/lang-dotenv';
-  import { wordMatchRanges } from '../../lib/word-highlight';
-  import { overviewRuler, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
+  import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
@@ -1284,10 +1283,7 @@
   // find matches, selections, diagnostics). Plain closures, so the creation
   // effect keeps its zero-reactive-reads discipline.
   const rulerExtra: RulerSource[] = [
-    (st) => {
-      const ranges = wordMatchRanges(st);
-      return ranges.length < 2 ? [] : ranges.map((r) => ({ from: r.from, lane: 'full' as const, color: RULER_COLORS.word }));
-    },
+    wordSource,
     (st) => {
       const len = st.doc.length;
       return untrack(() => marks)

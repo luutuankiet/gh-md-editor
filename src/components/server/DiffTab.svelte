@@ -37,14 +37,14 @@
   import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap } from '@codemirror/view';
   import { search, searchKeymap, openSearchPanel, getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { occurrenceHighlight } from '../../lib/editor-prefs';
-  import { setting } from '../../lib/settings-schema.svelte';
+  import { wordHighlight } from '../../lib/word-highlight';
   import { matchCountBadge } from '../../lib/search-count';
   import { multiCursorMouse } from '../../lib/cm-multi-cursor';
   import { restoreScrollTop } from '../../lib/cm-scroll-anchor';
   import { EditorState } from '@codemirror/state';
   import type { Extension } from '@codemirror/state';
   import { MergeView, unifiedMergeView, getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
-  import { mountRuler, viewMarks, diffSideMarks, unifiedDiffPlaced, cachedSearchMatches, occurrenceSource, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerMark } from '../../lib/cm-overview-ruler';
+  import { mountRuler, viewMarks, diffSideMarks, unifiedDiffPlaced, cachedSearchMatches, wordSource, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { isCollapsedAt, revealSearchMatch, revealAllMatches } from '../../lib/cm-merge-reveal';
@@ -549,8 +549,9 @@
       // match decorations the moment the panel unmounts but keeps the query, so
       // ticks keyed off the query outlive the box that produced them and Escape
       // would leave a rail full of marks for a search nobody can see.
-      // Occurrence ticks: these panes have no overviewRuler() to read the source.
-      if (setting<boolean>('editor.occurrencesHighlight') !== false) for (const m of occurrenceSource(vw.state)) marks.push({ ...m, lane: split ? 'center' : 'right' });
+      // Word-highlight ticks (double click, or single click when the setting is
+      // on): these panes have no overviewRuler() to read the source.
+      for (const m of wordSource(vw.state)) marks.push({ ...m, lane: split ? 'center' : 'right' });
       if (searchPanelOpen(vw.state)) {
         const q = getSearchQuery(vw.state);
         if (q && q.search && q.valid) {
@@ -644,6 +645,7 @@
       history(),
       drawSelection(),
       multiCursorMouse,
+      wordHighlight,
       occurrenceHighlight(),
       bracketMatching(),
       indentOnInput(),

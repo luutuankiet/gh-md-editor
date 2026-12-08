@@ -1,0 +1,312 @@
+// dbt engine manager: detects the dbt install, runs deps, owns the long-lived dbt-core python bridge,
+// and serves /api/dbt/*. Nothing here runs until the user starts dbt for the workspace.
+// Launch settings live outside the workspace (per-workspace file under the editor's config home), so a
+// cloned repo cannot choose what command the editor runs.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { parseDotenv, shellWords, buildRedactor } from './env.mjs';
+
+const BRIDGE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.py');
+const LAUNCH_KEYS = ['launchPrefix', 'pythonPath', 'dbtPath', 'profilesDir', 'target', 'profile', 'envFile', 'loadEnv', 'env', 'targetPath', 'autoStart'];
+const SCRUB = ['PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'PYTHONSTARTUP'];
+const LOG_CAP = 2 * 1024 * 1024;
+
+const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
+
+export function createDbtManager({ root, configHome }) {
+  const ws = (() => { try { return fs.realpathSync(root); } catch { return root; } })();
+  const storeFile = path.join(configHome, 'dbt', crypto.createHash('sha256').update(ws).digest('hex').slice(0, 16) + '.json');
+  let st = { state: 'off', error: null, engine: null, detect: null, ready: null, startedAt: 0, readyMs: null, argv: null, needsDeps: false, envKeys: [], envFileKeys: 0, adc: null };
+  let child = null, pending = new Map(), nextId = 1, redact = (s) => String(s);
+  let log = [], logBytes = 0, depsChild = null, startPromise = null;
+
+  function pushLog(text) {
+    for (const line of String(text).replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+      if (!line) continue;
+      const l = redact(line);
+      log.push(l); logBytes += l.length + 1;
+      while (logBytes > LOG_CAP && log.length) logBytes -= log.shift().length + 1;
+    }
+  }
+
+  async function readStore() { try { return JSON.parse(await fsp.readFile(storeFile, 'utf8')); } catch { return {}; } }
+  async function writeStore(patch) {
+    const cur = await readStore();
+    for (const k of LAUNCH_KEYS) if (k in patch) { if (patch[k] === null || patch[k] === '') delete cur[k]; else cur[k] = patch[k]; }
+    await fsp.mkdir(path.dirname(storeFile), { recursive: true });
+    await fsp.writeFile(storeFile, JSON.stringify(cur, null, 2), { mode: 0o600 });
+    return cur;
+  }
+  // Launch keys found in the workspace's own .vscode/settings.json are ignored; Info lists them.
+  async function ignoredWorkspaceKeys() {
+    try {
+      const raw = await fsp.readFile(path.join(ws, '.vscode', 'settings.json'), 'utf8');
+      const out = [];
+      for (const k of LAUNCH_KEYS) if (new RegExp('"(gh-md-editor\\.)?dbt\\.' + k + '"').test(raw)) out.push('dbt.' + k);
+      return out;
+    } catch { return []; }
+  }
+
+  const present = () => exists(path.join(ws, 'dbt_project.yml'));
+  function needsDeps() {
+    if (!exists(path.join(ws, 'packages.yml')) && !exists(path.join(ws, 'dependencies.yml'))) return false;
+    try { return fs.readdirSync(path.join(ws, 'dbt_packages')).length === 0; } catch { return true; }
+  }
+
+  function resolvePython(s) {
+    const tries = [s.pythonPath, path.join(ws, '.venv', 'bin', 'python'), path.join(ws, 'venv', 'bin', 'python')].filter(Boolean);
+    for (const p of tries) if (exists(p)) return p;
+    return null;
+  }
+  function resolveDbt(s, python) {
+    if (s.dbtPath) return s.dbtPath;
+    if (python) { const d = path.join(path.dirname(python), 'dbt'); if (exists(d)) return d; }
+    return 'dbt';
+  }
+
+  async function buildEnv(s) {
+    const base = { ...process.env };
+    for (const k of SCRUB) delete base[k];
+    let fileEnv = {};
+    const envFile = s.envFile ? path.resolve(ws, s.envFile) : path.join(ws, '.env');
+    if (s.loadEnv !== false && exists(envFile)) {
+      try { fileEnv = parseDotenv(await fsp.readFile(envFile, 'utf8')); } catch {}
+    }
+    const over = s.env && typeof s.env === 'object' ? s.env : {};
+    redact = buildRedactor(fileEnv, over, process.env);
+    const env = { ...base, ...fileEnv, ...over, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', DBT_SEND_ANONYMOUS_USAGE_STATS: 'false' };
+    st.envKeys = Object.keys({ ...fileEnv, ...over }).sort();
+    st.envFileKeys = Object.keys(fileEnv).length;
+    st.envFile = s.loadEnv === false ? null : (exists(envFile) ? path.relative(ws, envFile) || envFile : null);
+    return env;
+  }
+
+  // Google application default credentials: where BigQuery's oauth method will look.
+  function adcInfo(env, prefix) {
+    const p = env.GOOGLE_APPLICATION_CREDENTIALS;
+    if (p) return { source: 'GOOGLE_APPLICATION_CREDENTIALS', path: p, found: exists(path.resolve(ws, p)) };
+    const dflt = path.join(env.CLOUDSDK_CONFIG || path.join(os.homedir(), '.config', 'gcloud'), 'application_default_credentials.json');
+    if (exists(dflt)) return { source: 'gcloud application-default login', path: dflt, found: true };
+    return { source: prefix.length ? 'launch prefix (not checked)' : 'none found', path: null, found: false };
+  }
+
+  function run(argv, env, signal, onLine) {
+    return new Promise((resolve, reject) => {
+      let p;
+      try { p = spawn(argv[0], argv.slice(1), { cwd: ws, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+      catch (e) { return reject(e); }
+      let out = '';
+      const feed = (b) => { const t = b.toString(); out += t; if (out.length > 65536) out = out.slice(-65536); onLine?.(t); };
+      p.stdout.on('data', feed); p.stderr.on('data', feed);
+      const kill = () => killGroup(p);
+      signal?.addEventListener('abort', kill, { once: true });
+      p.on('error', (e) => reject(e.code === 'ENOENT' ? new Error(argv[0] + ': command not found on PATH; aliases and shell functions are not supported') : e));
+      p.on('close', (code, sig) => { signal?.removeEventListener('abort', kill); resolve({ code, sig, out, child: p }); });
+      if (onLine === undefined) {} else depsChild = p;
+    });
+  }
+
+  function killGroup(p, grace = 1500) {
+    if (!p || p.exitCode !== null || p.signalCode !== null) return;
+    try { process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill('SIGTERM'); } catch {} }
+    const t = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }, grace);
+    t.unref?.();
+  }
+
+  async function detect(s, env, prefix, signal) {
+    const python = resolvePython(s);
+    const dbt = resolveDbt(s, python);
+    const r = await run([...prefix, dbt, '--version'], env, signal, null).catch((e) => ({ code: -1, out: e.message }));
+    const out = redact(r.out || '');
+    const fusion = /fusion/i.test(out) || /^dbt\s+2\./m.test(out);
+    const ver = (out.match(/installed:\s*([0-9][^\s]*)/) || out.match(/(\d+\.\d+\.\d+[^\s]*)/) || [])[1] || null;
+    return { python, dbt, fusion, version: ver, versionOk: r.code === 0, versionText: out.trim().split('\n').slice(0, 6).join('\n') };
+  }
+
+  async function start({ deps = false } = {}, signal) {
+    if (startPromise) return startPromise;
+    if (st.state === 'ready' && child) return info();
+    startPromise = doStart({ deps }, signal).finally(() => { startPromise = null; });
+    return startPromise;
+  }
+
+  async function doStart({ deps }, signal) {
+    if (!present()) throw new Error('no dbt_project.yml at the workspace root');
+    const s = await readStore();
+    let prefix;
+    try { prefix = shellWords(s.launchPrefix || ''); } catch (e) { st = { ...st, state: 'error', error: e.message }; throw e; }
+    const env = await buildEnv(s);
+    st = { ...st, state: 'detecting', error: null, ready: null, startedAt: Date.now(), readyMs: null, adc: adcInfo(env, prefix) };
+    pushLog('[gh-md-editor] detecting dbt in ' + ws);
+    const d = await detect(s, env, prefix, signal);
+    if (signal?.aborted) return cancelled();
+    st.detect = d; st.engine = d.fusion ? 'fusion' : 'core';
+    pushLog('[gh-md-editor] ' + d.dbt + ' --version: ' + (d.version || 'unknown'));
+    if (d.fusion) {
+      st.state = 'error'; st.error = 'dbt Fusion detected. The Fusion engine is not supported yet; point "Python" at a dbt-core virtualenv to use the core engine.';
+      return info();
+    }
+    if (!d.python) { st.state = 'error'; st.error = 'no python found: set "Python" or create .venv in the project'; return info(); }
+    st.needsDeps = needsDeps();
+    if (st.needsDeps && deps) {
+      st.state = 'deps';
+      const r = await runDeps(signal, { env, prefix, dbt: d.dbt });
+      if (signal?.aborted) return cancelled();
+      if (r.code !== 0) { st.state = 'error'; st.error = 'dbt deps failed (exit ' + r.code + '); see logs'; return info(); }
+    }
+    st.state = 'parsing';
+    const targetPath = s.targetPath ? path.resolve(ws, s.targetPath) : path.join(ws, 'target', 'gh-md-editor');
+    const argv = [...prefix, d.python, BRIDGE, '--project-dir', ws, '--target-path', targetPath, '--log-path', path.join(targetPath, 'logs')];
+    if (s.profilesDir) argv.push('--profiles-dir', path.resolve(ws, s.profilesDir));
+    else if (!exists(path.join(ws, 'profiles.yml'))) argv.push('--profiles-dir', process.env.DBT_PROFILES_DIR || path.join(os.homedir(), '.dbt'));
+    if (s.target) argv.push('--target', s.target);
+    if (s.profile) argv.push('--profile', s.profile);
+    st.argv = argv.map((a) => redact(a));
+    pushLog('[gh-md-editor] $ ' + st.argv.join(' '));
+    return await spawnBridge(argv, env, signal);
+  }
+
+  function cancelled() { stop(); st.state = 'off'; st.error = 'cancelled'; pushLog('[gh-md-editor] start cancelled'); return info(); }
+
+  function spawnBridge(argv, env, signal) {
+    return new Promise((resolve, reject) => {
+      let p;
+      try { p = spawn(argv[0], argv.slice(1), { cwd: ws, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
+      catch (e) { st.state = 'error'; st.error = e.message; return reject(e); }
+      child = p;
+      let buf = '', settled = false;
+      const done = (fn, v) => { if (!settled) { settled = true; signal?.removeEventListener('abort', onAbort); fn(v); } };
+      const onAbort = () => { done(resolve, cancelled()); };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      p.stderr.on('data', (b) => pushLog(b.toString()));
+      p.stdout.on('data', (b) => {
+        buf += b.toString();
+        if (buf.length > 64 * 1024 * 1024) { pushLog('[gh-md-editor] protocol line too long; stopping'); killGroup(p); return; }
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (!line.trim()) continue;
+          let msg; try { msg = JSON.parse(line); } catch { pushLog('[bridge] ' + line); continue; }
+          if (msg.event === 'ready') {
+            st.state = 'ready'; st.ready = msg; st.readyMs = Date.now() - st.startedAt;
+            pushLog('[gh-md-editor] ready in ' + st.readyMs + ' ms: dbt ' + msg.dbtVersion + ', ' + msg.adapterType + ', ' + msg.nodes + ' nodes');
+            done(resolve, info());
+          } else if (msg.event === 'error') {
+            st.state = 'error'; st.error = redact(msg.error?.type + ': ' + msg.error?.message);
+            pushLog('[bridge] ' + st.error);
+          } else if (msg.id != null && pending.has(msg.id)) {
+            const q = pending.get(msg.id); pending.delete(msg.id); q(msg);
+          }
+        }
+      });
+      p.on('error', (e) => {
+        const m = e.code === 'ENOENT' ? argv[0] + ': command not found on PATH; aliases and shell functions are not supported' : e.message;
+        st.state = 'error'; st.error = m; pushLog('[gh-md-editor] ' + m); child = null; done(resolve, info());
+      });
+      p.on('close', (code, sig) => {
+        if (child === p) child = null;
+        for (const q of pending.values()) q({ ok: false, error: { type: 'EngineStopped', message: 'dbt engine stopped' } });
+        pending.clear();
+        pushLog('[gh-md-editor] bridge exited (' + (sig || code) + ')');
+        if (st.state !== 'off' && st.state !== 'error') { st.state = code === 0 || sig ? 'off' : 'error'; if (st.state === 'error' && !st.error) st.error = 'dbt bridge exited with code ' + code + '; see logs'; }
+        done(resolve, info());
+      });
+    });
+  }
+
+  function request(op, body = {}, signal, timeoutMs = 120000) {
+    if (!child || st.state !== 'ready') return Promise.reject(new Error('dbt is not running'));
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { pending.delete(id); reject(new Error(op + ' timed out')); }, timeoutMs);
+      const onAbort = () => { pending.delete(id); clearTimeout(t); reject(new Error('cancelled')); };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      pending.set(id, (msg) => {
+        clearTimeout(t); signal?.removeEventListener('abort', onAbort);
+        if (msg.ok) resolve(msg.result); else reject(new Error(redact((msg.error?.type || 'Error') + ': ' + (msg.error?.message || ''))));
+      });
+      child.stdin.write(JSON.stringify({ id, op, ...body }) + '\n');
+    });
+  }
+
+  function stop() {
+    const p = child; child = null;
+    if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
+    if (depsChild) killGroup(depsChild);
+    if (st.state !== 'error') st.state = 'off';
+    st.ready = null;
+  }
+  function killAll() {
+    for (const p of [child, depsChild]) if (p) { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }
+  }
+
+  async function runDeps(signal, ctx) {
+    let c = ctx;
+    if (!c) {
+      const s = await readStore();
+      const prefix = shellWords(s.launchPrefix || '');
+      const env = await buildEnv(s);
+      c = { env, prefix, dbt: resolveDbt(s, resolvePython(s)) };
+    }
+    const argv = [...c.prefix, c.dbt, 'deps'];
+    pushLog('[gh-md-editor] $ ' + argv.map((a) => redact(a)).join(' '));
+    const r = await run(argv, c.env, signal, (t) => pushLog(t)).catch((e) => ({ code: -1, out: e.message }));
+    depsChild = null;
+    pushLog('[gh-md-editor] dbt deps exited ' + (r.sig || r.code));
+    st.needsDeps = needsDeps();
+    return r;
+  }
+
+  function rssMb() {
+    try { const m = fs.readFileSync('/proc/' + child.pid + '/status', 'utf8').match(/VmRSS:\s*(\d+)/); return m ? Math.round(+m[1] / 1024) : null; } catch { return null; }
+  }
+
+  async function info() {
+    const s = await readStore();
+    const r = st.ready;
+    const prefix = (() => { try { return shellWords(s.launchPrefix || ''); } catch { return []; } })();
+    const python = resolvePython(s);
+    return JSON.parse(redact(JSON.stringify({
+      present: present(), state: st.state, error: st.error, engine: st.engine,
+      dbtVersion: r?.dbtVersion || st.detect?.version || null, adapterType: r?.adapterType || null,
+      project: r?.project || null, profile: r?.profile || null, target: r?.target || null,
+      nodes: r?.nodes ?? null, counts: r?.counts || null, caps: r?.caps || null,
+      python: r?.python || python, dbt: st.detect?.dbt || resolveDbt(s, python),
+      argv: st.argv || [...prefix, python || 'python', 'bridge.py', '--project-dir', ws],
+      readyMs: st.readyMs, importMs: r?.importMs ?? null, loadMs: r?.loadMs ?? null, rssMb: child ? rssMb() : null,
+      pid: child?.pid ?? null, needsDeps: needsDeps(), envFile: st.envFile ?? null, envKeys: st.envKeys, adc: st.adc,
+      settings: s, settingsFile: storeFile, ignored: await ignoredWorkspaceKeys(), workspace: ws,
+    })));
+  }
+
+  async function handle(req, res, url, { signal, readBody, sendJson }) {
+    const p = url.pathname.slice('/api/dbt/'.length);
+    const body = async () => { const b = await readBody(req); try { return b.length ? JSON.parse(b.toString()) : {}; } catch { return {}; } };
+    try {
+      if (p === 'status' && req.method === 'GET') {
+        const s = present() ? await readStore() : {};
+        return sendJson(res, 200, { present: present(), state: st.state, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
+      }
+      if (p === 'info' && req.method === 'GET') return sendJson(res, 200, await info());
+      if (p === 'logs' && req.method === 'GET') return sendJson(res, 200, { lines: log.slice(-Number(url.searchParams.get('tail') || 2000)) });
+      if (p === 'settings' && req.method === 'GET') return sendJson(res, 200, { settings: await readStore(), file: storeFile, ignored: await ignoredWorkspaceKeys() });
+      if (p === 'settings' && req.method === 'PUT') return sendJson(res, 200, { settings: await writeStore(await body()) });
+      if (p === 'start' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await start(b, signal)); }
+      if (p === 'restart' && req.method === 'POST') { const b = await body(); stop(); await new Promise((r) => setTimeout(r, 400)); return sendJson(res, 200, await start(b, signal)); }
+      if (p === 'stop' && req.method === 'POST') { stop(); st.error = null; st.state = 'off'; return sendJson(res, 200, await info()); }
+      if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
+      if (p === 'clear-cache' && req.method === 'POST') { const r = await request('clear_icache', {}, signal); return sendJson(res, 200, r); }
+      if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
+      return sendJson(res, 404, { error: 'unknown dbt route' });
+    } catch (e) {
+      return sendJson(res, 500, { error: redact(e.message || String(e)) });
+    }
+  }
+
+  return { handle, request, stop, killAll, info, present };
+}

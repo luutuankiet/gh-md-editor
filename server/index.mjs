@@ -138,6 +138,7 @@ import https from 'node:https';
 import dns from 'node:dns';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createDbtManager } from './dbt/manager.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist', 'web');
@@ -1529,6 +1530,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/settings' && req.method === 'GET') return await apiSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/settings' && req.method === 'PUT') return await apiSettingsPut(req, res);
     if (url.pathname === '/api/settings/file' && req.method === 'POST') return await apiSettingsFile(req, res);
+    if (url.pathname.startsWith('/api/dbt/')) return await dbtManager.handle(req, res, url, { signal: requestSignal(req, res), readBody, sendJson });
     if (url.pathname === '/api/lsp/settings' && req.method === 'GET') return await apiLspSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/lsp/settings' && req.method === 'PATCH') return await apiLspSettingsPatch(req, res);
     if (url.pathname === '/api/lsp/schema-catalog' && req.method === 'GET') return await apiSchemaCatalog(res);
@@ -4882,6 +4884,10 @@ function jsoncSetKey(text, key, value) {
 const LSP_CONFIG_HOME = process.env.GH_MD_EDITOR_HOME
   ? path.join(process.env.GH_MD_EDITOR_HOME, 'config')
   : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'gh-md-editor');
+
+// dbt engine manager for the served root: inert until /api/dbt/start.
+const dbtManager = createDbtManager({ root: ROOT, configHome: LSP_CONFIG_HOME });
+process.on('exit', () => dbtManager.killAll());
 
 function lspSettingsFile(wsAbs) {
   const key = crypto.createHash('sha256').update(wsAbs).digest('hex').slice(0, 16);

@@ -1,0 +1,221 @@
+# gh-md-editor dbt-core bridge: a long-lived dbt-core process that keeps the parsed manifest in memory.
+# One JSON request per stdin line, one JSON reply per line on the protocol fd (the original stdout).
+# Usage: python bridge.py --project-dir D [--profiles-dir D] [--target T] [--profile P] [--target-path P] [--log-path P]
+import os, sys, json, time, argparse
+T0 = time.time()
+# Protocol channel: duplicate the real stdout, then point fd 1 at stderr so anything dbt (or a C extension,
+# or a stray print) writes to stdout lands on stderr and can never corrupt the protocol.
+_proto = os.fdopen(os.dup(1), "w", buffering=1)
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+
+def send(obj):
+    _proto.write(json.dumps(obj, default=str) + "\n"); _proto.flush()
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--project-dir", required=True); ap.add_argument("--profiles-dir")
+ap.add_argument("--target"); ap.add_argument("--profile"); ap.add_argument("--target-path"); ap.add_argument("--log-path")
+a = ap.parse_args()
+
+import uuid, inspect
+from argparse import Namespace
+from copy import deepcopy
+import dbt.version
+from dbt.flags import set_from_args
+from dbt.config.runtime import RuntimeConfig
+from dbt.adapters.factory import register_adapter, get_adapter
+from dbt.parser.manifest import ManifestLoader, process_node
+from dbt.parser.sql import SqlBlockParser
+from dbt.task.sql import SqlCompileRunner
+from dbt.tracking import disable_tracking
+T_IMPORT = time.time()
+
+caps = {
+    "SqlBlockParser.parse_remote": hasattr(SqlBlockParser, "parse_remote"),
+    "SqlCompileRunner.compile": hasattr(SqlCompileRunner, "compile"),
+    "ManifestLoader.get_full_manifest": hasattr(ManifestLoader, "get_full_manifest"),
+    "process_node": callable(process_node),
+}
+
+def load():
+    disable_tracking()
+    try:
+        from dbt_common.context import set_invocation_context
+        set_invocation_context(os.environ)
+    except ImportError:
+        pass
+    args = Namespace(project_dir=a.project_dir, profiles_dir=a.profiles_dir or a.project_dir, target=a.target,
+                     profile=a.profile, threads=1, vars={}, target_path=a.target_path, log_path=a.log_path,
+                     quiet=True, use_colors=False, partial_parse=True, static_parser=True, write_json=False,
+                     send_anonymous_usage_stats=False, populate_cache=False, introspect=False, which="compile",
+                     single_threaded=True, defer=False, state=None, favor_state=False, macro_debugging=False)
+    set_from_args(args, None)
+    # dbt reads flags off config.args in places (e.g. REQUIRE_RESOURCE_NAMES_WITHOUT_SPACES), so copy every
+    # resolved global flag onto args, as the CLI's Flags object would carry them.
+    from dbt.flags import get_flags
+    for k, v in get_flags().__dict__.items():
+        if k not in args.__dict__: args.__dict__[k] = v
+    config = RuntimeConfig.from_args(args)
+    try:
+        from dbt.mp_context import get_mp_context
+        register_adapter(config, get_mp_context())
+    except ImportError:
+        register_adapter(config)
+    adapter = get_adapter(config)
+    try:
+        from dbt.context.providers import generate_runtime_macro_context
+        adapter.set_macro_context_generator(generate_runtime_macro_context)
+    except (ImportError, AttributeError):
+        pass
+    manifest = ManifestLoader.get_full_manifest(config)
+    manifest.build_flat_graph()
+    return config, adapter, manifest
+
+try:
+    config, adapter, manifest = load()
+except BaseException as e:
+    send({"event": "error", "error": {"type": type(e).__name__, "message": str(e)}})
+    sys.exit(1)
+T_READY = time.time()
+by_path = {}
+def index():
+    by_path.clear()
+    for n in manifest.nodes.values():
+        p = getattr(n, "original_file_path", None)
+        if p: by_path[p] = n
+index()
+
+exec_params = inspect.signature(adapter.execute).parameters
+caps["adapter.execute.limit"] = "limit" in exec_params
+
+INTROSPECT_METHODS = ("execute", "get_relation", "get_columns_in_relation", "list_relations_without_caching",
+                     "list_relations", "list_schemas", "check_schema_exists")
+_probe = {"on": False, "calls": [], "cache": None, "block": False}
+_icache = {}
+
+class IntrospectionBlocked(Exception):
+    pass
+
+def _wrap(name):
+    real = getattr(adapter, name, None)
+    if real is None: return
+    def wrapped(*args, **kw):
+        if not _probe["on"]: return real(*args, **kw)
+        key = (name, repr(args), repr(sorted(kw.items())))
+        if _probe["block"]:
+            _probe["calls"].append({"method": name, "blocked": True})
+            raise IntrospectionBlocked("live compile blocked a warehouse call: " + name)
+        if _probe["cache"] and key in _icache:
+            _probe["calls"].append({"method": name, "ms": 0, "cached": True}); return _icache[key]
+        t = time.time(); r = real(*args, **kw)
+        _probe["calls"].append({"method": name, "ms": round((time.time() - t) * 1000, 1)})
+        if _probe["cache"]: _icache[key] = r
+        return r
+    setattr(adapter, name, wrapped)
+
+def instrument():
+    for m in INTROSPECT_METHODS: _wrap(m)
+instrument()
+
+def _inc_sql(flag):
+    return "{% macro is_incremental() %}{{ return(" + ("True" if flag else "False") + ") }}{% endmacro %}"
+
+def compile_text(text, path, incremental=None, cache=False, block=False):
+    # incremental True/False forces is_incremental() for this compile only. The macro objects are shared by
+    # manifest.macros, manifest._macros_by_name and every context namespace, so mutate macro_sql in place on
+    # every macro named is_incremental (dbt's and any project or package override); dbt_common's template
+    # cache is keyed by macro_sql text, so the swapped text compiles to its own template and back again.
+    patched = []
+    if incremental is not None:
+        for m in manifest.get_macros_by_name().get("is_incremental", []):
+            patched.append((m, m.macro_sql)); m.macro_sql = _inc_sql(incremental)
+    _probe.update(on=True, calls=[], cache=cache, block=block)
+    try:
+        sql = _compile_text(text, path)
+        return {"sql": sql, "introspection": _probe["calls"]}
+    finally:
+        _probe["on"] = False
+        for m, s in patched: m.macro_sql = s
+
+def _compile_text(text, path):
+    orig = by_path.get(path) if path else None
+    name = "gmd_" + uuid.uuid4().hex[:12]
+    node = SqlBlockParser(config, manifest, config).parse_remote(text, name)
+    try:
+        if orig is not None:
+            node.config = deepcopy(orig.config)
+            if node.config.materialized == "incremental":
+                node.schema, node.database, node.alias = orig.schema, orig.database, orig.alias
+        process_node(config, manifest, node)
+        with adapter.connection_named("master"):
+            runner = SqlCompileRunner(config, adapter, node, 1, 1)
+            compiled = runner.compile(manifest)
+        return compiled.compiled_code
+    finally:
+        manifest.nodes.pop(node.unique_id, None)
+
+def show(sql, limit, path=None):
+    if "{{" in sql or "{%" in sql:
+        sql = compile_text(sql, path)["sql"]
+    with adapter.connection_named("master"):
+        if caps["adapter.execute.limit"]:
+            resp, table = adapter.execute(sql, auto_begin=False, fetch=True, limit=limit)
+        else:
+            resp, table = adapter.execute(f"select * from ({sql}) as gmd_q limit {int(limit)}", auto_begin=False, fetch=True)
+    cols = [{"name": n, "type": type(t).__name__} for n, t in zip(table.column_names, table.column_types)]
+    rows = [[v if isinstance(v, (int, float, str, bool, type(None))) else str(v) for v in r] for r in table.rows]
+    return {"columns": cols, "rows": rows, "truncated": len(rows) >= limit, "adapter_response": str(resp)}
+
+def _counts():
+    c = {}
+    for n in manifest.nodes.values():
+        k = str(getattr(n, "resource_type", "node")).split(".")[-1].lower(); c[k] = c.get(k, 0) + 1
+    c["source"] = len(manifest.sources); c["macro"] = len(manifest.macros)
+    return c
+
+send({"event": "ready", "dbtVersion": dbt.version.__version__, "adapterType": config.credentials.type,
+      "project": config.project_name, "nodes": len(manifest.nodes), "caps": caps, "python": sys.executable,
+      "profile": config.profile_name, "target": config.target_name, "targetPath": config.target_path,
+      "counts": _counts(),
+      "importMs": round((T_IMPORT - T0) * 1000), "loadMs": round((T_READY - T_IMPORT) * 1000)})
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    req = json.loads(line); rid = req.get("id"); t = time.time()
+    try:
+        op = req["op"]
+        if op == "compile": res = compile_text(req["text"], req.get("path"), req.get("incremental"), bool(req.get("cache")), bool(req.get("block")))
+        elif op == "graph":
+            # Lineage payload: every node, source, exposure, metric and semantic model with its parents.
+            t0 = time.time(); g = []
+            for coll in ("nodes", "sources", "exposures", "metrics", "semantic_models", "saved_queries", "unit_tests"):
+                for uid, n in (getattr(manifest, coll, None) or {}).items():
+                    dep = getattr(getattr(n, "depends_on", None), "nodes", None) or []
+                    item = {"id": uid, "type": str(getattr(n, "resource_type", coll)), "name": getattr(n, "name", ""),
+                            "path": getattr(n, "original_file_path", ""), "parents": list(dep)}
+                    if req.get("descriptions"): item["description"] = getattr(n, "description", "") or ""
+                    g.append(item)
+            res = {"graph": g, "buildMs": round((time.time() - t0) * 1000, 1)}
+        elif op == "clear_icache": _icache.clear(); res = {"cleared": True}
+        elif op == "defer":
+            # {statePath, favorState} attaches defer_relation from a state manifest; {statePath: null} turns defer off.
+            if req.get("statePath"):
+                from pathlib import Path
+                from dbt.contracts.state import PreviousState
+                prev = PreviousState(Path(req["statePath"]), Path(config.target_path), Path(config.project_root))
+                if prev.manifest is None: raise ValueError("no manifest.json under " + req["statePath"])
+                manifest.merge_from_artifact(prev.manifest)
+                config.args.defer = True; config.args.favor_state = bool(req.get("favorState"))
+            else:
+                config.args.defer = False
+            res = {"defer": config.args.defer, "favorState": getattr(config.args, "favor_state", False)}
+        elif op == "show": res = show(req["sql"], int(req.get("limit", 500)), req.get("path"))
+        elif op == "reparse":
+            config, adapter, manifest = load(); index(); instrument(); _icache.clear(); res = {"nodes": len(manifest.nodes), "counts": _counts()}
+        elif op == "exit": send({"id": rid, "ok": True}); break
+        else: raise ValueError("unknown op " + op)
+        res["ms"] = round((time.time() - t) * 1000, 1)
+        send({"id": rid, "ok": True, "result": res})
+    except Exception as e:
+        send({"id": rid, "ok": False, "error": {"type": type(e).__name__, "message": str(e)}, "ms": round((time.time() - t) * 1000, 1)})

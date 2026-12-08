@@ -121,7 +121,7 @@
   let revealSeq = 0;
 
   // Which view the bottom panel shows; the terminal keeps running when hidden.
-  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp'>('terminal');
+  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'dbt'>('terminal');
 
   // ---- Quick open: centred modal, Ctrl/Cmd+Shift+F files, Ctrl/Cmd+Shift+X commands ----
   let qoQuery = $state('');
@@ -982,6 +982,11 @@
   import type { SearchOpts } from '../lib/search-stream';
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
+  import { dbt, dbtBoot } from '../lib/dbt/state.svelte';
+  let dbtPanelSeen = $state(false);
+  $effect(() => { if (bottomView === 'dbt') dbtPanelSeen = true; });
+  $effect(() => { if (dbt.openPanel) { bottomView = 'dbt'; layout.showBottom = true; } });
+  $effect(() => { void dbtBoot(); });
   import ProblemsPanel from './server/ProblemsPanel.svelte';
   import { LSP_KINDS, lspLabel, missingInstall, startLanguageServer, type LspKind } from '../lib/lsp-control.svelte';
   import { setShareHost } from '../lib/lsp/doc-share';
@@ -1366,7 +1371,7 @@
       activeGroupId = restored.some((g) => g.id === snap.activeGroupId) ? snap.activeGroupId : restored[0].id;
     }
     if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare') sideView = snap.sideView;
-    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp') bottomView = snap.bottomView;
+    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt') bottomView = snap.bottomView;
     // What came back counts as written: until this tab changes something, it
     // has nothing of its own to save over another tab's newer snapshot.
     sessionWritten = JSON.stringify(sessionSnapshot());
@@ -3250,6 +3255,7 @@
           <button type="button" class:on={bottomView === 'problems'} onclick={() => { bottomView = 'problems'; }}>Problems</button>
           <button type="button" class:on={bottomView === 'ports'} onclick={() => { bottomView = 'ports'; }}>Ports</button>
           <button type="button" class:on={bottomView === 'lsp'} onclick={() => { bottomView = 'lsp'; }}>Language Servers</button>
+          {#if dbt.present}<button type="button" class:on={bottomView === 'dbt'} onclick={() => { bottomView = 'dbt'; }}>dbt</button>{/if}
         </div>
         <!-- Both stay mounted: hiding the terminal must not kill the shell. -->
         <div class="panel-view" class:hidden={bottomView !== 'terminal'}>
@@ -3264,6 +3270,11 @@
         <div class="panel-view" class:hidden={bottomView !== 'lsp'}>
           <LspPanel visible={layout.showBottom && bottomView === 'lsp'} folder={folder} />
         </div>
+        {#if dbtPanelSeen}
+          <div class="panel-view" class:hidden={bottomView !== 'dbt'}>
+            {#await import('./server/dbt/DbtPanel.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'dbt'} />{/await}
+          </div>
+        {/if}
       </section>
     </main>
     <!-- Kept mounted when hidden: remounting would drop repo selection and

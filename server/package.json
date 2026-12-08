@@ -9,6 +9,9 @@
   "files": [
     "index.mjs",
     "daemon.mjs",
+    "dbt/env.mjs",
+    "dbt/manager.mjs",
+    "dbt/bridge.py",
     "bin",
     "dist/web"
   ],

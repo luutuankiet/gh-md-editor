@@ -8,10 +8,10 @@
   import { EditorState } from '@codemirror/state';
   import { sql } from '@codemirror/lang-sql';
   import { monokaiCodeBundle } from '../../../lib/monokai-dimmed';
-  import { dbt, dbtMode, saveMode, switchTarget, refreshDbtInfo } from '../../../lib/dbt/state.svelte';
+  import { dbt, dbtMode, saveMode, switchTarget, refreshDbtInfo, requestPreview } from '../../../lib/dbt/state.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
 
-  let { path, text, onclose }: { path: string; text: string; onclose: () => void } = $props();
+  let { path, text, onclose, selection }: { path: string; text: string; onclose: () => void; selection?: () => string } = $props();
 
   let host: HTMLDivElement;
   let view: EditorView | null = null;
@@ -92,6 +92,7 @@
     <label>Warehouse <select value={dbtMode.warehouse} onchange={(e) => setMode('warehouse', (e.currentTarget as HTMLSelectElement).value as '')}>
       <option value="">default</option><option value="cache">cache</option><option value="block">block</option></select></label>
     {#if introspective}<span class="badge" title="This model reads the warehouse while it compiles (for example to list columns)">uses warehouse at compile time</span>{/if}
+    <button type="button" class="pv" title="Run against the warehouse with a row limit: the selection if there is one, else the whole model" onclick={() => requestPreview(path, text, selection?.() || '')}>Preview</button>
     <button type="button" class="x" title="Close compiled view" aria-label="Close compiled view" onclick={onclose}>×</button>
   </div>
   {#if blocked.length}
@@ -111,6 +112,8 @@
   .strip select { background: #2a2a2a; color: #ddd; border: 1px solid #444; font: inherit; }
   .ttl { font-weight: 600; }
   .badge { background: #5a4a1a; color: #f0d080; padding: 0 6px; border-radius: 8px; }
+  .pv { margin-left: auto; font: inherit; padding: 0 8px; cursor: pointer; }
+  .pv + .x { margin-left: 4px; }
   .x { margin-left: auto; background: none; border: 0; color: #aaa; font-size: 16px; cursor: pointer; }
   .banner { padding: 4px 8px; background: #4a3a10; color: #f5dd9a; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .banner button { font: inherit; }

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDotenv, shellWords, buildRedactor } from './env.mjs';
 
 const BRIDGE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bridge.py');
-const LAUNCH_KEYS = ['launchPrefix', 'pythonPath', 'dbtPath', 'profilesDir', 'target', 'profile', 'envFile', 'loadEnv', 'env', 'targetPath', 'autoStart', 'deferStatePath', 'liveCompile'];
+const LAUNCH_KEYS = ['launchPrefix', 'pythonPath', 'dbtPath', 'profilesDir', 'target', 'profile', 'envFile', 'loadEnv', 'env', 'targetPath', 'autoStart', 'deferStatePath', 'liveCompile', 'previewLimit', 'previewMaxGb'];
 const SCRUB = ['PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'PYTHONSTARTUP'];
 const LOG_CAP = 2 * 1024 * 1024;
 
@@ -292,6 +292,39 @@ export function createDbtManager({ root, configHome }) {
     const r = await request('compile', { text, path: rel, incremental: inc, cache: wh === 'cache', block: wh === 'block' }, signal);
     return { ...r, roundMs: Date.now() - t0, deferNote, defer: !!deferKey, favorState: deferKey.endsWith('|true'), warehouse: wh, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
   }
+  // Preview (dbt show style). Compiles the model (or a fragment with Jinja) in the current mode, then
+  // the bridge runs it on a worker thread. An abort of the request sends the bridge "cancel", which
+  // cancels the warehouse job, then the reply is dropped. BigQuery asks first above previewMaxGb (10).
+  async function show(b, signal) {
+    const s = await readStore();
+    const limit = Math.max(1, Math.min(Number(b.limit) || Number(s.previewLimit) || 500, 10000));
+    const rel = relPath(b.path);
+    let sql = String(b.sql || '');
+    const mode = { ...(b.mode || {}) };
+    if (mode.warehouse === 'block') mode.warehouse = 'cache';
+    let c = null;
+    if (!sql || /\{[{%]/.test(sql)) {
+      c = await compileOnce(rel, sql || String(b.text ?? ''), mode, signal);
+      if (c.sql == null) throw new Error(c.error || 'compile failed');
+      sql = c.sql;
+    }
+    const maxBytes = b.confirm ? 0 : Math.round((Number(s.previewMaxGb) || 10) * 1e9);
+    const onAbort = () => {
+      pushLog('[gh-md-editor] preview cancelled by the client: asking the bridge to cancel');
+      request('cancel', {}).catch((e) => pushLog('[gh-md-editor] preview cancel failed: ' + redact(e.message)));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const t0 = Date.now();
+    try {
+      const r = await request('show', { sql, limit, maxBytes }, signal, 600000);
+      return { ...r, limit, roundMs: Date.now() - t0, fragment: !!b.sql, defer: c ? c.defer : !!deferKey, target: st.ready?.target || null, adapterType: st.ready?.adapterType || null };
+    } finally { signal?.removeEventListener('abort', onAbort); }
+  }
+  function relPath(p) {
+    const raw = String(p || '');
+    const abs = path.isAbsolute(raw) && raw.startsWith(ws + path.sep) ? raw : path.join(ws, raw.replace(/^\/+/, ''));
+    return path.relative(ws, abs).split(path.sep).join('/');
+  }
   function compile(p, text, mode = {}, signal) {
     const raw = String(p || '');
     const abs = path.isAbsolute(raw) && raw.startsWith(ws + path.sep) ? raw : path.join(ws, raw.replace(/^\/+/, ''));
@@ -381,6 +414,7 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'stop' && req.method === 'POST') { stop(); st.error = null; st.state = 'off'; return sendJson(res, 200, await info()); }
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
+      if (p === 'show' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await show(b, signal)); }
       if (p === 'symbols' && req.method === 'GET') {
         // Language index (models, sources, macros with file and line). Cached until the manifest changes.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });

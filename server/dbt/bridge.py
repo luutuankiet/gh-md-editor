@@ -9,8 +9,12 @@ _proto = os.fdopen(os.dup(1), "w", buffering=1)
 os.dup2(2, 1)
 sys.stdout = sys.stderr
 
+import threading
+_send_lock = threading.Lock()
 def send(obj):
-    _proto.write(json.dumps(obj, default=str) + "\n"); _proto.flush()
+    # Preview replies come from worker threads; one line per reply, never interleaved.
+    with _send_lock:
+        _proto.write(json.dumps(obj, default=str) + "\n"); _proto.flush()
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--project-dir", required=True); ap.add_argument("--profiles-dir")
@@ -246,17 +250,36 @@ def _compile_text(text, path):
     finally:
         manifest.nodes.pop(node.unique_id, None)
 
-def show(sql, limit, path=None):
-    if "{{" in sql or "{%" in sql:
-        sql = compile_text(sql, path)["sql"]
-    with adapter.connection_named("master"):
-        if caps["adapter.execute.limit"]:
-            resp, table = adapter.execute(sql, auto_begin=False, fetch=True, limit=limit)
-        else:
-            resp, table = adapter.execute(f"select * from ({sql}) as gmd_q limit {int(limit)}", auto_begin=False, fetch=True)
+_COMMENTS = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
+def show(sql, limit, max_bytes=0):
+    # Preview: runs on a worker thread with its own "preview" connection, so the stdin loop stays free
+    # for a "cancel" op (adapter.cancel_open_connections cancels jobs of every thread but the caller's).
+    # Only a single SELECT or WITH query is sent, wrapped in a row limit; no hooks run.
+    body = _COMMENTS.sub("", sql).strip().rstrip(";").strip()
+    if not re.match(r"(\(|select\b|with\b)", body, re.I) or ";" in body:
+        raise ValueError("Preview runs a single SELECT or WITH query only")
+    q = f"select * from (\n{body}\n) as gmd_preview limit {int(limit) + 1}"
+    with adapter.connection_named("preview"):
+        est = None
+        if config.credentials.type == "bigquery":
+            from google.cloud import bigquery
+            client = adapter.connections.get_thread_connection().handle
+            est = client.query(q, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)).total_bytes_processed
+            if max_bytes and est and est > max_bytes:
+                return {"needsConfirm": True, "bytes": est}
+        resp, table = adapter.execute(q, auto_begin=False, fetch=True)
     cols = [{"name": n, "type": type(t).__name__} for n, t in zip(table.column_names, table.column_types)]
     rows = [[v if isinstance(v, (int, float, str, bool, type(None))) else str(v) for v in r] for r in table.rows]
-    return {"columns": cols, "rows": rows, "truncated": len(rows) >= limit, "adapter_response": str(resp)}
+    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "bytes": est, "adapter_response": str(resp)}
+
+def _show_job(rid, req, t):
+    try:
+        sql = req["sql"]
+        res = show(sql, int(req.get("limit", 500)), int(req.get("maxBytes") or 0))
+        res["ms"] = round((time.time() - t) * 1000, 1)
+        send({"id": rid, "ok": True, "result": res})
+    except Exception as e:
+        send({"id": rid, "ok": False, "error": {"type": type(e).__name__, "message": _fix_paths(str(e))}, "ms": round((time.time() - t) * 1000, 1)})
 
 def _counts():
     c = {}
@@ -318,7 +341,13 @@ for line in sys.stdin:
             else:
                 config.args.defer = False
             res = {"defer": config.args.defer, "favorState": getattr(config.args, "favor_state", False)}
-        elif op == "show": res = show(req["sql"], int(req.get("limit", 500)), req.get("path"))
+        elif op == "show":
+            if "{{" in req["sql"] or "{%" in req["sql"]: req["sql"] = compile_text(req["sql"], req.get("path"))["sql"]
+            threading.Thread(target=_show_job, args=(rid, req, t), daemon=True).start(); continue
+        elif op == "cancel":
+            names = adapter.cancel_open_connections()
+            print("[bridge] cancel requested; closed connections: " + ", ".join(names or []), file=sys.stderr, flush=True)
+            res = {"cancelled": names}
         elif op == "reparse":
             config, adapter, manifest = load(); index(); instrument(); _icache.clear(); res = {"nodes": len(manifest.nodes), "counts": _counts()}
         elif op == "exit": send({"id": rid, "ok": True}); break

@@ -2077,7 +2077,7 @@
     <div class="code-host" bind:this={host} onfocusin={() => { if (dbtSql) dbt.focus = gitPath; }}></div>
     {#if dbtSql && compiledOpen}
       <div class="compiled-host">
-        {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} />{/await}
+        {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} selection={() => { const r = view?.state.selection.main; return r && !r.empty ? view!.state.sliceDoc(r.from, r.to) : ''; }} />{/await}
       </div>
     {/if}
     {#if ctxMenu}

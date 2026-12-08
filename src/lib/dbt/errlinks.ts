@@ -9,6 +9,7 @@ export function errorParts(msg: string): ErrPart[] {
   let last = 0;
   for (const m of msg.matchAll(FILE)) {
     const i = m.index ?? 0;
+    if (msg.slice(Math.max(0, i - 7), i) === 'remote ') continue; // "(from remote system.sql)": the unsaved buffer, no file
     if (i > last) out.push({ text: msg.slice(last, i) });
     let line = m[2] ? Number(m[2]) : undefined;
     if (!line) { const after = /^[^\n]{0,80}?\bline (\d+)/.exec(msg.slice(i + m[0].length)); if (after) line = Number(after[1]); }

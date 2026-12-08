@@ -126,6 +126,13 @@
   {#if install}
     <div class="hint">{lspLabel(kind)} is not on PATH and is never downloaded. Install it with <code>{install}</code>, then Refresh.</div>
   {/if}
+  {#if dbt.present}
+    <div class="ws dbt-row" title="dbt engine for this workspace (managed in the dbt panel)">
+      <span class="ws-name">dbt{dbt.version ? ' ' + dbt.version : ''} (core engine)</span>
+      <span class="ws-tag">{dbt.state}{dbt.target ? ' · target ' + dbt.target : ''}</span>
+      <button type="button" class="dbt-open" onclick={() => { dbt.openPanel++; }}>Open dbt panel</button>
+    </div>
+  {/if}
   {#if !groups.length}
     <div class="empty">No language servers running in any workspace. Start one here or with the palette command "Start Language Server…". Nothing starts on its own.</div>
   {:else}
@@ -139,13 +146,6 @@
         <span class="c-state">State</span>
         <span class="spacer"></span>
       </div>
-      {#if dbt.present}
-        <div class="ws dbt-row" title="dbt engine for this workspace (managed in the dbt panel)">
-          <span class="ws-name">dbt{dbt.version ? ' ' + dbt.version : ''} (core engine)</span>
-          <span class="ws-tag">{dbt.state}{dbt.target ? ' · target ' + dbt.target : ''}</span>
-          <button type="button" class="dbt-open" onclick={() => { dbt.openPanel++; }}>Open dbt panel</button>
-        </div>
-      {/if}
       {#each groups as g (g.workspace)}
         <div class="ws" class:here={g.here} title="Workspace {wsName(g.workspace)}">
           <span class="ws-name">{wsName(g.workspace)}</span>
@@ -211,7 +211,9 @@
     padding: 2px 8px;
     cursor: pointer;
   }
-  .bar button:hover { background: #404040; }
+  .bar button:hover, .dbt-open:hover { background: #404040; }
+  .dbt-row { display: flex; align-items: center; gap: 8px; }
+  .dbt-open { margin-left: auto; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
   .bar button.ghost { background: transparent; }
   .err { color: #f28b82; }
   .hint { padding: 4px 8px; color: #e5c07b; font-size: 12px; }

@@ -54,7 +54,7 @@
       const inc = mode.incremental === 'auto' ? 'auto' : 'forced ' + mode.incremental;
       const wh = calls.length ? calls.map((c) => c.method + (c.cached ? ' (cached)' : c.ms != null ? ' ' + c.ms + ' ms' : '')).join(', ') : 'none';
       meta = 'source: unsaved buffer | engine: dbt-core ' + (j.dbtVersion || '?') + ' | target: ' + (j.target || '?') + ' | incremental: ' + inc
-        + ' | defer: ' + (j.defer ? 'on' + (j.favorState ? ' (favor state)' : '') : 'off') + ' | warehouse: ' + j.warehouse + ' | ' + ms + ' ms';
+        + ' | defer: ' + (j.defer ? 'on' + (j.favorState ? ' (favor state)' : '') : j.deferNote ? 'on, not applied' : 'off') + ' | warehouse: ' + j.warehouse + ' | ' + ms + ' ms';
       const head = '-- ' + meta + '\n-- warehouse calls at compile time: ' + wh + (j.deferNote ? '\n-- note: ' + j.deferNote : '')
         + (mode.incremental === 'on' ? '\n-- note: forcing is_incremental() does not change {{ this }} for a model that is not incremental' : '') + '\n\n';
       setDoc(head + (j.sql ?? ''));

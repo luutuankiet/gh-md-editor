@@ -17,7 +17,7 @@ ap.add_argument("--project-dir", required=True); ap.add_argument("--profiles-dir
 ap.add_argument("--target"); ap.add_argument("--profile"); ap.add_argument("--target-path"); ap.add_argument("--log-path")
 a = ap.parse_args()
 
-import uuid, inspect
+import uuid, inspect, re
 from argparse import Namespace
 from copy import deepcopy
 import dbt.version
@@ -117,6 +117,27 @@ def instrument():
     for m in INTROSPECT_METHODS: _wrap(m)
 instrument()
 
+# dbt names a package macro's file relative to its package ("in macro star (macros/sql/star.sql)"), so an
+# error link would open a missing file. Rewrite those paths relative to the project dir when they live inside it.
+_pkg_roots = None
+_MACRO_REF = re.compile(r"macro (\w+) \(([^()\s]+)\)")
+def _fix_paths(msg):
+    global _pkg_roots
+    def sub(m):
+        global _pkg_roots
+        for mac in manifest.get_macros_by_name().get(m.group(1), []):
+            if mac.original_file_path != m.group(2) or mac.package_name == config.project_name: continue
+            if _pkg_roots is None:
+                try: _pkg_roots = {k: v.project_root for k, v in config.load_dependencies().items()}
+                except Exception: _pkg_roots = {}
+            root = _pkg_roots.get(mac.package_name)
+            if not root: continue
+            rel = os.path.relpath(os.path.join(root, m.group(2)), config.project_root)
+            if not rel.startswith(".."): return "macro %s (%s)" % (m.group(1), rel.replace(os.sep, "/"))
+        return m.group(0)
+    try: return _MACRO_REF.sub(sub, msg)
+    except Exception: return msg
+
 def _inc_sql(flag):
     return "{% macro is_incremental() %}{{ return(" + ("True" if flag else "False") + ") }}{% endmacro %}"
 
@@ -137,7 +158,7 @@ def compile_text(text, path, incremental=None, cache=False, block=False):
         # Block mode: dbt wraps IntrospectionBlocked in its own compilation error, so report the blocked
         # methods from the probe instead of the wrapped message alone.
         blocked = sorted({c["method"] for c in _probe["calls"] if c.get("blocked")})
-        if blocked: return {"sql": None, "blocked": blocked, "error": str(e), "introspection": _probe["calls"]}
+        if blocked: return {"sql": None, "blocked": blocked, "error": _fix_paths(str(e)), "introspection": _probe["calls"]}
         raise
     finally:
         _probe["on"] = False
@@ -234,4 +255,4 @@ for line in sys.stdin:
         res["ms"] = round((time.time() - t) * 1000, 1)
         send({"id": rid, "ok": True, "result": res})
     except Exception as e:
-        send({"id": rid, "ok": False, "error": {"type": type(e).__name__, "message": str(e)}, "ms": round((time.time() - t) * 1000, 1)})
+        send({"id": rid, "ok": False, "error": {"type": type(e).__name__, "message": _fix_paths(str(e))}, "ms": round((time.time() - t) * 1000, 1)})

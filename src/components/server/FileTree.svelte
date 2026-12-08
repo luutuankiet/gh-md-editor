@@ -6,6 +6,7 @@
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { problems } from '../../lib/lsp/diag-store.svelte';
   import { toClipboard } from '../../lib/clipboard';
+  import { info } from '../../lib/toasts.svelte';
   import { PATH_DND_MIME } from '../../lib/dnd';
   import { estimateTokens, formatTokens } from '../../lib/token-estimate';
 
@@ -73,8 +74,6 @@
   let selectionExplicit = $state(false);
   let menu = $state<{ x: number; y: number; path: string; type: EntryType; paths: string[] } | null>(null);
   let menuEl = $state<HTMLDivElement | undefined>(undefined);
-  let toast = $state('');
-  let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing = $state(false);
   // Shift+click extends from the last row touched by a plain or Cmd/Ctrl click.
   let anchorPath = '';
@@ -753,11 +752,9 @@
     anchorPath = '';
   }
 
-  function showToast(msg: string) {
-    toast = msg;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast = ''; }, 3000);
-  }
+  // The shared bottom-right stack; one key so a burst of messages replaces
+  // rather than piles up.
+  const showToast = (msg: string) => info(msg, { key: 'explorer', timeout: 3000 });
 
   async function copyAsContext(targets: string[]) {
     menu = null;
@@ -1506,9 +1503,6 @@
     </button>
   </div>
 {/if}
-{#if toast}
-  <div class="toast">{toast}</div>
-{/if}
 {#if overwriteAsk}
   <!-- Not a native confirm(): the answer is three-way, and seeing what is
        about to be overwritten is the whole reason for asking. -->
@@ -1857,19 +1851,5 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .toast {
-    position: fixed;
-    left: 50%;
-    bottom: 24px;
-    transform: translateX(-50%);
-    background: #272727;
-    border: 1px solid #404040;
-    border-radius: 6px;
-    padding: 6px 14px;
-    font-size: 12px;
-    color: #c5c8c6;
-    z-index: 120;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
 </style>

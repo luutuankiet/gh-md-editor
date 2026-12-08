@@ -970,6 +970,7 @@
 
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
+  import { toastState } from '../lib/toasts.svelte';
   import GitGraphTab from './server/GitGraphTab.svelte';
   import { estimateTokens } from '../lib/token-estimate';
   import type { QoItem } from '../lib/quickopen';
@@ -3283,6 +3284,9 @@
       <SourceControlPanel visible={layout.showRight} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenMerge={openMerge} onOpenFile={openRepoFile} onOpenGraph={openGraph} />
     </aside>
   </div>
+  {#if toastState.list.length}
+    {#await import('./server/ToastStack.svelte') then m}<m.default />{/await}
+  {/if}
   <StatusBar
     host={rootInfo?.host ?? ''}
     {folder}

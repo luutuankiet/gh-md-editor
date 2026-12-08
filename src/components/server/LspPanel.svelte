@@ -1,5 +1,6 @@
 <script lang="ts">
   import { currentWorkspace, LSP_KINDS, lspLabel, lspListAllUrl, missingInstall, restartLanguageServer, sameWorkspace, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
+  import { progress } from '../../lib/toasts.svelte';
 
   let { visible, folder }: { visible: boolean; folder: string } = $props();
 
@@ -88,7 +89,8 @@
     }
   }
 
-  const start = () => run('start', () => startLanguageServer(kind, folder));
+  // A start that outlives 300 ms shows a toast whose Cancel stops it.
+  const start = () => run('start', () => progress(`Starting ${lspLabel(kind)}`, (signal) => startLanguageServer(kind, folder, undefined, signal), { key: `lsp-start:${kind}` }));
 
   // Stopping here also forgets it for its workspace, so it stays off until
   // started again (from this list, or by hand).

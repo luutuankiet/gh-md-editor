@@ -5885,6 +5885,7 @@ function lspForget(workspaceAbs, kind, folderAbs) {
 }
 
 async function apiLspStart(req, res) {
+  const signal = requestSignal(req, res);
   const body = await lspReadJson(req, res);
   if (!body) return;
   const kind = String(body.kind ?? '');
@@ -5899,7 +5900,14 @@ async function apiLspStart(req, res) {
   }
   const workspaceAbs = lspWorkspaceAbs(body.workspace);
   if (!workspaceAbs) return sendJson(res, 400, { error: `workspace is outside the served root: ${body.workspace}` });
+  const before = new Set(lspServers.keys());
   const r = await lspEnsure(kind, folderAbs, !!body.allowDownload, workspaceAbs);
+  // Cancelled while starting: stop only what this request started, never a
+  // server that was already running and merely shared.
+  if (signal.aborted) {
+    if (r.server && !before.has(r.server.id)) await lspStop(r.server);
+    return;
+  }
   if (r.needsDownload) return sendJson(res, 409, { needsDownload: true, command: r.command });
   if (r.error) return sendJson(res, 500, { error: r.error });
   // Remembered only when the caller says which workspace it is in, so a bare
@@ -5912,6 +5920,20 @@ async function apiLspStart(req, res) {
     }
   }
   return sendJson(res, 200, lspEntry(r.server));
+}
+
+// Cancel contract for every long route: the browser cancels by aborting its
+// fetch, which closes the connection. The signal fires on that close, and
+// only if the response had not finished, so a normal reply never trips it.
+// It listens on res, not req: req 'close' fires as soon as the body is read,
+// so a signal tied to it would abort every POST mid-route.
+// Routes check signal.aborted after each await, or hand it to child work.
+function requestSignal(req, res) {
+  const ctl = new AbortController();
+  const onClose = () => { if (!res.writableEnded) ctl.abort(); };
+  // res, not req: req's close also fires once its body has been read.
+  res.on('close', onClose);
+  return ctl.signal;
 }
 
 async function apiLspStop(res, params) {

@@ -3,6 +3,8 @@
 // editor client. The kinds come from the server's registry (GET /api/lsp
 // `kinds`); the list below is only what shows before the first answer.
 
+import { choice } from './toasts.svelte';
+
 export type LspKind = string;
 
 export interface LspKindSpec {
@@ -143,27 +145,44 @@ const changed = () => window.dispatchEvent(new CustomEvent('gmd:lsp-changed'));
 // Resolves to an error message, or null on success or on a declined download.
 // `workspace` defaults to this window's; the LSP panel passes another one to
 // start a server for a different workspace.
-export async function startLanguageServer(kind: LspKind, folder: string, workspace: string = currentWorkspace()): Promise<string | null> {
+// `signal` cancels a start: an abort mid-request closes the connection, which
+// the server reads as "stop what this request started"; one that lands after
+// the reply stops the server it started. Cancelled resolves null, like success.
+export async function startLanguageServer(kind: LspKind, folder: string, workspace: string = currentWorkspace(), signal?: AbortSignal): Promise<string | null> {
   const post = (allowDownload: boolean) =>
     fetch('/api/lsp', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind, folder, allowDownload, workspace }),
+      signal,
     });
+  // With a signal, note which servers exist first: an abort that crosses the
+  // reply in flight leaves a server neither side knows to stop, found below.
+  const ids = async () => { try { return new Set<string>(((await (await fetch(lspListAllUrl(), { cache: 'no-store' })).json()).servers ?? []).map((s: { id: string }) => s.id)); } catch { return null; } };
+  const before = signal ? await ids() : null;
   try {
     let r = await post(false);
     if (r.status === 409) {
       const d = await r.json().catch(() => ({}));
-      const ok = confirm(`No local ${kind} found for ${folder || 'the served root'}.\n\nDownload and run it with:\n${d.command ?? '(unknown command)'}`);
-      if (!ok) return null;
+      const pick = await choice(`No local ${kind} found for ${folder || 'the served root'}. Download and run it with: ${d.command ?? '(unknown command)'}`, ['Download', 'Cancel'], { key: `lsp-dl:${kind}`, signal });
+      if (pick !== 'Download' || signal?.aborted) return null;
       r = await post(true);
     }
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       return d.error ?? `start failed: HTTP ${r.status}`;
     }
+    if (signal?.aborted) {
+      const d = await r.json().catch(() => ({}));
+      if (d.id) await stopLanguageServer(d.id, true);
+    }
     return null;
   } catch (e) {
+    if (signal?.aborted) {
+      const after = before && (await ids());
+      for (const id of after ?? []) if (!before?.has(id)) await stopLanguageServer(id, true);
+      return null;
+    }
     return String((e as Error)?.message ?? e);
   } finally {
     changed();

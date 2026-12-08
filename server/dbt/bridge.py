@@ -296,6 +296,9 @@ for line in sys.stdin:
                     dep = getattr(getattr(n, "depends_on", None), "nodes", None) or []
                     item = {"id": uid, "type": str(getattr(n, "resource_type", coll)), "name": getattr(n, "name", ""),
                             "path": getattr(n, "original_file_path", ""), "parents": list(dep)}
+                    mat = getattr(getattr(n, "config", None), "materialized", None)
+                    if mat: item["mat"] = str(mat)
+                    if coll == "sources": item["src"] = getattr(n, "source_name", "")
                     if req.get("descriptions"): item["description"] = getattr(n, "description", "") or ""
                     g.append(item)
             res = {"graph": g, "buildMs": round((time.time() - t0) * 1000, 1)}

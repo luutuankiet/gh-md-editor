@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { parseDotenv, shellWords, buildRedactor } from './env.mjs';
 
@@ -257,7 +258,7 @@ export function createDbtManager({ root, configHome }) {
     saveTimer = setTimeout(() => {
       const t0 = Date.now();
       request('reparse', {}, undefined, 600000).then((r) => {
-        symbols = null;
+        symbols = null; graphP = null;
         if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; }
         pushLog('[gh-md-editor] reparse after save of ' + rel + ': ' + (Date.now() - t0) + ' ms');
       }, (e) => pushLog('[gh-md-editor] reparse after save failed: ' + redact(e.message)));
@@ -270,7 +271,7 @@ export function createDbtManager({ root, configHome }) {
   // favorState: bool, statePath}. Newest wins per path: while one compile of a path is in the bridge, only
   // the latest waiting text is sent next and the ones it replaced resolve {superseded: true}.
   let deferKey = '';
-  let symbols = null, symGen = 0;
+  let symbols = null, symGen = 0, graphP = null, graphGen = 0;
   const lanes = new Map();
   async function applyDefer(mode, s, signal) {
     const statePath = mode.defer ? (mode.statePath || s.deferStatePath || '') : '';
@@ -312,7 +313,7 @@ export function createDbtManager({ root, configHome }) {
   }
 
   function stop() {
-    deferKey = ''; symbols = null;
+    deferKey = ''; symbols = null; graphP = null;
     clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
     if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
@@ -383,12 +384,25 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'symbols' && req.method === 'GET') {
         // Language index (models, sources, macros with file and line). Cached until the manifest changes.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
-        if (!symbols) symbols = request('symbols', {}, signal).then((r) => ({ ...r, gen: ++symGen }), (e) => { symbols = null; throw e; });
+        if (!symbols) symbols = request('symbols', {}, signal).then((r) => ({ ...r, gen: ++symGen }), (e) => { symbols = null; graphP = null; throw e; });
         const r = await symbols;
         return sendJson(res, 200, url.searchParams.get('have') === String(r.gen) ? { gen: r.gen, unchanged: true } : r);
       }
+      if (p === 'graph' && req.method === 'GET') {
+        // Lineage, filtered by resource type on the server: the full graph never reaches the browser.
+        if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
+        if (!graphP) graphP = request('graph', {}, signal).then((r) => ({ items: r.graph, gen: ++graphGen }), (e) => { graphP = null; throw e; });
+        const g = await graphP;
+        const types = [...new Set((url.searchParams.get('types') || 'model,seed,source').split(',').filter(Boolean))].sort();
+        const etag = '"g' + g.gen + '-' + types.join('.') + '"';
+        if (req.headers['if-none-match'] === etag) { res.writeHead(304, { etag }); return res.end(); }
+        let buf = Buffer.from(JSON.stringify({ gen: g.gen, types, ...filterGraph(g.items, new Set(types)) }));
+        const headers = { 'content-type': 'application/json', etag, 'cache-control': 'no-cache' };
+        if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { buf = gzipSync(buf); headers['content-encoding'] = 'gzip'; }
+        res.writeHead(200, headers); return res.end(buf);
+      }
       if (p === 'clear-cache' && req.method === 'POST') { const r = await request('clear_icache', {}, signal); return sendJson(res, 200, r); }
-      if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); symbols = null; if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
+      if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); symbols = null; graphP = null; if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
       return sendJson(res, 404, { error: 'unknown dbt route' });
     } catch (e) {
       return sendJson(res, 500, { error: redact(e.message || String(e)) });
@@ -396,4 +410,32 @@ export function createDbtManager({ root, configHome }) {
   }
 
   return { handle, request, stop, killAll, info, present, fileSaved };
+}
+
+// Keeps nodes whose type is in `types`. An edge through hidden nodes (a hidden snapshot between two
+// models, say) is drawn from the nearest visible ancestors and marked dashed.
+export function filterGraph(items, types) {
+  const byId = new Map(items.map((n) => [n.id, n]));
+  const memo = new Map();
+  const visibleAbove = (id) => {
+    if (memo.has(id)) return memo.get(id);
+    const out = new Set(); memo.set(id, out);
+    for (const p of byId.get(id)?.parents || []) {
+      const pn = byId.get(p); if (!pn) continue;
+      if (types.has(pn.type)) out.add(p); else for (const a of visibleAbove(p)) out.add(a);
+    }
+    return out;
+  };
+  const nodes = [], edges = [];
+  for (const n of items) {
+    if (!types.has(n.type)) continue;
+    nodes.push({ id: n.id, type: n.type, name: n.name, path: n.path, ...(n.mat ? { mat: n.mat } : {}), ...(n.src ? { src: n.src } : {}) });
+    const seen = new Set();
+    for (const p of n.parents || []) {
+      const pn = byId.get(p); if (!pn || seen.has(p)) continue;
+      if (types.has(pn.type)) { seen.add(p); edges.push([p, n.id, 0]); }
+      else for (const a of visibleAbove(p)) if (!seen.has(a) && a !== n.id) { seen.add(a); edges.push([a, n.id, 1]); }
+    }
+  }
+  return { nodes, edges };
 }

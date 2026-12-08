@@ -2061,6 +2061,7 @@
     </div>
     {#if dbtSql}
       <button type="button" class="lang-picker dbt-compile" class:on={compiledOpen} title="Show compiled SQL (follows unsaved edits)" onclick={() => setCompiled(!compiledOpen)}>Compile</button>
+      <button type="button" class="lang-picker dbt-compile" title="Show this model's lineage" onclick={() => { dbt.focus = gitPath; dbt.openLineage++; }}>Lineage</button>
     {/if}
     <button
       type="button"
@@ -2072,7 +2073,8 @@
     >{selectedLanguage}{langAuto ? ' (auto)' : ''}</button>
   </div>
   <div class="code-body" class:split={dbtSql && compiledOpen}>
-    <div class="code-host" bind:this={host}></div>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="code-host" bind:this={host} onfocusin={() => { if (dbtSql) dbt.focus = gitPath; }}></div>
     {#if dbtSql && compiledOpen}
       <div class="compiled-host">
         {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} />{/await}

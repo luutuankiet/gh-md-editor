@@ -59,6 +59,7 @@ it with a new one rather than editing it.
 - [Language server settings live outside the project](../../../docs/adr/0006-language-server-settings-live-outside-the-project.md)
 - [No VS Code extension host, for now](../../../docs/adr/0007-no-vscode-extension-host-for-now.md)
 - [ty is the only Python language server](../../../docs/adr/0008-ty-is-the-only-python-language-server.md)
+- [dbt runs in the project's own Python, started only on request](../../../docs/adr/0009-dbt-runs-in-the-projects-own-python.md)
 
 <!-- END GENERATED INDEX -->
 

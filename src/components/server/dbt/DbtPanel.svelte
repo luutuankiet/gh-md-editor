@@ -8,13 +8,22 @@
   let form = $state<Record<string, any>>({});
   let editing = $state(false);
   let saved = $state('');
+  let loadError = $state('');
   const busy = ['detecting', 'deps', 'parsing'];
 
   async function load() {
-    try { info = await (await fetch('/api/dbt/info', { cache: 'no-store' })).json(); dbt.state = info.state; } catch {}
+    try {
+      const r = await fetch('/api/dbt/info', { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      info = j; dbt.state = j.state; loadError = '';
+    } catch (e) { loadError = (e as Error).message; }
     if (logs) await loadLogs();
   }
   async function loadLogs() { logs = (await (await fetch('/api/dbt/logs?tail=400', { cache: 'no-store' })).json()).lines; }
+  // One fetch on mount even while the bottom panel is collapsed, so the view never sits on
+  // "Loading..." waiting for a visibility change; polling only runs while visible.
+  $effect(() => { void dbt.state; if (!info) load(); });
   $effect(() => {
     if (!visible) return;
     void dbt.state; load();
@@ -43,7 +52,7 @@
 
 <div class="dbt">
   {#if !info}
-    <p class="muted">Loading...</p>
+    <p class="muted">{loadError ? 'Could not read dbt status: ' + loadError : 'Loading...'}</p>
   {:else if !info.present}
     <p class="muted">No dbt_project.yml at the workspace root.</p>
   {:else}

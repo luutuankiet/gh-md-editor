@@ -234,7 +234,39 @@ export function createDbtManager({ root, configHome }) {
     });
   }
 
+  // Idle stop: an engine no request has touched for IDLE_MS is stopped. One unref'd timer, armed
+  // only while a bridge runs, so dbt off still means zero timers.
+  const IDLE_MS = Math.max(0, Number(process.env.GH_MD_EDITOR_DBT_IDLE_MIN ?? 30)) * 60000;
+  let idleTimer = null;
+  function touch() {
+    clearTimeout(idleTimer); idleTimer = null;
+    if (!child || !IDLE_MS) return;
+    idleTimer = setTimeout(() => { if (child) { pushLog('[gh-md-editor] idle for ' + IDLE_MS / 60000 + ' min: stopping dbt'); stop(); } }, IDLE_MS);
+    idleTimer.unref?.();
+  }
+
+  // Reparse on save: a saved project file (not build output, packages, logs or a venv) triggers one
+  // debounced reparse while the engine is ready.
+  const SKIP = /^(target|dbt_packages|logs|\.venv|venv|node_modules|\.git)\//;
+  let saveTimer = null;
+  function fileSaved(abs) {
+    if (!child || st.state !== 'ready') return;
+    const rel = path.relative(ws, abs).split(path.sep).join('/');
+    if (rel.startsWith('..') || SKIP.test(rel) || !/\.(sql|ya?ml|csv|md|py)$/.test(rel)) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const t0 = Date.now();
+      request('reparse', {}, undefined, 600000).then((r) => {
+        if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; }
+        pushLog('[gh-md-editor] reparse after save of ' + rel + ': ' + (Date.now() - t0) + ' ms');
+      }, (e) => pushLog('[gh-md-editor] reparse after save failed: ' + redact(e.message)));
+      touch();
+    }, 800);
+    saveTimer.unref?.();
+  }
+
   function stop() {
+    clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
     if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
     if (depsChild) killGroup(depsChild);
@@ -305,8 +337,8 @@ export function createDbtManager({ root, configHome }) {
       return sendJson(res, 404, { error: 'unknown dbt route' });
     } catch (e) {
       return sendJson(res, 500, { error: redact(e.message || String(e)) });
-    }
+    } finally { touch(); }
   }
 
-  return { handle, request, stop, killAll, info, present };
+  return { handle, request, stop, killAll, info, present, fileSaved };
 }

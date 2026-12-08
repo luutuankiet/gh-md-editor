@@ -611,6 +611,7 @@ async function apiFilePut(req, res) {
       await fs.rm(tmp, { force: true }).catch(() => {});
       throw e;
     }
+    dbtManager.fileSaved(abs); // reparse dbt on save when its engine is running
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
     lspSettingsFileSaved(abs);

@@ -32,6 +32,7 @@
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
   import { dbt } from '../../lib/dbt/state.svelte';
+  import { dbtLanguage, definitionAt as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
 
@@ -894,6 +895,12 @@
     // Navigating away ends an open peek, as in VS Code.
     closePeek(vw);
 
+    // dbt ref/source/macro: the engine's symbol index answers first.
+    const dt = dbtSql ? dbtDefinitionAt(vw.state, pos) : null;
+    if (dt) {
+      window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word } }));
+      return;
+    }
     // A running language server knows; everything below is a guess. Any
     // failure or empty answer falls through to the guesses.
     const ls = lsp;
@@ -1014,6 +1021,17 @@
   });
   $effect(() => onLspChange(() => void syncLsp()));
 
+  // dbt language features (definition, hover, diagnostics) while the engine is ready.
+  const dbtLangCompartment = new Compartment();
+  $effect(() => {
+    const on = dbtSql;
+    const p = gitPath;
+    const vw = view;
+    if (!vw) return;
+    vw.dispatch({ effects: dbtLangCompartment.reconfigure(on ? dbtLanguage(p) : []) });
+    if (!on) untrack(() => { if (!lsp) vw.dispatch(setDiagnostics(vw.state, [])); });
+  });
+
   // An editable file tab shares its text with any peek showing the same file.
   const shareCompartment = new Compartment();
   $effect(() => {
@@ -1027,6 +1045,8 @@
   // Where the symbol at `pos` is defined: the server first, then a declaration
   // in this file, then the first workspace-wide guess.
   async function definitionTarget(vw: EditorView, pos: number): Promise<{ path: string; line: number } | null> {
+    const dt = dbtSql ? dbtDefinitionAt(vw.state, pos) : null;
+    if (dt) return dt;
     const ls = lsp;
     if (ls) {
       try {
@@ -1433,6 +1453,7 @@
         // Registers this view as the file's main buffer so a peek showing the
         // same file edits the same text.
         shareCompartment.of([]),
+        dbtLangCompartment.of([]),
         wrapCompartment.of(untrack(() => wrapFor(viewKey)) ? EditorView.lineWrapping : []),
         markCompartment.of([]),
         languageCompartment.of([]),

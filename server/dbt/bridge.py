@@ -121,6 +121,71 @@ instrument()
 # error link would open a missing file. Rewrite those paths relative to the project dir when they live inside it.
 _pkg_roots = None
 _MACRO_REF = re.compile(r"macro (\w+) \(([^()\s]+)\)")
+def _pkg_rel(pkg, rel):
+    # Path of a package file relative to the project root, or None when it is outside (dbt's own macros).
+    global _pkg_roots
+    if pkg == config.project_name: return rel
+    if _pkg_roots is None:
+        try: _pkg_roots = {k: v.project_root for k, v in config.load_dependencies().items()}
+        except Exception: _pkg_roots = {}
+    root = _pkg_roots.get(pkg)
+    if not root: return None
+    r = os.path.relpath(os.path.join(root, rel), config.project_root)
+    return None if r.startswith("..") else r.replace(os.sep, "/")
+
+_files = {}
+def _line_of(rel, pattern, start=0):
+    if not rel: return 1
+    lines = _files.get(rel)
+    if lines is None:
+        try:
+            with open(os.path.join(config.project_root, rel), encoding="utf-8", errors="replace") as f: lines = f.read().split("\n")
+        except Exception: lines = []
+        _files[rel] = lines
+    rx = re.compile(pattern)
+    for i in range(start, len(lines)):
+        if rx.search(lines[i]): return i + 1
+    return 1
+
+_MACRO_SIG = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(([^)]*)\)")
+def _sig(sql):
+    m = _MACRO_SIG.search(sql or "")
+    if not m: return None
+    args = [a.strip() for a in m.group(2).split(",") if a.strip()]
+    return {"params": args, "required": sum(1 for a in args if "=" not in a),
+            "varargs": "varargs" in (sql or ""), "kwargs": "kwargs" in (sql or "")}
+
+def _symbols():
+    _files.clear()
+    children = {}
+    for n in manifest.nodes.values():
+        for p in (getattr(getattr(n, "depends_on", None), "nodes", None) or []): children[p] = children.get(p, 0) + 1
+    models = []
+    for uid, n in manifest.nodes.items():
+        rt = str(n.resource_type).split(".")[-1].lower()
+        if rt not in ("model", "seed", "snapshot"): continue
+        rel = _pkg_rel(n.package_name, n.original_file_path)
+        models.append({"id": uid, "name": n.name, "pkg": n.package_name, "type": rt, "v": getattr(n, "version", None),
+                       "latest": getattr(n, "latest_version", None), "path": rel, "line": 1,
+                       "desc": (n.description or "")[:400], "mat": getattr(n.config, "materialized", None),
+                       "cols": len(n.columns or {}), "parents": len(n.depends_on.nodes or []), "children": children.get(uid, 0)})
+    sources = []
+    for uid, s in manifest.sources.items():
+        rel = _pkg_rel(s.package_name, s.original_file_path)
+        start = _line_of(rel, r"name:\s*['\"]?" + re.escape(s.source_name) + r"['\"]?\s*$") - 1
+        sources.append({"id": uid, "source": s.source_name, "name": s.name, "pkg": s.package_name, "path": rel,
+                        "line": _line_of(rel, r"name:\s*['\"]?" + re.escape(s.name) + r"['\"]?\s*$", start),
+                        "desc": (s.description or "")[:400], "sdesc": (getattr(s, "source_description", "") or "")[:400],
+                        "cols": len(s.columns or {}), "children": children.get(uid, 0)})
+    macros = []
+    for uid, m in manifest.macros.items():
+        rel = _pkg_rel(m.package_name, m.original_file_path)
+        sig = _sig(m.macro_sql)
+        macros.append({"name": m.name, "pkg": m.package_name, "path": rel,
+                       "line": _line_of(rel, r"macro\s+" + re.escape(m.name) + r"\s*\(") if rel else 1,
+                       "desc": (m.description or "")[:400], "sig": sig})
+    return {"project": config.project_name, "models": models, "sources": sources, "macros": macros}
+
 def _fix_paths(msg):
     global _pkg_roots
     def sub(m):
@@ -234,6 +299,9 @@ for line in sys.stdin:
                     if req.get("descriptions"): item["description"] = getattr(n, "description", "") or ""
                     g.append(item)
             res = {"graph": g, "buildMs": round((time.time() - t0) * 1000, 1)}
+        elif op == "symbols":
+            # Language index for Cmd+click, hover and static checks: models, sources, macros with file and line.
+            t0 = time.time(); res = _symbols(); res["buildMs"] = round((time.time() - t0) * 1000, 1)
         elif op == "clear_icache": _icache.clear(); res = {"cleared": True}
         elif op == "defer":
             # {statePath, favorState} attaches defer_relation from a state manifest; {statePath: null} turns defer off.

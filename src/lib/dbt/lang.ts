@@ -1,0 +1,346 @@
+// dbt language features on core: Cmd+click / F12 targets, hover cards and diagnostics while typing for
+// ref(), source() and macro calls. Everything runs in the browser against one symbol index fetched from
+// GET /api/dbt/symbols (models, sources, macros with file and line), so a check costs no round trip.
+// Dynamic arguments (anything that is not a string literal) are skipped, never flagged.
+import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import type { EditorState, Extension } from '@codemirror/state';
+import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import { publish, type LspDiagnostic } from '../lsp/diag-store.svelte';
+import { errorParts } from './errlinks';
+
+type Model = { id: string; name: string; pkg: string; type: string; v: string | number | null; latest: string | number | null; path: string | null; line: number; desc: string; mat: string | null; cols: number; parents: number; children: number };
+type Source = { id: string; source: string; name: string; pkg: string; path: string | null; line: number; desc: string; sdesc: string; cols: number; children: number };
+type Macro = { name: string; pkg: string; path: string | null; line: number; desc: string; sig: { params: string[]; required: number; varargs: boolean; kwargs: boolean } | null };
+export type DbtIndex = { gen: number; project: string; models: Model[]; sources: Source[]; macros: Macro[]; byName: Map<string, Model[]>; macrosByName: Map<string, Macro[]>; pkgs: Set<string> };
+
+let index: DbtIndex | null = null;
+let loading: Promise<DbtIndex | null> | null = null;
+const listeners = new Set<() => void>();
+
+/** Fetch (or confirm) the symbol index. Cheap when unchanged: the server answers {unchanged} for the same gen. */
+export function loadIndex(force = false): Promise<DbtIndex | null> {
+  if (loading && !force) return loading;
+  loading = (async () => {
+    try {
+      const r = await fetch('/api/dbt/symbols' + (index ? '?have=' + index.gen : ''), { cache: 'no-store' });
+      if (!r.ok) return index;
+      const j = await r.json();
+      if (j.unchanged) return index;
+      const byName = new Map<string, Model[]>(), macrosByName = new Map<string, Macro[]>();
+      for (const m of j.models as Model[]) (byName.get(m.name) ?? byName.set(m.name, []).get(m.name)!).push(m);
+      for (const m of j.macros as Macro[]) (macrosByName.get(m.name) ?? macrosByName.set(m.name, []).get(m.name)!).push(m);
+      index = { ...j, byName, macrosByName, pkgs: new Set((j.macros as Macro[]).map((m) => m.pkg)) };
+      for (const fn of listeners) fn();
+      return index;
+    } catch { return index; } finally { loading = null; }
+  })();
+  return loading;
+}
+
+// --- parsing -------------------------------------------------------------------
+
+type Arg = { value: string | null; from: number; to: number; kw?: string };
+export type Call = { name: string; pkg: string | null; from: number; to: number; nameFrom: number; args: Arg[]; dynamic: boolean };
+
+/** Jinja expression and statement spans; comments are skipped. */
+function jinjaSpans(text: string): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  const rx = /\{\{|\{%|\{#/g;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(text))) {
+    const close = m[0] === '{{' ? '}}' : m[0] === '{%' ? '%}' : '#}';
+    const end = text.indexOf(close, m.index + 2);
+    if (end < 0) break;
+    if (m[0] !== '{#') out.push({ from: m.index + 2, to: end });
+    rx.lastIndex = end + 2;
+  }
+  return out;
+}
+
+/** Split call arguments at top-level commas; string literals become values, anything else is dynamic. */
+function parseArgs(text: string, open: number): { args: Arg[]; end: number; dynamic: boolean } | null {
+  const args: Arg[] = [];
+  let depth = 0, i = open + 1, start = i, dynamic = false;
+  const push = (to: number) => {
+    const raw = text.slice(start, to);
+    const lead = raw.length - raw.trimStart().length;
+    const t = raw.trim();
+    if (!t) return;
+    const kw = /^(\w+)\s*=\s*/.exec(t);
+    const val = kw ? t.slice(kw[0].length) : t;
+    const lit = /^(['"])([^'"]*)\1$/.exec(val) || (kw && /^\d+(\.\d+)?$/.exec(val) ? [val, '', val] : null);
+    if (!lit) dynamic = true;
+    const vFrom = start + lead + (kw ? kw[0].length : 0);
+    args.push({ value: lit ? lit[2] : null, from: vFrom + (lit && lit[1] ? 1 : 0), to: vFrom + val.length - (lit && lit[1] ? 1 : 0), kw: kw?.[1] });
+  };
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'" || c === '"') { const e = text.indexOf(c, i + 1); if (e < 0) return null; i = e; continue; }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      if (depth === 0) { if (c !== ')') return null; push(i); return { args, end: i + 1, dynamic }; }
+      depth--;
+    } else if (c === ',' && depth === 0) { push(i); start = i + 1; }
+  }
+  return null;
+}
+
+/** Every call inside Jinja: ref, source, and anything else that looks like name( or pkg.name(. */
+export function findCalls(text: string): Call[] {
+  const out: Call[] = [];
+  for (const s of jinjaSpans(text)) {
+    const body = text.slice(s.from, s.to);
+    const rx = /(?:([A-Za-z_]\w*)\.)?([A-Za-z_]\w*)\s*\(/g;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(body))) {
+      const before = body[m.index - 1];
+      if (before === '.' || before === '|' || /\w/.test(before ?? '')) continue;
+      // Skip anything inside a string literal of the span.
+      const q = body.slice(0, m.index).replace(/\\./g, '');
+      if (((q.match(/'/g)?.length ?? 0) % 2) || ((q.match(/"/g)?.length ?? 0) % 2)) continue;
+      const open = s.from + m.index + m[0].length - 1;
+      const p = parseArgs(text, open);
+      if (!p) continue;
+      out.push({ name: m[2], pkg: m[1] ?? null, from: s.from + m.index, to: p.end, nameFrom: s.from + m.index + (m[1] ? m[1].length + 1 : 0), args: p.args, dynamic: p.dynamic });
+    }
+  }
+  return out;
+}
+
+// --- resolution ------------------------------------------------------------------
+
+const BUILTINS = new Set(('ref source config var env_var is_incremental log print return run_query statement exceptions adapter modules ' +
+  'fromjson tojson fromyaml toyaml set set_strict zip zip_strict range dict list lipsum cycler joiner namespace load_result ' +
+  'load_relation load_cached_relation api write render try_or_compiler_error diff_of_two_dicts local_md5 invocation_id caller ' +
+  'varargs kwargs builtins doc metric selected_resources graph flags model this target context store_result store_raw_result ' +
+  'debug super loop submit_python_job function if for macro call filter test materialization snapshot docs elif else ' +
+  'not and or in is none true false True False None get_where_subquery dbt_version project_name run_started_at database schema ' +
+  'sql_header persist_docs').split(' '));
+
+function versionOf(c: Call) { const a = c.args.find((x) => x.kw === 'v' || x.kw === 'version'); return a ? a.value : undefined; }
+
+export function resolveModel(idx: DbtIndex, c: Call): Model | null {
+  const pos = c.args.filter((a) => !a.kw);
+  const name = pos.length >= 2 ? pos[1].value : pos[0]?.value;
+  const pkg = pos.length >= 2 ? pos[0].value : null;
+  if (!name) return null;
+  const cands = (idx.byName.get(name) ?? []).filter((m) => !pkg || m.pkg === pkg);
+  const v = versionOf(c);
+  if (v != null) return cands.find((m) => String(m.v) === String(v)) ?? null;
+  return cands.find((m) => m.v == null || String(m.v) === String(m.latest)) ?? cands[0] ?? null;
+}
+export function resolveSource(idx: DbtIndex, c: Call): Source | null {
+  const [a, b] = c.args.filter((x) => !x.kw);
+  return idx.sources.find((s) => s.source === a?.value && s.name === b?.value) ?? null;
+}
+export function resolveMacro(idx: DbtIndex, c: Call): Macro | null {
+  const all = idx.macrosByName.get(c.name) ?? [];
+  if (c.pkg) return all.find((m) => m.pkg === c.pkg) ?? null;
+  return all.find((m) => m.pkg === idx.project) ?? all.find((m) => !m.pkg.startsWith('dbt')) ?? all[0] ?? null;
+}
+
+function lev(a: string, b: string): number {
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return d[b.length];
+}
+function nearest(name: string, pool: Iterable<string>): string | null {
+  let best: string | null = null, bd = Math.max(2, Math.floor(name.length / 3)) + 1;
+  for (const p of pool) { if (Math.abs(p.length - name.length) >= bd) continue; const d = lev(name, p); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+const hint = (n: string | null) => (n ? "; did you mean '" + n + "'?" : '');
+
+/** Names a file defines for itself: set targets, for loop variables, macro names and their parameters. */
+function localNames(text: string): Set<string> {
+  const s = new Set<string>();
+  for (const m of text.matchAll(/\{%-?\s*(?:set|for)\s+([\w\s,]+?)\s*(?:=|in\b|-?%\})/g)) for (const n of m[1].split(',')) s.add(n.trim());
+  for (const m of text.matchAll(/\{%-?\s*macro\s+(\w+)\s*\(([^)]*)\)/g)) { s.add(m[1]); for (const a of m[2].split(',')) s.add(a.split('=')[0].trim()); }
+  return s;
+}
+
+export type Problem = { from: number; to: number; severity: 'error' | 'warning'; message: string };
+
+const BLOCKS = new Set(['if', 'for', 'macro', 'call', 'filter', 'materialization', 'test', 'snapshot', 'docs', 'raw']);
+
+/** Static checks: unknown ref, source or macro, macro argument count, unbalanced Jinja. */
+export function check(text: string, idx: DbtIndex | null): Problem[] {
+  const out: Problem[] = [];
+  // Unbalanced delimiters: an opener with no closer before the next opener.
+  const opens = /\{\{|\{%|\{#/g;
+  let m: RegExpExecArray | null;
+  while ((m = opens.exec(text))) {
+    const close = m[0] === '{{' ? '}}' : m[0] === '{%' ? '%}' : '#}';
+    const end = text.indexOf(close, m.index + 2);
+    const nextOpen = text.slice(m.index + 2).search(/\{\{|\{%/);
+    if (end < 0 || (m[0] !== '{#' && nextOpen >= 0 && m.index + 2 + nextOpen < end)) {
+      out.push({ from: m.index, to: m.index + 2, severity: 'error', message: "unclosed '" + m[0] + "': no matching '" + close + "'" });
+      if (end < 0) break;
+    }
+    opens.lastIndex = Math.max(m.index + 2, end + 2);
+  }
+  const stack: { tag: string; from: number; to: number }[] = [];
+  for (const t of text.matchAll(/\{%-?\s*(end)?(\w+)([^%]*)-?%\}/g)) {
+    const [, end, tag, rest] = t;
+    const from = t.index!, to = from + t[0].length;
+    if (!end && (BLOCKS.has(tag) || (tag === 'set' && !rest.includes('=')))) stack.push({ tag, from, to });
+    else if (end) {
+      const top = stack[stack.length - 1];
+      if (top && top.tag === tag) stack.pop();
+      else out.push({ from, to, severity: 'error', message: "'end" + tag + "' without a matching '" + tag + "'" + (top ? " (open block is '" + top.tag + "')" : '') });
+    }
+  }
+  for (const b of stack) out.push({ from: b.from, to: b.to, severity: 'error', message: "'" + b.tag + "' block is never closed with 'end" + b.tag + "'" });
+  if (!idx) return out;
+  const locals = localNames(text);
+  for (const c of findCalls(text)) {
+    if (c.dynamic && (c.name === 'ref' || c.name === 'source')) continue;
+    if (!c.pkg && c.name === 'ref') {
+      const pos = c.args.filter((a) => !a.kw);
+      const nameArg = pos.length >= 2 ? pos[1] : pos[0];
+      if (!nameArg?.value || resolveModel(idx, c)) continue;
+      const v = versionOf(c);
+      const known = idx.byName.get(nameArg.value);
+      const msg = known && v != null ? "model '" + nameArg.value + "' has no version " + v
+        : pos.length >= 2 && known ? "model '" + nameArg.value + "' is not in package '" + pos[0].value + "'"
+        : "unknown model '" + nameArg.value + "' in ref()" + hint(nearest(nameArg.value, idx.byName.keys()));
+      out.push({ from: nameArg.from, to: nameArg.to, severity: 'error', message: msg });
+    } else if (!c.pkg && c.name === 'source') {
+      const [a, b] = c.args.filter((x) => !x.kw);
+      if (!a?.value || !b?.value || resolveSource(idx, c)) continue;
+      const tables = idx.sources.filter((s) => s.source === a.value);
+      if (!tables.length) out.push({ from: a.from, to: a.to, severity: 'error', message: "unknown source '" + a.value + "'" + hint(nearest(a.value, new Set(idx.sources.map((s) => s.source)))) });
+      else out.push({ from: b.from, to: b.to, severity: 'error', message: "source '" + a.value + "' has no table '" + b.value + "'" + hint(nearest(b.value, tables.map((s) => s.name))) });
+    } else {
+      if (c.pkg && !idx.pkgs.has(c.pkg)) continue; // adapter.x(), modules.x(), a variable's method
+      if (!c.pkg && (BUILTINS.has(c.name) || locals.has(c.name))) continue;
+      const mac = resolveMacro(idx, c);
+      const nameTo = c.nameFrom + c.name.length;
+      if (!mac) {
+        const pool = c.pkg ? idx.macros.filter((x) => x.pkg === c.pkg).map((x) => x.name) : idx.macrosByName.keys();
+        out.push({ from: c.nameFrom, to: nameTo, severity: 'error', message: (c.pkg ? "package '" + c.pkg + "' has no macro '" + c.name + "'" : "unknown macro '" + c.name + "'") + hint(nearest(c.name, pool)) });
+        continue;
+      }
+      const sig = mac.sig;
+      if (!sig || c.dynamic) continue;
+      const positional = c.args.filter((a) => !a.kw).length;
+      const kws = new Set(c.args.filter((a) => a.kw).map((a) => a.kw!));
+      const names = sig.params.map((p) => p.split('=')[0].trim());
+      const missing = names.slice(positional, sig.required).filter((n) => !kws.has(n));
+      if (positional > names.length && !sig.varargs) out.push({ from: c.nameFrom, to: nameTo, severity: 'error', message: "macro '" + c.name + "' takes at most " + names.length + ' arguments, got ' + positional });
+      else if (missing.length && !sig.kwargs) out.push({ from: c.nameFrom, to: nameTo, severity: 'warning', message: "macro '" + c.name + "' is missing argument" + (missing.length > 1 ? 's ' : ' ') + missing.join(', ') });
+    }
+  }
+  return out;
+}
+
+/** The call whose name or literal argument covers pos. */
+export function callAt(text: string, pos: number): Call | null {
+  let best: Call | null = null;
+  for (const c of findCalls(text)) if (pos >= c.nameFrom && pos <= c.to && (!best || c.nameFrom > best.nameFrom)) best = c;
+  return best;
+}
+
+export type Target = { path: string; line: number };
+export function definitionAt(state: EditorState, pos: number): Target | null {
+  const idx = index;
+  if (!idx) return null;
+  const c = callAt(state.doc.toString(), pos);
+  if (!c) return null;
+  const hit = !c.pkg && c.name === 'ref' ? resolveModel(idx, c) : !c.pkg && c.name === 'source' ? resolveSource(idx, c) : resolveMacro(idx, c);
+  return hit?.path ? { path: hit.path, line: hit.line } : null;
+}
+
+const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+function card(c: Call, idx: DbtIndex): string | null {
+  if (!c.pkg && c.name === 'ref') {
+    const m = resolveModel(idx, c);
+    if (!m) return null;
+    return '<b>' + esc(m.name) + '</b> <span class="k">' + esc(m.type) + (m.mat ? ' · ' + esc(m.mat) : '') + (m.v != null ? ' · v' + esc(String(m.v)) : '') + '</span>' +
+      (m.desc ? '<p>' + esc(m.desc) + '</p>' : '<p class="k">No description</p>') +
+      '<p class="k">' + m.cols + ' documented columns · ' + m.parents + ' parents · ' + m.children + ' children' + (m.pkg !== idx.project ? ' · package ' + esc(m.pkg) : '') + '</p>' +
+      (m.path ? '<p class="k">' + esc(m.path) + '</p>' : '');
+  }
+  if (!c.pkg && c.name === 'source') {
+    const s = resolveSource(idx, c);
+    if (!s) return null;
+    return '<b>' + esc(s.source + '.' + s.name) + '</b> <span class="k">source</span>' + (s.desc || s.sdesc ? '<p>' + esc(s.desc || s.sdesc) + '</p>' : '<p class="k">No description</p>') +
+      '<p class="k">' + s.cols + ' documented columns · ' + s.children + ' children</p>' + (s.path ? '<p class="k">' + esc(s.path) + ':' + s.line + '</p>' : '');
+  }
+  const mac = resolveMacro(idx, c);
+  if (!mac) return null;
+  return '<b>' + esc(mac.pkg + '.' + mac.name) + '(' + esc(mac.sig?.params.join(', ') ?? '') + ')</b> <span class="k">macro</span>' +
+    (mac.desc ? '<p>' + esc(mac.desc) + '</p>' : '') + (mac.path ? '<p class="k">' + esc(mac.path) + ':' + mac.line + '</p>' : '<p class="k">built into dbt</p>');
+}
+
+const toLsp = (state: EditorState, p: Problem): LspDiagnostic => {
+  const a = state.doc.lineAt(p.from), b = state.doc.lineAt(p.to);
+  return { range: { start: { line: a.number - 1, character: p.from - a.from }, end: { line: b.number - 1, character: p.to - b.from } }, severity: p.severity === 'error' ? 1 : 2, message: p.message, source: 'dbt' } as LspDiagnostic;
+};
+function show(view: EditorView, path: string, probs: Problem[]) {
+  const diags: Diagnostic[] = probs.map((p) => ({ from: p.from, to: Math.max(p.to, p.from), severity: p.severity, message: p.message, source: 'dbt' }));
+  view.dispatch(setDiagnostics(view.state, diags));
+  publish('dbt', path, probs.map((p) => toLsp(view.state, p)));
+}
+
+export let lastCheckMs = 0;
+
+/** Editor extension for one dbt project file; path is workspace-relative. */
+export function dbtLanguage(path: string): Extension {
+  const plugin = ViewPlugin.fromClass(class {
+    timer: ReturnType<typeof setTimeout> | null = null;
+    off: () => void;
+    constructor(readonly view: EditorView) {
+      const fn = () => this.run();
+      listeners.add(fn);
+      this.off = () => listeners.delete(fn);
+      void loadIndex().then(() => this.run());
+    }
+    update(u: ViewUpdate) {
+      if (!u.docChanged) return;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.run(), 250);
+    }
+    run() {
+      const t0 = performance.now();
+      const probs = check(this.view.state.doc.toString(), index);
+      lastCheckMs = performance.now() - t0;
+      show(this.view, path, probs);
+    }
+    destroy() { this.off(); if (this.timer) clearTimeout(this.timer); publish('dbt', path, []); }
+  });
+  const hover = hoverTooltip((view, pos) => {
+    const idx = index;
+    if (!idx) return null;
+    const c = callAt(view.state.doc.toString(), pos);
+    const html = c && card(c, idx);
+    if (!c || !html) return null;
+    return { pos: c.nameFrom, end: c.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } };
+  }, { hoverTime: 250 });
+  // The shell owns save (Mod+S); watch for it without consuming it, then compile what was saved.
+  const onSave = EditorView.domEventHandlers({ keydown(e, view) { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 's') setTimeout(() => void compileOnSave(view, path), 400); return false; } });
+  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' } });
+  return [plugin, hover, onSave, theme];
+}
+
+/** After a save: compile the saved text; a compile error that points into this file shows at its line. */
+export async function compileOnSave(view: EditorView, path: string) {
+  const text = view.state.doc.toString();
+  void loadIndex();
+  if (check(text, index).some((p) => p.severity === 'error')) return;
+  try {
+    const r = await fetch('/api/dbt/compile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, text, mode: { warehouse: 'block' } }) });
+    const j = await r.json();
+    if (j.superseded || view.state.doc.toString() !== text) return;
+    const probs = check(text, index);
+    if (j.error && !j.blocked?.length) {
+      const own = errorParts(String(j.error)).find((p) => p.path === path && p.line);
+      const ln = view.state.doc.line(Math.min(own?.line ?? Number(/\bline (\d+)/.exec(String(j.error))?.[1] ?? 1), view.state.doc.lines));
+      probs.push({ from: ln.from, to: ln.to, severity: 'error', message: String(j.error).split('\n').filter(Boolean).slice(0, 4).join(' ') });
+    }
+    show(view, path, probs);
+  } catch { /* the compiled pane shows engine errors */ }
+}

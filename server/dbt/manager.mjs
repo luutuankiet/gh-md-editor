@@ -257,6 +257,7 @@ export function createDbtManager({ root, configHome }) {
     saveTimer = setTimeout(() => {
       const t0 = Date.now();
       request('reparse', {}, undefined, 600000).then((r) => {
+        symbols = null;
         if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; }
         pushLog('[gh-md-editor] reparse after save of ' + rel + ': ' + (Date.now() - t0) + ' ms');
       }, (e) => pushLog('[gh-md-editor] reparse after save failed: ' + redact(e.message)));
@@ -269,6 +270,7 @@ export function createDbtManager({ root, configHome }) {
   // favorState: bool, statePath}. Newest wins per path: while one compile of a path is in the bridge, only
   // the latest waiting text is sent next and the ones it replaced resolve {superseded: true}.
   let deferKey = '';
+  let symbols = null, symGen = 0;
   const lanes = new Map();
   async function applyDefer(mode, s, signal) {
     const statePath = mode.defer ? (mode.statePath || s.deferStatePath || '') : '';
@@ -310,7 +312,7 @@ export function createDbtManager({ root, configHome }) {
   }
 
   function stop() {
-    deferKey = '';
+    deferKey = ''; symbols = null;
     clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
     if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
@@ -378,8 +380,15 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'stop' && req.method === 'POST') { stop(); st.error = null; st.state = 'off'; return sendJson(res, 200, await info()); }
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
+      if (p === 'symbols' && req.method === 'GET') {
+        // Language index (models, sources, macros with file and line). Cached until the manifest changes.
+        if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
+        if (!symbols) symbols = request('symbols', {}, signal).then((r) => ({ ...r, gen: ++symGen }), (e) => { symbols = null; throw e; });
+        const r = await symbols;
+        return sendJson(res, 200, url.searchParams.get('have') === String(r.gen) ? { gen: r.gen, unchanged: true } : r);
+      }
       if (p === 'clear-cache' && req.method === 'POST') { const r = await request('clear_icache', {}, signal); return sendJson(res, 200, r); }
-      if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
+      if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); symbols = null; if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
       return sendJson(res, 404, { error: 'unknown dbt route' });
     } catch (e) {
       return sendJson(res, 500, { error: redact(e.message || String(e)) });

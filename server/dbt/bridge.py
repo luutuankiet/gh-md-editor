@@ -368,6 +368,7 @@ send({"event": "ready", "targets": _targets(), "dbtVersion": dbt.version.__versi
       "counts": _counts(),
       "importMs": round((T_IMPORT - T0) * 1000), "loadMs": round((T_READY - T_IMPORT) * 1000)})
 
+_selg = None  # (manifest, linked dbt Graph) for the select op, rebuilt when the manifest is reloaded
 for line in sys.stdin:
     line = line.strip()
     if not line: continue
@@ -392,6 +393,16 @@ for line in sys.stdin:
                     if req.get("descriptions"): item["description"] = getattr(n, "description", "") or ""
                     g.append(item)
             res = {"graph": g, "buildMs": round((time.time() - t0) * 1000, 1)}
+        elif op == "select":
+            # Lineage selector, evaluated by dbt's own NodeSelector so --select/--exclude match `dbt ls`:
+            # set operators, every method, graph operators, indirect test selection, selectors.yml.
+            from dbt.graph import Graph, NodeSelector, parse_difference
+            from dbt.compilation import Linker
+            if _selg is None or _selg[0] is not manifest:
+                lk = Linker(); lk.link_graph(manifest); _selg = (manifest, Graph(lk.graph))
+            spec = parse_difference([req["select"]] if req.get("select") else None, [req["exclude"]] if req.get("exclude") else None)
+            ids = NodeSelector(_selg[1], manifest, selectors=getattr(config, "selectors", None)).get_selected(spec, warn_on_no_nodes=False)
+            res = {"ids": sorted(ids)}
         elif op == "symbols":
             # Language index for Cmd+click, hover and static checks: models, sources, macros with file and line.
             t0 = time.time(); res = _symbols(); res["buildMs"] = round((time.time() - t0) * 1000, 1)

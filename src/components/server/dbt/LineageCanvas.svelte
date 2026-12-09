@@ -3,7 +3,7 @@
   // dbt lineage canvas: the type-filtered graph from the server, a selector over it (default: the
   // focused model's parents and children), dagre layout in a worker, draggable cards, pan and zoom.
   import { dbt } from '../../../lib/dbt/state.svelte';
-  import { select, type Graph, type GNode } from '../../../lib/dbt/selector';
+  import { splitSelector, type Graph, type GNode } from '../../../lib/dbt/selector';
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
   import { choice } from '../../../lib/toasts.svelte';
@@ -39,9 +39,30 @@
   }
   $effect(() => { void typesKey; if (visible && dbt.state === 'ready') load(); });
 
+  // The engine evaluates the selector (full dbt syntax, as `dbt ls` would); the last good answer stays
+  // on screen while the next one is in flight, so typing does not flicker the canvas.
+  let picked = $state<Set<string> | null>(null);
+  let selErr = $state('');
+  $effect(() => {
+    const s = selector, gen = graph?.gen;
+    if (!visible || dbt.state !== 'ready' || !s) { picked = null; selErr = ''; return; }
+    void gen;
+    const { select, exclude } = splitSelector(s);
+    const ac = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch(DBT_API + 'select?select=' + encodeURIComponent(select) + '&exclude=' + encodeURIComponent(exclude), { signal: ac.signal, cache: 'no-cache' });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        picked = new Set(j.ids); selErr = '';
+      } catch (e) { if (!ac.signal.aborted) { selErr = (e as Error).message; picked = null; } }
+    }, 250);
+    return () => { clearTimeout(t); ac.abort(); };
+  });
+
   const shown = $derived.by(() => {
-    if (!graph || !selector) return null;
-    const ids = select(graph, selector);
+    if (!graph || !selector || !picked) return null;
+    const ids = picked;
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
     return { nodes: [...ids].map((id) => byId.get(id)!).filter(Boolean), edges: graph.edges.filter(([a, b]) => ids.has(a) && ids.has(b)) };
   });
@@ -183,7 +204,7 @@
 
 <div class="lin">
   <div class="bar">
-    <input class="sel" bind:value={input} placeholder={focusNode ? '+' + focusNode.name + '+' : 'selector, e.g. +my_model+ or 1+models/marts/x.sql+1'} spellcheck="false" onchange={persist} title="dbt selector: name, path, folder/, source:src.table, N+ and +N depth, @, space for union" />
+    <input class="sel" bind:value={input} placeholder={focusNode ? '+' + focusNode.name + '+' : 'dbt selector, e.g. +my_model+ tag:daily --exclude config.materialized:view'} spellcheck="false" onchange={persist} title={'dbt node selection, evaluated by dbt as `dbt ls --select ... --exclude ...` would: space = union, comma = intersection, methods (tag:, path:, resource_type:, package:, source:, exposure:, config.materialized:, fqn:, ...), graph operators (+, N+, +N, @), --exclude, --selector name'} />
     {#each ALL_TYPES as t}
       <label class="ty" class:on={prefs.types.includes(t)}><input type="checkbox" checked={prefs.types.includes(t)} onchange={() => toggleType(t)} />{t.replace('_', ' ')}</label>
     {/each}
@@ -207,6 +228,8 @@
     <p class="err pad">Could not load lineage: {err}</p>
   {:else if !selector}
     <p class="muted pad">Open a dbt model, or type a selector.</p>
+  {:else if selErr}
+    <p class="err pad">Selector error: {selErr}</p>
   {:else if shown && !shown.nodes.length}
     <p class="muted pad">Nothing matches {selector} with the selected types.</p>
   {/if}

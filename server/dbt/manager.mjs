@@ -581,6 +581,27 @@ export function createDbtManager({ root, configHome, pre = '' }) {
         if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { buf = gzipSync(buf); headers['content-encoding'] = 'gzip'; }
         res.writeHead(200, headers); return res.end(buf);
       }
+      if (p === 'select' && req.method === 'GET') {
+        // Lineage selector evaluated by the engine itself, so the canvas shows what `dbt ls --select S
+        // --exclude E` lists. Core: dbt's NodeSelector in the bridge. Fusion: listNodes takes a selector
+        // but no exclude, so the excluded set is listed separately and subtracted.
+        if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
+        const sel = (url.searchParams.get('select') || '').trim(), exc = (url.searchParams.get('exclude') || '').trim();
+        try {
+          if (!fus) return sendJson(res, 200, await request('select', { select: sel, exclude: exc }, signal));
+          const t0 = Date.now();
+          const list = async (s) => {
+            const r = await fus.x('listNodes', [s], signal);
+            const e = r.value?.error;
+            if (e) { const m = String(e.message || e); if (/no nodes found/i.test(m)) return []; throw new Error(m); }
+            return (r.value?.nodes || []).map((n) => n.unique_id);
+          };
+          // An empty select means every node; Fusion's "*" drops sources nothing depends on, so add "source:*".
+          let ids = sel ? await list(sel) : [...(await list('*')), ...(await list('source:*'))];
+          if (exc) { const out = new Set(await list(exc)); ids = ids.filter((id) => !out.has(id)); }
+          return sendJson(res, 200, { ids: [...new Set(ids)].sort(), ms: Date.now() - t0 });
+        } catch (e) { return sendJson(res, 400, { error: redact(String(e.message || e)).replace(/\s+/g, ' ').trim().slice(0, 400) }); }
+      }
       if (p === 'clear-cache' && req.method === 'POST') { const r = await request('clear_icache', {}, signal); return sendJson(res, 200, r); }
       if (p === 'reparse' && req.method === 'POST') { const r = await request('reparse', {}, signal, 600000); symbols = null; graphP = null; if (st.ready) { st.ready.nodes = r.nodes; st.ready.counts = r.counts; } return sendJson(res, 200, r); }
       return sendJson(res, 404, { error: 'unknown dbt route' });

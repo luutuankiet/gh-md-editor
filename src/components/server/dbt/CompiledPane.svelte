@@ -121,7 +121,7 @@
       <button type="button" onclick={() => setMode('warehouse', 'cache')}>Switch to cache mode</button></div>
   {/if}
   {#if err}
-    <div class="err">{#each errorParts(err) as p, i (i)}{#if p.path}<button type="button" class="lnk" onclick={() => openErrorFile(dbt.workspace, p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</div>
+    <div class="err">{#each errorParts(err) as p, i (i)}{#if p.path}<button type="button" class="lnk" onclick={() => openErrorFile(p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</div>
   {/if}
   <div class="cm" bind:this={host}></div>
 </div>

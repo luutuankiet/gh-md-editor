@@ -5,7 +5,7 @@
   import { dbt } from '../../../lib/dbt/state.svelte';
   import { select, type Graph, type GNode } from '../../../lib/dbt/selector';
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
-  import { openErrorFile } from '../../../lib/dbt/errlinks';
+  import { openDbtPath } from '../../../lib/dbt/errlinks';
   import { choice } from '../../../lib/toasts.svelte';
   import { dbtIcon } from '../../../lib/dbt/icons';
   import { requestPreview } from '../../../lib/dbt/state.svelte';
@@ -68,7 +68,7 @@
   function persist() { prefs.selector = input.trim(); savePrefs(dbt.workspace, $state.snapshot(prefs) as typeof prefs); }
   function toggleType(t: string) { prefs.types = prefs.types.includes(t) ? prefs.types.filter((x) => x !== t) : [...prefs.types, t]; persist(); }
   function resetLayout() { delete prefs.pos[selector]; persist(); graph = graph && { ...graph }; }
-  function open(n: GNode) { if (n.path) openErrorFile(dbt.workspace, n.path); }
+  function open(n: GNode) { if (n.path) openDbtPath(n.path); }
 
   // Dragging a card moves only that card; each edge path reads its two endpoints, so only the dragged node's edges redraw.
   let drag: { id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null = null;

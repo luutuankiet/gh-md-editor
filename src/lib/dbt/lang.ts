@@ -2,7 +2,7 @@
 // ref(), source() and macro calls. Everything runs in the browser against one symbol index fetched from
 // GET /api/dbt/symbols (models, sources, macros with file and line), so a check costs no round trip.
 // Dynamic arguments (anything that is not a string literal) are skipped, never flagged.
-import { DBT_API } from './api';
+import { DBT_API, toDbtPath } from './api';
 import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
@@ -400,7 +400,7 @@ export async function compileOnSave(view: EditorView, path: string) {
     if (j.superseded || view.state.doc.toString() !== text) return;
     const probs = check(text, index);
     if (j.error && !j.blocked?.length) {
-      const own = errorParts(String(j.error)).find((p) => p.path === path && p.line);
+      const own = errorParts(String(j.error)).find((p) => p.path === toDbtPath(path) && p.line);
       const ln = view.state.doc.line(Math.min(own?.line ?? Number(/\bline (\d+)/.exec(String(j.error))?.[1] ?? 1), view.state.doc.lines));
       probs.push({ from: ln.from, to: ln.to, severity: 'error', message: String(j.error).split('\n').filter(Boolean).slice(0, 4).join(' ') });
     }

@@ -71,7 +71,7 @@
       <button type="button" onclick={copyCsv}>Copy as CSV</button>
     {/if}
   </div>
-  {#if err}<div class="err">{#each errorParts(err) as p, i (i)}{#if p.path}<button type="button" class="lnk" onclick={() => openErrorFile(dbt.workspace, p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</div>{/if}
+  {#if err}<div class="err">{#each errorParts(err) as p, i (i)}{#if p.path}<button type="button" class="lnk" onclick={() => openErrorFile(p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</div>{/if}
   {#if res}
     <div class="body"><ResultsGrid columns={res.columns} rows={res.rows} /></div>
   {:else if !err}

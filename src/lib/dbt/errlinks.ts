@@ -1,3 +1,4 @@
+import { toTabPath } from './api';
 // Splits a dbt error message into text and file:line links. dbt names the file as "(models/x.sql)" or
 // "models/x.sql:12", and the line, when it knows it, as "line 12" after the path.
 export type ErrPart = { text: string; path?: string; line?: number };
@@ -20,7 +21,10 @@ export function errorParts(msg: string): ErrPart[] {
   return out;
 }
 
-export function openErrorFile(workspace: string, rel: string, line?: number) {
-  const path = rel.startsWith('/') ? rel : (workspace ? workspace.replace(/\/$/, '') + '/' : '') + rel;
+// rel: a path as dbt prints it in a message (workspace-relative).
+export function openErrorFile(rel: string, line?: number) { openDbtPath(toTabPath(rel), line); }
+
+// path: a path the dbt routes returned (the server already put it in the tab shape).
+export function openDbtPath(path: string, line?: number) {
   window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path, line: line ?? 1 } }));
 }

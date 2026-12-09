@@ -79,7 +79,7 @@
       <button onclick={edit}>Launch settings</button>
       {#if saved}<span class="muted">{saved}</span>{/if}
     </div>
-    {#if info.error}<p class="err">{#each errorParts(info.error) as p, i (i)}{#if p.path}<button type="button" class="lnk" title="Open {p.path}{p.line ? ':' + p.line : ''}" onclick={() => openErrorFile(info.workspace, p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</p>{/if}
+    {#if info.error}<p class="err">{#each errorParts(info.error) as p, i (i)}{#if p.path}<button type="button" class="lnk" title="Open {p.path}{p.line ? ':' + p.line : ''}" onclick={() => openErrorFile(p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</p>{/if}
     {#if editing}
       <form class="form" onsubmit={(e) => { e.preventDefault(); save(); }}>
         <p class="muted">Stored outside the workspace in {info.settingsFile}; a repo cannot change how dbt is launched.</p>

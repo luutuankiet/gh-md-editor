@@ -4,7 +4,7 @@
   // implementation dbt picks for this adapter and the other candidates, and for a macro the places that call it.
   // Every row opens its file at the macro's line.
   import { dbt } from '../../../lib/dbt/state.svelte';
-  import { openErrorFile } from '../../../lib/dbt/errlinks';
+  import { openDbtPath } from '../../../lib/dbt/errlinks';
   let { visible = false }: { visible?: boolean } = $props();
 
   type Row = { kind?: string; id: string; name: string; pkg: string; path: string | null; line: number; callers?: number; seen?: boolean;
@@ -28,7 +28,7 @@
   }
   $effect(() => { const f = dbt.focus; if (visible && dbt.state === 'ready' && f && f !== loadedFor) void load(f); });
 
-  const open = (r: Row) => { if (r.path) openErrorFile(dbt.workspace, r.path, r.line); };
+  const open = (r: Row) => { if (r.path) openDbtPath(r.path, r.line); };
   const label = (r: Row) => (r.pkg && r.pkg !== 'dbt' ? r.pkg + '.' : '') + r.name;
 </script>
 

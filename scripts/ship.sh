@@ -155,7 +155,12 @@ release_web() {
   ok "pushed. GitHub Pages deploys automatically from the push to main."
 
   if command -v gh >/dev/null 2>&1; then
-    gh release create "v$ver" --title "v$ver" --notes-file "$notes" && ok "GitHub release published"
+    # A release body resolves relative links from the repo root, not from releases/,
+    # so img/... would 404. Point images at the tagged file instead.
+    local body; body="$(mktemp)"
+    sed "s#](img/#](https://raw.githubusercontent.com/luutuankiet/gh-md-editor/v$ver/releases/img/#g" "$notes" >"$body"
+    gh release create "v$ver" --title "v$ver" --notes-file "$body" && ok "GitHub release published"
+    rm -f "$body"
   else
     warn "the gh CLI is not installed here, so the release page was not created."
     info "create it from any machine that has gh:"

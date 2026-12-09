@@ -1462,8 +1462,15 @@
     if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare') sideView = snap.sideView;
     if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt') bottomView = snap.bottomView;
     // Before v0.87 Lineage, Preview and Macro chain were their own bottom tabs: restore them as the
-    // dbt tab on that segment.
-    else if (snap.bottomView === 'lineage' || snap.bottomView === 'preview' || snap.bottomView === 'macros') { setDbtSeg(snap.bottomView); bottomView = 'dbt'; }
+    // dbt tab on that segment. The snapshot is not rewritten until something else changes, so it keeps
+    // saying 'lineage' on every reload: seed the segment only when none is saved yet, or a segment the
+    // user picked since would snap back to the old tab on each reload.
+    else if (snap.bottomView === 'lineage' || snap.bottomView === 'preview' || snap.bottomView === 'macros') {
+      let saved: string | null = null;
+      try { saved = localStorage.getItem('gmd:dbt-segment'); } catch { /* storage blocked */ }
+      if (!saved) setDbtSeg(snap.bottomView);
+      bottomView = 'dbt';
+    }
     // What came back counts as written: until this tab changes something, it
     // has nothing of its own to save over another tab's newer snapshot.
     sessionWritten = JSON.stringify(sessionSnapshot());

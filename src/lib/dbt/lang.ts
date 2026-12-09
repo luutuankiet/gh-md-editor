@@ -10,8 +10,8 @@ import { errorParts } from './errlinks';
 
 type Model = { id: string; name: string; pkg: string; type: string; v: string | number | null; latest: string | number | null; path: string | null; line: number; desc: string; mat: string | null; cols: number; parents: number; children: number };
 type Source = { id: string; source: string; name: string; pkg: string; path: string | null; line: number; desc: string; sdesc: string; cols: number; children: number };
-type Macro = { name: string; pkg: string; path: string | null; line: number; desc: string; sig: { params: string[]; required: number; varargs: boolean; kwargs: boolean } | null };
-export type DbtIndex = { gen: number; project: string; models: Model[]; sources: Source[]; macros: Macro[]; byName: Map<string, Model[]>; macrosByName: Map<string, Macro[]>; pkgs: Set<string> };
+type Macro = { id: string; calls?: string[]; dispatch?: { name: string; ns: string | null; impl: string | null; cands: string[] }; name: string; pkg: string; path: string | null; line: number; desc: string; sig: { params: string[]; required: number; varargs: boolean; kwargs: boolean } | null };
+export type DbtIndex = { gen: number; project: string; models: Model[]; sources: Source[]; macros: Macro[]; byName: Map<string, Model[]>; macrosByName: Map<string, Macro[]>; pkgs: Set<string>; macroById: Map<string, Macro>; callers: Map<string, number> };
 
 let index: DbtIndex | null = null;
 let loading: Promise<DbtIndex | null> | null = null;
@@ -29,7 +29,10 @@ export function loadIndex(force = false): Promise<DbtIndex | null> {
       const byName = new Map<string, Model[]>(), macrosByName = new Map<string, Macro[]>();
       for (const m of j.models as Model[]) (byName.get(m.name) ?? byName.set(m.name, []).get(m.name)!).push(m);
       for (const m of j.macros as Macro[]) (macrosByName.get(m.name) ?? macrosByName.set(m.name, []).get(m.name)!).push(m);
-      index = { ...j, byName, macrosByName, pkgs: new Set((j.macros as Macro[]).map((m) => m.pkg)) };
+      const macroById = new Map((j.macros as Macro[]).map((m) => [m.id, m])), callers = new Map<string, number>();
+      for (const m of j.macros as Macro[]) for (const c of m.calls ?? []) callers.set(c, (callers.get(c) ?? 0) + 1);
+      for (const m of j.models as (Model & { macros?: string[] })[]) for (const c of m.macros ?? []) callers.set(c, (callers.get(c) ?? 0) + 1);
+      index = { ...j, byName, macrosByName, pkgs: new Set((j.macros as Macro[]).map((m) => m.pkg)), macroById, callers };
       for (const fn of listeners) fn();
       return index;
     } catch { return index; } finally { loading = null; }
@@ -250,7 +253,10 @@ export function definitionAt(state: EditorState, pos: number): Target | null {
   if (!idx) return null;
   const c = callAt(state.doc.toString(), pos);
   if (!c) return null;
-  const hit = !c.pkg && c.name === 'ref' ? resolveModel(idx, c) : !c.pkg && c.name === 'source' ? resolveSource(idx, c) : resolveMacro(idx, c);
+  let hit: Model | Source | Macro | null = !c.pkg && c.name === 'ref' ? resolveModel(idx, c) : !c.pkg && c.name === 'source' ? resolveSource(idx, c) : resolveMacro(idx, c);
+  // A dispatching macro: go to the implementation dbt picks for this adapter (the Macro chain tab lists the others).
+  const impl = hit && 'dispatch' in hit && hit.dispatch?.impl ? idx.macroById.get(hit.dispatch.impl) : undefined;
+  if (impl?.path) hit = impl;
   return hit?.path ? { path: hit.path, line: hit.line } : null;
 }
 
@@ -273,7 +279,10 @@ function card(c: Call, idx: DbtIndex): string | null {
   const mac = resolveMacro(idx, c);
   if (!mac) return null;
   return '<b>' + esc(mac.pkg + '.' + mac.name) + '(' + esc(mac.sig?.params.join(', ') ?? '') + ')</b> <span class="k">macro</span>' +
-    (mac.desc ? '<p>' + esc(mac.desc) + '</p>' : '') + (mac.path ? '<p class="k">' + esc(mac.path) + ':' + mac.line + '</p>' : '<p class="k">built into dbt</p>');
+    (mac.desc ? '<p>' + esc(mac.desc) + '</p>' : '') +
+    (mac.dispatch ? '<p class="k">dispatches to ' + (mac.dispatch.impl ? '<b>' + esc(mac.dispatch.impl.replace(/^macro\./, '')) + '</b>' : 'nothing found') +
+      (mac.dispatch.cands.length > 1 ? ' (also ' + mac.dispatch.cands.slice(1).map((x) => esc(x.replace(/^macro\./, ''))).join(', ') + ')' : '') + '</p>' : '') +
+    '<p class="k">called by ' + (idx.callers.get(mac.id) ?? 0) + '</p>' + (mac.path ? '<p class="k">' + esc(mac.path) + ':' + mac.line + '</p>' : '<p class="k">built into dbt</p>');
 }
 
 const toLsp = (state: EditorState, p: Problem): LspDiagnostic => {

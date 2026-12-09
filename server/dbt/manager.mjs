@@ -422,6 +422,14 @@ export function createDbtManager({ root, configHome }) {
         const r = await symbols;
         return sendJson(res, 200, url.searchParams.get('have') === String(r.gen) ? { gen: r.gen, unchanged: true } : r);
       }
+      if (p === 'macro-chain' && req.method === 'GET') {
+        // Macros a file's models or macros call (recursive, dispatch resolved) and who calls them; built from the symbol index.
+        if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
+        if (!symbols) symbols = request('symbols', {}, signal).then((r) => ({ ...r, gen: ++symGen }), (e) => { symbols = null; graphP = null; throw e; });
+        const t0 = performance.now();
+        const r = macroChain(await symbols, url.searchParams.get('path') || '', url.searchParams.get('name') || '');
+        return sendJson(res, 200, { ...r, ms: Math.round((performance.now() - t0) * 10) / 10 });
+      }
       if (p === 'graph' && req.method === 'GET') {
         // Lineage, filtered by resource type on the server: the full graph never reaches the browser.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
@@ -444,6 +452,36 @@ export function createDbtManager({ root, configHome }) {
   }
 
   return { handle, request, stop, killAll, info, present, fileSaved };
+}
+
+// Call tree for the models and macros defined in `path` (or the one macro `name` there). Each macro row carries
+// its file and line; a dispatching macro also names the implementation dbt picks for this adapter and the other
+// candidates in search order. A macro already shown higher up is marked `seen` and not expanded again.
+export function macroChain(sym, path, name) {
+  const at = (p) => !!p && !!path && (p === path || path.endsWith('/' + p));
+  const byId = new Map(sym.macros.map((m) => [m.id, m]));
+  const callers = new Map();
+  const addCaller = (callee, who) => (callers.get(callee) ?? callers.set(callee, []).get(callee)).push(who);
+  for (const m of sym.macros) for (const c of m.calls || []) addCaller(c, { kind: 'macro', id: m.id, name: m.name, pkg: m.pkg, path: m.path, line: m.line });
+  for (const n of sym.models) for (const c of n.macros || []) addCaller(c, { kind: n.type, id: n.id, name: n.name, pkg: n.pkg, path: n.path, line: 1 });
+  const row = (m) => ({ id: m.id, name: m.name, pkg: m.pkg, path: m.path, line: m.line, callers: (callers.get(m.id) || []).length });
+  const seen = new Set();
+  let count = 0;
+  const expand = (ids, depth) => ids.filter((id) => byId.has(id)).map((id) => {
+    const m = byId.get(id); const out = row(m); count++;
+    if (m.dispatch) out.dispatch = { name: m.dispatch.name, ns: m.dispatch.ns, impl: m.dispatch.impl, cands: m.dispatch.cands.filter((c) => byId.has(c)).map((c) => row(byId.get(c))) };
+    if (seen.has(id)) { out.seen = true; return out; }
+    seen.add(id);
+    out.children = depth < 12 && count < 2000 ? expand(m.calls || [], depth + 1) : [];
+    return out;
+  });
+  const roots = [];
+  for (const n of sym.models) if (at(n.path) && !name) roots.push({ kind: n.type, id: n.id, name: n.name, pkg: n.pkg, path: n.path, line: 1, children: expand(n.macros || [], 1) });
+  for (const m of sym.macros) if (at(m.path) && (!name || m.name === name)) {
+    seen.clear();
+    roots.push({ kind: 'macro', ...row(m), ...(m.dispatch ? { dispatch: expand([m.id], 0)[0].dispatch } : {}), children: expand(m.calls || [], 1), calledBy: callers.get(m.id) || [] });
+  }
+  return { path, roots, project: sym.project };
 }
 
 // Keeps nodes whose type is in `types`. An edge through hidden nodes (a hidden snapshot between two

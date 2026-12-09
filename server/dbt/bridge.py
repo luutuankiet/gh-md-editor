@@ -159,6 +159,33 @@ def _sig(sql):
     return {"params": args, "required": sum(1 for a in args if "=" not in a),
             "varargs": "varargs" in (sql or ""), "kwargs": "kwargs" in (sql or "")}
 
+# adapter.dispatch('name', 'namespace'): resolved the way dbt's dispatch does (providers.py BaseDatabaseWrapper):
+# packages from the dispatch: config in dbt_project.yml, else [root, namespace] for an installed package; then for each
+# package the adapter prefixes (bigquery, parents, default). Package None means the root namespace; 'dbt' means every
+# internal package (dbt plus the adapter's own), as in dbt's MacroNamespace.
+_DISPATCH = re.compile(r"adapter\.dispatch\(\s*['\"](\w+)['\"]\s*(?:,\s*(?:macro_namespace\s*=\s*)?['\"](\w+)['\"])?")
+def _dispatch(sql, deps, internal):
+    m = _DISPATCH.search(sql or "")
+    if not m: return None
+    name, ns = m.group(1), m.group(2)
+    if ns is None: pkgs = [None]
+    else: pkgs = config.get_macro_search_order(ns) or ([config.project_name, ns] if ns in deps else [ns])
+    try:
+        from dbt.adapters.factory import get_adapter_type_names
+        prefixes = get_adapter_type_names(config.credentials.type) + ["default"]
+    except Exception: prefixes = [config.credentials.type, "default"]
+    others = sorted({mm.package_name for mm in manifest.macros.values()} - set(internal) - {config.project_name})
+    cands = []
+    for p in pkgs:
+        look = [config.project_name] + internal + others if p is None else internal if p == "dbt" else [p]
+        for pre in prefixes:
+            for lp in look:
+                uid = "macro." + lp + "." + pre + "__" + name
+                if uid in manifest.macros:
+                    if uid not in cands: cands.append(uid)
+                    break
+    return {"name": name, "ns": ns, "impl": cands[0] if cands else None, "cands": cands}
+
 def _symbols():
     _files.clear()
     children = {}
@@ -172,7 +199,8 @@ def _symbols():
         models.append({"id": uid, "name": n.name, "pkg": n.package_name, "type": rt, "v": getattr(n, "version", None),
                        "latest": getattr(n, "latest_version", None), "path": rel, "line": 1,
                        "desc": (n.description or "")[:400], "mat": getattr(n.config, "materialized", None),
-                       "cols": len(n.columns or {}), "parents": len(n.depends_on.nodes or []), "children": children.get(uid, 0)})
+                       "cols": len(n.columns or {}), "parents": len(n.depends_on.nodes or []), "children": children.get(uid, 0),
+                       "macros": list(getattr(n.depends_on, "macros", None) or [])})
     sources = []
     for uid, s in manifest.sources.items():
         rel = _pkg_rel(s.package_name, s.original_file_path)
@@ -182,12 +210,22 @@ def _symbols():
                         "desc": (s.description or "")[:400], "sdesc": (getattr(s, "source_description", "") or "")[:400],
                         "cols": len(s.columns or {}), "children": children.get(uid, 0)})
     macros = []
+    try: deps = set(config.load_dependencies().keys())
+    except Exception: deps = set()
+    try:
+        from dbt.adapters.factory import get_adapter_package_names
+        internal = list(get_adapter_package_names(config.credentials.type))
+    except Exception: internal = ["dbt"]
     for uid, m in manifest.macros.items():
         rel = _pkg_rel(m.package_name, m.original_file_path)
         sig = _sig(m.macro_sql)
-        macros.append({"name": m.name, "pkg": m.package_name, "path": rel,
-                       "line": _line_of(rel, r"macro\s+" + re.escape(m.name) + r"\s*\(") if rel else 1,
-                       "desc": (m.description or "")[:400], "sig": sig})
+        item = {"id": uid, "name": m.name, "pkg": m.package_name, "path": rel,
+                "line": _line_of(rel, r"macro\s+" + re.escape(m.name) + r"\s*\(") if rel else 1,
+                "desc": (m.description or "")[:400], "sig": sig,
+                "calls": list(getattr(m.depends_on, "macros", None) or [])}
+        d = _dispatch(m.macro_sql, deps, internal)
+        if d: item["dispatch"] = d
+        macros.append(item)
     return {"project": config.project_name, "models": models, "sources": sources, "macros": macros}
 
 def _fix_paths(msg):

@@ -24,7 +24,7 @@
     const name = p.path.split('/').pop()!.replace(/\.sql$/, '');
     err = ''; running = true;
     try {
-      const r = await progress('Previewing ' + (p.sql ? 'selection in ' : '') + name, async (signal) => {
+      const r = await progress('Previewing ' + (p.what ? p.what + ' in ' : p.sql ? 'selection in ' : '') + name, async (signal) => {
         const x = await fetch('/api/dbt/show', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p.path, text: p.text, sql: p.sql, mode, limit, confirm }) });
         const j = await x.json();
         if (!x.ok) throw new Error(j.error || x.statusText);
@@ -36,7 +36,7 @@
         err = 'Preview not run: it would scan about ' + gb + ' GB.'; return;
       }
       res = r;
-      label = name + (r.fragment ? ' (selection)' : '') + ' · incremental ' + mode.incremental + ' · defer ' + (r.defer ? 'on' : 'off') + ' · target ' + (r.target ?? '-');
+      label = name + (p.what ? ' (' + p.what + ')' : r.fragment ? ' (selection)' : '') + ' · incremental ' + mode.incremental + ' · defer ' + (r.defer ? 'on' : 'off') + ' · target ' + (r.target ?? '-');
     } catch (e) {
       err = (e as Error).name === 'AbortError' ? 'Preview cancelled; the warehouse was asked to stop the query.' : (e as Error).message;
     } finally { running = false; }

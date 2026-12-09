@@ -10,8 +10,8 @@ export type DbtMode = { incremental: 'auto' | 'on' | 'off'; warehouse: '' | 'cac
 const MODE_KEY = 'gmd:dbt-mode';
 export const dbtMode = $state<DbtMode>({ incremental: 'auto', warehouse: '', defer: false, favorState: true, ...(() => { try { return JSON.parse(localStorage.getItem(MODE_KEY) || '{}'); } catch { return {}; } })() });
 // Preview request: bumping req makes the Preview tab run it. sql is a selected fragment ('' = the model).
-export const dbtPreview = $state<{ req: number; path: string; text: string; sql: string }>({ req: 0, path: '', text: '', sql: '' });
-export function requestPreview(path: string, text: string, sql = '') { Object.assign(dbtPreview, { path, text, sql, req: dbtPreview.req + 1 }); }
+export const dbtPreview = $state<{ req: number; path: string; text: string; sql: string; what: string }>({ req: 0, path: '', text: '', sql: '', what: '' });
+export function requestPreview(path: string, text: string, sql = '', what = '') { Object.assign(dbtPreview, { path, text, sql, what, req: dbtPreview.req + 1 }); }
 export function saveMode() { try { localStorage.setItem(MODE_KEY, JSON.stringify(dbtMode)); } catch {} }
 
 function noteInfo(info: { state?: string; target?: string | null; targets?: string[]; dbtVersion?: string | null; workspace?: string; engine?: string | null }) {

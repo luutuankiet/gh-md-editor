@@ -4,6 +4,7 @@
 // cloned repo cannot choose what command the editor runs.
 import { spawn } from 'node:child_process';
 import { startFusion } from './fusion.mjs';
+import { sqlFunctions } from './functions.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -483,6 +484,7 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
       if (p === 'show' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await show(b, signal)); }
+      if (p === 'functions' && req.method === 'GET') return sendJson(res, 200, sqlFunctions(st.ready?.adapterType || fus?.compile?.adapter || null));
       if (fus && ['symbols', 'macro-chain', 'clear-cache', 'reparse', 'deps'].includes(p)) return sendJson(res, 409, { error: 'not available on the Fusion engine', engine: 'fusion' });
       if (p === 'diagnostics' && req.method === 'GET') {
         // Fusion's publishDiagnostics, keyed by workspace-relative path.

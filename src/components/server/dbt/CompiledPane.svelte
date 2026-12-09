@@ -10,6 +10,7 @@
   import { monokaiCodeBundle } from '../../../lib/monokai-dimmed';
   import { dbt, dbtMode, saveMode, switchTarget, refreshDbtInfo, requestPreview } from '../../../lib/dbt/state.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
+  import { findCtes, cteQuery } from '../../../lib/dbt/cte';
 
   let { path, text, onclose, selection }: { path: string; text: string; onclose: () => void; selection?: () => string } = $props();
 
@@ -21,6 +22,7 @@
   let introspective = $state(false);
   let warm = false;
   let meta = $state('');
+  let ctes = $state<string[]>([]);
   let ctl: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -32,6 +34,12 @@
   function setDoc(s: string) {
     if (!view) return;
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: s } });
+    ctes = findCtes(s)?.ctes.map((c) => c.name) ?? [];
+  }
+  // Preview CTE: run the compiled CTEs up to the chosen one and select from it, through the Preview tab.
+  function previewCte(name: string) {
+    const q = view && cteQuery(view.state.doc.toString(), name);
+    if (q) requestPreview(path, text, q, 'CTE ' + name);
   }
 
   async function run(once?: 'allow') {
@@ -102,6 +110,8 @@
     {/if}
     {#if introspective}<span class="badge" title="This model reads the warehouse while it compiles (for example to list columns)">uses warehouse at compile time</span>{/if}
     <button type="button" class="pv" title="Run against the warehouse with a row limit: the selection if there is one, else the whole model" onclick={() => requestPreview(path, text, selection?.() || '')}>Preview</button>
+    {#if ctes.length}<select class="cte" title="Preview one CTE of the compiled SQL: runs the CTEs up to it with the row limit" value="" onchange={(e) => { const s = e.currentTarget as HTMLSelectElement; const v = s.value; s.value = ''; if (v) previewCte(v); }}>
+      <option value="">Preview CTE...</option>{#each ctes as c (c)}<option value={c}>{c}</option>{/each}</select>{/if}
     <button type="button" class="x" title="Close compiled view" aria-label="Close compiled view" onclick={onclose}>×</button>
   </div>
   {#if blocked.length}

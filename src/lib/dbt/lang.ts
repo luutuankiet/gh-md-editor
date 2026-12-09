@@ -8,6 +8,7 @@ import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { publish, type LspDiagnostic } from '../lsp/diag-store.svelte';
 import { errorParts } from './errlinks';
 import { dbt } from './state.svelte';
+import { fnCard } from './sqlfn';
 
 // --- Fusion: the same features through the node-owned dbt lsp connection (POST /api/dbt/lsp) -------------
 
@@ -362,21 +363,27 @@ export function dbtLanguage(path: string): Extension {
       const c = callAt(view.state.doc.toString(), pos);
       const r = await fusionLsp('textDocument/hover', path, lspPos(view.state, pos)).catch(() => null) as { contents?: string | { value?: string } } | null;
       const v = typeof r?.contents === 'string' ? r.contents : r?.contents?.value;
-      if (!v) return null;
+      if (!v) return fnHover(view, pos);
       const w = view.state.wordAt(pos);
       return { pos: c?.nameFrom ?? w?.from ?? pos, end: c?.to ?? w?.to ?? pos, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = mdLite(v); return { dom }; } };
     }
     const idx = index;
-    if (!idx) return null;
-    const c = callAt(view.state.doc.toString(), pos);
-    const html = c && card(c, idx);
-    if (!c || !html) return null;
+    const c = idx && callAt(view.state.doc.toString(), pos);
+    const html = c && card(c, idx!);
+    if (!c || !html) return fnHover(view, pos);
     return { pos: c.nameFrom, end: c.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } };
   }, { hoverTime: 250 });
   // The shell owns save (Mod+S); watch for it without consuming it, then compile what was saved.
   const onSave = EditorView.domEventHandlers({ keydown(e, view) { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 's') setTimeout(() => void compileOnSave(view, path), 400); return false; } });
-  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' } });
+  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' }, '.cm-dbt-hover pre.sig': { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono, monospace)' }, '.cm-dbt-hover a': { color: 'inherit' } });
   return [plugin, hover, onSave, theme];
+}
+
+// SQL function hover (signature, summary, docs link) when no dbt card applies.
+async function fnHover(view: EditorView, pos: number) {
+  const f = await fnCard(view.state, pos);
+  if (!f) return null;
+  return { pos: f.from, end: f.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = f.html; return { dom }; } };
 }
 
 /** After a save: compile the saved text; a compile error that points into this file shows at its line. */

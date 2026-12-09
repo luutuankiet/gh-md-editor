@@ -2753,6 +2753,8 @@
   $effect(() => {
     // Set when the wrap chord is handled, read by the input guard below.
     let wrapChordAt = 0;
+    // Where the last pointer press landed; see the Cmd+Up/Down panel nudge below.
+    let lastPointerInPanel = false;
     const onKey = (e: KeyboardEvent) => {
       // This listener is on window in the CAPTURE phase, so it sees every
       // chord before xterm does — and the bottom panel is a real shell. Ctrl+L
@@ -2885,7 +2887,11 @@
         window.dispatchEvent(new CustomEvent('gmd:new-terminal'));
       } else if ((e.metaKey || e.ctrlKey) && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
         // Terminal-focused height nudge, VS Code style.
-        const inTerminal = (e.target as HTMLElement | null)?.closest?.('.bottompanel');
+        // A click on something that cannot take focus (a Preview grid cell,
+        // the lineage canvas background) leaves focus on <body>, so the key
+        // target alone misses it; fall back to where the last click landed.
+        const t = e.target as HTMLElement | null;
+        const inTerminal = t?.closest?.('.bottompanel') || ((t === document.body || !t) && lastPointerInPanel);
         if (inTerminal && layout.showBottom) {
           e.preventDefault();
           layout.bottomH = clamp(layout.bottomH + (e.code === 'ArrowUp' ? 40 : -40), 80, window.innerHeight * 0.8);
@@ -2909,6 +2915,8 @@
       e.preventDefault();
       e.returnValue = '';
     };
+    const onPointerDown = (e: PointerEvent) => { lastPointerInPanel = !!(e.target as HTMLElement | null)?.closest?.('.bottompanel'); };
+    window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('beforeinput', onBeforeInput, true);
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -2964,6 +2972,7 @@
     });
     return () => {
       dropShareHost();
+      window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('beforeinput', onBeforeInput, true);
       window.removeEventListener('beforeunload', onBeforeUnload);

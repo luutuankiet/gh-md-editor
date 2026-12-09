@@ -1675,8 +1675,11 @@ function definitionPattern(name) {
     `^\\s*func\\s+\\([^)]*\\)\\s*${id}\\b`,
     `(?:^|[^\\w$.])${id}\\s*[:=]\\s*(?:async\\s+)?(?:function\\b|\\()`,
     `^\\s*(?:(?:public|private|protected|static|async|export|readonly)\\s+)*${id}\\s*\\([^)]*\\)\\s*(?::[^{;]*)?\\{\\s*$`,
+    // Jinja (dbt): {% macro name(...) %}, {% test name(...) %}, {% materialization name, ... %}.
+    `\\{%-?\\s*(?:macro|test|materialization)\\s+${id}\\b`,
   ].join('|');
 }
+const JINJA_DEF = /\{%-?\s*(?:macro|test|materialization)\s/;
 
 // Buffered rather than streamed like /api/search: the cap is 50 lines, and the
 // caller is a click that has to decide between jumping and showing a list.
@@ -1741,7 +1744,10 @@ function apiDefs(req, res, params) {
     }
   });
 
-  rg.on('close', () => finish({ hits, truncated }));
+  // From a dbt file a call can only mean a Jinja macro, so a `{% macro %}` hit
+  // outranks a `def name(` that sits in a comment or a doc page.
+  const jinja = params.get('prefer') === 'jinja';
+  rg.on('close', () => finish({ hits: jinja ? [...hits.filter((h) => JINJA_DEF.test(h.text)), ...hits.filter((h) => !JINJA_DEF.test(h.text))] : hits, truncated }));
   // A click can be abandoned by closing the tab mid-scan.
   req.on('close', () => { if (!sent) rg.kill('SIGKILL'); });
 }

@@ -596,6 +596,8 @@
   } = $props();
   // dbt live compile: a Compile toggle on project .sql files while the engine runs. Open state is kept
   // per path in localStorage so a reload brings the compiled pane back.
+  // Any .sql file of a dbt project, engine running or not: its calls are Jinja macros.
+  let dbtJinja = $derived(dbt.present && /\.sql$/i.test(gitPath));
   let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !gitPath.startsWith('/') && !/(^|\/)macros\//.test(gitPath) && !readOnly);
   const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
   let compiledOpen = $state(false);
@@ -971,7 +973,7 @@
       // holding several checkouts answers with definitions from projects that
       // are not even open.
       const r = await fetch(
-        `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}`,
+        `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}${dbtJinja ? '&prefer=jinja' : ''}`,
       );
       const j = (await r.json()) as { hits?: { path: string; line: number }[]; error?: string };
       const hits = j.hits ?? [];
@@ -1075,7 +1077,7 @@
     if (!gitPath) return null;
     try {
       const r = await fetch(
-        `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}`,
+        `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}${dbtJinja ? '&prefer=jinja' : ''}`,
       );
       const j = (await r.json()) as { hits?: { path: string; line: number }[] };
       const h = j.hits?.[0];

@@ -7,6 +7,39 @@ import type { EditorState, Extension } from '@codemirror/state';
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { publish, type LspDiagnostic } from '../lsp/diag-store.svelte';
 import { errorParts } from './errlinks';
+import { dbt } from './state.svelte';
+
+// --- Fusion: the same features through the node-owned dbt lsp connection (POST /api/dbt/lsp) -------------
+
+const onFusion = () => dbt.engine === 'fusion' && dbt.state === 'ready';
+function lspPos(state: EditorState, pos: number) { const l = state.doc.lineAt(pos); return { line: l.number - 1, character: pos - l.from }; }
+async function fusionLsp(method: string, path: string, position?: { line: number; character: number }) {
+  const r = await fetch('/api/dbt/lsp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, path, position }) });
+  return r.ok ? (await r.json()).result : null;
+}
+type LspRange = { start: { line: number; character: number }; end: { line: number; character: number } };
+type LspLoc = { uri?: string; range?: LspRange; targetUri?: string; targetSelectionRange?: LspRange; targetRange?: LspRange };
+/** Go to definition on either engine: Fusion asks dbt lsp, core uses the symbol index. */
+export async function definitionAtAsync(path: string, state: EditorState, pos: number): Promise<Target | null> {
+  if (!onFusion()) return definitionAt(state, pos);
+  try {
+    const r = await fusionLsp('textDocument/definition', path, lspPos(state, pos));
+    const loc = (Array.isArray(r) ? r[0] : r) as LspLoc | null;
+    const p = loc?.targetUri ?? loc?.uri, rg = loc?.targetSelectionRange ?? loc?.targetRange ?? loc?.range;
+    return p ? { path: p, line: (rg?.start.line ?? 0) + 1 } : null;
+  } catch { return null; }
+}
+function mdLite(s: string): string {
+  return esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+}
+async function fusionDiagnostics(view: EditorView, path: string) {
+  try {
+    const j = await (await fetch('/api/dbt/diagnostics', { cache: 'no-store' })).json();
+    const list = ((j.files || {})[path] || []) as { range: LspRange; severity?: number; message: string }[];
+    const doc = view.state.doc, at = (p: { line: number; character: number }) => { const l = doc.line(Math.min(p.line + 1, doc.lines)); return Math.min(l.from + p.character, l.to); };
+    show(view, path, list.map((d) => ({ from: at(d.range.start), to: at(d.range.end), severity: d.severity && d.severity > 1 ? 'warning' : 'error', message: d.message } as Problem)));
+  } catch { /* engine stopped */ }
+}
 
 type Model = { id: string; name: string; pkg: string; type: string; v: string | number | null; latest: string | number | null; path: string | null; line: number; desc: string; mat: string | null; cols: number; parents: number; children: number };
 type Source = { id: string; source: string; name: string; pkg: string; path: string | null; line: number; desc: string; sdesc: string; cols: number; children: number };
@@ -315,6 +348,8 @@ export function dbtLanguage(path: string): Extension {
       this.timer = setTimeout(() => this.run(), 250);
     }
     run() {
+      // Fusion reports diagnostics for the saved file; the browser-side checks belong to the core index.
+      if (onFusion()) { void fusionDiagnostics(this.view, path); return; }
       const t0 = performance.now();
       const probs = check(this.view.state.doc.toString(), index);
       lastCheckMs = performance.now() - t0;
@@ -322,7 +357,15 @@ export function dbtLanguage(path: string): Extension {
     }
     destroy() { this.off(); if (this.timer) clearTimeout(this.timer); publish('dbt', path, []); }
   });
-  const hover = hoverTooltip((view, pos) => {
+  const hover = hoverTooltip(async (view, pos) => {
+    if (onFusion()) {
+      const c = callAt(view.state.doc.toString(), pos);
+      const r = await fusionLsp('textDocument/hover', path, lspPos(view.state, pos)).catch(() => null) as { contents?: string | { value?: string } } | null;
+      const v = typeof r?.contents === 'string' ? r.contents : r?.contents?.value;
+      if (!v) return null;
+      const w = view.state.wordAt(pos);
+      return { pos: c?.nameFrom ?? w?.from ?? pos, end: c?.to ?? w?.to ?? pos, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = mdLite(v); return { dom }; } };
+    }
     const idx = index;
     if (!idx) return null;
     const c = callAt(view.state.doc.toString(), pos);
@@ -338,6 +381,8 @@ export function dbtLanguage(path: string): Extension {
 
 /** After a save: compile the saved text; a compile error that points into this file shows at its line. */
 export async function compileOnSave(view: EditorView, path: string) {
+  dbt.saved++;
+  if (onFusion()) { for (const ms of [800, 2500, 6000]) setTimeout(() => void fusionDiagnostics(view, path), ms); return; }
   const text = view.state.doc.toString();
   void loadIndex();
   if (check(text, index).some((p) => p.severity === 'error')) return;

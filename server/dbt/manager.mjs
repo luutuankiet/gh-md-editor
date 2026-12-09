@@ -25,6 +25,18 @@ export function createDbtManager({ root, configHome }) {
   const storeFile = path.join(configHome, 'dbt', crypto.createHash('sha256').update(ws).digest('hex').slice(0, 16) + '.json');
   let st = { state: 'off', error: null, engine: null, detect: null, ready: null, startedAt: 0, readyMs: null, argv: null, needsDeps: false, envKeys: [], envFileKeys: 0, adc: null };
   let fus = null; // Fusion engine (server/dbt/fusion.mjs) when the dbt binary is Fusion
+  // Node's own mux client for HTTP language requests: dbt lsp answers null for hover and definition on a file
+  // it has not been sent didOpen for, so each file is opened (from disk) before its first request.
+  let fusDocs = null; // { cl, ver: Map<uri, version> }
+  async function fusionOpen(rel) {
+    if (!fusDocs || fusDocs.eng !== fus) fusDocs = { eng: fus, cl: fus.attach(() => {}), ver: new Map() };
+    const uri = fus.uri(rel);
+    if (fusDocs.ver.has(uri)) return uri;
+    const text = await fs.promises.readFile(path.join(ws, rel), 'utf8');
+    fusDocs.ver.set(uri, 1);
+    fusDocs.cl.handle({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: /\.ya?ml$/.test(rel) ? 'yaml' : 'sql', version: 1, text } } });
+    return uri;
+  }
   let child = null, pending = new Map(), nextId = 1, redact = (s) => String(s);
   let log = [], logBytes = 0, depsChild = null, startPromise = null;
 
@@ -293,8 +305,18 @@ export function createDbtManager({ root, configHome }) {
   const SKIP = /^(target|dbt_packages|logs|\.venv|venv|node_modules|\.git)\//;
   let saveTimer = null;
   function fileSaved(abs) {
-    if (!child || st.state !== 'ready') return;
     const rel = path.relative(ws, abs).split(path.sep).join('/');
+    if (fus && st.state === 'ready' && !rel.startsWith('..') && fusDocs?.eng === fus) {
+      // Fusion: an open document gets the saved text, then didSave makes dbt lsp recompile it (diagnostics follow).
+      const uri = fus.uri(rel), v = fusDocs.ver.get(uri);
+      if (v) fs.promises.readFile(abs, 'utf8').then((text) => {
+        fusDocs.ver.set(uri, v + 1);
+        fusDocs.cl.handle({ method: 'textDocument/didChange', params: { textDocument: { uri, version: v + 1 }, contentChanges: [{ text }] } });
+        fusDocs.cl.handle({ method: 'textDocument/didSave', params: { textDocument: { uri }, text } });
+      }, () => {});
+      return;
+    }
+    if (!child || st.state !== 'ready') return;
     if (rel.startsWith('..') || SKIP.test(rel) || !/\.(sql|ya?ml|csv|md|py)$/.test(rel)) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -475,7 +497,8 @@ export function createDbtManager({ root, configHome }) {
         const b = await body();
         if (!/^textDocument\/(definition|hover|references|documentSymbol|codeLens)$/.test(String(b.method))) return sendJson(res, 400, { error: 'method not allowed' });
         const rel = String(b.path || '').replace(/^\/+/, '');
-        const params = { textDocument: { uri: fus.uri(rel) }, ...(b.position ? { position: b.position } : {}) };
+        if (rel.startsWith('..') || path.isAbsolute(rel)) return sendJson(res, 400, { error: 'path outside the workspace' });
+        const params = { textDocument: { uri: await fusionOpen(rel) }, ...(b.position ? { position: b.position } : {}) };
         const r = await fus.req(b.method, params, signal, 30000);
         const out = JSON.parse(JSON.stringify(r.value ?? null), (k, v) => (k === 'uri' || k === 'targetUri') && typeof v === 'string' && v.startsWith('file:') ? (() => { const a = fileURLToPath(v); return a.startsWith(ws + path.sep) ? path.relative(ws, a).split(path.sep).join('/') : a; })() : v);
         return sendJson(res, 200, { result: out, ms: r.ms });

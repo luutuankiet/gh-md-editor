@@ -32,7 +32,7 @@
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
   import { dbt } from '../../lib/dbt/state.svelte';
-  import { dbtLanguage, definitionAt as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
+  import { dbtLanguage, definitionAtAsync as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
 
@@ -896,7 +896,7 @@
     closePeek(vw);
 
     // dbt ref/source/macro: the engine's symbol index answers first.
-    const dt = dbtSql ? dbtDefinitionAt(vw.state, pos) : null;
+    const dt = dbtSql ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
     if (dt) {
       window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word: dt.word ?? word } }));
       return;
@@ -1045,7 +1045,7 @@
   // Where the symbol at `pos` is defined: the server first, then a declaration
   // in this file, then the first workspace-wide guess.
   async function definitionTarget(vw: EditorView, pos: number): Promise<{ path: string; line: number } | null> {
-    const dt = dbtSql ? dbtDefinitionAt(vw.state, pos) : null;
+    const dt = dbtSql ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
     if (dt) return dt;
     const ls = lsp;
     if (ls) {

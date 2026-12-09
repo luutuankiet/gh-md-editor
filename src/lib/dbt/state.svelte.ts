@@ -3,7 +3,7 @@
 import { choice, error as errorToast, progress } from '../toasts.svelte';
 
 // focus: path of the dbt SQL file last focused in an editor (the lineage canvas follows it); openLineage: bump to show it.
-export const dbt = $state<{ present: boolean; state: string; openPanel: number; target: string | null; targets: string[]; version: string | null; workspace: string; focus: string; openLineage: number }>({ present: false, state: 'off', openPanel: 0, target: null, targets: [], version: null, workspace: '', focus: '', openLineage: 0 });
+export const dbt = $state<{ present: boolean; state: string; openPanel: number; target: string | null; targets: string[]; version: string | null; workspace: string; focus: string; openLineage: number; engine: string | null; saved: number }>({ present: false, state: 'off', openPanel: 0, target: null, targets: [], version: null, workspace: '', focus: '', openLineage: 0, engine: null, saved: 0 });
 
 // Run mode for live compile, kept per browser. Target is not here: changing it restarts the engine.
 export type DbtMode = { incremental: 'auto' | 'on' | 'off'; warehouse: '' | 'cache' | 'block'; defer: boolean; favorState: boolean };
@@ -14,8 +14,9 @@ export const dbtPreview = $state<{ req: number; path: string; text: string; sql:
 export function requestPreview(path: string, text: string, sql = '') { Object.assign(dbtPreview, { path, text, sql, req: dbtPreview.req + 1 }); }
 export function saveMode() { try { localStorage.setItem(MODE_KEY, JSON.stringify(dbtMode)); } catch {} }
 
-function noteInfo(info: { state?: string; target?: string | null; targets?: string[]; dbtVersion?: string | null; workspace?: string }) {
+function noteInfo(info: { state?: string; target?: string | null; targets?: string[]; dbtVersion?: string | null; workspace?: string; engine?: string | null }) {
   if (info.workspace) dbt.workspace = info.workspace;
+  if (info.engine !== undefined) dbt.engine = info.engine;
   if (info.state) dbt.state = info.state;
   dbt.target = info.target ?? null; dbt.targets = info.targets ?? []; dbt.version = info.dbtVersion ?? null;
 }

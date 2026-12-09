@@ -51,6 +51,12 @@
       if (j.blocked) { blocked = j.blocked; err = ''; return; }
       blocked = []; err = '';
       const ms = Math.round(performance.now() - t0);
+      if (j.onSave) {
+        // Fusion compiles the file on disk, so the view follows saves, not typing.
+        meta = 'source: saved file (updates on save) | engine: Fusion ' + (j.dbtVersion || '?') + ' | target: ' + (j.target || 'default') + ' | ' + ms + ' ms';
+        setDoc('-- ' + meta + '\n\n' + (j.sql ?? ''));
+        return;
+      }
       const inc = mode.incremental === 'auto' ? 'auto' : 'forced ' + mode.incremental;
       const wh = calls.length ? calls.map((c) => c.method + (c.cached ? ' (cached)' : c.ms != null ? ' ' + c.ms + ' ms' : '')).join(', ') : 'none';
       meta = 'source: unsaved buffer | engine: dbt-core ' + (j.dbtVersion || '?') + ' | target: ' + (j.target || '?') + ' | incremental: ' + inc
@@ -69,7 +75,8 @@
     timer = setTimeout(() => run(), introspective && !warm ? 800 : 150);
   }
 
-  $effect(() => { void text; void path; void dbt.state; schedule(); });
+  // Fusion compiles the saved file only: recompile on save (dbt.saved), never while typing.
+  $effect(() => { if (dbt.engine === 'fusion') { void path; void dbt.state; void dbt.saved; if (timer) clearTimeout(timer); timer = setTimeout(() => run(), 50); return; } void text; void path; void dbt.state; schedule(); });
 
   function setMode<K extends keyof typeof dbtMode>(k: K, v: (typeof dbtMode)[K]) { dbtMode[k] = v; saveMode(); warm = false; void run(); }
 
@@ -83,6 +90,7 @@
 <div class="compiled">
   <div class="strip" aria-label="dbt run mode">
     <span class="ttl">Compiled{busy ? ' ...' : ''}</span>
+    {#if dbt.engine === 'fusion'}<span class="badge" title="dbt Fusion compiles the file as saved on disk">updates on save</span>{:else}
     <label>Incremental <select value={dbtMode.incremental} onchange={(e) => setMode('incremental', (e.currentTarget as HTMLSelectElement).value as 'auto')}>
       <option value="auto">auto</option><option value="on">on</option><option value="off">off (full refresh)</option></select></label>
     <label><input type="checkbox" checked={dbtMode.defer} onchange={(e) => setMode('defer', (e.currentTarget as HTMLInputElement).checked)} /> Defer</label>
@@ -91,6 +99,7 @@
       {#each dbt.targets.length ? dbt.targets : [dbt.target ?? ''] as t (t)}<option value={t}>{t}</option>{/each}</select></label>
     <label>Warehouse <select value={dbtMode.warehouse} onchange={(e) => setMode('warehouse', (e.currentTarget as HTMLSelectElement).value as '')}>
       <option value="">default</option><option value="cache">cache</option><option value="block">block</option></select></label>
+    {/if}
     {#if introspective}<span class="badge" title="This model reads the warehouse while it compiles (for example to list columns)">uses warehouse at compile time</span>{/if}
     <button type="button" class="pv" title="Run against the warehouse with a row limit: the selection if there is one, else the whole model" onclick={() => requestPreview(path, text, selection?.() || '')}>Preview</button>
     <button type="button" class="x" title="Close compiled view" aria-label="Close compiled view" onclick={onclose}>×</button>

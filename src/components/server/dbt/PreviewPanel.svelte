@@ -17,6 +17,7 @@
 
   async function run(confirm: boolean) {
     if (dbt.state !== 'ready') { err = 'dbt is not running: start it from the dbt panel.'; return; }
+    if (dbt.engine === 'fusion') { err = 'Preview is not available on the dbt Fusion engine yet: point the dbt path at a dbt-core virtualenv to preview.'; return; }
     const p = { ...dbtPreview };
     if (!p.path) return;
     const mode = $state.snapshot(dbtMode);

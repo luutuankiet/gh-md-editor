@@ -96,6 +96,11 @@
           <dt>Adapter</dt><dd>{info.adapterType ?? '-'}</dd>
           <dt>Project</dt><dd>{info.project ?? '-'}</dd>
           <dt>Profile / target</dt><dd>{info.profile ?? '-'} / {info.target ?? '-'}</dd>
+          {#if info.fusion}
+            <dt>Fusion compile</dt><dd>{info.fusion.compile ? info.fusion.compile.models + ' models, ' + info.fusion.compile.errors + ' with errors' : 'waiting for the first compile'}</dd>
+            <dt>Language features</dt><dd>{Object.entries(info.fusion.caps || {}).filter(([, v]) => v).map(([k]) => k).join(', ') || '-'}; {info.fusion.clients} mux client{info.fusion.clients === 1 ? '' : 's'}</dd>
+            {#if info.fusion.sharesTargetLsp}<dt>Note</dt><dd class="muted">dbt lsp writes to target/.lsp, which other dbt editors on this project (VS Code dbt extension) share.</dd>{/if}
+          {/if}
           {#if info.counts}<dt>Resources</dt><dd>{Object.entries(info.counts).map(([k, v]) => v + ' ' + k + (v === 1 ? '' : 's')).join(', ')}</dd>{/if}
         </dl>
       </section>

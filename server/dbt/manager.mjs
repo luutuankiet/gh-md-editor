@@ -469,7 +469,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     const t0 = Date.now();
     try {
       const r = await request('show', { sql, limit, maxBytes }, signal, 600000);
-      return { ...r, limit, roundMs: Date.now() - t0, fragment: !!b.sql, defer: c ? c.defer : !!deferKey, target: st.ready?.target || null, adapterType: st.ready?.adapterType || null };
+      return { ...r, limit, roundMs: Date.now() - t0, fragment: !!b.sql, defer: c ? c.defer : !!deferKey, deferNote: c?.deferNote || null, target: st.ready?.target || null, adapterType: st.ready?.adapterType || null };
     } finally { signal?.removeEventListener('abort', onAbort); }
   }
   // Fusion preview: dbt lsp's own "show" command (the one the official dbt extension sends), given the model's

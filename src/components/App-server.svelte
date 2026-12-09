@@ -969,7 +969,10 @@
       else void openFile(d.path, { pinned: true, line: d.line, word: d.word, col: d.col });
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
-    return () => window.removeEventListener('gmd:open-request', onOpenRequest);
+    // An unsaved buffer holding text a panel produced (dbt Preview's "Open in editor").
+    const onOpenUntitled = (e: Event) => newUntitledTab(String((e as CustomEvent).detail?.content ?? ''));
+    window.addEventListener('gmd:open-untitled', onOpenUntitled);
+    return () => { window.removeEventListener('gmd:open-request', onOpenRequest); window.removeEventListener('gmd:open-untitled', onOpenUntitled); };
   });
 
   import QuickOpen from './server/QuickOpen.svelte';
@@ -2390,12 +2393,12 @@
   }
 
   let untitledSeq = 1;
-  function newUntitledTab() {
+  function newUntitledTab(content = '') {
     const used = new Set(groups.flatMap((g) => g.tabs.map((t) => t.path)));
     let n = untitledSeq;
     while (used.has(`untitled:Untitled-${n}`)) n++;
     untitledSeq = n + 1;
-    const tab: Tab = { path: `untitled:Untitled-${n}`, name: `Untitled-${n}`, kind: 'code', pinned: true, content: '', savedContent: '', mtimeMs: 0, untitled: true };
+    const tab: Tab = { path: `untitled:Untitled-${n}`, name: `Untitled-${n}`, kind: 'code', pinned: true, content, savedContent: '', mtimeMs: 0, untitled: true };
     const home = activeGroup;
     home.tabs.push(tab);
     home.activePath = tab.path;

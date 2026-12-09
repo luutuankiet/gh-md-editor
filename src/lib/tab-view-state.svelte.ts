@@ -25,6 +25,8 @@ export interface TabViewState {
   // Absent means "follow the app-wide default", which is not the same as false.
   wrap?: boolean;
   diffView?: DiffViewMode;
+  /** Diff tabs: unchanged regions folded (default) or expanded and shaded. */
+  foldUnchanged?: boolean;
   // A syntax language picked by hand, which outranks whatever the filename
   // implies. Load-bearing for a buffer that has no filename yet: the pick is
   // the only thing recording what the text is, so losing it on a tab switch

@@ -34,16 +34,17 @@
   } = $props();
 
   import { untrack } from 'svelte';
-  import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap } from '@codemirror/view';
+  import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap, scrollPastEnd } from '@codemirror/view';
   import { search, searchKeymap, openSearchPanel, getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { occurrenceHighlight } from '../../lib/editor-prefs';
   import { wordHighlight } from '../../lib/word-highlight';
   import { matchCountBadge } from '../../lib/search-count';
   import { multiCursorMouse } from '../../lib/cm-multi-cursor';
   import { restoreScrollTop } from '../../lib/cm-scroll-anchor';
-  import { EditorState } from '@codemirror/state';
+  import { EditorState, Compartment, type Text } from '@codemirror/state';
   import type { Extension } from '@codemirror/state';
-  import { MergeView, unifiedMergeView, getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
+  import { MergeView, unifiedMergeView, getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
+  import { unchangedShade, UNCHANGED_MARGIN, UNCHANGED_MIN_SIZE } from '../../lib/cm-merge-unchanged';
   import { mountRuler, viewMarks, diffSideMarks, unifiedDiffPlaced, cachedSearchMatches, wordSource, rulerNeedsRefresh, RULER_COLORS, type PlacedMark, type RulerHandle, type RulerMark } from '../../lib/cm-overview-ruler';
   import { wholeChangedLines } from '../../lib/cm-merge-whole-lines';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
@@ -210,6 +211,19 @@
     };
   });
 
+  // A click on one fold strip opens it (the package's own handler, on the
+  // strip, unfolds both columns). Captured on the way down so the reader's
+  // place is measured before anything moves; see holdViewport.
+  $effect(() => {
+    const h = host;
+    if (!h) return;
+    const onStrip = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.('.cm-collapsedLines')) holdViewport();
+    };
+    h.addEventListener('click', onStrip, true);
+    return () => h.removeEventListener('click', onStrip, true);
+  });
+
   // Find inside the diff, when the caret is not in one of the panes. The panes
   // carry their own search extension and handle the chord themselves whenever
   // one of them has focus; everywhere else in the tab the keystroke used to
@@ -368,6 +382,86 @@
 
   let mv: MergeView | null = null;
   let uv: EditorView | null = null;
+
+  // Fold unchanged regions, or show the whole file with them shaded: VS Code's
+  // "Toggle Collapse Unchanged Regions". Kept per tab so it survives a rebuild,
+  // a tab switch and a reload; on by default, as the merge view always was.
+  // Toggling reconfigures the live editors in place rather than rebuilding, so
+  // edits, the caret and the scroll anchor all stay where they are.
+  const COLLAPSE = { margin: UNCHANGED_MARGIN, minSize: UNCHANGED_MIN_SIZE };
+  let foldLocal = $state(true);
+  const folded = $derived(viewKey ? (tabViewOf(viewKey)?.foldUnchanged ?? true) : foldLocal);
+  // The unified view takes collapse as part of one bundled extension, so the
+  // whole bundle sits in a compartment and is swapped for one built the other
+  // way. Its fields (the original document, the chunk list) survive the swap.
+  const unifiedComp = new Compartment();
+  // Keep the reader's place while fold strips open or close. Unfolding adds
+  // height, folding removes it, and whatever sits below that change slides
+  // with it: open a strip above the caret and the line being edited is shoved
+  // down the screen. CodeMirror's own scroll anchoring cannot help in split
+  // mode, where the merge container owns the vertical overflow and neither
+  // editor's scroller moves, so this corrects that container directly.
+  //
+  // The anchor is the caret line when it is on screen (the pane holding focus,
+  // else the modified side), otherwise the top visible line. Its screen y is
+  // taken now, before the change, and the scroller is nudged by however far it
+  // moved once the change has been measured. Heights settle over a few frames
+  // (estimates first, then the real lines, then the split view's alignment
+  // spacers), so the correction re-runs on each of them; positions do not move
+  // because folding is decoration only.
+  function holdViewport(change: () => void = () => {}) {
+    const sc = scroller();
+    const panes = mv ? [mv.b, mv.a] : uv ? [uv] : [];
+    if (!sc || !panes.length) { change(); return; }
+    const view = panes.find((p) => p.hasFocus) ?? panes[0];
+    const box = sc.getBoundingClientRect();
+    // Rendered lines are read off the DOM: the height map can lag a frame or
+    // two behind the layout after a fold changes, and mixing the two put the
+    // anchor off by the whole revealed height. The height map is only the
+    // fallback for a line scrolled out of the rendered range.
+    const yOf = (pos: number) => view.coordsAtPos(pos, 1)?.top ?? view.documentTop + view.lineBlockAt(pos).top;
+    let pos = view.state.doc.lineAt(view.state.selection.main.head).from;
+    let y0 = yOf(pos);
+    if (y0 < box.top || y0 >= box.bottom) {
+      // First line starting inside the visible area.
+      const block = view.lineBlockAtHeight(Math.max(0, box.top - view.documentTop));
+      pos = block.top + view.documentTop < box.top && block.to < view.state.doc.length ? block.to + 1 : block.from;
+      y0 = yOf(pos);
+    }
+    change();
+    // Corrected every frame until the anchor has held still for a few in a
+    // row, bounded so a reader who starts scrolling is not fought for long.
+    let frames = 0;
+    let still = 0;
+    const fix = () => {
+      if (!view.dom.isConnected) return;
+      const d = yOf(Math.min(pos, view.state.doc.length)) - y0;
+      if (Math.abs(d) >= 0.5) {
+        const was = sc.scrollTop;
+        sc.scrollTop = was + d;
+        // Clamped: nothing left to scroll into; stop rather than spin.
+        if (sc.scrollTop === was) return;
+        still = 0;
+      } else still++;
+      if (still < 4 && ++frames < 40) requestAnimationFrame(fix);
+    };
+    requestAnimationFrame(fix);
+  }
+
+  function toggleFold() {
+    holdViewport(() => applyFold(!folded));
+  }
+
+  function applyFold(next: boolean) {
+    if (viewKey) patchTabView(viewKey, { foldUnchanged: next });
+    else foldLocal = next;
+    if (mv) {
+      mv.reconfigure({ collapseUnchanged: next ? COLLAPSE : undefined });
+    } else if (uv) {
+      uv.dispatch({ effects: unifiedComp.reconfigure(unifiedExt(getOriginalDoc(uv.state), next)) });
+      requestAnimationFrame(() => recomputeTicks());
+    }
+  }
   // Carried across a rebuild so a background refresh does not throw the reader
   // back to the top of the file.
   // Seeded from what the tab remembered, so the first build after a tab switch
@@ -501,7 +595,9 @@
       let opened = 0;
       // Unfolding one column unfolds its sibling, so by the time the second job
       // runs its positions are usually visible already and it does nothing.
-      for (const j of pending) opened += revealAllMatches(j.view, j.positions);
+      holdViewport(() => {
+        for (const j of pending) opened += revealAllMatches(j.view, j.positions);
+      });
       // The rail drew those matches as hollow; they are solid now, and the
       // lines below them have all moved.
       if (opened) recomputeTicks();
@@ -727,13 +823,13 @@
     target.focus();
   }
 
-  function unifiedExt(original: string): Extension {
+  function unifiedExt(original: string | Text, collapse: boolean): Extension {
     return unifiedMergeView({
       original,
       gutter: true,
       highlightChanges: true,
       allowInlineDiffs: true,
-      collapseUnchanged: { margin: 3, minSize: 4 },
+      collapseUnchanged: collapse ? COLLAPSE : undefined,
       mergeControls: writable ? mergeControl : false,
       diffConfig: lineDiffConfig,
     });
@@ -742,9 +838,10 @@
   function buildEditor(h: HTMLDivElement, mode: ViewMode) {
     const l = leftText ?? '';
     const r = rightText ?? '';
+    const fold = untrack(() => folded);
     if (mode === 'split') {
       mv = new MergeView({
-        a: { doc: l, extensions: [...baseExtensions(), EditorState.readOnly.of(true), wholeChangedLines] },
+        a: { doc: l, extensions: [...baseExtensions(), EditorState.readOnly.of(true), wholeChangedLines, unchangedShade()] },
         b: {
           doc: r,
           extensions: [
@@ -752,12 +849,13 @@
             EditorState.readOnly.of(!writable),
             ...(writable ? [highlightActiveLine(), onEdit()] : []),
             wholeChangedLines,
+            unchangedShade(),
           ],
         },
         parent: h,
         // The whole point of the rewrite: the unchanged body of the file is
         // present, folded to a clickable strip until someone wants it.
-        collapseUnchanged: { margin: 3, minSize: 4 },
+        collapseUnchanged: fold ? COLLAPSE : undefined,
         highlightChanges: true,
         gutter: true,
         diffConfig: lineDiffConfig,
@@ -775,8 +873,10 @@
           ...baseExtensions(),
           EditorState.readOnly.of(!writable),
           ...(writable ? [highlightActiveLine(), onEdit()] : []),
-          unifiedExt(l),
+          unifiedComp.of(unifiedExt(l, fold)),
+          scrollPastEnd(),
           wholeChangedLines,
+          unchangedShade(),
         ],
       });
       // A fresh unified view can settle without any update that the ruler
@@ -1099,6 +1199,19 @@
         <button type="button" title="Next change (Alt+F5)" aria-label="Next change" onclick={() => gotoChunk(1)}>&#8595;</button>
       </span>
     {/if}
+    {#if shownView !== 'hunks'}
+      <span class="viewtoggle">
+        <button
+          type="button"
+          class:on={folded}
+          aria-pressed={folded}
+          title={folded
+            ? 'Unchanged regions are collapsed: click to expand them all (they stay shaded)'
+            : 'Unchanged regions are expanded and shaded: click to collapse them all'}
+          onclick={toggleFold}
+        >Fold</button>
+      </span>
+    {/if}
     <span class="viewtoggle">
       <button type="button" class:on={wrap} title="Word wrap in this tab (Alt/Opt+Z)" onclick={() => toggleWrapFor(viewKey)}>Wrap</button>
     </span>
@@ -1264,6 +1377,12 @@
      hidden }` then clipped the overflow — so the container that owns the
      scroll had nothing left to scroll and split mode lost its scrollbar. */
   .difftab :global(.cm-mergeView) { height: 100%; }
+  /* Room to scroll past the last line, as VS Code's diff editor has by
+     default. Without it, opening a fold strip above the caret in a mostly
+     folded file has nowhere to scroll to, and the caret line is pushed down
+     however the scroll is corrected (see holdViewport). The inline view gets
+     the same from CodeMirror's scrollPastEnd. */
+  .difftab :global(.cm-mergeView)::after { content: ''; display: block; height: calc(100% - 3em); }
   /* `min-width: 0` so a flex column can actually shrink. `clip` rather than the
      package's own `hidden` for a subtler reason: the two clip identically, but
      `hidden` also makes the box a scroll container -- and a scroll container is
@@ -1408,10 +1527,16 @@
     gap: 8px;
     padding: 4px 10px;
     border-bottom: 1px solid #404040;
+    /* A narrow pane (a side panel open beside the diff) cannot fit every
+       control: scroll the row sideways rather than squeezing buttons out of
+       reach. The path shrinks first, down to its min-width. */
+    overflow-x: auto;
+    scrollbar-width: thin;
     background: #272727;
     font-size: 12px;
   }
   .diff-path {
+    min-width: 8ch;
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -117,6 +117,13 @@
   }
   let menu = $state<{ x: number; y: number; n: GNode } | null>(null);
   let opts = $state(false);
+  let typesOpen = $state(false);
+  // Toolbar zoom: about the canvas centre, same limits as the wheel.
+  function zoom(f: number) {
+    if (!vp) return;
+    const k = Math.min(3, Math.max(0.1, view.k * f)), mx = vp.clientWidth / 2, my = vp.clientHeight / 2;
+    view = { x: mx - ((mx - view.x) * k) / view.k, y: my - ((my - view.y) * k) / view.k, k };
+  }
   function ctx(e: MouseEvent, n: GNode) {
     e.preventDefault(); e.stopPropagation();
     const r = vp!.getBoundingClientRect();
@@ -203,16 +210,23 @@
 </script>
 
 <div class="lin">
-  <div class="bar">
+  <!-- Floating toolbar, bottom right of the canvas, as in the dbt VS Code extension. -->
+  <div class="bar" role="toolbar" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
+    <svg class="srch" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/></svg>
     <input class="sel" bind:value={input} placeholder={focusNode ? '+' + focusNode.name + '+' : 'dbt selector, e.g. +my_model+ tag:daily --exclude config.materialized:view'} spellcheck="false" onchange={persist} title={'dbt node selection, evaluated by dbt as `dbt ls --select ... --exclude ...` would: space = union, comma = intersection, methods (tag:, path:, resource_type:, package:, source:, exposure:, config.materialized:, fqn:, ...), graph operators (+, N+, +N, @), --exclude, --selector name'} />
-    {#each ALL_TYPES as t}
-      <label class="ty" class:on={prefs.types.includes(t)}><input type="checkbox" checked={prefs.types.includes(t)} onchange={() => toggleType(t)} />{t.replace('_', ' ')}</label>
-    {/each}
-    <button onclick={() => fit()} title="Zoom to show every card">Fit</button>
-    <button onclick={resetLayout} title="Forget dragged positions for this selector">Reset layout</button>
-    {#if prefs.types.join(',') !== DEFAULT_TYPES.join(',')}<button onclick={() => { prefs.types = [...DEFAULT_TYPES]; persist(); }}>Default types</button>{/if}
     <span class="optw">
-      <button class:on={prefs.showMat || prefs.showTags} onclick={() => (opts = !opts)} title="Show materialization and tags on cards">Show...</button>
+      <button class:on={prefs.types.join(',') !== DEFAULT_TYPES.join(',')} onclick={() => { typesOpen = !typesOpen; opts = false; }} title="Resource types to draw">Types</button>
+      {#if typesOpen}
+        <div class="pop" role="menu">
+          {#each ALL_TYPES as t}
+            <label class="ty"><input type="checkbox" checked={prefs.types.includes(t)} onchange={() => toggleType(t)} /><b>{t.replace('_', ' ')}</b></label>
+          {/each}
+          {#if prefs.types.join(',') !== DEFAULT_TYPES.join(',')}<button onclick={() => { prefs.types = [...DEFAULT_TYPES]; persist(); }}>Default types</button>{/if}
+        </div>
+      {/if}
+    </span>
+    <span class="optw">
+      <button class:on={prefs.showMat || prefs.showTags} onclick={() => { opts = !opts; typesOpen = false; }} title="Show materialization and tags on cards" aria-label="Show on cards"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg></button>
       {#if opts}
         <div class="pop" role="menu">
           <label><input type="checkbox" checked={prefs.showMat} onchange={(e) => setOpt('showMat', e.currentTarget.checked)} /><b>Materialization</b><small>Show node materializations</small></label>
@@ -220,6 +234,13 @@
         </div>
       {/if}
     </span>
+    <button class="ib" onclick={() => zoom(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+    <button class="ib" onclick={() => zoom(0.8)} title="Zoom out" aria-label="Zoom out">&minus;</button>
+    <button onclick={() => fit()} title="Zoom to show every card">Fit</button>
+    <button onclick={resetLayout} title="Forget dragged positions for this selector">Reset</button>
+    <button class="ib" onclick={() => load()} title="Reload the graph from dbt" aria-label="Refresh"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
+  </div>
+  <div class="stat">
     <span class="muted">{shown ? shown.nodes.length + ' of ' + graph?.nodes.length + ' nodes' : ''}{layoutMs != null ? ', layout ' + layoutMs + ' ms' : ''}{sel ? ' (click empty canvas to clear highlight)' : ''}</span>
   </div>
   {#if dbt.state !== 'ready'}
@@ -280,16 +301,19 @@
 </div>
 
 <style>
-  .lin { display: flex; flex-direction: column; height: 100%; font-size: 12px; }
-  .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 4px 8px; border-bottom: 1px solid var(--border, #444); }
-  .sel { font: inherit; font-family: var(--mono, monospace); min-width: 280px; background: var(--bg-1, #1e1e1e); color: inherit; border: 1px solid var(--border, #444); padding: 2px 6px; }
-  .ty { display: inline-flex; align-items: center; gap: 2px; opacity: .6; cursor: pointer; } .ty.on { opacity: 1; }
-  .ty input { margin: 0; }
+  .lin { position: relative; display: flex; flex-direction: column; height: 100%; font-size: 12px; }
+  .bar { position: absolute; right: 12px; bottom: 12px; z-index: 25; display: flex; gap: 4px; align-items: center; max-width: calc(100% - 24px); padding: 4px 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+  .srch { flex: none; opacity: .7; margin: 0 2px 0 4px; }
+  .sel { font: inherit; font-family: var(--mono, monospace); width: 320px; min-width: 120px; flex: 0 1 auto; background: transparent; color: inherit; border: 0; border-right: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: 3px 6px; outline: none; }
+  .ib { min-width: 26px; padding: 1px 6px; display: inline-flex; align-items: center; justify-content: center; }
+  .stat { position: absolute; left: 10px; bottom: 6px; z-index: 5; pointer-events: none; font-size: 11px; }
+  .pop .ty { grid-template-columns: auto 1fr; padding: 3px 6px; } .pop .ty b { font-weight: normal; text-transform: capitalize; }
+  .pop > button { margin: 4px 6px 2px; }
   button { font: inherit; padding: 1px 8px; background: var(--bg-2, #2a2d2e); color: inherit; border: 1px solid var(--border, #444); border-radius: 3px; cursor: pointer; }
   button.on { border-color: var(--accent, #4f9fe0); }
   .muted { opacity: .7; } .err { color: #f48771; } .pad { padding: 4px 10px; margin: 0; }
   .optw { position: relative; }
-  .pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; padding: 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }
+  .pop { position: absolute; z-index: 20; bottom: calc(100% + 8px); right: 0; min-width: 220px; padding: 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }
   .pop label { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; padding: 5px 6px; border-radius: 5px; cursor: pointer; }
   .pop label:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
   .pop input { grid-row: span 2; margin: 2px 0 0; } .pop small { opacity: .65; }

@@ -16,6 +16,17 @@ export const dbtPreview = $state<{ req: number; path: string; text: string; sql:
 export function requestPreview(path: string, text: string, sql = '', what = '') { Object.assign(dbtPreview, { path, text, sql, what, req: dbtPreview.req + 1 }); }
 export function saveMode() { try { localStorage.setItem(MODE_KEY, JSON.stringify(dbtMode)); } catch {} }
 
+// The one dbt bottom tab and its segments; the last segment is kept per browser. openDbt(seg) shows
+// the dbt tab on that segment (App-server watches `open`). openPanel, openLineage and a preview
+// request route there too: Info, Lineage and Preview.
+export type DbtSeg = 'lineage' | 'preview' | 'macros' | 'info';
+const SEG_KEY = 'gmd:dbt-segment';
+const SEGS: DbtSeg[] = ['lineage', 'preview', 'macros', 'info'];
+const savedSeg = (): DbtSeg => { try { const v = localStorage.getItem(SEG_KEY) as DbtSeg; return SEGS.includes(v) ? v : 'lineage'; } catch { return 'lineage'; } };
+export const dbtTab = $state<{ seg: DbtSeg; open: number }>({ seg: savedSeg(), open: 0 });
+export function setDbtSeg(seg: DbtSeg) { dbtTab.seg = seg; try { localStorage.setItem(SEG_KEY, seg); } catch {} }
+export function openDbt(seg: DbtSeg) { setDbtSeg(seg); dbtTab.open++; }
+
 function noteInfo(info: { state?: string; target?: string | null; targets?: string[]; dbtVersion?: string | null; workspace?: string; engine?: string | null }) {
   if (info.workspace) dbt.workspace = info.workspace;
   if (info.engine !== undefined) dbt.engine = info.engine;
@@ -41,7 +52,7 @@ async function post(p: string, body: unknown, signal?: AbortSignal) {
   return j;
 }
 
-function showLogs() { dbt.openPanel++; }
+function showLogs() { dbt.openPanel++; openDbt('info'); }
 
 export const DBT_MISSING = 'dbt project detected, but dbt not found: no .venv or venv with dbt here and none on PATH. Set the dbt executable or Python in the dbt launch settings, or a launch prefix such as "uv run".';
 

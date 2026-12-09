@@ -121,7 +121,7 @@
   let revealSeq = 0;
 
   // Which view the bottom panel shows; the terminal keeps running when hidden.
-  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'dbt' | 'lineage' | 'preview' | 'macros'>('terminal');
+  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'dbt'>('terminal');
 
   // ---- Quick open: centred modal, Ctrl/Cmd+Shift+F files, Ctrl/Cmd+Shift+X commands ----
   let qoQuery = $state('');
@@ -982,7 +982,7 @@
   import type { SearchOpts } from '../lib/search-stream';
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
-  import { dbt, dbtBoot, dbtPreview } from '../lib/dbt/state.svelte';
+  import { dbt, dbtBoot, dbtPreview, dbtTab, setDbtSeg, type DbtSeg } from '../lib/dbt/state.svelte';
   // A dbt model open in a code tab gets Query and Compiled SQL icons at the right of its group's tab
   // bar, as in the dbt VS Code extension. The open CodeTab acts on them (it holds the buffer and the
   // selection); same test as its own dbtSql.
@@ -1061,17 +1061,16 @@
     window.addEventListener('gmd:dbt-open-compiled', on);
     return () => window.removeEventListener('gmd:dbt-open-compiled', on);
   });
+  // One dbt bottom tab with segments (DbtTab). Every deep link lands here: openLineage (Lineage
+  // button, CodeLens), a preview request (Query, Preview CTE, lineage menu), openPanel (Show logs,
+  // Open dbt panel) and openDbt(seg).
   let dbtPanelSeen = $state(false);
-  let lineageSeen = $state(false);
   $effect(() => { if (bottomView === 'dbt') dbtPanelSeen = true; });
-  $effect(() => { if (bottomView === 'lineage') lineageSeen = true; });
-  $effect(() => { if (dbt.openLineage) { bottomView = 'lineage'; layout.showBottom = true; } });
-  let previewSeen = $state(false);
-  let macrosSeen = $state(false);
-  $effect(() => { if (bottomView === 'macros') macrosSeen = true; });
-  $effect(() => { if (dbtPreview.req) { bottomView = 'preview'; layout.showBottom = true; } });
-  $effect(() => { if (bottomView === 'preview') previewSeen = true; });
-  $effect(() => { if (dbt.openPanel) { bottomView = 'dbt'; layout.showBottom = true; } });
+  const showDbt = (seg?: DbtSeg) => { if (seg) setDbtSeg(seg); bottomView = 'dbt'; layout.showBottom = true; };
+  $effect(() => { if (dbt.openLineage) showDbt('lineage'); });
+  $effect(() => { if (dbtPreview.req) showDbt('preview'); });
+  $effect(() => { if (dbt.openPanel) showDbt('info'); });
+  $effect(() => { if (dbtTab.open) showDbt(); });
   $effect(() => { void dbtBoot(); });
   import ProblemsPanel from './server/ProblemsPanel.svelte';
   import { LSP_KINDS, lspLabel, missingInstall, startLanguageServer, type LspKind } from '../lib/lsp-control.svelte';
@@ -1461,7 +1460,10 @@
       activeGroupId = restored.some((g) => g.id === snap.activeGroupId) ? snap.activeGroupId : restored[0].id;
     }
     if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare') sideView = snap.sideView;
-    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt' || snap.bottomView === 'lineage' || snap.bottomView === 'preview' || snap.bottomView === 'macros') bottomView = snap.bottomView;
+    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt') bottomView = snap.bottomView;
+    // Before v0.87 Lineage, Preview and Macro chain were their own bottom tabs: restore them as the
+    // dbt tab on that segment.
+    else if (snap.bottomView === 'lineage' || snap.bottomView === 'preview' || snap.bottomView === 'macros') { setDbtSeg(snap.bottomView); bottomView = 'dbt'; }
     // What came back counts as written: until this tab changes something, it
     // has nothing of its own to save over another tab's newer snapshot.
     sessionWritten = JSON.stringify(sessionSnapshot());
@@ -3374,7 +3376,7 @@
           <button type="button" class:on={bottomView === 'problems'} onclick={() => { bottomView = 'problems'; }}>Problems</button>
           <button type="button" class:on={bottomView === 'ports'} onclick={() => { bottomView = 'ports'; }}>Ports</button>
           <button type="button" class:on={bottomView === 'lsp'} onclick={() => { bottomView = 'lsp'; }}>Language Servers</button>
-          {#if dbt.present}<button type="button" class:on={bottomView === 'dbt'} onclick={() => { bottomView = 'dbt'; }}>dbt</button><button type="button" class:on={bottomView === 'lineage'} onclick={() => { bottomView = 'lineage'; }}>Lineage</button><button type="button" class:on={bottomView === 'preview'} onclick={() => { bottomView = 'preview'; }}>Preview</button><button type="button" class:on={bottomView === 'macros'} onclick={() => { bottomView = 'macros'; }}>Macro chain</button>{/if}
+          {#if dbt.present}<button type="button" class:on={bottomView === 'dbt'} onclick={() => { bottomView = 'dbt'; }}>dbt</button>{/if}
         </div>
         <!-- Both stay mounted: hiding the terminal must not kill the shell. -->
         <div class="panel-view" class:hidden={bottomView !== 'terminal'}>
@@ -3391,22 +3393,7 @@
         </div>
         {#if dbtPanelSeen}
           <div class="panel-view" class:hidden={bottomView !== 'dbt'}>
-            {#await import('./server/dbt/DbtPanel.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'dbt'} />{/await}
-          </div>
-        {/if}
-        {#if lineageSeen}
-          <div class="panel-view" class:hidden={bottomView !== 'lineage'}>
-            {#await import('./server/dbt/LineageCanvas.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'lineage'} />{/await}
-          </div>
-        {/if}
-        {#if previewSeen}
-          <div class="panel-view" class:hidden={bottomView !== 'preview'}>
-            {#await import('./server/dbt/PreviewPanel.svelte') then m}<m.default />{/await}
-          </div>
-        {/if}
-        {#if macrosSeen}
-          <div class="panel-view" class:hidden={bottomView !== 'macros'}>
-            {#await import('./server/dbt/MacroChain.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'macros'} />{/await}
+            {#await import('./server/dbt/DbtTab.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'dbt'} />{/await}
           </div>
         {/if}
       </section>

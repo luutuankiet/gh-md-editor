@@ -2189,6 +2189,7 @@
         tab.savedContent = sent;
         tab.stale = false;
         tab.restoreFailed = undefined;
+        window.dispatchEvent(new CustomEvent('gmd:saved', { detail: { path: tab.path } }));
         return;
       }
       if (res.status !== 409) return await failed(res);
@@ -2201,6 +2202,7 @@
         tab.savedContent = sent;
         tab.stale = false;
         tab.restoreFailed = undefined;
+        window.dispatchEvent(new CustomEvent('gmd:saved', { detail: { path: tab.path } }));
       } else {
         // Keep the edits. Cancel used to swap the disk version into the
         // buffer, which threw away everything unsaved with no way back; the

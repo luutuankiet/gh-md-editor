@@ -278,10 +278,13 @@ export function createDbtManager({ root, configHome, pre = '' }) {
         st.state = 'error'; st.error = m; pushLog('[gh-md-editor] ' + m); child = null; done(resolve, info());
       });
       p.on('close', (code, sig) => {
-        if (child === p) child = null;
+        // A bridge stopped by Stop or a restart exits after its successor started; it owns no state by then.
+        const current = child === p;
+        if (current) child = null;
+        pushLog('[gh-md-editor] bridge exited (' + (sig || code) + ')');
+        if (!current) return done(resolve, info());
         for (const q of pending.values()) q({ ok: false, error: { type: 'EngineStopped', message: 'dbt engine stopped' } });
         pending.clear();
-        pushLog('[gh-md-editor] bridge exited (' + (sig || code) + ')');
         if (st.state !== 'off' && st.state !== 'error') { st.state = code === 0 || sig ? 'off' : 'error'; if (st.state === 'error' && !st.error) st.error = 'dbt bridge exited with code ' + code + '; see logs'; }
         done(resolve, info());
       });
@@ -456,6 +459,21 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     return r;
   }
 
+  // Fusion reports no adapter until its first compile notification, which may never come, so the
+  // function hover falls back to the first `type:` under the project's profile in profiles.yml.
+  function profileAdapter() {
+    try {
+      const name = fs.readFileSync(path.join(ws, 'dbt_project.yml'), 'utf8').match(/^profile:\s*['"]?([\w-]+)/m)?.[1];
+      const dirs = [ws, process.env.DBT_PROFILES_DIR, path.join(os.homedir(), '.dbt')].filter(Boolean);
+      const file = dirs.map((d) => path.join(d, 'profiles.yml')).find(exists);
+      if (!name || !file) return null;
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      const i = lines.findIndex((l) => new RegExp('^[\'"]?' + name + '[\'"]?:\\s*$').test(l));
+      for (let j = i + 1; i >= 0 && j < lines.length && !/^\S/.test(lines[j]); j++) { const m = lines[j].match(/^\s+type:\s*['"]?(\w+)/); if (m) return m[1]; }
+    } catch {}
+    return null;
+  }
+
   function rssMb() {
     try { const m = fs.readFileSync('/proc/' + child.pid + '/status', 'utf8').match(/VmRSS:\s*(\d+)/); return m ? Math.round(+m[1] / 1024) : null; } catch { return null; }
   }
@@ -510,7 +528,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
       if (p === 'show' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await show(b, signal)); }
-      if (p === 'functions' && req.method === 'GET') return sendJson(res, 200, sqlFunctions(st.ready?.adapterType || fus?.compile?.adapter || null));
+      if (p === 'functions' && req.method === 'GET') return sendJson(res, 200, sqlFunctions(st.ready?.adapterType || fus?.compile?.adapter || profileAdapter()));
       if (fus && ['symbols', 'macro-chain', 'clear-cache', 'reparse', 'deps'].includes(p)) return sendJson(res, 409, { error: 'not available on the Fusion engine', engine: 'fusion' });
       if (p === 'diagnostics' && req.method === 'GET') {
         // Fusion's publishDiagnostics, keyed by workspace-relative path.

@@ -596,7 +596,7 @@
   } = $props();
   // dbt live compile: a Compile toggle on project .sql files while the engine runs. Open state is kept
   // per path in localStorage so a reload brings the compiled pane back.
-  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !/(^|\/)macros\//.test(gitPath) && !readOnly);
+  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !gitPath.startsWith('/') && !/(^|\/)macros\//.test(gitPath) && !readOnly);
   const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
   let compiledOpen = $state(false);
   $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });
@@ -605,6 +605,13 @@
     const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (dbtSql && p && gitPath && (gitPath === p || gitPath.endsWith('/' + p))) setCompiled(true); };
     window.addEventListener('gmd:dbt-show-compiled', on);
     return () => window.removeEventListener('gmd:dbt-show-compiled', on);
+  });
+  // After the shell has written this file (any save path: Mod+S, menu, palette), compile what was saved.
+  // A keydown hook fired before the write landed and missed the shell's own Mod+S handling.
+  $effect(() => {
+    const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; const vw = view; if (dbtSql && vw && p && gitPath && (gitPath === p || gitPath.endsWith('/' + p))) void dbtCompileOnSave(vw, gitPath); };
+    window.addEventListener('gmd:saved', on);
+    return () => window.removeEventListener('gmd:saved', on);
   });
   function setCompiled(on: boolean) { compiledOpen = on; try { if (on) localStorage.setItem(compiledKey(), '1'); else localStorage.removeItem(compiledKey()); } catch {} }
 

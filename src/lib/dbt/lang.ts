@@ -31,8 +31,29 @@ export async function definitionAtAsync(path: string, state: EditorState, pos: n
     return p ? { path: p, line: (rg?.start.line ?? 0) + 1 } : null;
   } catch { return null; }
 }
+// Fusion hover markdown: inline bold and code, "- " lists, "#" headings and pipe tables.
+function mdInline(s: string): string {
+  return esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+}
 function mdLite(s: string): string {
-  return esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+  const out: string[] = [], lines = s.split('\n');
+  const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*\|/.test(l)) {
+      const rows: string[][] = [];
+      for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) if (!/^\s*\|[\s:|-]+\|?\s*$/.test(lines[i])) rows.push(cells(lines[i]));
+      i--;
+      out.push('<table>' + rows.map((r, n) => '<tr>' + r.map((c) => (n ? '<td>' : '<th>') + mdInline(c) + (n ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table>');
+    } else if (/^\s*[-*] /.test(l)) {
+      const items: string[] = [];
+      for (; i < lines.length && /^\s*[-*] /.test(lines[i]); i++) items.push('<li>' + mdInline(lines[i].replace(/^\s*[-*] /, '')) + '</li>');
+      i--;
+      out.push('<ul>' + items.join('') + '</ul>');
+    } else if (/^#{1,6} /.test(l)) out.push('<b>' + mdInline(l.replace(/^#+ /, '')) + '</b><br>');
+    else if (l.trim()) out.push(mdInline(l) + '<br>');
+  }
+  return out.join('');
 }
 async function fusionDiagnostics(view: EditorView, path: string) {
   try {
@@ -374,10 +395,9 @@ export function dbtLanguage(path: string): Extension {
     if (!c || !html) return fnHover(view, pos);
     return { pos: c.nameFrom, end: c.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } };
   }, { hoverTime: 250 });
-  // The shell owns save (Mod+S); watch for it without consuming it, then compile what was saved.
-  const onSave = EditorView.domEventHandlers({ keydown(e, view) { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 's') setTimeout(() => void compileOnSave(view, path), 400); return false; } });
-  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' }, '.cm-dbt-hover pre.sig': { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono, monospace)' }, '.cm-dbt-hover a': { color: 'inherit' } });
-  return [plugin, hover, onSave, theme];
+  // Compile-on-save is driven by CodeTab from the shell's gmd:saved event, after the write succeeds.
+  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', maxHeight: '360px', overflow: 'auto', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' }, '.cm-dbt-hover pre.sig': { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono, monospace)' }, '.cm-dbt-hover a': { color: 'inherit' }, '.cm-dbt-hover ul': { margin: '2px 0 4px', paddingLeft: '18px' }, '.cm-dbt-hover table': { borderCollapse: 'collapse', margin: '4px 0' }, '.cm-dbt-hover th, .cm-dbt-hover td': { border: '1px solid rgba(128,128,128,0.35)', padding: '1px 6px', textAlign: 'left', verticalAlign: 'top' } });
+  return [plugin, hover, theme];
 }
 
 // SQL function hover (signature, summary, docs link) when no dbt card applies.

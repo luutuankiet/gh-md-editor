@@ -898,7 +898,7 @@
     // dbt ref/source/macro: the engine's symbol index answers first.
     const dt = dbtSql ? dbtDefinitionAt(vw.state, pos) : null;
     if (dt) {
-      window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word } }));
+      window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word: dt.word ?? word } }));
       return;
     }
     // A running language server knows; everything below is a guess. Any

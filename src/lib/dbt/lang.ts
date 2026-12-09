@@ -247,7 +247,8 @@ export function callAt(text: string, pos: number): Call | null {
   return best;
 }
 
-export type Target = { path: string; line: number };
+/** `word` names the symbol at the target when it differs from the clicked one (a dispatch implementation). */
+export type Target = { path: string; line: number; word?: string };
 export function definitionAt(state: EditorState, pos: number): Target | null {
   const idx = index;
   if (!idx) return null;
@@ -257,7 +258,7 @@ export function definitionAt(state: EditorState, pos: number): Target | null {
   // A dispatching macro: go to the implementation dbt picks for this adapter (the Macro chain tab lists the others).
   const impl = hit && 'dispatch' in hit && hit.dispatch?.impl ? idx.macroById.get(hit.dispatch.impl) : undefined;
   if (impl?.path) hit = impl;
-  return hit?.path ? { path: hit.path, line: hit.line } : null;
+  return hit?.path ? { path: hit.path, line: hit.line, word: impl?.path ? impl.name : undefined } : null;
 }
 
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);

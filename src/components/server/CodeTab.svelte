@@ -604,7 +604,7 @@
   $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });
   // The lineage canvas's "Show compiled SQL" opens this file, then asks the matching tab to open its compiled pane.
   $effect(() => {
-    const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (dbtSql && p && gitPath && (gitPath === p || gitPath.endsWith('/' + p))) setCompiled(true); };
+    const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (dbtSql && p && gitPath && (gitPath === p || gitPath.endsWith('/' + p))) openCompiledTab(); };
     window.addEventListener('gmd:dbt-show-compiled', on);
     return () => window.removeEventListener('gmd:dbt-show-compiled', on);
   });
@@ -615,6 +615,8 @@
     window.addEventListener('gmd:saved', on);
     return () => window.removeEventListener('gmd:saved', on);
   });
+  // Compiled SQL opens as its own read-only editor tab (App-server owns it); Alt+click keeps the side pane with the run-mode controls.
+  function openCompiledTab() { window.dispatchEvent(new CustomEvent('gmd:dbt-open-compiled', { detail: { path: gitPath } })); }
   function setCompiled(on: boolean) { compiledOpen = on; try { if (on) localStorage.setItem(compiledKey(), '1'); else localStorage.removeItem(compiledKey()); } catch {} }
 
   let host: HTMLDivElement;
@@ -2075,7 +2077,7 @@
       {/each}
     </div>
     {#if dbtSql}
-      <button type="button" class="lang-picker dbt-compile" class:on={compiledOpen} title="Show compiled SQL (follows unsaved edits)" onclick={() => setCompiled(!compiledOpen)}>Compile</button>
+      <button type="button" class="lang-picker dbt-compile" class:on={compiledOpen} title="Open the compiled SQL in its own tab (refreshes on save). Alt+click: side pane with run-mode controls" onclick={(e) => e.altKey ? setCompiled(!compiledOpen) : openCompiledTab()}>Compile</button>
       <button type="button" class="lang-picker dbt-compile" title="Show this model's lineage" onclick={() => { dbt.focus = gitPath; dbt.openLineage++; }}>Lineage</button>
     {/if}
     <button

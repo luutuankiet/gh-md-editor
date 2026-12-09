@@ -237,7 +237,8 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     const r = await fus.x('compileFile', [fus.uri(rel)], signal);
     let sql = null, error = r.value?.error ? redact(String(r.value.error.message || r.value.error)) : null;
     if (!error && r.value?.file_uri) { try { sql = await fs.promises.readFile(fileURLToPath(r.value.file_uri), 'utf8'); } catch (e) { error = e.message; } }
-    return { sql, error, engine: 'fusion', onSave: true, roundMs: Date.now() - t0, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
+    const compiledPath = r.value?.file_uri ? path.relative(ws, fileURLToPath(r.value.file_uri)).split(path.sep).join('/') : null;
+    return { sql, error, compiledPath, engine: 'fusion', onSave: true, roundMs: Date.now() - t0, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
   }
 
   function cancelled() { stop(); st.state = 'off'; st.error = 'cancelled'; pushLog('[gh-md-editor] start cancelled'); return info(); }
@@ -372,7 +373,10 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     const wh = mode.warehouse || s.liveCompile || 'cache';
     const t0 = Date.now();
     const r = await request('compile', { text, path: rel, incremental: inc, cache: wh === 'cache', block: wh === 'block' }, signal);
-    return { ...r, roundMs: Date.now() - t0, deferNote, defer: !!deferKey, favorState: deferKey.endsWith('|true'), warehouse: wh, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
+    // dbt-core compiles in memory (the bridge's own target path holds nothing per model); this is
+    // where `dbt compile` writes the same model with the default target-path.
+    const compiledPath = st.ready?.project ? path.posix.join('target', 'compiled', st.ready.project, rel) : null;
+    return { ...r, compiledPath, roundMs: Date.now() - t0, deferNote, defer: !!deferKey, favorState: deferKey.endsWith('|true'), warehouse: wh, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
   }
   // Preview (dbt show style). Compiles the model (or a fragment with Jinja) in the current mode, then
   // the bridge runs it on a worker thread. An abort of the request sends the bridge "cancel", which

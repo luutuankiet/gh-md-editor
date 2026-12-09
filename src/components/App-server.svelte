@@ -983,6 +983,55 @@
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
   import { dbt, dbtBoot, dbtPreview } from '../lib/dbt/state.svelte';
+  import { untrack } from 'svelte';
+  import { COMPILED_PREFIX, compiledTabKey, compiledSource, compiledTabName, compiledText } from '../lib/dbt/compiled-tab.svelte';
+
+  // Compiled SQL tab: a read-only code tab per model, so find, occurrence highlight, split and move
+  // all work as on any file. CodeTab's Compile button asks for it with gmd:dbt-open-compiled.
+  function openCompiled(src: string) {
+    const key = compiledTabKey(src);
+    for (const g of groups) if (g.tabs.some((t) => t.path === key)) { activeGroupId = g.id; g.activePath = key; return; }
+    const msg = '-- compiling ' + src + ' ...\n';
+    const tab: Tab = { path: key, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: msg, savedContent: msg, mtimeMs: 0, ro: true };
+    const home = groups.includes(activeGroup) ? activeGroup : groups[0];
+    const at = home.tabs.findIndex((t) => t.path === home.activePath);
+    home.tabs.splice(at >= 0 ? at + 1 : home.tabs.length, 0, tab);
+    home.activePath = key;
+    activeGroupId = home.id;
+  }
+  const compiledCtl = new Map<string, AbortController>();
+  async function refreshCompiled(key: string) {
+    const src = compiledSource(key);
+    if (!src) return;
+    compiledCtl.get(key)?.abort();
+    const ctl = new AbortController();
+    compiledCtl.set(key, ctl);
+    // dbt-core compiles the text it is sent: the open buffer if there is one, else the file on disk.
+    let text = groups.flatMap((g) => g.tabs).find((t) => t.path === src)?.content;
+    if (text == null) { try { text = (await (await fetch(`/api/file?path=${encodeURIComponent(src)}`, { signal: ctl.signal })).json()).content ?? ''; } catch { text = ''; } }
+    let out: string | null;
+    try { out = await compiledText(src, text ?? '', ctl.signal); }
+    catch (e) { if ((e as Error).name === 'AbortError') return; out = '-- compile failed: ' + (e as Error).message + '\n'; }
+    if (out == null || ctl.signal.aborted) return;
+    compiledCtl.delete(key);
+    for (const g of groups) for (const t of g.tabs) if (t.path === key) { t.content = out; t.savedContent = out; }
+  }
+  // Every open compiled tab refreshes on any dbt save (an upstream model or macro can change it too)
+  // and when the engine, its state or the target changes. Tab moves rerun this effect but match `compiledSig`.
+  let compiledTimer: ReturnType<typeof setTimeout> | null = null;
+  let compiledSig = '';
+  $effect(() => {
+    const keys = [...new Set(groups.flatMap((g) => g.tabs).map((t) => t.path).filter((p) => p.startsWith(COMPILED_PREFIX)))].join('\n');
+    const sig = [keys, dbt.saved, dbt.state, dbt.target, dbt.engine].join('|');
+    if (!keys || sig === compiledSig) return;
+    compiledSig = sig;
+    untrack(() => { if (compiledTimer) clearTimeout(compiledTimer); compiledTimer = setTimeout(() => { for (const k of keys.split('\n')) void refreshCompiled(k); }, 300); });
+  });
+  $effect(() => {
+    const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (typeof p === 'string' && p) openCompiled(p); };
+    window.addEventListener('gmd:dbt-open-compiled', on);
+    return () => window.removeEventListener('gmd:dbt-open-compiled', on);
+  });
   let dbtPanelSeen = $state(false);
   let lineageSeen = $state(false);
   $effect(() => { if (bottomView === 'dbt') dbtPanelSeen = true; });
@@ -1304,7 +1353,11 @@
         // a preview: a snapshot that never wrote the flag brings its tabs back
         // permanent, so a reload can never recycle a tab the user kept.
         let tab: Tab | null = null;
-        if (st.untitled) {
+        if (typeof st.path === 'string' && st.path.startsWith(COMPILED_PREFIX)) {
+          // Compiled SQL is rebuilt, never stored: the refresh effect fills it in once dbt is ready.
+          const src = st.path.slice(COMPILED_PREFIX.length);
+          tab = { path: st.path, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: '', savedContent: '', mtimeMs: 0, ro: true };
+        } else if (st.untitled) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'code', pinned: true, content: st.content ?? '', savedContent: '', mtimeMs: 0, untitled: true };
         } else if (st.kind === 'diff' && st.cmp) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
@@ -3160,7 +3213,7 @@
                   onkeydown={(e) => { if (e.key === 'Enter') g.activePath = tab.path; }}
                 >
                   <!-- Same icon set as the explorer, keyed on the tab's file name. -->
-                  <img class="tab-icon" alt="" aria-hidden="true" draggable="false" src={fileIconUrl(tab.name)} />
+                  <img class="tab-icon" alt="" aria-hidden="true" draggable="false" src={fileIconUrl(tab.fileName ?? tab.name)} />
                   <span class="tab-name">{tab.name}</span>
                   {#if dir}<span class="tab-dir">{dir}</span>{/if}
                   <!-- One fixed slot for both glyphs, so hovering never changes

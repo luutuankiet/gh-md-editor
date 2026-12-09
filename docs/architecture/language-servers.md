@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-07
+verified: 2026-12-10
 ---
 
 # Language servers (LSP bridge and client)
@@ -16,7 +16,7 @@ done by a bridge in `server/index.mjs`.
 
 | file | symbol / line | what it is |
 |---|---|---|
-| `server/index.mjs` | `LSP_KINDS` ~3927 | the eight kinds, their binaries, download fallback, settings sections and defaults |
+| `server/index.mjs` | `LSP_KINDS` ~4027 | the eighteen kinds, their binaries, download fallback, settings sections and defaults |
 | `server/index.mjs` | `lspEffectiveSettings` ~4925, `lspConfigSection` | the settings tree a server is answered from |
 | `server/index.mjs` | `lspAnswerServerRequest` ~5293 | answers the server's own requests |
 | `server/index.mjs` | `lspSchedulePull` ~5327 | pull-to-push diagnostics, TypeScript 7 only |
@@ -39,8 +39,16 @@ done by a bridge in `server/index.mjs`.
 **Kinds.** `tsgo` is TypeScript 7 (`tsc --lsp --stdio`; a local `tsc` only counts
 if `tsc --version` reports 7 or later) and `ty` is `ty server`, the only Python
 server (basedpyright was removed, see
-[ADR 0008](../adr/0008-ty-is-the-only-python-language-server.md)). The other six
-are `yaml`, `json`, `dockerfile`, `bash`, `gopls` and `rust-analyzer`. Resolution is `<folder>/node_modules/.bin`,
+[ADR 0008](../adr/0008-ty-is-the-only-python-language-server.md)). The others
+are `yaml`, `json`, `dockerfile`, `bash`, `gopls`, `rust-analyzer`, `svelte`,
+`html`, `css` (also SCSS and Less), `php` (intelephense), `lua`, `clangd` (C and
+C++; downloads through `uvx --from clangd`), `jdtls` (Java), `toml` (taplo),
+`terraform` and `perl` (Perl Navigator). `lua`, `terraform`, `gopls`, `jdtls`
+and `rust-analyzer` are PATH only. `rust-analyzer` and `jdtls` are
+`explicitOnly`: never offered for an open file, started from the palette or
+the panel, because each costs seconds and hundreds of MB. `jdtls` gets its
+`-data` index folder from `argsFor(folderAbs)`, one per project under
+`~/.cache/gh-md-editor/jdtls/`. Resolution is `<folder>/node_modules/.bin`,
 then `PATH`. When neither has it, `POST /api/lsp` answers `409 {needsDownload,
 command}` with the `npx` or `uvx` line it would run, and the browser asks before
 retrying with `allowDownload: true`.

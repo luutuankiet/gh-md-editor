@@ -4018,6 +4018,8 @@ wss.on('connection', (ws, req) => {
 //                the panel only
 //   tools        [{bin, gives, install}] helpers the server runs from PATH;
 //                the status bar says which are missing
+//   argsFor(folderAbs)  args computed per folder, used instead of args when
+//                the binary is found locally (jdtls: its -data index folder)
 //   spawnEnv({shared})  async; extra environment for the process, from a
 //                toolchain chosen per workspace (gopls: shared.go.binary)
 const LSP_KINDS = {
@@ -4183,6 +4185,160 @@ const LSP_KINDS = {
     // started from the palette or the panel.
     explicitOnly: true,
     sections: ['rust-analyzer'],
+    defaults: {},
+  },
+  svelte: {
+    label: 'Svelte (svelte-language-server)',
+    language: 'svelte',
+    languages: ['svelte'],
+    extensions: { svelte: 'svelte' },
+    filenames: {},
+    globs: {},
+    bin: 'svelteserver',
+    args: ['--stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'svelte-language-server', 'svelteserver', '--stdio'], package: 'svelte-language-server' },
+    sections: ['svelte', 'typescript', 'javascript'],
+    defaults: {},
+  },
+  html: {
+    label: 'HTML (vscode-html-language-server)',
+    language: 'html',
+    languages: ['html'],
+    extensions: { html: 'html', htm: 'html' },
+    filenames: {},
+    globs: {},
+    bin: 'vscode-html-language-server',
+    args: ['--stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'vscode-langservers-extracted', 'vscode-html-language-server', '--stdio'], package: 'vscode-langservers-extracted' },
+    sections: ['html', 'css', 'javascript'],
+    // Hover, completion and formatting; HTML itself has no diagnostics or
+    // go to definition in this server, only the embedded CSS and script.
+    defaults: { html: { validate: { scripts: true, styles: true } } },
+    initOptions: () => ({ provideFormatter: true, embeddedLanguages: { css: true, javascript: true } }),
+  },
+  css: {
+    label: 'CSS (vscode-css-language-server)',
+    language: 'css',
+    languages: ['css', 'scss', 'less'],
+    extensions: { css: 'css', scss: 'scss', less: 'less' },
+    filenames: {},
+    globs: {},
+    bin: 'vscode-css-language-server',
+    args: ['--stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'vscode-langservers-extracted', 'vscode-css-language-server', '--stdio'], package: 'vscode-langservers-extracted' },
+    sections: ['css', 'scss', 'less'],
+    // Lint only runs when the pulled section says validate: true.
+    defaults: { css: { validate: true }, scss: { validate: true }, less: { validate: true } },
+    initOptions: () => ({ provideFormatter: true }),
+  },
+  php: {
+    label: 'PHP (intelephense)',
+    language: 'php',
+    languages: ['php'],
+    extensions: { php: 'php', phtml: 'php' },
+    filenames: {},
+    globs: {},
+    bin: 'intelephense',
+    args: ['--stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'intelephense', 'intelephense', '--stdio'], package: 'intelephense' },
+    sections: ['intelephense'],
+    defaults: {},
+  },
+  lua: {
+    label: 'Lua (lua-language-server)',
+    language: 'lua',
+    languages: ['lua'],
+    extensions: { lua: 'lua' },
+    filenames: {},
+    globs: {},
+    bin: 'lua-language-server',
+    args: [],
+    lookup: ['path'],
+    install: 'brew install lua-language-server, or the release tarball from github.com/LuaLS/lua-language-server',
+    sections: ['Lua'],
+    defaults: {},
+  },
+  clangd: {
+    label: 'C and C++ (clangd)',
+    language: 'cpp',
+    languages: ['c', 'cpp'],
+    extensions: { c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp' },
+    filenames: {},
+    globs: {},
+    bin: 'clangd',
+    args: [],
+    lookup: ['path'],
+    // The clangd wheel on PyPI is a single static binary (about 25 MB).
+    download: { via: 'uvx', bin: 'uvx', args: ['--from', 'clangd', 'clangd'], package: 'clangd' },
+    sections: [],
+    defaults: {},
+  },
+  jdtls: {
+    label: 'Java (jdtls)',
+    language: 'java',
+    languages: ['java'],
+    extensions: { java: 'java' },
+    filenames: {},
+    globs: {},
+    bin: 'jdtls',
+    args: [],
+    // jdtls keeps its index in a data folder; one per project folder, under
+    // the cache, so two projects never share or lock one index.
+    argsFor: (folderAbs) => ['-data', path.join(CACHE_HOME, 'jdtls', crypto.createHash('sha1').update(folderAbs).digest('hex').slice(0, 16))],
+    lookup: ['path'],
+    install: 'brew install jdtls, or the snapshot tarball from download.eclipse.org/jdtls (needs Java 21+)',
+    // A JVM: seconds to start and several hundred MB. Never offered for an
+    // open file; started from the palette or the panel only.
+    explicitOnly: true,
+    sections: ['java'],
+    defaults: {},
+  },
+  toml: {
+    label: 'TOML (taplo)',
+    language: 'toml',
+    languages: ['toml'],
+    extensions: { toml: 'toml' },
+    filenames: {},
+    globs: {},
+    bin: 'taplo',
+    args: ['lsp', 'stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', '@taplo/cli', 'taplo', 'lsp', 'stdio'], package: '@taplo/cli' },
+    sections: ['evenBetterToml'],
+    defaults: {},
+  },
+  terraform: {
+    label: 'Terraform (terraform-ls)',
+    language: 'terraform',
+    languages: ['terraform', 'terraform-vars'],
+    extensions: { tf: 'terraform', tfvars: 'terraform-vars' },
+    filenames: {},
+    globs: {},
+    bin: 'terraform-ls',
+    args: ['serve'],
+    lookup: ['path'],
+    install: 'brew install hashicorp/tap/terraform-ls, or the release zip from releases.hashicorp.com/terraform-ls',
+    sections: ['terraform'],
+    defaults: {},
+  },
+  perl: {
+    label: 'Perl (Perl Navigator)',
+    language: 'perl',
+    languages: ['perl'],
+    extensions: { pl: 'perl', pm: 'perl', t: 'perl' },
+    filenames: {},
+    globs: {},
+    bin: 'perlnavigator',
+    args: ['--stdio'],
+    lookup: ['node_modules', 'path'],
+    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'perlnavigator-server', 'perlnavigator', '--stdio'], package: 'perlnavigator-server' },
+    // Syntax checks run `perl -c`; without perl on PATH only navigation works.
+    tools: [{ bin: 'perl', gives: 'diagnostics', install: 'apt install perl, brew install perl' }],
+    sections: ['perlnavigator'],
     defaults: {},
   },
 };
@@ -5142,7 +5298,7 @@ async function lspResolveLocal(spec, folderAbs) {
   }
   for (const c of candidates) {
     if (spec.minMajor && (await binMajorVersion(c.path)) < spec.minMajor) continue;
-    return { cmd: c.path, args: spec.args, via: c.via };
+    return { cmd: c.path, args: spec.argsFor ? spec.argsFor(folderAbs) : spec.args, via: c.via };
   }
   return null;
 }

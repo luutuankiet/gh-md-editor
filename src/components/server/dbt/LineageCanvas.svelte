@@ -4,7 +4,8 @@
   // focused model's parents and children), dagre layout in a worker, draggable cards, pan and zoom.
   import { dbt, dbtWaitText } from '../../../lib/dbt/state.svelte';
   import { splitSelector, type Graph, type GNode } from '../../../lib/dbt/selector';
-  import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
+  import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES, toTemplate, fromTemplate } from '../../../lib/dbt/lineage-prefs';
+  import { untrack } from 'svelte';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
   import { choice } from '../../../lib/toasts.svelte';
   import { dbtIcon, matPill } from '../../../lib/dbt/icons';
@@ -23,10 +24,33 @@
   let sel = $state('');
   let vp: HTMLDivElement | undefined = $state();
 
-  $effect(() => { const p = loadPrefs(dbt.workspace); prefs = p; input = p.selector; });
+  $effect(() => { const p = loadPrefs(dbt.workspace); prefs = p; input = p.pinned ? p.selector : ''; });
 
-  const focusNode = $derived(graph && dbt.focus ? graph.nodes.find((n) => n.path && (dbt.focus === n.path || dbt.focus.endsWith('/' + n.path))) : undefined);
-  const selector = $derived(input.trim() || (focusNode ? '+' + focusNode.name + '+' : ''));
+  // The active file's node: only file-backed types (a schema .yml file is the path of its sources and tests too).
+  const FOLLOW = ['model', 'seed', 'snapshot', 'analysis'];
+  const focusNode = $derived(graph && dbt.focus ? graph.nodes.find((n) => n.path && FOLLOW.includes(n.type) && (dbt.focus === n.path || dbt.focus.endsWith('/' + n.path))) : undefined);
+  const focusName = $derived(focusNode?.name || '');
+  // Following: the box is rewritten from the template whenever another model opens (1+a+1 -> 1+b+1,
+  // keeping the levels typed). Pinned: the box keeps what was typed. Typing never triggers a rewrite.
+  $effect(() => {
+    const name = focusName, pinned = prefs.pinned;
+    untrack(() => { if (!pinned && name) input = fromTemplate(prefs.tpl, name); });
+  });
+  const selector = $derived(input.trim() || (focusName && !prefs.pinned ? fromTemplate(prefs.tpl, focusName) : ''));
+  // A typed selector holding the active model's name follows (its levels become the template); one without it is pinned.
+  function typed() {
+    const s = input.trim();
+    if (s) {
+      const t = toTemplate(s, focusName);
+      if (t) { prefs.tpl = t; prefs.pinned = false; } else { prefs.selector = s; prefs.pinned = true; }
+    }
+    persist();
+  }
+  function setPinned(on: boolean) {
+    if (on) { prefs.selector = selector; prefs.pinned = true; input = selector; }
+    else { prefs.pinned = false; if (focusName) input = fromTemplate(prefs.tpl, focusName); }
+    persist();
+  }
   const typesKey = $derived([...prefs.types].sort().join(','));
 
   async function load() {
@@ -42,6 +66,7 @@
   // The engine evaluates the selector (full dbt syntax, as `dbt ls` would); the last good answer stays
   // on screen while the next one is in flight, so typing does not flicker the canvas.
   let picked = $state<Set<string> | null>(null);
+  let pickedFor = '';
   let selErr = $state('');
   $effect(() => {
     const s = selector, gen = graph?.gen;
@@ -54,7 +79,7 @@
         const r = await fetch(DBT_API + 'select?select=' + encodeURIComponent(select) + '&exclude=' + encodeURIComponent(exclude), { signal: ac.signal, cache: 'no-cache' });
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || r.statusText);
-        picked = new Set(j.ids); selErr = '';
+        pickedFor = s; picked = new Set(j.ids); selErr = '';
       } catch (e) { if (!ac.signal.aborted) { selErr = (e as Error).message; picked = null; } }
     }, 250);
     return () => { clearTimeout(t); ac.abort(); };
@@ -64,13 +89,18 @@
     if (!graph || !selector || !picked) return null;
     const ids = picked;
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-    return { nodes: [...ids].map((id) => byId.get(id)!).filter(Boolean), edges: graph.edges.filter(([a, b]) => ids.has(a) && ids.has(b)) };
+    return { sel: pickedFor, nodes: [...ids].map((id) => byId.get(id)!).filter(Boolean), edges: graph.edges.filter(([a, b]) => ids.has(a) && ids.has(b)) };
   });
 
+  // laid names the selector and types the current positions were laid out for. The fit keys on it, not
+  // on the selector text: the selector changes ~250 ms before the engine answers, and fitting then would
+  // fit the previous model's graph and skip the new one.
   let worker: Worker | null = null, ticket = 0;
+  let laid = $state('');
   $effect(() => {
-    const s = shown, key = selector;
+    const s = shown;
     if (!s) return;
+    const key = s.sel, lk = key + '|' + typesKey;
     const mine = ++ticket;
     (async () => {
       if (s.nodes.length > 2000 && (await choice('Draw ' + s.nodes.length + ' nodes? Large graphs are slow to lay out.', ['Draw', 'Cancel'], { key: 'dbt-lineage-big' })) !== 'Draw') return;
@@ -80,15 +110,16 @@
         const saved = prefs.pos[key] || {};
         pos = { ...e.data.pos, ...Object.fromEntries(Object.entries(saved).filter(([id]) => id in e.data.pos)) };
         layoutMs = e.data.ms;
+        laid = lk;
       };
       worker.postMessage({ ids: s.nodes.map((n) => n.id), edges: s.edges.map(([a, b]) => [a, b]), w: { ...widths }, h: H });
     })();
   });
   $effect(() => () => worker?.terminate());
 
-  function persist() { prefs.selector = input.trim(); savePrefs(dbt.workspace, $state.snapshot(prefs) as typeof prefs); }
+  function persist() { savePrefs(dbt.workspace, $state.snapshot(prefs) as typeof prefs); }
   function toggleType(t: string) { prefs.types = prefs.types.includes(t) ? prefs.types.filter((x) => x !== t) : [...prefs.types, t]; persist(); }
-  function resetLayout() { delete prefs.pos[selector]; persist(); graph = graph && { ...graph }; }
+  function resetLayout() { delete prefs.pos[shown?.sel ?? selector]; persist(); graph = graph && { ...graph }; }
   function open(n: GNode) { if (n.path) openDbtPath(n.path); }
 
   // Dragging a card moves only that card; each edge path reads its two endpoints, so only the dragged node's edges redraw.
@@ -107,12 +138,12 @@
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
     drag.moved = true;
     if (drag.id) pos[drag.id] = [Math.round(drag.ox + dx / view.k), Math.round(drag.oy + dy / view.k)];
-    else { view.x = drag.ox + dx; view.y = drag.oy + dy; }
+    else view = { x: drag.ox + dx, y: drag.oy + dy, k: view.k };
   }
   // A press without movement is a click: on a card it highlights that node's whole chain, on the canvas it clears.
   function up() {
     if (drag && !drag.moved) sel = drag.id || '';
-    else if (drag?.id && pos[drag.id]) { touchPos(prefs, selector)[drag.id] = pos[drag.id]; persist(); }
+    else if (drag?.id && pos[drag.id]) { touchPos(prefs, shown?.sel ?? selector)[drag.id] = pos[drag.id]; persist(); }
     drag = null;
   }
   let menu = $state<{ x: number; y: number; n: GNode } | null>(null);
@@ -130,7 +161,7 @@
     menu = { x: Math.min(e.clientX - r.left, r.width - 210), y: Math.min(e.clientY - r.top, r.height - 300), n };
   }
   const sname = (n: GNode) => (n.type === 'source' && n.src ? 'source:' + n.src + '.' + n.name : n.name);
-  function refocus(s: string) { input = s; sel = ''; persist(); menu = null; }
+  function refocus(s: string) { input = s; sel = ''; typed(); menu = null; }
   async function previewNode(n: GNode) {
     menu = null;
     if (!n.path) return;
@@ -171,8 +202,14 @@
     const c = auto && k < MIN_AUTO ? (focusNode && pos[focusNode.id] && [...pos[focusNode.id], wOf(focusNode.id)]) || ps[0] : null;
     view = c ? { x: vp.clientWidth / 2 - (c[0] + (c[2] ?? W) / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: 20 - x0 * k, y: 20 - y0 * k, k };
   }
+  // Fit once per new layout or newly opened model; a manual pan or zoom stays until the next one.
+  // Waits while the canvas is hidden (zero size), then fits when it is shown.
   let fitted = '';
-  $effect(() => { const k = selector + '|' + typesKey; if (layoutMs != null && Object.keys(pos).length && fitted !== k) { fitted = k; fit(true); } });
+  $effect(() => {
+    const k = laid + '|' + (focusNode?.id || '');
+    if (!laid || !visible || !vp?.clientWidth || fitted === k || !Object.keys(pos).length) return;
+    fitted = k; untrack(() => fit(true));
+  });
 
   // The clicked node plus every ancestor and descendant in the drawn graph.
   const near = $derived.by(() => {
@@ -213,7 +250,8 @@
   <!-- Floating toolbar, bottom right of the canvas, as in the dbt VS Code extension. -->
   <div class="bar" role="toolbar" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
     <svg class="srch" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/></svg>
-    <input class="sel" bind:value={input} placeholder={focusNode ? '+' + focusNode.name + '+' : 'dbt selector, e.g. +my_model+ tag:daily --exclude config.materialized:view'} spellcheck="false" onchange={persist} title={'dbt node selection, evaluated by dbt as `dbt ls --select ... --exclude ...` would: space = union, comma = intersection, methods (tag:, path:, resource_type:, package:, source:, exposure:, config.materialized:, fqn:, ...), graph operators (+, N+, +N, @), --exclude, --selector name'} />
+    <button class="ib pin" class:on={prefs.pinned} onclick={() => setPinned(!prefs.pinned)} title={prefs.pinned ? 'Pinned: this selector stays when another model opens. Click to follow the active model again' + (focusName ? ' (' + fromTemplate(prefs.tpl, focusName) + ')' : '') : 'Following the active model: opening another model rewrites the selector, keeping its levels. Click to pin this selector'} aria-label={prefs.pinned ? 'Unpin selector' : 'Pin selector'} aria-pressed={prefs.pinned}><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M10 1.5 14.5 6l-1.6.6-2.6 2.6.3 3.2-1.4 1.4L6.4 11 2.5 14.9 1.1 13.5 5 9.6 2.2 6.8l1.4-1.4 3.2.3 2.6-2.6Z" fill={prefs.pinned ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+    <input class="sel" bind:value={input} oninput={typed} placeholder={focusName && !prefs.pinned ? fromTemplate(prefs.tpl, focusName) : 'dbt selector, e.g. 1+my_model+1 tag:daily --exclude config.materialized:view'} spellcheck="false" title={'Opening a model rewrites the model name and keeps the levels (2+a+3 -> 2+b+3); a selector without the active model in it is pinned. dbt node selection, evaluated by dbt as `dbt ls --select ... --exclude ...` would: space = union, comma = intersection, methods (tag:, path:, resource_type:, package:, source:, exposure:, config.materialized:, fqn:, ...), graph operators (+, N+, +N, @), --exclude, --selector name'} />
     <span class="optw">
       <button class:on={prefs.types.join(',') !== DEFAULT_TYPES.join(',')} onclick={() => { typesOpen = !typesOpen; opts = false; }} title="Resource types to draw">Types</button>
       {#if typesOpen}
@@ -311,6 +349,7 @@
   .pop > button { margin: 4px 6px 2px; }
   button { font: inherit; padding: 1px 8px; background: var(--bg-2, #2a2d2e); color: inherit; border: 1px solid var(--border, #444); border-radius: 3px; cursor: pointer; }
   button.on { border-color: var(--accent, #4f9fe0); }
+  .pin.on { color: var(--accent, #4f9fe0); }
   .muted { opacity: .7; } .err { color: #f48771; } .pad { padding: 4px 10px; margin: 0; }
   .optw { position: relative; }
   .pop { position: absolute; z-index: 20; bottom: calc(100% + 8px); right: 0; min-width: 220px; padding: 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }

@@ -601,6 +601,10 @@
   // Any .sql file of a dbt project, engine running or not: its calls are Jinja macros.
   let dbtJinja = $derived(dbt.present && /\.sql$/i.test(gitPath));
   let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !gitPath.startsWith('/') && !/(^|\/)macros\//.test(gitPath) && !readOnly);
+  // Inactive tabs are unmounted, so a mounted model tab is the one its group
+  // shows: opening or switching to it moves the lineage focus without waiting
+  // for the editor to take keyboard focus (focusin below still covers splits).
+  $effect(() => { if (dbtSql && gitPath) untrack(() => { dbt.focus = gitPath; }); });
   const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
   let compiledOpen = $state(false);
   $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });

@@ -1,5 +1,6 @@
 // Lineage canvas preferences, per workspace in localStorage: shown resource types, the selector
-// (either a template that follows the active model, or a pinned selector), and dragged node
+// (either a template that follows the active model, or a pinned selector), the clicked node whose
+// lineage is highlighted (hl; shown whenever that node is drawn, so it survives model switches), and dragged node
 // positions per selector (the 50 most recent selectors are kept).
 const key = (ws: string) => 'gmd:dbt-lineage:' + ws;
 export const DEFAULT_TYPES = ['model', 'seed', 'source'];
@@ -8,13 +9,13 @@ export const DEFAULT_TYPES = ['model', 'seed', 'source'];
 // the active model's name in it (tag:daily) is pinned: selector holds it and model switches leave it.
 export const MODEL = '{model}';
 export const DEFAULT_TPL = '1+' + MODEL + '+1';
-export type Prefs = { types: string[]; selector: string; tpl: string; pinned: boolean; pos: Record<string, Record<string, [number, number]>>; order: string[]; showMat?: boolean; showTags?: boolean };
+export type Prefs = { types: string[]; selector: string; tpl: string; pinned: boolean; pos: Record<string, Record<string, [number, number]>>; order: string[]; showMat?: boolean; showTags?: boolean; hl?: string };
 
 export function loadPrefs(ws: string): Prefs {
   // Prefs saved before tpl existed held a typed selector that never followed the model: start following.
   try {
     const p = JSON.parse(localStorage.getItem(key(ws)) || '{}');
-    return { types: p.types || DEFAULT_TYPES, selector: p.selector || '', tpl: p.tpl || DEFAULT_TPL, pinned: !!p.tpl && !!p.pinned, pos: p.pos || {}, order: p.order || [], showMat: !!p.showMat, showTags: !!p.showTags }; }
+    return { types: p.types || DEFAULT_TYPES, selector: p.selector || '', tpl: p.tpl || DEFAULT_TPL, pinned: !!p.tpl && !!p.pinned, pos: p.pos || {}, order: p.order || [], showMat: !!p.showMat, showTags: !!p.showTags, hl: p.hl || '' }; }
   catch { return { types: DEFAULT_TYPES, selector: '', tpl: DEFAULT_TPL, pinned: false, pos: {}, order: [] }; }
 }
 

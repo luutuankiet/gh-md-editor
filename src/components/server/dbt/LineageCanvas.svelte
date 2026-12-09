@@ -24,7 +24,9 @@
   let sel = $state('');
   let vp: HTMLDivElement | undefined = $state();
 
-  $effect(() => { const p = loadPrefs(dbt.workspace); prefs = p; input = p.pinned ? p.selector : ''; });
+  $effect(() => { const p = loadPrefs(dbt.workspace); prefs = p; input = p.pinned ? p.selector : ''; sel = p.hl || ''; });
+  // The highlight is saved with the prefs so it survives a reload as well as a model switch.
+  $effect(() => { const s = sel; untrack(() => { if ((prefs.hl || '') !== s) { prefs.hl = s; persist(); } }); });
 
   // The active file's node: only file-backed types (a schema .yml file is the path of its sources and tests too).
   const FOLLOW = ['model', 'seed', 'snapshot', 'analysis'];

@@ -2853,6 +2853,21 @@
         await saveTab(t);
         return !isDirty(t);
       },
+      syncFromDisk: async (path, edit) => {
+        const t = textTab(path);
+        if (!t) return false;
+        const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`).catch(() => null);
+        const data = await res?.json().catch(() => null);
+        if (!res?.ok || !data || data.binary || typeof data.content !== 'string') return false;
+        // Dirty is judged after the read, so keystrokes typed while it was
+        // in flight are kept.
+        if (isDirty(t)) t.content = edit ? edit(t.content) : t.content;
+        else t.content = data.content;
+        t.savedContent = data.content;
+        t.mtimeMs = data.mtimeMs ?? t.mtimeMs;
+        t.stale = false;
+        return true;
+      },
     });
     return () => {
       dropShareHost();

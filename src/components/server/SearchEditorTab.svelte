@@ -28,7 +28,7 @@
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
   import { DEFAULT_CONTEXT, IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
-  import { tabText, setTabText, tabDirty, saveViaTabAndWait } from '../../lib/lsp/doc-share';
+  import { tabDirty, syncTabFromDisk } from '../../lib/lsp/doc-share';
 
   let {
     search,
@@ -393,13 +393,34 @@
   // swapped without touching any line ending. Same split as the server's.
   const splitKeep = (t: string) => t.split(/(\r\n|\n|\r)/);
 
-  // Writes every edited line into its file. A file open in a tab is edited in
-  // that tab's buffer and saved through the tab's own save, so the tab shows
-  // the change and its conflict check runs; any other file goes to the server,
-  // which writes a line only while it still reads as the search showed it.
-  // A line that no longer matches is skipped with its reason, never forced.
+  // A file that changed since the search, and the choice to overwrite it.
+  // drift: lines whose disk text is no longer what the search showed, with
+  // that text now. dirtyTab: an open tab holds unsaved edits of this file.
+  type Conflict = { path: string; dirtyTab: boolean; drift: Array<{ line: number; now: string }> };
+  let ask = $state<{ conflicts: Conflict[]; resolve: (overwrite: boolean) => void } | null>(null);
+  let askCancel = $state<HTMLButtonElement | null>(null);
+  $effect(() => { if (askCancel) askCancel.focus(); });
+
+  type Wire = { path: string; lines: Array<{ line: number; from: string; to: string }> };
+  type WireResult = { path: string; error?: string; skippedLines?: Array<{ line: number; reason: string; now?: string }> };
+  async function postEdits(files: Wire[], flags: { dryRun?: boolean; force?: boolean }): Promise<WireResult[]> {
+    const res = await fetch('/api/edit-lines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ files, ...flags }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+    return body.files ?? [];
+  }
+  const DRIFT = 'the line changed on disk since the search';
+
+  // Writes every edited line into its file, on disk, through the server, which
+  // writes a line only while it still reads as the search showed it. First a
+  // dry run: a line changed on disk since the search, or a file open in a tab
+  // with unsaved edits, opens a dialog naming them, and nothing is written
+  // until the user picks Overwrite; Cancel writes nothing. Either way the edits
+  // stay here. After the write each open tab of a written file reads it again:
+  // a clean tab shows the new text, a dirty tab keeps its own unsaved edits on
+  // top of it. A line that still cannot be written is reported, never dropped.
   async function saveEdits(): Promise<boolean> {
-    if (!view || saving) return true;
+    if (!view || saving || ask) return true;
     const v = view;
     const set = v.state.field(dirtyField);
     if (!set.size && !waiting.length) return true;
@@ -418,11 +439,10 @@
     saveNote = null;
     let written = 0;
     const writtenFiles = new Set<string>();
-    let inTabs = 0;
-    const inTabFiles = new Set<string>();
+    const keptTabs = new Set<string>();
     const skips: Array<{ path: string; line: number; why: string }> = [];
-    // Lines now in the file (or in its open tab): their shown text becomes the
-    // new original, so they stop reading as edited.
+    // Lines now in the file: their shown text becomes the new original, so
+    // they stop reading as edited.
     const landedHeld = new Set<Held>();
     // Per file: [file line, lines it grew by] for each written line that now
     // holds line breaks; every later line of that file moved down.
@@ -434,54 +454,64 @@
       const m = l.n == null ? null : lineMap[l.n];
       if (m) m.orig = l.to;
     };
+    const s = (n: number) => (n === 1 ? '' : 's');
+    const files: Wire[] = [...byPath].map(([path, lines]) => ({ path, lines: lines.map(({ line, from, to }) => ({ line, from, to })) }));
+    let cancelled: Conflict[] | null = null;
     try {
-      const toServer: Array<[string, Edit[]]> = [];
-      for (const [path, lines] of byPath) {
-        const buf = tabText(path);
-        if (buf == null) { toServer.push([path, lines]); continue; }
-        const parts = splitKeep(buf);
-        const ok: Edit[] = [];
-        for (const l of lines) {
-          const idx = (l.line - 1) * 2;
-          if (parts[idx] !== l.from) { skips.push({ path, line: l.line, why: 'the open tab has different text on this line' }); continue; }
-          // Added rows take the file's own line break.
-          parts[idx] = l.to.split('\n').join(parts[idx + 1] || parts[idx - 1] || '\n');
-          ok.push(l);
-        }
-        if (!ok.length) continue;
-        // A tab with unsaved edits of its own gets the lines in its buffer but
-        // is not saved: saving would also write edits nobody asked to write.
-        const hadEdits = tabDirty(path);
-        setTabText(path, parts.join(''));
-        ok.forEach((l) => landed(path, l));
-        if (hadEdits) { inTabs += ok.length; inTabFiles.add(path); continue; }
-        if (await saveViaTabAndWait(path)) { written += ok.length; writtenFiles.add(path); }
-        else { inTabs += ok.length; inTabFiles.add(path); }
+      const check = await postEdits(files, { dryRun: true });
+      const conflicts: Conflict[] = [];
+      for (const path of byPath.keys()) {
+        const r = check.find((x) => x.path === path);
+        const drift = (r?.skippedLines ?? []).filter((k) => k.reason === DRIFT).map((k) => ({ line: k.line, now: k.now ?? '' }));
+        const dirtyTab = tabDirty(path);
+        if (drift.length || dirtyTab) conflicts.push({ path, dirtyTab, drift });
       }
-      if (toServer.length) {
-        const files = toServer.map(([path, lines]) => ({ path, lines: lines.map(({ line, from, to }) => ({ line, from, to })) }));
-        const res = await fetch('/api/edit-lines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ files }) });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-        for (const r of body.files ?? []) {
+      let force = false;
+      if (conflicts.length) {
+        force = await new Promise<boolean>((resolve) => { ask = { conflicts, resolve }; });
+        ask = null;
+        if (!force) cancelled = conflicts;
+      }
+      if (!cancelled) {
+        const dirtyBefore = new Set([...byPath.keys()].filter((p) => tabDirty(p)));
+        for (const r of await postEdits(files, { force })) {
           const lines = byPath.get(r.path) ?? [];
-          const bad = new Map<number, string>((r.skippedLines ?? []).map((s: { line: number; reason: string }) => [s.line, s.reason]));
+          const bad = new Map<number, string>((r.skippedLines ?? []).map((k) => [k.line, k.reason]));
+          const ok: Edit[] = [];
           for (const l of lines) {
             const why = r.error ?? bad.get(l.line);
             if (why) skips.push({ path: r.path, line: l.line, why });
-            else { landed(r.path, l); written++; writtenFiles.add(r.path); }
+            else { landed(r.path, l); ok.push(l); written++; writtenFiles.add(r.path); }
           }
+          if (!ok.length) continue;
+          // A dirty tab gets each written line in its buffer where that line
+          // still reads as the search showed it; a line the tab changed itself
+          // keeps the tab's text, unsaved. Same split as the server's.
+          const apply = (buf: string) => {
+            const parts = splitKeep(buf);
+            for (const l of ok) {
+              const idx = (l.line - 1) * 2;
+              if (parts[idx] === l.from) parts[idx] = l.to.split('\n').join(parts[idx + 1] || parts[idx - 1] || '\n');
+            }
+            return parts.join('');
+          };
+          if (await syncTabFromDisk(r.path, apply) && dirtyBefore.has(r.path)) keptTabs.add(r.path);
         }
       }
     } catch (e) {
       skips.push({ path: '', line: 0, why: String((e as Error)?.message ?? e) });
     } finally {
       saving = false;
+      ask = null;
     }
-    const s = (n: number) => (n === 1 ? '' : 's');
     const parts: string[] = [];
-    parts.push(`Wrote ${written} line${s(written)} in ${writtenFiles.size} file${s(writtenFiles.size)}`);
-    if (inTabs) parts.push(`${inTabs} line${s(inTabs)} put into ${inTabFiles.size} open tab${s(inTabFiles.size)} with unsaved changes; save ${inTabFiles.size === 1 ? 'that tab' : 'those tabs'} to write them`);
+    if (cancelled) {
+      const n = dirtyCount + waiting.length;
+      parts.push(`Nothing written: ${cancelled.length} file${s(cancelled.length)} changed since the search (${cancelled.slice(0, 3).map((c) => shown(c.path)).join(', ')}${cancelled.length > 3 ? ', ...' : ''}). Your ${n} edited line${s(n)} are kept; Apply again to overwrite, or Discard to search again`);
+    } else {
+      parts.push(`Wrote ${written} line${s(written)} in ${writtenFiles.size} file${s(writtenFiles.size)}`);
+      if (keptTabs.size) parts.push(`${keptTabs.size} open tab${s(keptTabs.size)} kept ${keptTabs.size === 1 ? 'its' : 'their'} own unsaved edits`);
+    }
     if (skips.length) {
       const why = skips.slice(0, 3).map((k) => (k.path ? `${shown(k.path)}:${k.line} ${k.why}` : k.why)).join('; ');
       parts.push(`${skips.length} skipped (${why}${skips.length > 3 ? '; ...' : ''}); skipped lines stay marked`);
@@ -502,12 +532,11 @@
     if (view !== v) return true;
     v.dispatch({ effects: recheck.of(null) });
     // Nothing left unsaved: search again so the results show the files as
-    // they now are. A skipped edit keeps the results as they are, so the
-    // edit is not lost; Discard searches again.
-    if (!v.state.field(dirtyField).size && !waiting.length && (written || inTabs)) run();
+    // they now are. A skipped or cancelled edit keeps the results as they
+    // are, so the edit is not lost; Discard searches again.
+    if (!v.state.field(dirtyField).size && !waiting.length && written) run();
     saveNote = note;
-    // Open tabs re-check the disk: clean ones reload, dirty ones warn.
-    window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
+    if (written) window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
     return true;
   }
 
@@ -943,7 +972,10 @@
         <span class="dirty">{dirtyCount + waiting.length} edited line{dirtyCount + waiting.length === 1 ? '' : 's'}{#if waiting.length && !running} ({waiting.length} not shown by this search){/if}
           <button class="apply" disabled={saving} title="Write the edited lines into their files (Ctrl/Cmd+S)" onclick={() => void saveEdits()}>{saving ? 'Applying...' : 'Apply'}</button>
           <button class="link" disabled={saving} title="Drop every unsaved edit and search again" onclick={() => run(true)}>Discard</button></span>
-      {:else if saveNote}<span>{saveNote}</span>{/if}
+      {/if}
+      <!-- Shown beside the edited-line count too: a note naming a skipped or
+           cancelled line is the only sign that Apply left it unwritten. -->
+      {#if saveNote}<span class="note" class:warn={dirtyCount + waiting.length > 0}>{saveNote}</span>{/if}
       <span class="hint">
         <button class="link" title="Collapse all files (Ctrl+Alt+[)" onclick={() => view && foldAll(view)}>Collapse all</button>
         <button class="link" title="Expand all files (Ctrl+Alt+])" onclick={() => view && unfoldAll(view)}>Expand all</button>
@@ -957,6 +989,30 @@
       </button>
     {/if}
   </div>
+  {#if ask}
+    <!-- Not a native confirm(): it lists what would be overwritten, and the
+         edits must stay in this editor whatever the answer. -->
+    <div class="ovw-back" role="presentation" onkeydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ask?.resolve(false); } }}>
+      <div class="ovw" role="dialog" aria-modal="true" aria-label="Files changed since the search">
+        <div class="ovw-title">{ask.conflicts.length === 1 ? '1 file changed' : `${ask.conflicts.length} files changed`} since the search</div>
+        <ul class="ovw-list">
+          {#each ask.conflicts.slice(0, 8) as c (c.path)}
+            <li><span class="p">{shown(c.path)}</span>
+              {#if c.dirtyTab}<div>open in a tab with unsaved changes</div>{/if}
+              {#each c.drift.slice(0, 3) as d (d.line)}<div>line {d.line} on disk now: <code>{d.now.length > 80 ? d.now.slice(0, 80) + '...' : d.now}</code></div>{/each}
+              {#if c.drift.length > 3}<div>...and {c.drift.length - 3} more changed lines</div>{/if}
+            </li>
+          {/each}
+          {#if ask.conflicts.length > 8}<li class="more">...and {ask.conflicts.length - 8} more</li>{/if}
+        </ul>
+        <div class="ovw-help">Overwrite writes the search editor's text into those lines on disk. A tab with unsaved changes keeps them, unsaved, on top of the new file; where it changed the same line, it keeps its own text. Cancel writes nothing. Your edits stay in the search editor either way.</div>
+        <div class="ovw-btns">
+          <button type="button" bind:this={askCancel} onclick={() => ask?.resolve(false)}>Cancel</button>
+          <button type="button" class="primary" onclick={() => ask?.resolve(true)}>Overwrite with search editor text</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -987,4 +1043,18 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
   }
   .se-sticky img { width: 14px; height: 14px; flex: none; }
+  .status .note.warn { color: #cca700; }
+  .ovw-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 40; }
+  .ovw { width: 520px; max-width: calc(100vw - 32px); background: #272727; border: 1px solid #505050; border-radius: 4px; padding: 12px 14px; color: #c5c8c6; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); font-size: 13px; }
+  .ovw-title { margin-bottom: 8px; }
+  .ovw-list { max-height: 220px; overflow: auto; margin: 0 0 10px; padding-left: 16px; color: #949494; font-size: 12px; }
+  .ovw-list .p { color: #c5c8c6; }
+  .ovw-list code { font-family: var(--mono, monospace); color: #ce9178; white-space: pre; }
+  .ovw-list .more { list-style: none; margin-left: -16px; }
+  .ovw-help { color: #949494; font-size: 12px; margin-bottom: 12px; }
+  .ovw-btns { display: flex; justify-content: flex-end; gap: 8px; }
+  .ovw-btns button { background: #2d2d2d; border: 1px solid #505050; border-radius: 3px; color: #c5c8c6; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+  .ovw-btns button:hover { background: #3a3a3a; }
+  .ovw-btns button.primary { background: #0e639c; border-color: #0e639c; color: #ffffff; }
+  .ovw-btns button.primary:hover { background: #1177bb; }
 </style>

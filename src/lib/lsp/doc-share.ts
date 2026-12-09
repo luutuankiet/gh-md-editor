@@ -21,6 +21,11 @@ export interface ShareHost {
   dirty?(path: string): boolean;
   /** Saves the open tab for `path` and resolves true once its buffer is on disk. */
   saveAndWait?(path: string): Promise<boolean>;
+  /** After a write to `path` made outside its tab: reads the file again and
+   *  makes it the tab's saved text. A clean tab takes it as its buffer; a
+   *  dirty tab keeps its buffer, passed through `edit` first, so it is dirty
+   *  only by its own edits. Resolves false when no tab has it. */
+  syncFromDisk?(path: string, edit?: (buf: string) => string): Promise<boolean>;
 }
 
 type Role = 'main' | 'peek';
@@ -83,6 +88,11 @@ export function tabDirty(path: string): boolean {
  *  check included); resolves false when no tab has it or the save failed. */
 export async function saveViaTabAndWait(path: string): Promise<boolean> {
   return (await host?.saveAndWait?.(path)) ?? false;
+}
+
+/** See ShareHost.syncFromDisk; false when no tab has `path`. */
+export async function syncTabFromDisk(path: string, edit?: (buf: string) => string): Promise<boolean> {
+  return (await host?.syncFromDisk?.(path, edit)) ?? false;
 }
 
 function forward(u: ViewUpdate, path: string) {

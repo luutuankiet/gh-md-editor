@@ -2191,9 +2191,13 @@ async function apiReplace(req, res) {
 
 // --- search editor: write edited result lines back -------------------------
 //
-//   POST /api/edit-lines  {files: [{path, lines: [{line, from, to}]}]}
+//   POST /api/edit-lines  {files: [{path, lines: [{line, from, to}]}], dryRun?, force?}
 //   → {changed, files: [{path, changed, skipped, skippedLines, error?}]}
-//   skippedLines: [{line, reason}], one per line not written.
+//   skippedLines: [{line, reason, now?}], one per line not written; `now` is
+//   the line's text on disk when it no longer reads as `from`.
+//   dryRun: check every line, write nothing; `changed` counts what would be
+//   written. force: write a line even when its disk text is no longer `from`
+//   (the user chose to overwrite); a line past the end is still skipped.
 //
 // Each edited line names the text the search showed (from) and the text to
 // write (to). A line whose text on disk is no longer `from` is skipped, never
@@ -2201,7 +2205,7 @@ async function apiReplace(req, res) {
 // breaks writes several lines in place of one. Line endings, including
 // a missing final newline, are kept as they are.
 
-async function editLinesInFile(rel, lines) {
+async function editLinesInFile(rel, lines, { dryRun = false, force = false } = {}) {
   const abs = resolveSafe(rel);
   if (!abs) return { path: rel, changed: 0, skipped: lines.length, error: 'path escapes root' };
   const buf = await fs.readFile(abs);
@@ -2217,14 +2221,17 @@ async function editLinesInFile(rel, lines) {
     let reason = null;
     if (!Number.isInteger(l.line) || l.line < 1 || typeof l.from !== 'string' || typeof l.to !== 'string') reason = 'malformed edit';
     else if (idx >= parts.length) reason = 'the file is now shorter';
-    else if (parts[idx] !== l.from) reason = 'the line changed on disk since the search';
-    if (reason) { skippedLines.push({ line: l.line, reason }); continue; }
+    else if (parts[idx] !== l.from && !force) reason = 'the line changed on disk since the search';
+    if (reason) {
+      skippedLines.push(idx < parts.length && reason !== 'malformed edit' ? { line: l.line, reason, now: parts[idx] } : { line: l.line, reason });
+      continue;
+    }
     // A line that now holds line breaks becomes several lines, each ended
     // with this file's own break; the lines after it move down.
     parts[idx] = l.to.split(/\r\n|\n|\r/).join(parts[idx + 1] || parts[idx - 1] || '\n');
     changed++;
   }
-  if (changed) {
+  if (changed && !dryRun) {
     const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.gmd-tmp-${process.pid}`);
     try {
       await fs.writeFile(tmp, parts.join(''), 'utf8');
@@ -2251,7 +2258,7 @@ async function apiEditLines(req, res) {
   for (const f of files) {
     if (typeof f?.path !== 'string' || !Array.isArray(f.lines)) continue;
     try {
-      const r = await editLinesInFile(f.path, f.lines);
+      const r = await editLinesInFile(f.path, f.lines, { dryRun: body.dryRun === true, force: body.force === true });
       total += r.changed;
       out.push(r);
     } catch (e) {

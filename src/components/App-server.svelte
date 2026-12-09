@@ -3159,6 +3159,8 @@
                   oncontextmenu={(e) => { e.preventDefault(); tabMenu = { x: Math.min(e.clientX, window.innerWidth - 190), y: e.clientY, groupId: g.id, path: tab.path }; }}
                   onkeydown={(e) => { if (e.key === 'Enter') g.activePath = tab.path; }}
                 >
+                  <!-- Same icon set as the explorer, keyed on the tab's file name. -->
+                  <img class="tab-icon" alt="" aria-hidden="true" draggable="false" src={fileIconUrl(tab.name)} />
                   <span class="tab-name">{tab.name}</span>
                   {#if dir}<span class="tab-dir">{dir}</span>{/if}
                   <!-- One fixed slot for both glyphs, so hovering never changes
@@ -3867,6 +3869,7 @@
   }
   .group:focus-within .tab.active { box-shadow: inset 0 -2px 0 #e58520; }
   .tab.preview .tab-name { font-style: italic; }
+  .tab-icon { width: 16px; height: 16px; flex: 0 0 auto; margin-right: -2px; }
   .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tab-dir {
     flex: 0 0 auto;

@@ -87,25 +87,34 @@ export async function dbtBoot() {
 }
 
 // Not-ready text for the dbt views: while the server re-parses after a git branch move, say so instead of
-// "start dbt", so no view shows the last branch's graph as current.
-export const dbtWaitText = (what: string) => dbt.state === 'reparsing' ? 'Re-parsing dbt for branch ' + dbt.reparse + '...' : 'Start dbt to see ' + what + '.';
+// "start dbt", so no view shows the last branch's graph as current. Only a branch the server names counts:
+// a restart the user started is plain 'parsing' and keeps the usual text.
+export const dbtWaitText = (what: string) => dbt.state === 'reparsing' && dbt.reparse ? 'Re-parsing dbt for branch ' + dbt.reparse + '...' : 'Start dbt to see ' + what + '.';
 
-// Follow git branch moves: while an engine runs, ask the server for its state every 2 s (tab visible only)
-// and at once on a git refresh event. The server notices the checkout itself; this only carries
-// 'reparsing' and the return to 'ready' (which every view keys its reload on) to the browser.
-let followTimer: ReturnType<typeof setInterval> | null = null;
+// Follow git branch moves: while an engine runs and the tab is visible, ask the server for its state every
+// 2 s, and at once on a git refresh event. The timer exists only in that window: cleared when dbt stops
+// or the tab is hidden, set again when both hold. The server notices the checkout itself; this only
+// carries 'reparsing' and the return to 'ready' (which every view keys its reload on) to the browser.
+const LIVE = ['ready', 'reparsing', 'parsing', 'detecting'];
+let followTimer: ReturnType<typeof setInterval> | null = null, followArmed = false;
+const following = () => LIVE.includes(dbt.state) && !document.hidden;
 async function followStatus() {
-  if (document.hidden || (dbt.state !== 'ready' && dbt.state !== 'reparsing')) return;
+  if (!following()) return;
   try {
     const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
-    if (!['ready', 'reparsing', 'parsing', 'detecting'].includes(s.state)) { dbt.state = s.state; return; }
     dbt.reparse = s.reparse || '';
-    const st = s.state === 'parsing' || s.state === 'detecting' ? 'reparsing' : s.state;
-    if (st !== dbt.state) { dbt.state = st; if (st === 'ready') void refreshDbtInfo(); }
+    if (s.state !== dbt.state) { dbt.state = s.state; if (s.state === 'ready') void refreshDbtInfo(); }
   } catch {}
 }
+function syncFollow() {
+  const on = following();
+  if (on && !followTimer) followTimer = setInterval(followStatus, 2000);
+  else if (!on && followTimer) { clearInterval(followTimer); followTimer = null; }
+}
 export function followGit() {
-  if (followTimer || typeof window === 'undefined') return;
-  followTimer = setInterval(followStatus, 2000);
+  if (followArmed || typeof window === 'undefined') return;
+  followArmed = true;
+  $effect.root(() => { $effect(() => { void dbt.state; syncFollow(); }); });
+  document.addEventListener('visibilitychange', () => { syncFollow(); if (!document.hidden) void followStatus(); });
   window.addEventListener('gmd:git-refresh', () => void followStatus());
 }

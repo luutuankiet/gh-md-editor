@@ -421,6 +421,8 @@ export async function builtinAt(state: EditorState, pos: number): Promise<{ from
   const open = Math.max(s.lastIndexOf('{{', a), s.lastIndexOf('{%', a));
   const q = s.slice(Math.max(open, 0), a).replace(/\\./g, '');
   if (((q.match(/'/g)?.length ?? 0) % 2) || ((q.match(/"/g)?.length ?? 0) % 2)) return null;
+  // A keyword argument name (database= in get_relation(database=...)) is not the built-in of that name.
+  if (/^\s*=(?!=)/.test(s.slice(b))) return null;
   const upto = s.slice(a, b), head = upto.split('.')[0];
   const cat = await loadBuiltins();
   const name = lookupDoc(cat, upto) ? upto : lookupDoc(cat, head) ? head : null;

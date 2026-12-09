@@ -210,7 +210,7 @@ export function createDbtManager({ root, configHome }) {
     const items = [], have = new Set();
     for (const n of r.value?.nodes || []) {
       have.add(n.unique_id);
-      items.push({ id: n.unique_id, type: n.resource_type, name: n.name, path: n.original_file_path || '', parents: n.depends_on?.nodes || [], ...(n.config?.materialized ? { mat: n.config.materialized } : {}) });
+      items.push({ id: n.unique_id, type: n.resource_type, name: n.name, path: n.original_file_path || '', parents: n.depends_on?.nodes || [], ...(n.label ? { label: n.label } : {}), ...(n.config?.materialized ? { mat: n.config.materialized } : {}), ...(n.tags?.length ? { tags: n.tags.slice(0, 12) } : {}) });
     }
     for (const n of [...items]) for (const p of n.parents) if (p.startsWith('source.') && !have.has(p)) {
       have.add(p); const parts = p.split('.');
@@ -591,7 +591,8 @@ export function filterGraph(items, types) {
   const nodes = [], edges = [];
   for (const n of items) {
     if (!types.has(n.type)) continue;
-    nodes.push({ id: n.id, type: n.type, name: n.name, path: n.path, ...(n.mat ? { mat: n.mat } : {}), ...(n.src ? { src: n.src } : {}) });
+    // Only built resources carry a real materialization; Fusion reports one for exposures too.
+    nodes.push({ id: n.id, type: n.type, name: n.name, path: n.path, ...(n.label && n.label !== n.name ? { label: n.label } : {}), ...(n.mat && /^(model|seed|snapshot)$/.test(n.type) ? { mat: n.mat } : {}), ...(n.src ? { src: n.src } : {}), ...(n.tags?.length ? { tags: n.tags } : {}) });
     const seen = new Set();
     for (const p of n.parents || []) {
       const pn = byId.get(p); if (!pn || seen.has(p)) continue;

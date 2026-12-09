@@ -1,7 +1,7 @@
 // A subset of dbt's node selection, evaluated in the browser over the already type-filtered lineage.
 // Terms are space-separated (union). Each term: [@][N]+ body +[N], where body is a model name (with *
 // wildcards), source:src.table, a file path, or a folder path ending in "/".
-export type GNode = { id: string; type: string; name: string; path: string; mat?: string; src?: string };
+export type GNode = { id: string; type: string; name: string; path: string; mat?: string; src?: string; label?: string; tags?: string[] };
 export type Graph = { nodes: GNode[]; edges: [string, string, number][] };
 
 function walk(start: string[], adj: Map<string, string[]>, depth: number, out: Set<string>) {

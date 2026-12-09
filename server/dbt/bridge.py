@@ -385,7 +385,10 @@ for line in sys.stdin:
                             "path": getattr(n, "original_file_path", ""), "parents": list(dep)}
                     mat = getattr(getattr(n, "config", None), "materialized", None)
                     if mat: item["mat"] = str(mat)
+                    tags = getattr(n, "tags", None)
+                    if tags: item["tags"] = [str(t) for t in tags][:12]
                     if coll == "sources": item["src"] = getattr(n, "source_name", "")
+                    if getattr(n, "label", None): item["label"] = str(n.label)
                     if req.get("descriptions"): item["description"] = getattr(n, "description", "") or ""
                     g.append(item)
             res = {"graph": g, "buildMs": round((time.time() - t0) * 1000, 1)}

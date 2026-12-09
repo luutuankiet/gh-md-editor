@@ -6,11 +6,12 @@
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
   import { openErrorFile } from '../../../lib/dbt/errlinks';
   import { choice } from '../../../lib/toasts.svelte';
+  import { dbtIcon } from '../../../lib/dbt/icons';
+  import { requestPreview } from '../../../lib/dbt/state.svelte';
   let { visible = false }: { visible?: boolean } = $props();
 
-  const W = 200, H = 40;
+  const W = 230, H = 52;
   const ALL_TYPES = ['model', 'seed', 'source', 'snapshot', 'test', 'exposure', 'metric', 'semantic_model', 'saved_query', 'unit_test', 'analysis', 'operation'];
-  const KNOWN = new Set(['model', 'seed', 'source', 'snapshot', 'test', 'exposure', 'analysis']);
   let prefs = $state(loadPrefs(''));
   let graph = $state<Graph | null>(null);
   let err = $state('');
@@ -69,25 +70,52 @@
   function open(n: GNode) { if (n.path) openErrorFile(dbt.workspace, n.path); }
 
   // Dragging a card moves only that card; each edge path reads its two endpoints, so only the dragged node's edges redraw.
-  let drag: { id?: string; sx: number; sy: number; ox: number; oy: number } | null = null;
+  let drag: { id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null = null;
   function down(e: PointerEvent, id?: string) {
     if (e.button !== 0) return;
     e.stopPropagation();
     try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch {}
     const [ox, oy] = id ? pos[id] : [view.x, view.y];
-    drag = { id, sx: e.clientX, sy: e.clientY, ox, oy };
-    if (id) sel = id;
+    drag = { id, sx: e.clientX, sy: e.clientY, ox, oy, moved: false };
+    menu = null;
   }
   function move(e: PointerEvent) {
     if (!drag) return;
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    drag.moved = true;
     if (drag.id) pos[drag.id] = [Math.round(drag.ox + dx / view.k), Math.round(drag.oy + dy / view.k)];
     else { view.x = drag.ox + dx; view.y = drag.oy + dy; }
   }
+  // A press without movement is a click: on a card it highlights that node's whole chain, on the canvas it clears.
   function up() {
-    if (drag?.id && pos[drag.id]) { touchPos(prefs, selector)[drag.id] = pos[drag.id]; persist(); }
+    if (drag && !drag.moved) sel = drag.id || '';
+    else if (drag?.id && pos[drag.id]) { touchPos(prefs, selector)[drag.id] = pos[drag.id]; persist(); }
     drag = null;
   }
+  let menu = $state<{ x: number; y: number; n: GNode } | null>(null);
+  let opts = $state(false);
+  function ctx(e: MouseEvent, n: GNode) {
+    e.preventDefault(); e.stopPropagation();
+    const r = vp!.getBoundingClientRect();
+    menu = { x: Math.min(e.clientX - r.left, r.width - 210), y: Math.min(e.clientY - r.top, r.height - 300), n };
+  }
+  const sname = (n: GNode) => (n.type === 'source' && n.src ? 'source:' + n.src + '.' + n.name : n.name);
+  function refocus(s: string) { input = s; sel = ''; persist(); menu = null; }
+  async function previewNode(n: GNode) {
+    menu = null;
+    if (!n.path) return;
+    const path = (dbt.workspace ? dbt.workspace.replace(/\/$/, '') + '/' : '') + n.path;
+    try {
+      const r = await fetch('/api/file?path=' + encodeURIComponent(path));
+      const t = (r.headers.get('content-type') || '').includes('json') ? await r.json() : await r.text();
+      const text = typeof t === 'string' ? t : t.content ?? t.text ?? '';
+      open(n); requestPreview(n.path, text, '', n.name);
+    } catch (e) { err = (e as Error).message; }
+  }
+  function compiled(n: GNode) { menu = null; open(n); setTimeout(() => window.dispatchEvent(new CustomEvent('gmd:dbt-show-compiled', { detail: { path: n.path } })), 300); }
+  function copy(s: string) { menu = null; navigator.clipboard?.writeText(s).catch(() => {}); }
+  function setOpt(k: 'showMat' | 'showTags', v: boolean) { prefs[k] = v; persist(); }
   // Wheel zoom in the capture phase with passive off, so the page never scrolls instead.
   $effect(() => {
     if (!vp) return;
@@ -101,30 +129,37 @@
     el.addEventListener('wheel', onWheel, { capture: true, passive: false });
     return () => el.removeEventListener('wheel', onWheel, { capture: true });
   });
-  function fit() {
+  // The Fit button shows every card however small. The automatic fit after a layout stops at
+  // MIN_AUTO so names stay readable in a short bottom panel, and centres the focused model instead.
+  const MIN_AUTO = 0.75;
+  function fit(auto = false) {
     if (!vp || !shown?.nodes.length) return;
     const ps = shown.nodes.map((n) => pos[n.id]).filter(Boolean);
     if (!ps.length) return;
     const x0 = Math.min(...ps.map((p) => p[0])), y0 = Math.min(...ps.map((p) => p[1]));
     const x1 = Math.max(...ps.map((p) => p[0])) + W, y1 = Math.max(...ps.map((p) => p[1])) + H;
     const k = Math.min(1.5, (vp.clientWidth - 40) / (x1 - x0), (vp.clientHeight - 40) / (y1 - y0));
-    view = { x: 20 - x0 * k, y: 20 - y0 * k, k };
+    const c = auto && k < MIN_AUTO ? (focusNode && pos[focusNode.id]) || ps[0] : null;
+    view = c ? { x: vp.clientWidth / 2 - (c[0] + W / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: 20 - x0 * k, y: 20 - y0 * k, k };
   }
   let fitted = '';
-  $effect(() => { const k = selector + '|' + typesKey; if (layoutMs != null && Object.keys(pos).length && fitted !== k) { fitted = k; fit(); } });
+  $effect(() => { const k = selector + '|' + typesKey; if (layoutMs != null && Object.keys(pos).length && fitted !== k) { fitted = k; fit(true); } });
 
+  // The clicked node plus every ancestor and descendant in the drawn graph.
   const near = $derived.by(() => {
-    if (!sel || !shown) return null;
+    if (!sel || !shown || !shown.nodes.some((n) => n.id === sel)) return null;
+    const up = new Map<string, string[]>(), dn = new Map<string, string[]>();
+    for (const [a, b] of shown.edges) { (dn.get(a) || dn.set(a, []).get(a)!).push(b); (up.get(b) || up.set(b, []).get(b)!).push(a); }
     const s = new Set([sel]);
-    for (const [a, b] of shown.edges) { if (a === sel) s.add(b); if (b === sel) s.add(a); }
+    for (const m of [up, dn]) { const q = [sel]; while (q.length) for (const x of m.get(q.pop()!) || []) if (!s.has(x)) { s.add(x); q.push(x); } }
     return s;
   });
   function edgePath(a: [number, number] | undefined, b: [number, number] | undefined) {
     if (!a || !b) return '';
     const x1 = a[0] + W, y1 = a[1] + H / 2, x2 = b[0], y2 = b[1] + H / 2, c = Math.max(30, Math.abs(x2 - x1) / 2);
-    return 'M' + x1 + ',' + y1 + ' C' + (x1 + c) + ',' + y1 + ' ' + (x2 - c) + ',' + y2 + ' ' + x2 + ',' + y2;
+    return 'M' + x1 + ',' + y1 + ' C' + (x1 + c) + ',' + y1 + ' ' + (x2 - c) + ',' + y2 + ' ' + (x2 - 1) + ',' + y2;
   }
-  const label = (n: GNode) => (n.type === 'source' && n.src ? n.src + '.' + n.name : n.name);
+  const label = (n: GNode) => n.label || (n.type === 'source' && n.src ? n.src + '.' + n.name : n.name);
 </script>
 
 <div class="lin">
@@ -133,10 +168,19 @@
     {#each ALL_TYPES as t}
       <label class="ty" class:on={prefs.types.includes(t)}><input type="checkbox" checked={prefs.types.includes(t)} onchange={() => toggleType(t)} />{t.replace('_', ' ')}</label>
     {/each}
-    <button onclick={fit}>Fit</button>
+    <button onclick={() => fit()} title="Zoom to show every card">Fit</button>
     <button onclick={resetLayout} title="Forget dragged positions for this selector">Reset layout</button>
     {#if prefs.types.join(',') !== DEFAULT_TYPES.join(',')}<button onclick={() => { prefs.types = [...DEFAULT_TYPES]; persist(); }}>Default types</button>{/if}
-    <span class="muted">{shown ? shown.nodes.length + ' of ' + graph?.nodes.length + ' nodes' : ''}{layoutMs != null ? ', layout ' + layoutMs + ' ms' : ''}</span>
+    <span class="optw">
+      <button class:on={prefs.showMat || prefs.showTags} onclick={() => (opts = !opts)} title="Show materialization and tags on cards">Show...</button>
+      {#if opts}
+        <div class="pop" role="menu">
+          <label><input type="checkbox" checked={prefs.showMat} onchange={(e) => setOpt('showMat', e.currentTarget.checked)} /><b>Materialization</b><small>Show node materializations</small></label>
+          <label><input type="checkbox" checked={prefs.showTags} onchange={(e) => setOpt('showTags', e.currentTarget.checked)} /><b>Tags</b><small>Show node tags</small></label>
+        </div>
+      {/if}
+    </span>
+    <span class="muted">{shown ? shown.nodes.length + ' of ' + graph?.nodes.length + ' nodes' : ''}{layoutMs != null ? ', layout ' + layoutMs + ' ms' : ''}{sel ? ' (click empty canvas to clear highlight)' : ''}</span>
   </div>
   {#if dbt.state !== 'ready'}
     <p class="muted pad">Start dbt to see lineage.</p>
@@ -148,22 +192,46 @@
     <p class="muted pad">Nothing matches {selector} with the selected types.</p>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="vp" bind:this={vp} onpointerdown={(e) => { sel = ''; down(e); }} onpointermove={move} onpointerup={up} onpointercancel={up}>
+  <div class="vp" bind:this={vp} style="background-position: {view.x}px {view.y}px; background-size: {18 * view.k}px {18 * view.k}px" onpointerdown={(e) => down(e)} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={(e) => e.preventDefault()}>
     {#if shown}
       <div class="world" style="transform: translate({view.x}px, {view.y}px) scale({view.k})">
         <svg class="edges" width="1" height="1">
+          <defs><marker id="lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1,1 L7,4 L1,7" class="arr" /></marker></defs>
           {#each shown.edges as e (e[0] + '>' + e[1])}
-            <path d={edgePath(pos[e[0]], pos[e[1]])} class:dash={e[2]} class:dim={near && !(near.has(e[0]) && near.has(e[1]))} />
+            <path d={edgePath(pos[e[0]], pos[e[1]])} marker-end="url(#lin-arrow)" class:dash={e[2]} class:hot={near && near.has(e[0]) && near.has(e[1])} class:dim={near && !(near.has(e[0]) && near.has(e[1]))} />
           {/each}
         </svg>
         {#each shown.nodes as n (n.id)}
           {#if pos[n.id]}
+            {@const ic = dbtIcon(n.type)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="card t-{KNOWN.has(n.type) ? n.type : 'other'}" class:focus={n.id === focusNode?.id} class:dim={near && !near.has(n.id)} style="transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nDouble-click to open" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)}>
-              <span class="badge">{n.type.replace('_', ' ')}</span><span class="nm">{label(n)}</span>{#if n.mat}<span class="mat">{n.mat}</span>{/if}
+            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
+              <span class="ic">{@html ic.svg}<i>{ic.abbr}</i></span>
+              <span class="txt"><span class="nm">{label(n)}</span>{#if prefs.showTags && n.tags?.length}<span class="tags">{#each n.tags as t}<em>{t}</em>{/each}</span>{/if}</span>
+              {#if prefs.showMat && n.mat}<span class="mat">{n.mat}</span>{/if}
             </div>
           {/if}
         {/each}
+      </div>
+    {/if}
+    {#if menu}
+      {@const n = menu.n}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div class="menu" role="menu" tabindex="-1" style="left: {menu.x}px; top: {menu.y}px" onpointerdown={(e) => e.stopPropagation()}>
+        <button disabled={!n.path} onclick={() => { menu = null; open(n); }}>Open file</button>
+        {#if n.type === 'model' || n.type === 'snapshot' || n.type === 'analysis'}
+          <button onclick={() => compiled(n)}>Show compiled SQL</button>
+          <button onclick={() => previewNode(n)}>Preview</button>
+        {/if}
+        <hr />
+        <button onclick={() => refocus('+' + sname(n) + '+')}>Refocus on node</button>
+        <button onclick={() => refocus('+' + sname(n))}>Show upstream</button>
+        <button onclick={() => refocus(sname(n) + '+')}>Show downstream</button>
+        <button onclick={() => { sel = n.id; menu = null; }}>Highlight lineage</button>
+        <hr />
+        <button onclick={() => copy(n.name)}>Copy name</button>
+        <button onclick={() => copy(n.id)}>Copy unique id</button>
+        {#if n.path}<button onclick={() => copy(n.path)}>Copy path</button>{/if}
       </div>
     {/if}
   </div>
@@ -176,14 +244,33 @@
   .ty { display: inline-flex; align-items: center; gap: 2px; opacity: .6; cursor: pointer; } .ty.on { opacity: 1; }
   .ty input { margin: 0; }
   button { font: inherit; padding: 1px 8px; background: var(--bg-2, #2a2d2e); color: inherit; border: 1px solid var(--border, #444); border-radius: 3px; cursor: pointer; }
+  button.on { border-color: var(--accent, #4f9fe0); }
   .muted { opacity: .7; } .err { color: #f48771; } .pad { padding: 4px 10px; margin: 0; }
-  .vp { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
+  .optw { position: relative; }
+  .pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; padding: 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }
+  .pop label { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; padding: 5px 6px; border-radius: 5px; cursor: pointer; }
+  .pop label:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .pop input { grid-row: span 2; margin: 2px 0 0; } .pop small { opacity: .65; }
+  .vp { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; background-image: radial-gradient(color-mix(in srgb, currentColor 16%, transparent) 1px, transparent 1.2px); }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-  path { fill: none; stroke: #8a8f98; stroke-width: 1.3; } path.dash { stroke-dasharray: 5 4; } path.dim { opacity: .15; }
-  .card { position: absolute; left: 0; top: 0; width: 200px; height: 40px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; background: var(--bg-2, #252526); border: 1px solid #555; border-left: 4px solid #888; cursor: move; user-select: none; white-space: nowrap; overflow: hidden; }
-  .card.focus { border-color: #e0b040; box-shadow: 0 0 0 1px #e0b040; }
-  .card.dim { opacity: .3; }
-  .badge { font-size: 10px; text-transform: uppercase; opacity: .75; } .nm { overflow: hidden; text-overflow: ellipsis; flex: 1; } .mat { font-size: 10px; opacity: .55; }
-  .t-model { border-left-color: #4f8cc9; } .t-seed { border-left-color: #4caf50; } .t-source { border-left-color: #c9784f; } .t-snapshot { border-left-color: #9c6ade; } .t-test { border-left-color: #c9b44f; } .t-exposure { border-left-color: #d0508a; } .t-other { border-left-color: #888; }
+  path { fill: none; stroke: color-mix(in srgb, currentColor 42%, transparent); stroke-width: 1.2; }
+  path.arr { stroke-width: 1.3; }
+  path.dash { stroke-dasharray: 5 4; } path.dim { opacity: .12; } path.hot { stroke: color-mix(in srgb, currentColor 85%, transparent); stroke-width: 1.6; }
+  .card { position: absolute; left: 0; top: 0; width: 230px; height: 52px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 6px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); cursor: pointer; user-select: none; white-space: nowrap; transition: opacity .12s; }
+  .card:hover { border-color: color-mix(in srgb, currentColor 40%, transparent); }
+  .card.focus { border-color: color-mix(in srgb, currentColor 70%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent), 0 3px 10px rgba(0, 0, 0, .3); }
+  .card.picked { border-color: var(--tc); box-shadow: 0 0 0 1px var(--tc), 0 3px 10px rgba(0, 0, 0, .3); }
+  .card.dim { opacity: .22; }
+  .ic { flex: none; width: 30px; height: 32px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: color-mix(in srgb, var(--tc) 22%, transparent); color: var(--tc); border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent); }
+  .ic i { font-style: normal; font-size: 8px; font-weight: 600; letter-spacing: .3px; font-family: var(--mono, monospace); }
+  .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .nm { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .tags { display: flex; gap: 3px; overflow: hidden; } .tags em { font-style: normal; font-size: 9.5px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, currentColor 12%, transparent); opacity: .85; }
+  .mat { position: absolute; right: 8px; top: -9px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 4px; background: #4b3fd6; color: #fff; }
+  .menu { position: absolute; z-index: 30; min-width: 200px; padding: 4px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); display: flex; flex-direction: column; }
+  .menu button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: 4px; }
+  .menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent, #4f9fe0) 25%, transparent); }
+  .menu button:disabled { opacity: .45; cursor: default; }
+  .menu hr { border: 0; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); margin: 3px 4px; width: auto; }
 </style>

@@ -600,6 +600,12 @@
   const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
   let compiledOpen = $state(false);
   $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });
+  // The lineage canvas's "Show compiled SQL" opens this file, then asks the matching tab to open its compiled pane.
+  $effect(() => {
+    const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (dbtSql && p && gitPath && (gitPath === p || gitPath.endsWith('/' + p))) setCompiled(true); };
+    window.addEventListener('gmd:dbt-show-compiled', on);
+    return () => window.removeEventListener('gmd:dbt-show-compiled', on);
+  });
   function setCompiled(on: boolean) { compiledOpen = on; try { if (on) localStorage.setItem(compiledKey(), '1'); else localStorage.removeItem(compiledKey()); } catch {} }
 
   let host: HTMLDivElement;

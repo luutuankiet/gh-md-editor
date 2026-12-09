@@ -77,6 +77,9 @@ export async function dbtBoot() {
   try {
     const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
     dbt.present = !!s.present; dbt.missing = !!s.missing; dbt.state = s.state;
+    // Baseline the follow counter here, not at the first poll: a page loaded in a hidden tab does not poll,
+    // and a checkout finished before it turns visible would otherwise become the baseline and never reload.
+    followGen = s.branchGen ?? 0;
     followGit();
     if (s.state === 'ready') void refreshDbtInfo();
     if (!s.present || s.state !== 'off') return;

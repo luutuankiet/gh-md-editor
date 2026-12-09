@@ -21,7 +21,10 @@ const LOG_CAP = 2 * 1024 * 1024;
 
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 
-export function createDbtManager({ root, configHome }) {
+// pre: the workspace as the browser names its files (relative to the served root, or absolute outside it;
+// '' when the workspace is the served root). Paths arrive and leave in that shape; the engine sees
+// workspace-relative ones.
+export function createDbtManager({ root, configHome, pre = '' }) {
   const ws = (() => { try { return fs.realpathSync(root); } catch { return root; } })();
   const storeFile = path.join(configHome, 'dbt', crypto.createHash('sha256').update(ws).digest('hex').slice(0, 16) + '.json');
   let st = { state: 'off', error: null, engine: null, detect: null, ready: null, startedAt: 0, readyMs: null, argv: null, needsDeps: false, envKeys: [], envFileKeys: 0, adc: null };
@@ -73,6 +76,15 @@ export function createDbtManager({ root, configHome }) {
     if (!exists(path.join(ws, 'packages.yml')) && !exists(path.join(ws, 'dependencies.yml'))) return false;
     try { return fs.readdirSync(path.join(ws, 'dbt_packages')).length === 0; } catch { return true; }
   }
+
+  // Whether a dbt executable resolves without running it: dbtPath, next to the venv python, or on PATH.
+  // A launch prefix (uv run, gcpx ...) can supply dbt itself, so it counts as found.
+  const onPath = (cmd) => cmd.includes('/') ? exists(path.resolve(ws, cmd)) : String(process.env.PATH || '').split(path.delimiter).some((d) => d && exists(path.join(d, cmd)));
+  function dbtMissing(s) {
+    try { if (shellWords(s.launchPrefix || '').length) return false; } catch { return false; }
+    return !onPath(resolveDbt(s, resolvePython(s)));
+  }
+  const MISSING = 'dbt not found: no .venv or venv with dbt in this project, and no dbt on PATH. Set "dbt executable" or "Python" in the dbt launch settings, or a launch prefix such as "uv run" for a uv or Makefile project.';
 
   function resolvePython(s) {
     const tries = [s.pythonPath, path.join(ws, '.venv', 'bin', 'python'), path.join(ws, 'venv', 'bin', 'python')].filter(Boolean);
@@ -154,6 +166,7 @@ export function createDbtManager({ root, configHome }) {
   async function doStart({ deps }, signal) {
     if (!present()) throw new Error('no dbt_project.yml at the workspace root');
     const s = await readStore();
+    if (dbtMissing(s)) { st = { ...st, state: 'error', error: MISSING }; return info(); }
     let prefix;
     try { prefix = shellWords(s.launchPrefix || ''); } catch (e) { st = { ...st, state: 'error', error: e.message }; throw e; }
     const env = await buildEnv(s);
@@ -453,7 +466,7 @@ export function createDbtManager({ root, configHome }) {
     const prefix = (() => { try { return shellWords(s.launchPrefix || ''); } catch { return []; } })();
     const python = resolvePython(s);
     return JSON.parse(redact(JSON.stringify({
-      present: present(), state: st.state, error: st.error, engine: st.engine,
+      present: present(), missing: present() && dbtMissing(s), state: st.state, error: st.error, engine: st.engine,
       dbtVersion: r?.dbtVersion || st.detect?.version || null, adapterType: r?.adapterType || null,
       project: r?.project || null, profile: r?.profile || null, target: r?.target || null,
       nodes: r?.nodes ?? null, counts: r?.counts || null, targets: r?.targets || [], caps: r?.caps || null,
@@ -466,13 +479,26 @@ export function createDbtManager({ root, configHome }) {
     })));
   }
 
-  async function handle(req, res, url, { signal, readBody, sendJson }) {
+  // Browser path shape <-> workspace-relative (see pre above).
+  const inPath = (p) => pre && typeof p === 'string' && p.startsWith(pre + '/') ? p.slice(pre.length + 1) : p;
+  const outPath = (p) => !pre || typeof p !== 'string' || !p || p.startsWith('/') || p.startsWith('..') || /^[a-z]+:/i.test(p) ? p : pre + '/' + p;
+  const PATH_KEYS = new Set(['path', 'uri', 'targetUri']);
+  function outPaths(v, key) {
+    if (!pre || v === null || typeof v !== 'object') return PATH_KEYS.has(key) ? outPath(v) : v;
+    if (Array.isArray(v)) return v.map((x) => outPaths(x));
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[key === 'files' ? outPath(k) : k] = outPaths(x, key === 'files' ? undefined : k);
+    return o;
+  }
+
+  async function handle(req, res, url, { signal, readBody, sendJson: send }) {
     const p = url.pathname.slice('/api/dbt/'.length);
-    const body = async () => { const b = await readBody(req); try { return b.length ? JSON.parse(b.toString()) : {}; } catch { return {}; } };
+    const sendJson = (r, code, obj) => send(r, code, outPaths(obj));
+    const body = async () => { const b = await readBody(req); try { const j = b.length ? JSON.parse(b.toString()) : {}; if (j && typeof j.path === 'string') j.path = inPath(j.path); return j; } catch { return {}; } };
     try {
       if (p === 'status' && req.method === 'GET') {
         const s = present() ? await readStore() : {};
-        return sendJson(res, 200, { present: present(), state: st.state, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
+        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.state, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
       }
       if (p === 'info' && req.method === 'GET') return sendJson(res, 200, await info());
       if (p === 'logs' && req.method === 'GET') return sendJson(res, 200, { lines: log.slice(-Number(url.searchParams.get('tail') || 2000)) });
@@ -517,7 +543,7 @@ export function createDbtManager({ root, configHome }) {
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
         if (!symbols) symbols = request('symbols', {}, signal).then((r) => ({ ...r, gen: ++symGen }), (e) => { symbols = null; graphP = null; throw e; });
         const t0 = performance.now();
-        const r = macroChain(await symbols, url.searchParams.get('path') || '', url.searchParams.get('name') || '');
+        const r = macroChain(await symbols, inPath(url.searchParams.get('path') || ''), url.searchParams.get('name') || '');
         return sendJson(res, 200, { ...r, ms: Math.round((performance.now() - t0) * 10) / 10 });
       }
       if (p === 'graph' && req.method === 'GET') {
@@ -528,7 +554,7 @@ export function createDbtManager({ root, configHome }) {
         const types = [...new Set((url.searchParams.get('types') || 'model,seed,source').split(',').filter(Boolean))].sort();
         const etag = '"g' + g.gen + '-' + types.join('.') + '"';
         if (req.headers['if-none-match'] === etag) { res.writeHead(304, { etag }); return res.end(); }
-        let buf = Buffer.from(JSON.stringify({ gen: g.gen, types, ...filterGraph(g.items, new Set(types)) }));
+        let buf = Buffer.from(JSON.stringify(outPaths({ gen: g.gen, types, ...filterGraph(g.items, new Set(types)) })));
         const headers = { 'content-type': 'application/json', etag, 'cache-control': 'no-cache' };
         if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { buf = gzipSync(buf); headers['content-encoding'] = 'gzip'; }
         res.writeHead(200, headers); return res.end(buf);

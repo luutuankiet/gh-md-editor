@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DBT_API } from '../../../lib/dbt/api';
   // dbt lineage canvas: the type-filtered graph from the server, a selector over it (default: the
   // focused model's parents and children), dagre layout in a worker, draggable cards, pan and zoom.
   import { dbt } from '../../../lib/dbt/state.svelte';
@@ -30,7 +31,7 @@
 
   async function load() {
     try {
-      const r = await fetch('/api/dbt/graph?types=' + encodeURIComponent(typesKey), { cache: 'no-cache' });
+      const r = await fetch(DBT_API + 'graph?types=' + encodeURIComponent(typesKey), { cache: 'no-cache' });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
       graph = j; err = '';

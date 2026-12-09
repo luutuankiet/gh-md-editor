@@ -1,6 +1,7 @@
 // SQL function hover for dbt models: signature, summary and a docs link for the project's warehouse
 // dialect, from GET /api/dbt/functions (a catalog bundled with the server, loaded on first hover).
 // Only plain SQL is looked at: a word inside {{ }} or {% %} belongs to Jinja and gets no function card.
+import { DBT_API } from './api';
 import type { EditorState } from '@codemirror/state';
 
 type Fn = { sig: string; sum: string; url: string };
@@ -11,7 +12,7 @@ export let lastCatalogMs = 0;
 function load(): Promise<Catalog> {
   if (!catalog) {
     const t0 = performance.now();
-    catalog = fetch('/api/dbt/functions').then((r) => r.json() as Promise<Catalog>).then((c) => { lastCatalogMs = performance.now() - t0; if (!c.fns) catalog = null; return c; })
+    catalog = fetch(DBT_API + 'functions').then((r) => r.json() as Promise<Catalog>).then((c) => { lastCatalogMs = performance.now() - t0; if (!c.fns) catalog = null; return c; })
       .catch(() => { catalog = null; return { dialect: null, fns: null }; });
   }
   return catalog;

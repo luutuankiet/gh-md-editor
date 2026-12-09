@@ -2,6 +2,7 @@
 // ref(), source() and macro calls. Everything runs in the browser against one symbol index fetched from
 // GET /api/dbt/symbols (models, sources, macros with file and line), so a check costs no round trip.
 // Dynamic arguments (anything that is not a string literal) are skipped, never flagged.
+import { DBT_API } from './api';
 import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
@@ -15,7 +16,7 @@ import { fnCard } from './sqlfn';
 const onFusion = () => dbt.engine === 'fusion' && dbt.state === 'ready';
 function lspPos(state: EditorState, pos: number) { const l = state.doc.lineAt(pos); return { line: l.number - 1, character: pos - l.from }; }
 async function fusionLsp(method: string, path: string, position?: { line: number; character: number }) {
-  const r = await fetch('/api/dbt/lsp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, path, position }) });
+  const r = await fetch(DBT_API + 'lsp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, path, position }) });
   return r.ok ? (await r.json()).result : null;
 }
 type LspRange = { start: { line: number; character: number }; end: { line: number; character: number } };
@@ -35,7 +36,7 @@ function mdLite(s: string): string {
 }
 async function fusionDiagnostics(view: EditorView, path: string) {
   try {
-    const j = await (await fetch('/api/dbt/diagnostics', { cache: 'no-store' })).json();
+    const j = await (await fetch(DBT_API + 'diagnostics', { cache: 'no-store' })).json();
     const list = ((j.files || {})[path] || []) as { range: LspRange; severity?: number; message: string }[];
     const doc = view.state.doc, at = (p: { line: number; character: number }) => { const l = doc.line(Math.min(p.line + 1, doc.lines)); return Math.min(l.from + p.character, l.to); };
     show(view, path, list.map((d) => ({ from: at(d.range.start), to: at(d.range.end), severity: d.severity && d.severity > 1 ? 'warning' : 'error', message: d.message } as Problem)));
@@ -56,7 +57,7 @@ export function loadIndex(force = false): Promise<DbtIndex | null> {
   if (loading && !force) return loading;
   loading = (async () => {
     try {
-      const r = await fetch('/api/dbt/symbols' + (index ? '?have=' + index.gen : ''), { cache: 'no-store' });
+      const r = await fetch(DBT_API + 'symbols' + (index ? '?have=' + index.gen : ''), { cache: 'no-store' });
       if (!r.ok) return index;
       const j = await r.json();
       if (j.unchanged) return index;
@@ -394,7 +395,7 @@ export async function compileOnSave(view: EditorView, path: string) {
   void loadIndex();
   if (check(text, index).some((p) => p.severity === 'error')) return;
   try {
-    const r = await fetch('/api/dbt/compile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, text, mode: { warehouse: 'block' } }) });
+    const r = await fetch(DBT_API + 'compile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, text, mode: { warehouse: 'block' } }) });
     const j = await r.json();
     if (j.superseded || view.state.doc.toString() !== text) return;
     const probs = check(text, index);

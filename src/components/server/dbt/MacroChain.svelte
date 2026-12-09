@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DBT_API } from '../../../lib/dbt/api';
   // Macro chain for the focused model or macro file: the macros it calls (recursive), each dispatch shown with the
   // implementation dbt picks for this adapter and the other candidates, and for a macro the places that call it.
   // Every row opens its file at the macro's line.
@@ -18,7 +19,7 @@
   async function load(path: string) {
     loadedFor = path;
     try {
-      const r = await fetch('/api/dbt/macro-chain?path=' + encodeURIComponent(path), { cache: 'no-store' });
+      const r = await fetch(DBT_API + 'macro-chain?path=' + encodeURIComponent(path), { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
       if (loadedFor !== path) return;

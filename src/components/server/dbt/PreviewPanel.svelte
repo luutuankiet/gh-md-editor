@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DBT_API } from '../../../lib/dbt/api';
   // dbt Preview tab: runs the model (or the selected fragment) against the warehouse with a row limit,
   // dbt show style, in the current run mode. Cancel lives on the progress toast. Results: ResultsGrid,
   // CSV and JSON download, Copy as CSV.
@@ -25,7 +26,7 @@
     err = ''; running = true;
     try {
       const r = await progress('Previewing ' + (p.what ? p.what + ' in ' : p.sql ? 'selection in ' : '') + name, async (signal) => {
-        const x = await fetch('/api/dbt/show', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p.path, text: p.text, sql: p.sql, mode, limit, confirm }) });
+        const x = await fetch(DBT_API + 'show', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: p.path, text: p.text, sql: p.sql, mode, limit, confirm }) });
         const j = await x.json();
         if (!x.ok) throw new Error(j.error || x.statusText);
         return j;

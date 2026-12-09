@@ -128,7 +128,7 @@ try {
 } catch { /* no prebuilt for this platform — fall back below */ }
 if (!rgBin && onPath('rg')) rgBin = 'rg';
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { accessSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -611,7 +611,7 @@ async function apiFilePut(req, res) {
       await fs.rm(tmp, { force: true }).catch(() => {});
       throw e;
     }
-    dbtManager.fileSaved(abs); // reparse dbt on save when its engine is running
+    for (const m of dbtManagers.values()) m.fileSaved(abs); // reparse dbt on save when its engine is running
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
     lspSettingsFileSaved(abs);
@@ -1531,7 +1531,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/settings' && req.method === 'GET') return await apiSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/settings' && req.method === 'PUT') return await apiSettingsPut(req, res);
     if (url.pathname === '/api/settings/file' && req.method === 'POST') return await apiSettingsFile(req, res);
-    if (url.pathname.startsWith('/api/dbt/')) return await dbtManager.handle(req, res, url, { signal: requestSignal(req, res), readBody, sendJson });
+    if (url.pathname.startsWith('/api/dbt/')) return await dbtRoute(req, res, url);
     if (url.pathname === '/api/lsp/settings' && req.method === 'GET') return await apiLspSettingsGet(res, url.searchParams);
     if (url.pathname === '/api/lsp/settings' && req.method === 'PATCH') return await apiLspSettingsPatch(req, res);
     if (url.pathname === '/api/lsp/schema-catalog' && req.method === 'GET') return await apiSchemaCatalog(res);
@@ -4896,8 +4896,37 @@ const LSP_CONFIG_HOME = process.env.GH_MD_EDITOR_HOME
   : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'gh-md-editor');
 
 // dbt engine manager for the served root: inert until /api/dbt/start.
-const dbtManager = createDbtManager({ root: ROOT, configHome: LSP_CONFIG_HOME });
-process.on('exit', () => dbtManager.killAll());
+// One dbt engine per workspace (the browser's ?folder=), created on its first
+// request: a server rooted above several dbt projects serves each its own.
+// The browser names its workspace as /api/dbt/@<encoded folder>/<route>.
+const dbtManagers = new Map(); // realpath of the workspace -> manager
+function dbtManagerFor(ws) {
+  const abs = lspWorkspaceAbs(ws);
+  if (!abs) return null;
+  let real = abs;
+  try { real = realpathSync(abs); } catch {}
+  let m = dbtManagers.get(real);
+  if (!m) {
+    const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+    const pre = !rel ? '' : rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel;
+    m = createDbtManager({ root: real, configHome: LSP_CONFIG_HOME, pre });
+    dbtManagers.set(real, m);
+  }
+  return m;
+}
+async function dbtRoute(req, res, url) {
+  let ws = '';
+  const seg = /^\/api\/dbt\/@([^/]*)\//.exec(url.pathname);
+  if (seg) {
+    try { ws = decodeURIComponent(seg[1]); } catch { return sendJson(res, 400, { error: 'bad workspace' }); }
+    url = new URL(url);
+    url.pathname = '/api/dbt/' + url.pathname.slice(seg[0].length);
+  }
+  const m = dbtManagerFor(ws);
+  if (!m) return sendJson(res, 400, { error: 'workspace outside the served root' });
+  return m.handle(req, res, url, { signal: requestSignal(req, res), readBody, sendJson });
+}
+process.on('exit', () => { for (const m of dbtManagers.values()) m.killAll(); });
 
 function lspSettingsFile(wsAbs) {
   const key = crypto.createHash('sha256').update(wsAbs).digest('hex').slice(0, 16);

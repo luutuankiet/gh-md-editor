@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DBT_API } from '../../../lib/dbt/api';
   // dbt Info view: what was detected, how dbt is launched, and the engine controls.
   import { dbt, runDeps, startDbt } from '../../../lib/dbt/state.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
@@ -14,14 +15,14 @@
 
   async function load() {
     try {
-      const r = await fetch('/api/dbt/info', { cache: 'no-store' });
+      const r = await fetch(DBT_API + 'info', { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
       info = j; dbt.state = j.state; loadError = '';
     } catch (e) { loadError = (e as Error).message; }
     if (logs) await loadLogs();
   }
-  async function loadLogs() { logs = (await (await fetch('/api/dbt/logs?tail=400', { cache: 'no-store' })).json()).lines; }
+  async function loadLogs() { logs = (await (await fetch(DBT_API + 'logs?tail=400', { cache: 'no-store' })).json()).lines; }
   // One fetch on mount even while the bottom panel is collapsed, so the view never sits on
   // "Loading..." waiting for a visibility change; polling only runs while visible.
   $effect(() => { void dbt.state; if (!info) load(); });
@@ -33,7 +34,7 @@
   });
   $effect(() => { if (dbt.openPanel && visible) { loadLogs(); } });
   async function act(fn: () => Promise<unknown>) { await fn(); await load(); }
-  const post = (p: string) => fetch('/api/dbt/' + p, { method: 'POST' });
+  const post = (p: string) => fetch(DBT_API + p, { method: 'POST' });
   function edit() {
     const s = info?.settings || {};
     form = { launchPrefix: s.launchPrefix || '', pythonPath: s.pythonPath || '', dbtPath: s.dbtPath || '', profilesDir: s.profilesDir || '', target: s.target || '', profile: s.profile || '', envFile: s.envFile || '', targetPath: s.targetPath || '', deferStatePath: s.deferStatePath || '', liveCompile: s.liveCompile || '', previewLimit: String(s.previewLimit ?? ''), previewMaxGb: String(s.previewMaxGb ?? ''), loadEnv: s.loadEnv !== false, autoStart: !!s.autoStart };
@@ -42,7 +43,7 @@
   async function save() {
     const num = (v: unknown) => (String(v ?? '').trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
     const body = { ...form, previewLimit: num(form.previewLimit), previewMaxGb: num(form.previewMaxGb), loadEnv: form.loadEnv ? null : false, autoStart: form.autoStart || null };
-    await fetch('/api/dbt/settings', { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+    await fetch(DBT_API + 'settings', { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     editing = false; saved = 'Saved. Restart dbt to apply.'; await load();
   }
   const fields: [string, string, string][] = [
@@ -60,6 +61,7 @@
   {:else if !info.present}
     <p class="muted">No dbt_project.yml at the workspace root.</p>
   {:else}
+    {#if info.missing}<p class="err">dbt not found: no <code>.venv</code> or <code>venv</code> with dbt in this project, and no <code>dbt</code> on PATH. Set <b>dbt executable</b> or <b>Python</b> in the launch settings, or a <b>Launch prefix</b> such as <code>uv run</code> for a uv or Makefile project. <button type="button" onclick={edit}>Launch settings</button></p>{/if}
     <div class="bar">
       <span class="state s-{info.state}">{info.state}</span>
       {#if info.state === 'ready' || info.state === 'error'}
@@ -69,7 +71,7 @@
       {/if}
       {#if info.state === 'ready'}
         <button onclick={() => act(() => post('stop'))}>Stop</button>
-        <button onclick={() => act(() => progress('Reparsing the dbt project', (signal) => fetch('/api/dbt/reparse', { method: 'POST', signal })))}>Reparse</button>
+        <button onclick={() => act(() => progress('Reparsing the dbt project', (signal) => fetch(DBT_API + 'reparse', { method: 'POST', signal })))}>Reparse</button>
         <button onclick={() => act(() => post('clear-cache'))} title="Forget cached warehouse metadata">Clear cache</button>
       {/if}
       <button onclick={() => act(runDeps)}>Run deps</button>

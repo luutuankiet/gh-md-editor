@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DBT_API } from '../../../lib/dbt/api';
   // Live compiled SQL for the open dbt model, beside the editor. Follows unsaved text: each edit is
   // compiled by the running engine (debounced 150 ms, 800 ms while a model that reads the warehouse at
   // compile time has a cold cache). The mode strip picks incremental, defer, target and warehouse access;
@@ -49,7 +50,7 @@
     const mode = { ...$state.snapshot(dbtMode), ...(once ? { warehouse: once } : {}) };
     const t0 = performance.now();
     try {
-      const r = await fetch('/api/dbt/compile', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, text, mode }) });
+      const r = await fetch(DBT_API + 'compile', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, text, mode }) });
       const j = await r.json();
       if (j.superseded) return;
       if (!r.ok) { err = j.error || r.statusText; blocked = []; return; }

@@ -6,27 +6,27 @@ verified: 2026-12-09
 
 # dbt support (server mode)
 
-When the workspace root is a dbt project (it holds `dbt_project.yml`), server mode offers dbt features. Nothing runs until you opt in: a choice toast asks "dbt project detected: Start dbt?", or use the **dbt** tab in the bottom panel.
+When the workspace root is a dbt project (it holds `dbt_project.yml`), server mode offers dbt features. Nothing runs until you opt in: a choice toast asks "dbt project detected: Start dbt?", or use the **dbt** tab in the bottom panel. That one tab holds four views, picked by the segmented control in its header: **Lineage**, **Preview**, **Macro chain** and **Info**. Cmd+Up / Cmd+Down (Ctrl on Linux and Windows) raise and lower the panel from any of them.
 
 ## Using it
 
 | feature | where | what it does |
 |---|---|---|
-| Start, stop, restart, deps, logs | bottom panel, **dbt** tab | shows versions, adapter, profile, target and node count; runs `dbt deps` when packages are missing |
-| Launch settings | **dbt** tab, Launch form | launch prefix (for example a credential wrapper), Python or dbt path, profiles dir, target, `.env` loading, preview row limit and byte cap. Stored per workspace under `~/.config/gh-md-editor/dbt/`, never in the project |
+| Start, stop, restart, deps, logs | bottom panel, **dbt** tab, **Info** view | shows versions, adapter, profile, target and node count; runs `dbt deps` when packages are missing |
+| Launch settings | **dbt** tab, **Info** view, Launch form | launch prefix (for example a credential wrapper), Python or dbt path, profiles dir, target, `.env` loading, preview row limit and byte cap. Stored per workspace under `~/.config/gh-md-editor/dbt/`, never in the project |
 | Compiled SQL | editor title **Compile** | split pane that recompiles unsaved text as you type; toggles for incremental, defer, target and warehouse access (`cache` by default: metadata reads are cached per session, no data is read) |
-| Preview | **Preview** in the compiled pane, **Preview CTE** list | runs the model, the selection or one CTE with a row limit; results grid with CSV, JSON and copy; Cancel stops the warehouse job; BigQuery dry-run guard on bytes |
+| Preview | **Query** in the model's tab bar, **Preview** in the compiled pane, **Preview CTE** list; results in the **dbt** tab, **Preview** view | runs the model, the selection or one CTE with a row limit; results grid with CSV, JSON and copy; Cancel stops the warehouse job; BigQuery dry-run guard on bytes (dbt-core only) |
 | Go to definition, hover | Cmd+click or F12 on `ref`, `source`, macro calls; hover | opens the model, source YAML or macro (dispatched macros land on the implementation dbt uses); hover shows descriptions; BigQuery function hover outside Jinja |
 | Diagnostics | squiggles and the **Problems** tab | unknown ref, source or macro while typing; compile errors on save |
-| Lineage | bottom panel, **Lineage** tab | graph of the open model; resource-type filter (default: seeds, sources, models) and selector, both persisted; drag nodes, double-click to open |
-| Macro chain | bottom panel, **Macro chain** tab | macros the open model calls, recursively, with dispatch candidates in search order |
+| Lineage | **dbt** tab, **Lineage** view; **Lineage** in the editor title opens it | graph of the open model; floating toolbar bottom right with selector, resource-type filter (default: seeds, sources, models), materialization and tags on cards, zoom, fit, reset; filter and selector persist; drag nodes, double-click to open |
+| Macro chain | **dbt** tab, **Macro chain** view | macros the open model calls, recursively, with dispatch candidates in search order |
 
 ## Engines and versions
 
 Two engines sit behind one manager (`server/dbt/manager.mjs`); the browser does not care which one runs.
 
 - **dbt-core** through a long-lived python bridge (`server/dbt/bridge.py`) in the project's own Python (`.venv` by default). The bridge feature-detects the dbt internals it uses and reports them as `caps` in its first `ready` line, so a missing API shows up as a capability, not a crash.
-- **Fusion** (dbt 2.x) through a node-owned `dbt lsp` process (`server/dbt/fusion.mjs`): hover, definition, diagnostics after save, compiled SQL of the saved file, lineage. Preview, macro chain and live compile of unsaved text are dbt-core only.
+- **Fusion** (dbt 2.x) through a node-owned `dbt lsp` process (`server/dbt/fusion.mjs`): hover, definition, diagnostics after save, compiled SQL of the saved file, lineage, and Preview through dbt lsp's `show` command (`fusionShow()` in `server/dbt/manager.mjs`, the same request the official dbt extension sends). Fusion Preview has no byte estimate, so no scan-size prompt, and Cancel only drops the reply. Macro chain, hover cards for the project's own macros and live compile of unsaved text are dbt-core only. Fusion's node list carries singular tests only, so generic tests are missing from its lineage.
 
 Version matrix, run against one BigQuery project with the bridge's own target path (a small node script spawns the bridge, waits for `ready`, then compiles one model 20 times):
 

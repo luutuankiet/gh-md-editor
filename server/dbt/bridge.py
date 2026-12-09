@@ -266,10 +266,25 @@ def compile_text(text, path, incremental=None, cache=False, block=False):
         # methods from the probe instead of the wrapped message alone.
         blocked = sorted({c["method"] for c in _probe["calls"] if c.get("blocked")})
         if blocked: return {"sql": None, "blocked": blocked, "error": _fix_paths(str(e)), "introspection": _probe["calls"]}
+        ln = None if re.search(r"\bline \d+", str(e)) else _template_line(e)
+        if ln: raise type(type(e).__name__, (Exception,), {})("%s (line %d)" % (e, ln)) from None
         raise
     finally:
         _probe["on"] = False
         for m, s in patched: m.macro_sql = s
+
+def _template_line(e):
+    # A runtime error in the Jinja (division by zero, a bad attribute) carries no "line N" in dbt's message.
+    # Jinja rewrites tracebacks so a frame named <template> carries the template line; the outermost such frame
+    # of the original exception is the compiled text itself (inner ones are macros it called).
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e)); orig = e; e = e.__cause__ or e.__context__
+    tb = orig.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == "<template>": return tb.tb_lineno
+        tb = tb.tb_next
+    return None
 
 def _compile_text(text, path):
     orig = by_path.get(path) if path else None

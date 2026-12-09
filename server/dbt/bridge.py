@@ -309,9 +309,17 @@ def show(sql, limit, max_bytes=0):
             if max_bytes and est and est > max_bytes:
                 return {"needsConfirm": True, "bytes": est}
         resp, table = adapter.execute(q, auto_begin=False, fetch=True)
+        total = None
+        if len(table.rows) > limit:
+            # "500 of N rows": a count over the same query; never scans more than the preview itself.
+            try:
+                _, ct = adapter.execute(f"select count(*) as n from (\n{body}\n) as gmd_count", auto_begin=False, fetch=True)
+                total = int(ct.rows[0][0])
+            except Exception:
+                total = None
     cols = [{"name": n, "type": type(t).__name__} for n, t in zip(table.column_names, table.column_types)]
     rows = [[v if isinstance(v, (int, float, str, bool, type(None))) else str(v) for v in r] for r in table.rows]
-    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "bytes": est, "adapter_response": str(resp)}
+    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "total": total, "bytes": est, "adapter_response": str(resp)}
 
 def _show_job(rid, req, t):
     try:

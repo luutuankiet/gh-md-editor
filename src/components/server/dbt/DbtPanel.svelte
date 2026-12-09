@@ -36,11 +36,12 @@
   const post = (p: string) => fetch('/api/dbt/' + p, { method: 'POST' });
   function edit() {
     const s = info?.settings || {};
-    form = { launchPrefix: s.launchPrefix || '', pythonPath: s.pythonPath || '', dbtPath: s.dbtPath || '', profilesDir: s.profilesDir || '', target: s.target || '', profile: s.profile || '', envFile: s.envFile || '', targetPath: s.targetPath || '', deferStatePath: s.deferStatePath || '', liveCompile: s.liveCompile || '', loadEnv: s.loadEnv !== false, autoStart: !!s.autoStart };
+    form = { launchPrefix: s.launchPrefix || '', pythonPath: s.pythonPath || '', dbtPath: s.dbtPath || '', profilesDir: s.profilesDir || '', target: s.target || '', profile: s.profile || '', envFile: s.envFile || '', targetPath: s.targetPath || '', deferStatePath: s.deferStatePath || '', liveCompile: s.liveCompile || '', previewLimit: String(s.previewLimit ?? ''), previewMaxGb: String(s.previewMaxGb ?? ''), loadEnv: s.loadEnv !== false, autoStart: !!s.autoStart };
     editing = true;
   }
   async function save() {
-    const body = { ...form, loadEnv: form.loadEnv ? null : false, autoStart: form.autoStart || null };
+    const num = (v: unknown) => (String(v ?? '').trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    const body = { ...form, previewLimit: num(form.previewLimit), previewMaxGb: num(form.previewMaxGb), loadEnv: form.loadEnv ? null : false, autoStart: form.autoStart || null };
     await fetch('/api/dbt/settings', { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     editing = false; saved = 'Saved. Restart dbt to apply.'; await load();
   }
@@ -49,6 +50,7 @@
     ['profilesDir', 'Profiles dir', 'default: project, else ~/.dbt'], ['target', 'Target', 'from profiles.yml'], ['profile', 'Profile', 'from dbt_project.yml'],
     ['envFile', '.env file', 'default: .env'], ['targetPath', 'Target path', 'default: target/gh-md-editor'],
     ['deferStatePath', 'Defer state path', 'folder with a prod manifest.json'], ['liveCompile', 'Live compile warehouse access', 'cache (default) or block'],
+    ['previewLimit', 'Preview row limit', 'default: 500'], ['previewMaxGb', 'Preview asks above (GB scanned)', 'default: 10, BigQuery only'],
   ];
 </script>
 

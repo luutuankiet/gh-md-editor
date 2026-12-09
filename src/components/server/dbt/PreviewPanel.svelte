@@ -31,8 +31,8 @@
         return j;
       }, { key: 'dbt-preview' });
       if (r.needsConfirm) {
-        const gb = (r.bytes / 1e9).toFixed(1);
-        if ((await choice('This preview scans about ' + gb + ' GB. Run it?', ['Run', 'Cancel'])) === 'Run') return run(true);
+        const gb = sizeOf(r.bytes);
+        if ((await choice('This preview scans about ' + gb + '. Run it?', ['Run', 'Cancel'])) === 'Run') return run(true);
         err = 'Preview not run: it would scan about ' + gb + ' GB.'; return;
       }
       res = r;
@@ -52,6 +52,8 @@
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   async function copyCsv() { await navigator.clipboard.writeText(toCsv()); infoToast('Copied ' + res.rows.length + ' rows as CSV'); }
+  // Bytes as KB, MB or GB so a small scan does not read "0.0 GB".
+  function sizeOf(b: number) { return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB'; }
   if (import.meta.env.DEV) (globalThis as Record<string, unknown>).__gmdPreview = { toCsv: () => res && toCsv(), toJson: () => res && toJson() };
 </script>
 
@@ -61,7 +63,7 @@
     <label>Limit <input type="number" min="1" max="10000" bind:value={limit} /></label>
     {#if res && !running}
       <span class="muted">{label}</span>
-      <span class="status">{res.rows.length}{res.truncated ? '+' : ''} rows in {(res.roundMs / 1000).toFixed(2)} s{res.truncated ? ' (first ' + res.limit + ' shown)' : ''}{res.bytes != null ? ' · ' + (res.bytes / 1e6).toFixed(1) + ' MB scanned' : ''}</span>
+      <span class="status">{res.truncated ? res.rows.length + ' of ' + (res.total != null ? res.total.toLocaleString() : 'more than ' + res.rows.length) : res.rows.length} rows in {(res.roundMs / 1000).toFixed(2)} s{res.bytes != null ? ' · ' + sizeOf(res.bytes) + ' scanned' : ''}</span>
       <span class="sp"></span>
       <button type="button" onclick={() => download(toCsv(), 'csv', 'text/csv')}>CSV</button>
       <button type="button" onclick={() => download(toJson(), 'json', 'application/json')}>JSON</button>

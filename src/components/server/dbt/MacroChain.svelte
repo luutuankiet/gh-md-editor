@@ -13,6 +13,7 @@
   let ms = $state<number | null>(null);
   let shut = $state<Record<string, boolean>>({});
   let loadedFor = '';
+  let loaded = $state(false);
 
   async function load(path: string) {
     loadedFor = path;
@@ -21,7 +22,7 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
       if (loadedFor !== path) return;
-      roots = j.roots; ms = j.ms; err = '';
+      roots = j.roots; ms = j.ms; err = ''; loaded = true;
     } catch (e) { err = (e as Error).message; }
   }
   $effect(() => { const f = dbt.focus; if (visible && dbt.state === 'ready' && f && f !== loadedFor) void load(f); });
@@ -53,6 +54,8 @@
   <div class="bar"><b>Macro chain</b> <span class="k">{dbt.focus || 'focus a model or macro file'}{ms != null ? ' · ' + ms + ' ms' : ''}</span></div>
   {#if dbt.state !== 'ready'}<p class="k">Start dbt to see macro calls.</p>
   {:else if err}<p class="err">{err}</p>
+  {:else if !dbt.focus}<p class="k">Open a model or macro file to see its macro calls.</p>
+  {:else if !loaded}<p class="k">Loading macro calls...</p>
   {:else if !roots.length}<p class="k">No model or macro is defined in this file.</p>
   {:else}
     {#each roots as r, i (r.id)}

@@ -596,7 +596,7 @@
   } = $props();
   // dbt live compile: a Compile toggle on project .sql files while the engine runs. Open state is kept
   // per path in localStorage so a reload brings the compiled pane back.
-  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !readOnly);
+  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !/(^|\/)macros\//.test(gitPath) && !readOnly);
   const compiledKey = () => 'gmd:dbt-compiled:' + gitPath;
   let compiledOpen = $state(false);
   $effect(() => { const k = compiledKey(); untrack(() => { try { compiledOpen = localStorage.getItem(k) === '1'; } catch {} }); });

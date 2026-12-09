@@ -34,7 +34,7 @@
   import { dbt, requestPreview } from '../../lib/dbt/state.svelte';
   import { cteLens } from '../../lib/dbt/cte-lens';
   import { cteQuery } from '../../lib/dbt/cte';
-  import { dbtLanguage, definitionAtAsync as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
+  import { dbtLanguage, dbtBuiltinHover, definitionAtAsync as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
 
@@ -1065,10 +1065,12 @@
   const dbtLangCompartment = new Compartment();
   $effect(() => {
     const on = dbtSql;
+    const jinja = dbtJinja;
     const p = gitPath;
     const vw = view;
     if (!vw) return;
-    vw.dispatch({ effects: dbtLangCompartment.reconfigure(on ? [dbtLanguage(p), cteLens(previewCte)] : []) });
+    // Built-in cards (ref, this, is_incremental, ...) need no engine: any .sql of a dbt project.
+    vw.dispatch({ effects: dbtLangCompartment.reconfigure([jinja ? dbtBuiltinHover() : [], on ? [dbtLanguage(p), cteLens(previewCte)] : []]) });
     if (!on) untrack(() => { if (!lsp) vw.dispatch(setDiagnostics(vw.state, [])); });
   });
 

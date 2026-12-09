@@ -1,0 +1,492 @@
+{
+ "label": "dbt docs",
+ "source": "Hand-curated from the dbt Jinja function reference, https://docs.getdbt.com/reference/dbt-jinja-functions (each entry links its page). Entries are keyed by the name as written in code; members use dotted names.",
+ "entries": {
+  "adapter": {
+   "kind": "variable",
+   "sig": "adapter",
+   "returns": "namespace",
+   "doc": "Database-agnostic wrapper around the warehouse connection: get_relation, get_columns_in_relation, dispatch, quote, create_schema and more.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.check_schema_exists": {
+   "kind": "function",
+   "sig": "adapter.check_schema_exists(database, schema)",
+   "returns": "bool",
+   "doc": "True when the schema exists.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.create_schema": {
+   "kind": "function",
+   "sig": "adapter.create_schema(relation)",
+   "returns": "None",
+   "doc": "Creates the schema (dataset on BigQuery) of the relation if it is missing.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.dispatch": {
+   "kind": "function",
+   "sig": "adapter.dispatch(macro_name, macro_namespace=None)",
+   "returns": "macro",
+   "doc": "Picks the implementation of a macro for the current adapter (bigquery__x, then default__x), honouring dispatch search order in dbt_project.yml.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/dispatch",
+   "example": "{{ return(adapter.dispatch('my_macro', 'my_pkg')(arg)) }}"
+  },
+  "adapter.drop_relation": {
+   "kind": "function",
+   "sig": "adapter.drop_relation(relation)",
+   "returns": "None",
+   "doc": "Drops the relation (table or view) in the warehouse.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.drop_schema": {
+   "kind": "function",
+   "sig": "adapter.drop_schema(relation)",
+   "returns": "None",
+   "doc": "Drops the schema of the relation and everything in it.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.expand_target_column_types": {
+   "kind": "function",
+   "sig": "adapter.expand_target_column_types(from_relation, to_relation)",
+   "returns": "None",
+   "doc": "Widens string columns in to_relation to fit the matching columns of from_relation.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.get_columns_in_relation": {
+   "kind": "function",
+   "sig": "adapter.get_columns_in_relation(relation)",
+   "returns": "list[Column]",
+   "doc": "Columns of a relation as Column objects (name, dtype, data_type, ...).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter",
+   "example": "{% for c in adapter.get_columns_in_relation(ref('x')) %}{{ c.name }}{% endfor %}"
+  },
+  "adapter.get_missing_columns": {
+   "kind": "function",
+   "sig": "adapter.get_missing_columns(from_relation, to_relation)",
+   "returns": "list[Column]",
+   "doc": "Columns present in from_relation and absent from to_relation.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.get_relation": {
+   "kind": "function",
+   "sig": "adapter.get_relation(database, schema, identifier)",
+   "returns": "Relation | None",
+   "doc": "Looks up a relation in the warehouse; None when it does not exist.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter",
+   "example": "{% set rel = adapter.get_relation(this.database, this.schema, 'x') %}"
+  },
+  "adapter.load_relation": {
+   "kind": "function",
+   "sig": "adapter.load_relation(relation)",
+   "returns": "Relation | None",
+   "doc": "Like get_relation, from an existing Relation object.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.quote": {
+   "kind": "function",
+   "sig": "adapter.quote(identifier)",
+   "returns": "str",
+   "doc": "Quotes an identifier with the warehouse's quote character.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "adapter.rename_relation": {
+   "kind": "function",
+   "sig": "adapter.rename_relation(from_relation, to_relation)",
+   "returns": "None",
+   "doc": "Renames a relation.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/adapter"
+  },
+  "as_bool": {
+   "kind": "filter",
+   "sig": "as_bool",
+   "returns": "filter -> bool",
+   "doc": "Filter that makes a rendered value a native bool, for configs set from Jinja.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/as_bool",
+   "example": "{{ var('flag') | as_bool }}"
+  },
+  "as_native": {
+   "kind": "filter",
+   "sig": "as_native",
+   "returns": "filter -> Any",
+   "doc": "Filter that turns a rendered value into its native Python type (literal_eval).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/as_native"
+  },
+  "as_number": {
+   "kind": "filter",
+   "sig": "as_number",
+   "returns": "filter -> number",
+   "doc": "Filter that makes a rendered value a native number.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/as_number"
+  },
+  "as_text": {
+   "kind": "filter",
+   "sig": "as_text",
+   "returns": "filter -> str",
+   "doc": "Filter that keeps a rendered value as a string.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/as_text"
+  },
+  "builtins": {
+   "kind": "variable",
+   "sig": "builtins",
+   "returns": "dict",
+   "doc": "The original ref, source and config, for a project that overrides them with its own macro.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/builtins",
+   "example": "{{ return(builtins.ref(model_name)) }}"
+  },
+  "config": {
+   "kind": "function",
+   "sig": "config(**kwargs)  |  config.get(name, default=None)  |  config.require(name)",
+   "returns": "'' (config); Any (get, require)",
+   "doc": "Sets this model's configuration at parse time (materialized, unique_key, tags, ...). In macros, config.get reads a value with a default and config.require raises when it is unset.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/config",
+   "example": "{{ config(materialized='incremental', unique_key='id') }}"
+  },
+  "database": {
+   "kind": "variable",
+   "sig": "database",
+   "returns": "str",
+   "doc": "Database (project on BigQuery) the current model builds into.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/database"
+  },
+  "dbt.concat": {
+   "kind": "function",
+   "sig": "dbt.concat(fields)",
+   "returns": "SQL expression",
+   "doc": "Concatenates a list of expressions.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.current_timestamp": {
+   "kind": "function",
+   "sig": "dbt.current_timestamp()",
+   "returns": "SQL expression",
+   "doc": "Current timestamp in the warehouse's syntax.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.date_trunc": {
+   "kind": "function",
+   "sig": "dbt.date_trunc(datepart, date)",
+   "returns": "SQL expression",
+   "doc": "Truncates a date or timestamp to datepart.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.dateadd": {
+   "kind": "function",
+   "sig": "dbt.dateadd(datepart, interval, from_date_or_timestamp)",
+   "returns": "SQL expression",
+   "doc": "Adds interval dateparts to a date or timestamp, in the warehouse's syntax.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.datediff": {
+   "kind": "function",
+   "sig": "dbt.datediff(first_date, second_date, datepart)",
+   "returns": "SQL expression",
+   "doc": "Number of dateparts from first_date to second_date.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.hash": {
+   "kind": "function",
+   "sig": "dbt.hash(field)",
+   "returns": "SQL expression",
+   "doc": "MD5 hash of a field, as a string.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.safe_cast": {
+   "kind": "function",
+   "sig": "dbt.safe_cast(field, type)",
+   "returns": "SQL expression",
+   "doc": "Cast that yields null instead of failing.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.split_part": {
+   "kind": "function",
+   "sig": "dbt.split_part(string_text, delimiter_text, part_number)",
+   "returns": "SQL expression",
+   "doc": "Part number part_number (1-based, negative from the end) of a delimited string.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt.type_string": {
+   "kind": "function",
+   "sig": "dbt.type_string()",
+   "returns": "str",
+   "doc": "Name of the warehouse's string type. Siblings: type_int, type_bigint, type_float, type_numeric, type_timestamp, type_boolean.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/cross-database-macros"
+  },
+  "dbt_version": {
+   "kind": "variable",
+   "sig": "dbt_version",
+   "returns": "str",
+   "doc": "Version of dbt running the project.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/dbt_version"
+  },
+  "debug": {
+   "kind": "function",
+   "sig": "debug()",
+   "returns": "''",
+   "doc": "Opens an ipdb debugger at this point of compilation (needs DBT_MACRO_DEBUGGING set).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/debug-method"
+  },
+  "doc": {
+   "kind": "function",
+   "sig": "doc(name)",
+   "returns": "str",
+   "doc": "Text of a {% docs name %} block, used in description: fields of .yml files.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/doc",
+   "example": "description: '{{ doc(\"orders\") }}'"
+  },
+  "env_var": {
+   "kind": "function",
+   "sig": "env_var(name, default=None)",
+   "returns": "str",
+   "doc": "Reads an environment variable. Fails to compile when it is unset and no default is given. Names prefixed DBT_ENV_SECRET are scrubbed from logs.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/env_var",
+   "example": "{{ env_var('DBT_USER', 'unknown') }}"
+  },
+  "exceptions": {
+   "kind": "variable",
+   "sig": "exceptions",
+   "returns": "namespace",
+   "doc": "Raises errors and warnings from Jinja: exceptions.raise_compiler_error(msg), exceptions.warn(msg).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/exceptions"
+  },
+  "exceptions.raise_compiler_error": {
+   "kind": "function",
+   "sig": "exceptions.raise_compiler_error(msg)",
+   "returns": "never returns",
+   "doc": "Stops compilation with msg as the error.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/exceptions",
+   "example": "{{ exceptions.raise_compiler_error('bad config: ' ~ x) }}"
+  },
+  "exceptions.warn": {
+   "kind": "function",
+   "sig": "exceptions.warn(msg)",
+   "returns": "'' (empty string)",
+   "doc": "Logs msg as a warning and continues (an error under --warn-error).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/exceptions"
+  },
+  "execute": {
+   "kind": "variable",
+   "sig": "execute",
+   "returns": "bool",
+   "doc": "False while dbt parses the project, True while it runs SQL. Guard run_query and other warehouse calls with it, since they return nothing at parse time.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/execute",
+   "example": "{% if execute %}{% set rows = run_query(q) %}{% endif %}"
+  },
+  "flags": {
+   "kind": "variable",
+   "sig": "flags",
+   "returns": "object",
+   "doc": "Command-line flags of the invocation: flags.FULL_REFRESH, flags.STORE_FAILURES, flags.WHICH (the command).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/flags",
+   "example": "{% if flags.FULL_REFRESH %} ... {% endif %}"
+  },
+  "fromjson": {
+   "kind": "function",
+   "sig": "fromjson(string, default=None)",
+   "returns": "Any",
+   "doc": "Parses a JSON string into a Python object; default on failure.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/fromjson"
+  },
+  "fromyaml": {
+   "kind": "function",
+   "sig": "fromyaml(string, default=None)",
+   "returns": "Any",
+   "doc": "Parses a YAML string into a Python object; default on failure.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/fromyaml"
+  },
+  "graph": {
+   "kind": "variable",
+   "sig": "graph",
+   "returns": "dict",
+   "doc": "The project graph: graph.nodes, graph.sources, graph.exposures, graph.metrics, keyed by unique_id. Populated only when execute is true.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/graph"
+  },
+  "invocation_id": {
+   "kind": "variable",
+   "sig": "invocation_id",
+   "returns": "str",
+   "doc": "UUID of this dbt invocation, shared by every node in the run.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/invocation_id"
+  },
+  "is_incremental": {
+   "kind": "function",
+   "sig": "is_incremental()",
+   "returns": "bool",
+   "doc": "True when the model is materialized as incremental, its table already exists in the warehouse, and the run is not --full-refresh. Wrap the filter that selects only new rows in it.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/is_incremental",
+   "example": "{% if is_incremental() %}\n  where updated_at > (select max(updated_at) from {{ this }})\n{% endif %}"
+  },
+  "load_result": {
+   "kind": "function",
+   "sig": "load_result(name)",
+   "returns": "{response, data, table} | None",
+   "doc": "Returns the result of the statement block with that name: response (adapter status), data (list of rows) and table (agate).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/statement-blocks",
+   "example": "{% set n = load_result('n')['data'][0][0] %}"
+  },
+  "local_md5": {
+   "kind": "function",
+   "sig": "local_md5(string)",
+   "returns": "str",
+   "doc": "MD5 hex digest of a string, computed locally (no warehouse call).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/local_md5"
+  },
+  "log": {
+   "kind": "function",
+   "sig": "log(msg, info=False)",
+   "returns": "'' (empty string)",
+   "doc": "Writes a message to the debug log, or to stdout as well when info=True.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/log",
+   "example": "{{ log('rows: ' ~ n, info=True) }}"
+  },
+  "model": {
+   "kind": "variable",
+   "sig": "model",
+   "returns": "dict",
+   "doc": "The node being compiled: name, unique_id, config, columns, raw_code, ...",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/model"
+  },
+  "modules": {
+   "kind": "variable",
+   "sig": "modules",
+   "returns": "namespace",
+   "doc": "Python modules usable from Jinja: modules.datetime, modules.pytz, modules.re, modules.itertools.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/modules",
+   "example": "{{ modules.datetime.date.today() }}"
+  },
+  "print": {
+   "kind": "function",
+   "sig": "print(msg)",
+   "returns": "'' (empty string)",
+   "doc": "Prints a message to stdout, regardless of log level flags.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/print"
+  },
+  "project_name": {
+   "kind": "variable",
+   "sig": "project_name",
+   "returns": "str",
+   "doc": "Name of the root project from dbt_project.yml.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/project_name"
+  },
+  "ref": {
+   "kind": "function",
+   "sig": "ref(model_name, v=None)  |  ref(package_name, model_name, v=None)",
+   "returns": "Relation",
+   "doc": "References another model, seed or snapshot. Returns the relation it builds, and records the dependency that orders the DAG. Pass v= to pin a model version.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/ref",
+   "example": "select * from {{ ref('stg_orders') }}"
+  },
+  "return": {
+   "kind": "function",
+   "sig": "return(data)",
+   "returns": "data",
+   "doc": "Ends the macro and hands data back to the caller as a Python object rather than rendered text, so lists and dicts survive.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/return",
+   "example": "{% do return(['a', 'b']) %}"
+  },
+  "run_query": {
+   "kind": "function",
+   "sig": "run_query(sql)",
+   "returns": "agate.Table | None",
+   "doc": "Runs a query against the warehouse and returns the result as an agate table. Returns None at parse time, so check execute first.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/run_query",
+   "example": "{% set r = run_query('select 1 as n') %}\n{% if execute %}{% set n = r.columns[0].values()[0] %}{% endif %}"
+  },
+  "run_started_at": {
+   "kind": "variable",
+   "sig": "run_started_at",
+   "returns": "datetime",
+   "doc": "UTC timestamp when the run started (Python datetime, use .strftime or .astimezone).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/run_started_at",
+   "example": "'{{ run_started_at.strftime(\"%Y-%m-%d\") }}'"
+  },
+  "schema": {
+   "kind": "variable",
+   "sig": "schema",
+   "returns": "str",
+   "doc": "Schema (dataset on BigQuery) the current model builds into.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/schema"
+  },
+  "selected_resources": {
+   "kind": "variable",
+   "sig": "selected_resources",
+   "returns": "list[str]",
+   "doc": "unique_ids of the nodes selected by --select / --exclude for this run.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/selected_resources"
+  },
+  "set": {
+   "kind": "function",
+   "sig": "set(value, default=None)",
+   "returns": "set",
+   "doc": "Converts an iterable to a Python set; default when it cannot.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/set"
+  },
+  "source": {
+   "kind": "function",
+   "sig": "source(source_name, table_name)",
+   "returns": "Relation",
+   "doc": "References a table declared in a sources: block of a .yml file, and records the source as an upstream of this model.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/source",
+   "example": "select * from {{ source('jaffle_shop', 'orders') }}"
+  },
+  "statement": {
+   "kind": "function",
+   "sig": "{% call statement(name=None, fetch_result=False, auto_begin=True) %} sql {% endcall %}",
+   "returns": "None (read with load_result)",
+   "doc": "Runs the SQL in the block against the warehouse. With a name and fetch_result=True the result can be read back with load_result(name).",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/statement-blocks",
+   "example": "{% call statement('n', fetch_result=True) %}select count(*) from t{% endcall %}"
+  },
+  "target": {
+   "kind": "variable",
+   "sig": "target",
+   "returns": "object",
+   "doc": "The connection dbt runs against: target.name, target.schema, target.type, target.threads, target.database (target.project on BigQuery), target.profile_name.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/target",
+   "example": "{% if target.name == 'prod' %} ... {% endif %}"
+  },
+  "this": {
+   "kind": "variable",
+   "sig": "this",
+   "returns": "Relation",
+   "doc": "The relation of the model being built (database.schema.identifier). Most useful in incremental models and hooks to query the existing table.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/this",
+   "example": "select max(updated_at) from {{ this }}"
+  },
+  "thread_id": {
+   "kind": "variable",
+   "sig": "thread_id",
+   "returns": "str",
+   "doc": "Name of the thread running the current node, such as Thread-1.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/thread_id"
+  },
+  "tojson": {
+   "kind": "function",
+   "sig": "tojson(value, default=None)",
+   "returns": "str",
+   "doc": "Serialises a value to a JSON string; default on failure.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/tojson"
+  },
+  "toyaml": {
+   "kind": "function",
+   "sig": "toyaml(value, default=None)",
+   "returns": "str",
+   "doc": "Serialises a value to a YAML string; default on failure.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/toyaml"
+  },
+  "var": {
+   "kind": "function",
+   "sig": "var(name, default=None)",
+   "returns": "Any",
+   "doc": "Reads a project variable from vars: in dbt_project.yml or --vars on the command line. Fails to compile when the variable is undefined and no default is given.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/var",
+   "example": "where event_date >= '{{ var(\"start_date\", \"2020-01-01\") }}'"
+  },
+  "zip": {
+   "kind": "function",
+   "sig": "zip(*args, default=None)",
+   "returns": "iterator",
+   "doc": "Python zip over the given iterables; default when an argument is not iterable.",
+   "url": "https://docs.getdbt.com/reference/dbt-jinja-functions/zip"
+  }
+ }
+}

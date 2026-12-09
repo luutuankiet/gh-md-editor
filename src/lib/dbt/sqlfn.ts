@@ -18,7 +18,7 @@ function load(): Promise<Catalog> {
   return catalog;
 }
 
-function inJinja(text: string, pos: number): boolean {
+export function inJinja(text: string, pos: number): boolean {
   const open = Math.max(text.lastIndexOf('{{', pos), text.lastIndexOf('{%', pos), text.lastIndexOf('{#', pos));
   if (open < 0) return false;
   const close = Math.max(text.lastIndexOf('}}', pos - 1), text.lastIndexOf('%}', pos - 1), text.lastIndexOf('#}', pos - 1));

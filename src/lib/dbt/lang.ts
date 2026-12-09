@@ -9,7 +9,8 @@ import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { publish, type LspDiagnostic } from '../lsp/diag-store.svelte';
 import { errorParts } from './errlinks';
 import { dbt } from './state.svelte';
-import { fnCard } from './sqlfn';
+import { fnCard, inJinja } from './sqlfn';
+import { docCardHtml, lookupDoc, type DocCatalog } from '../hover-docs';
 
 // --- Fusion: the same features through the node-owned dbt lsp connection (POST /api/dbt/lsp) -------------
 
@@ -381,6 +382,8 @@ export function dbtLanguage(path: string): Extension {
     destroy() { this.off(); if (this.timer) clearTimeout(this.timer); publish('dbt', path, []); }
   });
   const hover = hoverTooltip(async (view, pos) => {
+    // A dbt built-in under the pointer is dbtBuiltinHover's card, on every engine.
+    if (await builtinAt(view.state, pos)) return null;
     if (onFusion()) {
       const c = callAt(view.state.doc.toString(), pos);
       const r = await fusionLsp('textDocument/hover', path, lspPos(view.state, pos)).catch(() => null) as { contents?: string | { value?: string } } | null;
@@ -396,8 +399,45 @@ export function dbtLanguage(path: string): Extension {
     return { pos: c.nameFrom, end: c.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } };
   }, { hoverTime: 250 });
   // Compile-on-save is driven by CodeTab from the shell's gmd:saved event, after the write succeeds.
-  const theme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', maxHeight: '360px', overflow: 'auto', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' }, '.cm-dbt-hover pre.sig': { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono, monospace)' }, '.cm-dbt-hover a': { color: 'inherit' }, '.cm-dbt-hover ul': { margin: '2px 0 4px', paddingLeft: '18px' }, '.cm-dbt-hover table': { borderCollapse: 'collapse', margin: '4px 0' }, '.cm-dbt-hover th, .cm-dbt-hover td': { border: '1px solid rgba(128,128,128,0.35)', padding: '1px 6px', textAlign: 'left', verticalAlign: 'top' } });
-  return [plugin, hover, theme];
+  return [plugin, hover, hoverTheme];
+}
+
+const hoverTheme = EditorView.baseTheme({ '.cm-dbt-hover': { padding: '6px 10px', maxWidth: '460px', maxHeight: '360px', overflow: 'auto', fontSize: '12px', lineHeight: '1.45' }, '.cm-dbt-hover p': { margin: '4px 0 0' }, '.cm-dbt-hover .k': { opacity: '0.7' }, '.cm-dbt-hover pre.sig, .cm-dbt-hover pre.ex': { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono, monospace)' }, '.cm-dbt-hover pre.ex': { margin: '6px 0 0', padding: '4px 6px', background: 'rgba(128,128,128,0.12)', borderRadius: '3px' }, '.cm-dbt-hover a': { color: 'inherit' }, '.cm-dbt-hover ul': { margin: '2px 0 4px', paddingLeft: '18px' }, '.cm-dbt-hover table': { borderCollapse: 'collapse', margin: '4px 0' }, '.cm-dbt-hover th, .cm-dbt-hover td': { border: '1px solid rgba(128,128,128,0.35)', padding: '1px 6px', textAlign: 'left', verticalAlign: 'top' } });
+
+// --- dbt built-ins (ref, this, is_incremental(), adapter.*, ...): an offline card from the vendored builtins.json
+// (data from the dbt docs; the generator is not shipped). Needs no engine, so it is attached to every .sql file
+// of a dbt project, dbt off, core or Fusion.
+let builtins: Promise<DocCatalog> | null = null;
+const loadBuiltins = () => (builtins ??= import('./builtins.json').then((m) => (m.default ?? m) as DocCatalog));
+
+/** The built-in named at pos inside Jinja (the dotted member if catalogued, else its head), with its range. */
+export async function builtinAt(state: EditorState, pos: number): Promise<{ from: number; to: number; html: string } | null> {
+  const line = state.doc.lineAt(pos), s = line.text, i = pos - line.from;
+  let a = i, b = i;
+  while (a > 0 && /[\w.]/.test(s[a - 1])) a--;
+  while (b < s.length && /\w/.test(s[b])) b++;
+  if (a === b || !inJinja(state.doc.toString(), pos)) return null;
+  // Inside a string literal of the tag ('my_model' in ref('my_model')) is the ref card's, not ours.
+  const open = Math.max(s.lastIndexOf('{{', a), s.lastIndexOf('{%', a));
+  const q = s.slice(Math.max(open, 0), a).replace(/\\./g, '');
+  if (((q.match(/'/g)?.length ?? 0) % 2) || ((q.match(/"/g)?.length ?? 0) % 2)) return null;
+  const upto = s.slice(a, b), head = upto.split('.')[0];
+  const cat = await loadBuiltins();
+  const name = lookupDoc(cat, upto) ? upto : lookupDoc(cat, head) ? head : null;
+  if (!name) return null;
+  // A project macro of the same name is the user's own, and keeps the index card.
+  const idx = index;
+  if (idx?.macrosByName.get(name)?.some((m) => m.pkg === idx.project)) return null;
+  return { from: line.from + a, to: line.from + a + name.length, html: docCardHtml(name, lookupDoc(cat, name)!, cat.label) };
+}
+
+/** Hover cards for dbt built-ins. */
+export function dbtBuiltinHover(): Extension {
+  return [hoverTooltip(async (view, pos) => {
+    const b = await builtinAt(view.state, pos);
+    if (!b) return null;
+    return { pos: b.from, end: b.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = b.html; return { dom }; } };
+  }, { hoverTime: 250 }), hoverTheme];
 }
 
 // SQL function hover (signature, summary, docs link) when no dbt card applies.

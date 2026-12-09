@@ -207,7 +207,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     pushLog('[gh-md-editor] $ ' + st.argv.join(' '));
     try {
       const e = await startFusion({ argv: [...prefix, d.dbt], ws, env, args, onLog: (t) => pushLog(t),
-        onNote: (m) => { if (m.method === 'dbt/lspCompileComplete') pushLog('[fusion] compile complete: ' + (m.params?.models_count ?? '?') + ' models, ' + ((m.params?.errors || []).length) + ' errors'); },
+        onNote: (m) => { if (m.method === 'dbt/lspCompileComplete') { symbols = null; graphP = null; if (m.params?.models_count != null) { for (const w of compileWait.splice(0)) w(); } } if (m.method === 'dbt/lspCompileComplete') pushLog('[fusion] compile complete: ' + (m.params?.models_count ?? '?') + ' models, ' + ((m.params?.errors || []).length) + ' errors'); },
         onExit: () => { if (fus === e) { fus = null; graphP = null; if (st.state === 'ready') { st.state = 'error'; st.error = 'dbt lsp (Fusion) exited; restart dbt'; } pushLog('[gh-md-editor] dbt lsp connection closed'); } } });
       if (signal?.aborted) { e.close(); return cancelled(); }
       fus = e;
@@ -325,6 +325,8 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   // dbt_project.yml in ways partial parse misses) and restarts Fusion. Runs never pile up: a move while one
   // runs queues exactly one more. Armed while an engine is ready; stop() disarms.
   let gitW = null, gitSig = '', gitTimer = null, branchRun = null, branchAgain = false;
+  let compileWait = []; // Fusion: resolvers waiting for a compile that counted models (listNodes is empty before it)
+  let branchGen = 0, branchLast = null; // finished branch follows, so a poll that missed the short reparsing window still reloads
   const git = (args) => new Promise((r) => execFile('git', args, { cwd: ws, timeout: 5000 }, (e, out) => r(e ? '' : String(out).trim())));
   const headSig = async () => { const [b, c] = await Promise.all([git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['rev-parse', 'HEAD'])]); return c ? (b === 'HEAD' ? c.slice(0, 7) : b) + ' ' + c : ''; };
   function armGit() {
@@ -360,7 +362,9 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       if (fus) {
         const keep = gitW; gitW = null; // keep the watch across the Fusion restart
         stop(); st.error = null; await new Promise((r) => setTimeout(r, 400));
+        const compiled = new Promise((r) => { compileWait.push(r); setTimeout(r, 180000); });
         await start({});
+        if (fus) await compiled; // stay 'reparsing' until the new branch is compiled, so no view caches an empty graph
         if (gitW?.w) try { gitW.w.close(); } catch {}
         gitW = keep;
       } else if (child && st.ready) {
@@ -370,7 +374,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       pushLog('[gh-md-editor] reparse for branch ' + branch + ': ' + (Date.now() - t0) + ' ms');
       if (needsDeps()) pushLog('[gh-md-editor] branch ' + branch + ' needs dbt deps (packages changed)');
     } catch (e) { pushLog('[gh-md-editor] reparse for branch ' + branch + ' failed: ' + redact(e.message)); }
-    finally { symbols = null; graphP = null; st.reparse = null; touch(); }
+    finally { symbols = null; graphP = null; st.reparse = null; branchGen++; branchLast = branch; touch(); }
   }
 
   // Reparse on save: a saved project file (not build output, packages, logs or a venv) triggers one
@@ -543,7 +547,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     const prefix = (() => { try { return shellWords(s.launchPrefix || ''); } catch { return []; } })();
     const python = resolvePython(s);
     return JSON.parse(redact(JSON.stringify({
-      present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, error: st.error, engine: st.engine,
+      present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, branchGen, branchLast, error: st.error, engine: st.engine,
       dbtVersion: r?.dbtVersion || st.detect?.version || null, adapterType: r?.adapterType || null,
       project: r?.project || null, profile: r?.profile || null, target: r?.target || null,
       nodes: r?.nodes ?? null, counts: r?.counts || null, targets: r?.targets || [], caps: r?.caps || null,
@@ -575,7 +579,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     try {
       if (p === 'status' && req.method === 'GET') {
         const s = present() ? await readStore() : {};
-        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
+        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, branchGen, branchLast, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
       }
       if (p === 'info' && req.method === 'GET') return sendJson(res, 200, await info());
       if (p === 'logs' && req.method === 'GET') return sendJson(res, 200, { lines: log.slice(-Number(url.searchParams.get('tail') || 2000)) });

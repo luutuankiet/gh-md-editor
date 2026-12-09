@@ -1,5 +1,6 @@
 // dbt engine state for server mode. One status fetch at startup; nothing else runs until the user
 // starts dbt (choice toast, the dbt panel, or autoStart in the launch settings).
+import { tick } from 'svelte';
 import { DBT_API } from './api';
 import { choice, error as errorToast, progress } from '../toasts.svelte';
 
@@ -96,12 +97,17 @@ export const dbtWaitText = (what: string) => dbt.state === 'reparsing' && dbt.re
 // or the tab is hidden, set again when both hold. The server notices the checkout itself; this only
 // carries 'reparsing' and the return to 'ready' (which every view keys its reload on) to the browser.
 const LIVE = ['ready', 'reparsing', 'parsing', 'detecting'];
-let followTimer: ReturnType<typeof setInterval> | null = null, followArmed = false;
+let followTimer: ReturnType<typeof setInterval> | null = null, followArmed = false, followGen = -1;
 const following = () => LIVE.includes(dbt.state) && !document.hidden;
 async function followStatus() {
   if (!following()) return;
   try {
     const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
+    // A Fusion follow can finish between two polls: ready -> ready, but the counter moved. Show the
+    // reparsing state for one flush so every view still reloads on the return to ready.
+    const missed = followGen >= 0 && s.branchGen !== followGen && s.state === 'ready' && dbt.state === 'ready';
+    followGen = s.branchGen ?? 0;
+    if (missed) { dbt.reparse = s.branchLast || ''; dbt.state = 'reparsing'; await tick(); }
     dbt.reparse = s.reparse || '';
     if (s.state !== dbt.state) { dbt.state = s.state; if (s.state === 'ready') void refreshDbtInfo(); }
   } catch {}

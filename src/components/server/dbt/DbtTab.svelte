@@ -62,20 +62,20 @@
 
 <style>
   .dbtab { display: flex; flex-direction: column; height: 100%; font-size: 12px; }
-  .hd { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border, #444); flex-wrap: wrap; }
+  .hd { display: flex; align-items: center; gap: 8px; min-height: 38px; box-sizing: border-box; padding: 4px 12px; border-bottom: 1px solid var(--border, #444); flex-wrap: wrap; }
   .logo { display: inline-flex; align-items: center; gap: 4px; opacity: .75; padding-right: 8px; border-right: 1px solid var(--border, #444); }
   .logo b { font-size: 13px; }
-  .pill { padding: 1px 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); font-family: var(--mono, monospace); font-size: 11px; }
+  .pill { padding: 2px 6px; border-radius: 6px; font-weight: 500; background: var(--bg, transparent); box-shadow: 0 0 .5px #0006, 0 1px 2px #0000001f; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); font-family: var(--mono, monospace); font-size: 11px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, currentColor 40%, transparent); }
   .dot.s-ready { background: #2e9d48; } .dot.s-error { background: #d0453a; } .dot.s-parsing, .dot.s-detecting, .dot.s-deps { background: #c99a06; }
   .st { opacity: .7; }
   button, select { font: inherit; padding: 1px 8px; background: var(--bg-2, #2a2d2e); color: inherit; border: 1px solid var(--border, #444); border-radius: 3px; cursor: pointer; }
   button:disabled, select:disabled { opacity: .5; cursor: default; }
   .tg { display: inline-flex; align-items: center; gap: 4px; opacity: .85; }
-  .segs { display: inline-flex; margin-left: 8px; padding: 2px; gap: 2px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
-  .segs button { border: 1px solid transparent; background: none; border-radius: 4px; padding: 1px 10px; opacity: .7; }
+  .segs { display: inline-flex; margin-left: 8px; padding: 0; gap: 4px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .segs button { border: 1px solid transparent; background: none; border-radius: 8px; padding: 2px 8px; font-weight: 500; opacity: .7; }
   .segs button:hover { opacity: 1; }
-  .segs button.on { opacity: 1; border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 8%, transparent); }
+  .segs button.on { opacity: 1; border-color: color-mix(in srgb, currentColor 45%, transparent); background: var(--bg, color-mix(in srgb, currentColor 8%, transparent)); box-shadow: 0 0 .5px #0006, 0 1px 2px #0000002e; }
   .body { flex: 1; min-height: 0; position: relative; }
   .seg { position: absolute; inset: 0; overflow: auto; }
   .seg.hidden { display: none; }

@@ -29,8 +29,18 @@ export async function definitionAtAsync(path: string, state: EditorState, pos: n
     const r = await fusionLsp('textDocument/definition', path, lspPos(state, pos));
     const loc = (Array.isArray(r) ? r[0] : r) as LspLoc | null;
     const p = loc?.targetUri ?? loc?.uri, rg = loc?.targetSelectionRange ?? loc?.targetRange ?? loc?.range;
-    return p ? { path: p, line: (rg?.start.line ?? 0) + 1 } : null;
+    return p ? { path: p, line: (rg?.start.line ?? 0) + 1 } : await fusionRefFile(state, pos);
   } catch { return null; }
+}
+// dbt lsp resolves ref() only inside a model, not inside a macro body; the lineage graph still knows the file.
+async function fusionRefFile(state: EditorState, pos: number): Promise<Target | null> {
+  const c = callAt(state.doc.toString(), pos);
+  const a = c?.name === 'ref' ? c.args.filter((x) => !x.kw) : [];
+  const name = a.length >= 2 ? a[1].value : a[0]?.value;
+  if (!name) return null;
+  const j = await (await fetch(DBT_API + 'graph', { cache: 'no-cache' })).json() as { nodes?: { name: string; path?: string }[] };
+  const n = (j.nodes || []).find((x) => x.name === name && x.path);
+  return n?.path ? { path: n.path, line: 1 } : null;
 }
 // Fusion hover markdown: inline bold and code, "- " lists, "#" headings and pipe tables.
 function mdInline(s: string): string {

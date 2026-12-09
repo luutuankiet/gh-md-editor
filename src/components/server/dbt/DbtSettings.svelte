@@ -105,6 +105,8 @@
 </script>
 
 {#if present && shown.length}
+  <!-- The dbt panel's form writes the same file without telling this view: re-read on pointer entry too. -->
+  <div class="dbt-wrap" role="group" aria-label="dbt launch settings" onpointerenter={() => void refresh()}>
   <h2 class="cat-h" data-cat="dbt">dbt</h2>
   <div class="dbt-note">
     Launch settings for this workspace, shared with the dbt panel's <b>Launch settings</b> form. Stored outside the workspace{file ? ' in ' : ''}<code>{file}</code>; the User and Workspace tabs above do not apply to them, and a repo cannot change how dbt is launched.
@@ -142,6 +144,7 @@
       {#if err[f.key]}<div class="err">{err[f.key]}</div>{/if}
     </section>
   {/each}
+  </div>
 {/if}
 
 <style>

@@ -43,8 +43,9 @@ server (basedpyright was removed, see
 are `yaml`, `json`, `dockerfile`, `bash`, `gopls`, `rust-analyzer`, `svelte`,
 `html`, `css` (also SCSS and Less), `php` (intelephense), `lua`, `clangd` (C and
 C++; downloads through `uvx --from clangd`), `jdtls` (Java), `toml` (taplo),
-`terraform` and `perl` (Perl Navigator). `lua`, `terraform`, `gopls`, `jdtls`
-and `rust-analyzer` are PATH only. `rust-analyzer` and `jdtls` are
+`terraform` and `perl` (Perl Navigator). `lua`, `terraform`, `toml`, `gopls`,
+`jdtls` and `rust-analyzer` are PATH only (`toml` because the npm `@taplo/cli`
+build has no language server in it; the current `jdtls` snapshot needs Java 25). `rust-analyzer` and `jdtls` are
 `explicitOnly`: never offered for an open file, started from the palette or
 the panel, because each costs seconds and hundreds of MB. `jdtls` gets its
 `-data` index folder from `argsFor(folderAbs)`, one per project under

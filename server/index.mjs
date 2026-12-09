@@ -4290,7 +4290,7 @@ const LSP_KINDS = {
     // the cache, so two projects never share or lock one index.
     argsFor: (folderAbs) => ['-data', path.join(CACHE_HOME, 'jdtls', crypto.createHash('sha1').update(folderAbs).digest('hex').slice(0, 16))],
     lookup: ['path'],
-    install: 'brew install jdtls, or the snapshot tarball from download.eclipse.org/jdtls (needs Java 21+)',
+    install: 'brew install jdtls, or the snapshot tarball from download.eclipse.org/jdtls (the current snapshot needs Java 25; point JAVA_HOME at it)',
     // A JVM: seconds to start and several hundred MB. Never offered for an
     // open file; started from the palette or the panel only.
     explicitOnly: true,
@@ -4306,8 +4306,10 @@ const LSP_KINDS = {
     globs: {},
     bin: 'taplo',
     args: ['lsp', 'stdio'],
-    lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', '@taplo/cli', 'taplo', 'lsp', 'stdio'], package: '@taplo/cli' },
+    // PATH only: the npm @taplo/cli build ships without the language server
+    // ("the LSP is not part of this build"), so an npx fallback would never start.
+    lookup: ['path'],
+    install: 'cargo install taplo-cli --locked --features lsp, or the release binary from github.com/tamasfe/taplo',
     sections: ['evenBetterToml'],
     defaults: {},
   },

@@ -7,7 +7,7 @@
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
   import { choice } from '../../../lib/toasts.svelte';
-  import { dbtIcon } from '../../../lib/dbt/icons';
+  import { dbtIcon, matPill } from '../../../lib/dbt/icons';
   import { requestPreview } from '../../../lib/dbt/state.svelte';
   let { visible = false }: { visible?: boolean } = $props();
 
@@ -268,10 +268,10 @@
           {#if pos[n.id]}
             {@const ic = dbtIcon(n.type)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; width: {wOf(n.id)}px; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
+            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; --tile: {ic.tile}; width: {wOf(n.id)}px; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
               <span class="ic">{@html ic.svg}<i>{ic.abbr}</i></span>
               <span class="txt"><span class="nm">{label(n)}</span>{#if prefs.showTags && n.tags?.length}<span class="tags">{#each n.tags as t}<em>{t}</em>{/each}</span>{/if}</span>
-              {#if prefs.showMat && n.mat}<span class="mat">{n.mat}</span>{/if}
+              {#if prefs.showMat && n.mat}{@const mp = matPill(n.mat)}<span class="mat" style="background: {mp.bg}; border-color: {mp.border}">{mp.label}</span>{/if}
             </div>
           {/if}
         {/each}
@@ -328,12 +328,12 @@
   .card.focus { border-color: color-mix(in srgb, currentColor 70%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent), 0 3px 10px rgba(0, 0, 0, .3); }
   .card.picked { border-color: var(--tc); box-shadow: 0 0 0 1px var(--tc), 0 3px 10px rgba(0, 0, 0, .3); }
   .card.dim { opacity: .22; }
-  .ic { flex: none; width: 30px; height: 32px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: color-mix(in srgb, var(--tc) 22%, transparent); color: var(--tc); border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent); }
+  .ic { flex: none; width: 30px; height: 32px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: var(--tile); color: #1c1a19; }
   .ic i { font-style: normal; font-size: 8px; font-weight: 600; letter-spacing: .3px; font-family: var(--mono, monospace); }
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .nm { font-weight: 500; }
   .tags { display: flex; gap: 3px; overflow: hidden; } .tags em { font-style: normal; font-size: 9.5px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, currentColor 12%, transparent); opacity: .85; }
-  .mat { position: absolute; right: 8px; top: -9px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 4px; background: #4b3fd6; color: #fff; }
+  .mat { position: absolute; right: 8px; top: -9px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 6px; border: 1px solid; color: #f6f6f6; }
   .menu { position: absolute; z-index: 30; min-width: 200px; padding: 4px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); display: flex; flex-direction: column; }
   .menu button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: 4px; }
   .menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent, #4f9fe0) 25%, transparent); }

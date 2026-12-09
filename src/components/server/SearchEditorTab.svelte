@@ -5,15 +5,16 @@
   // come for free.
   //
   // The text of a result or context line can be edited; Save (Ctrl/Cmd+S)
-  // writes the edited lines back into their files. Headers, line numbers and
-  // line breaks are fixed, so the document keeps one line per file line and
-  // every doc line keeps pointing at the file line it came from.
+  // writes the edited lines back into their files. Headers and line numbers
+  // are fixed. Enter inside a result line adds a continuation row under it
+  // (marked '+'); the result line and its rows are written back as one file
+  // line holding line breaks, so the file grows by those lines.
   //
   // The tab holds only the query. Results are re-derived on every mount (a
   // reload, a tab switch back) from /api/search, never cached.
   import { onDestroy, onMount, untrack } from 'svelte';
   import { EditorView, Decoration, WidgetType, keymap, drawSelection, type DecorationSet } from '@codemirror/view';
-  import { Annotation, ChangeSet, EditorState, Transaction, StateEffect, StateField, type ChangeSpec, type Range } from '@codemirror/state';
+  import { Annotation, ChangeSet, EditorSelection, EditorState, Transaction, type SelectionRange, StateEffect, StateField, type ChangeSpec, type Range } from '@codemirror/state';
   import { codeFolding, foldGutter, foldKeymap, foldService, foldAll, unfoldAll } from '@codemirror/language';
   import { highlightTree } from '@lezer/highlight';
   import type { LanguageSupport } from '@codemirror/language';
@@ -71,8 +72,25 @@
   // pre and orig are set on lines that can be edited: the length of the
   // line-number prefix, and the file line's text as the search saw it. A
   // line shown cut down (a window into a long line) has neither.
-  type LineRef = { path: string; line: number; col?: [number, number]; pre?: number; orig?: string };
+  // cont: a row added by Enter under an editable line; it points at that
+  // line's own entry and is written back as part of it.
+  type LineRef = { path: string; line: number; col?: [number, number]; pre?: number; orig?: string; cont?: LineRef };
   let lineMap: Array<LineRef | null> = [];
+  // Doc line of the editable line that doc line n belongs to (n itself unless n is a continuation row).
+  const headLine = (n: number) => { while (n > 1 && lineMap[n]?.cont) n--; return n; };
+  // An editable line's text as it would be written: its own text plus its continuation rows.
+  function entryText(doc: EditorState['doc'], n: number): string {
+    const m = lineMap[n]!;
+    let t = doc.line(n).text.slice(m.pre);
+    for (let k = n + 1; k <= doc.lines && lineMap[k]?.cont === m; k++) t += '\n' + doc.line(k).text;
+    return t;
+  }
+  // The doc line of every editable line in `refs`, in document order.
+  function linesOf(refs: Set<LineRef>): Array<[number, LineRef]> {
+    const out: Array<[number, LineRef]> = [];
+    if (refs.size) lineMap.forEach((m, n) => { if (m && refs.has(m)) out.push([n, m]); });
+    return out;
+  }
   // Marks the document's own writes (the results streaming in), which the
   // edit filter lets through.
   const own = Annotation.define<boolean>();
@@ -121,9 +139,11 @@
     provide: (f) => EditorView.decorations.from(f),
   });
 
-  // Edits are kept to the text of editable lines. Anything else in a user
-  // change (a line number, a header, a line break) is dropped, so a Replace
-  // All over the whole document touches only result text.
+  // Edits are kept to the text of editable lines and their continuation
+  // rows. Anything else in a user change (a line number, a header, a break
+  // between two results) is dropped, so a Replace All over the whole
+  // document touches only result text. A line break inside one result is
+  // kept: it adds a continuation row.
   const editFilter = EditorState.transactionFilter.of((tr) => {
     if (!tr.docChanged || tr.annotation(own)) return tr;
     const doc = tr.startState.doc;
@@ -131,8 +151,10 @@
     let dropped = false;
     tr.changes.iterChanges((fromA, toA, _fb, _tb, ins) => {
       const ln = doc.lineAt(fromA);
-      const m = lineMap[ln.number];
-      if (ins.lines > 1 || toA > ln.to || !m || m.pre == null || fromA < ln.from + m.pre) { dropped = true; return; }
+      const h = headLine(ln.number);
+      const m = lineMap[h];
+      const ok = !!m && m.pre != null && m.orig != null && (h !== ln.number || fromA >= ln.from + m.pre) && headLine(doc.lineAt(toA).number) === h;
+      if (!ok) { dropped = true; return; }
       kept.push({ from: fromA, to: toA, insert: ins });
     });
     if (!dropped) return tr;
@@ -144,33 +166,86 @@
   // Doc lines whose text differs from the file. Recomputed for the lines a
   // change touched; `recheck` asks for every line after a save.
   const recheck = StateEffect.define<null>();
+  // Holds the editable lines (their LineRef, which a doc line number is not:
+  // continuation rows move every line under them) whose text differs from
+  // the file.
   const isDirty = (doc: EditorState['doc'], n: number) => {
     const m = lineMap[n];
-    return !!m && m.orig != null && m.pre != null && doc.line(n).text.slice(m.pre) !== m.orig;
+    return !!m && m.orig != null && m.pre != null && entryText(doc, n) !== m.orig;
   };
+  // Keeps lineMap and the file header lines in step with rows added or
+  // removed by a user change. The edit filter has already confined every
+  // change to one editable line and its rows, so the rows a change adds or
+  // removes are always that line's own continuation rows.
+  function spliceRows(tr: Transaction) {
+    const doc = tr.startState.doc;
+    const list: Array<[number, number]> = [];
+    tr.changes.iterChanges((fromA, toA, _fb, _tb, ins) => {
+      const s = doc.lineAt(fromA).number;
+      const delta = ins.lines - 1 - (doc.lineAt(toA).number - s);
+      if (delta) list.push([s, delta]);
+    });
+    if (!list.length) return;
+    // Bottom up, so each change's old line numbers still hold.
+    for (const [s, delta] of list.reverse()) {
+      const at = lineMap[s];
+      const head = at?.cont ?? at;
+      if (!head) continue;
+      if (delta > 0) lineMap.splice(s + 1, 0, ...Array.from({ length: delta }, () => ({ path: head.path, line: head.line, cont: head })));
+      else lineMap.splice(s + 1, -delta);
+      for (const f of fileHeads) if (f.ln > s) f.ln += delta;
+    }
+    headIndex.clear();
+    fileHeads.forEach((f, i) => headIndex.set(f.ln, i));
+  }
   const dirtyDeco = Decoration.line({ class: 'cm-se-dirty' });
-  const dirtyField = StateField.define<Set<number>>({
+  class ContWidget extends WidgetType {
+    w: number;
+    constructor(w: number) { super(); this.w = w; }
+    eq(o: ContWidget) { return o.w === this.w; }
+    toDOM() {
+      const s = document.createElement('span');
+      s.className = 'cm-se-lno';
+      s.textContent = '+'.padStart(this.w - 2) + '  ';
+      return s;
+    }
+  }
+  const dirtyField = StateField.define<Set<LineRef>>({
     create: () => new Set(),
     update(set, tr) {
       if (tr.effects.some((e) => e.is(clearDecos))) return new Set();
       if (tr.effects.some((e) => e.is(recheck))) {
-        const next = new Set<number>();
-        for (const n of set) if (isDirty(tr.state.doc, n)) next.add(n);
+        const next = new Set<LineRef>();
+        for (const [n, m] of linesOf(set)) if (isDirty(tr.state.doc, n)) next.add(m);
         return next;
       }
       if (!tr.docChanged || tr.annotation(own)) return set;
+      spliceRows(tr);
       const next = new Set(set);
       tr.changes.iterChangedRanges((_fa, _ta, fromB, toB) => {
         const doc = tr.state.doc;
         for (let n = doc.lineAt(fromB).number, end = doc.lineAt(toB).number; n <= end; n++) {
-          if (isDirty(doc, n)) next.add(n); else next.delete(n);
+          const h = headLine(n);
+          const m = lineMap[h];
+          if (!m || m.pre == null || m.orig == null) continue;
+          if (isDirty(doc, h)) next.add(m); else next.delete(m);
         }
       });
       return next;
     },
   });
-  const dirtyDecos = EditorView.decorations.compute([dirtyField], (state) =>
-    Decoration.set([...state.field(dirtyField)].sort((a, b) => a - b).map((n) => dirtyDeco.range(state.doc.line(n).from))));
+  const dirtyDecos = EditorView.decorations.compute([dirtyField], (state) => {
+    const set = state.field(dirtyField);
+    const out: Range<Decoration>[] = [];
+    lineMap.forEach((m, n) => {
+      if (!m || n > state.doc.lines) return;
+      const head = m.cont ?? m;
+      const from = state.doc.line(n).from;
+      if (set.has(head)) out.push(dirtyDeco.range(from));
+      if (m.cont) out.push(Decoration.widget({ widget: new ContWidget(m.cont.pre ?? 0), side: -1 }).range(from));
+    });
+    return Decoration.set(out, true);
+  });
 
   // Each file's results fold under its header line, as in VS Code.
   const foldFiles = foldService.of((state, from, to) => {
@@ -231,6 +306,71 @@
     return true;
   }
 
+  // Every search match's range, in document order.
+  function matchRanges(state: EditorState): Array<[number, number]> {
+    const out: Array<[number, number]> = [];
+    state.field(decoField, false)?.between(0, state.doc.length, (from, to, d) => { if (d.spec.class === 'cm-se-match') out.push([from, to]); });
+    return out.sort((a, b) => a[0] - b[0]);
+  }
+
+  // Doc range [from, to] of the editable text doc line n belongs to, or null.
+  function editableSpan(state: EditorState, n: number): [number, number] | null {
+    const h = headLine(n);
+    const m = lineMap[h];
+    if (!m || m.pre == null || m.orig == null) return null;
+    let last = h;
+    while (last < state.doc.lines && lineMap[last + 1]?.cont === m) last++;
+    return [state.doc.line(h).from + m.pre, state.doc.line(last).to];
+  }
+
+  // Ctrl/Cmd+Shift+L. With no selection, or with a search match selected, it
+  // selects every search match, as VS Code's search editor does. Any other
+  // selected text selects each occurrence of that text inside result text,
+  // so every cursor it makes can edit.
+  function selectAllMatches(v: EditorView): boolean {
+    const st = v.state;
+    const sel = st.selection.main;
+    const hits = matchRanges(st);
+    let ranges: Array<[number, number]>;
+    if (sel.empty || hits.some(([a, b]) => a === sel.from && b === sel.to)) ranges = hits;
+    else {
+      const needle = st.sliceDoc(sel.from, sel.to);
+      ranges = [];
+      for (let n = 1; n <= st.doc.lines; n++) {
+        const span = editableSpan(st, n);
+        if (!span || headLine(n) !== n) continue;
+        const text = st.sliceDoc(span[0], span[1]);
+        for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) ranges.push([span[0] + i, span[0] + i + needle.length]);
+      }
+    }
+    if (!ranges.length) return true;
+    // The main selection stays where it was when it is one of them.
+    const main = Math.max(0, ranges.findIndex(([a, b]) => a === sel.from && b === sel.to));
+    v.dispatch({ selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b)), main), scrollIntoView: true, userEvent: 'select' });
+    return true;
+  }
+
+  // Enter: a line break at each cursor inside result text, carrying over the
+  // leading whitespace of the code line it breaks. Other cursors stay put.
+  function newlineInResults(v: EditorView): boolean {
+    const st = v.state;
+    const inside = (r: SelectionRange) => {
+      const span = editableSpan(st, st.doc.lineAt(r.from).number);
+      return !!span && r.from >= span[0] && r.to <= span[1];
+    };
+    if (!st.selection.ranges.some(inside)) return true;
+    v.dispatch(st.changeByRange((r) => {
+      if (!inside(r)) return { range: r };
+      const ln = st.doc.lineAt(r.from);
+      const m = lineMap[ln.number];
+      const start = ln.from + (m && !m.cont ? m.pre ?? 0 : 0);
+      const indent = /^[ \t]*/.exec(st.sliceDoc(start, r.from))![0];
+      const insert = '\n' + indent;
+      return { changes: { from: r.from, to: r.to, insert }, range: EditorSelection.cursor(r.from + insert.length) };
+    }), { scrollIntoView: true, userEvent: 'input' });
+    return true;
+  }
+
   function toggleContext() {
     commit({ context: (draft.context ?? DEFAULT_CONTEXT) ? 0 : DEFAULT_CONTEXT });
   }
@@ -268,11 +408,10 @@
     const byPath = new Map<string, Edit[]>();
     const add = (path: string, e: Edit) => { const list = byPath.get(path) ?? []; list.push(e); byPath.set(path, list); };
     const shownKeys = new Set<string>();
-    for (const n of [...set].sort((a, b) => a - b)) {
-      const m = lineMap[n];
-      if (!m || m.pre == null || m.orig == null) continue;
+    for (const [n, m] of linesOf(set)) {
+      if (m.pre == null || m.orig == null) continue;
       shownKeys.add(heldKey(m));
-      add(m.path, { n, line: m.line, from: m.orig, to: v.state.doc.line(n).text.slice(m.pre) });
+      add(m.path, { n, line: m.line, from: m.orig, to: entryText(v.state.doc, n) });
     }
     for (const h of waiting) if (!shownKeys.has(heldKey(h))) add(h.path, { line: h.line, from: h.orig, to: h.to, held: h });
     saving = true;
@@ -285,7 +424,12 @@
     // Lines now in the file (or in its open tab): their shown text becomes the
     // new original, so they stop reading as edited.
     const landedHeld = new Set<Held>();
-    const landed = (l: Edit) => {
+    // Per file: [file line, lines it grew by] for each written line that now
+    // holds line breaks; every later line of that file moved down.
+    const grew = new Map<string, Array<[number, number]>>();
+    const landed = (path: string, l: Edit) => {
+      const extra = l.to.split('\n').length - 1;
+      if (extra) { const g = grew.get(path) ?? []; g.push([l.line, extra]); grew.set(path, g); }
       if (l.held) { landedHeld.add(l.held); return; }
       const m = l.n == null ? null : lineMap[l.n];
       if (m) m.orig = l.to;
@@ -300,7 +444,8 @@
         for (const l of lines) {
           const idx = (l.line - 1) * 2;
           if (parts[idx] !== l.from) { skips.push({ path, line: l.line, why: 'the open tab has different text on this line' }); continue; }
-          parts[idx] = l.to;
+          // Added rows take the file's own line break.
+          parts[idx] = l.to.split('\n').join(parts[idx + 1] || parts[idx - 1] || '\n');
           ok.push(l);
         }
         if (!ok.length) continue;
@@ -308,7 +453,7 @@
         // is not saved: saving would also write edits nobody asked to write.
         const hadEdits = tabDirty(path);
         setTabText(path, parts.join(''));
-        ok.forEach(landed);
+        ok.forEach((l) => landed(path, l));
         if (hadEdits) { inTabs += ok.length; inTabFiles.add(path); continue; }
         if (await saveViaTabAndWait(path)) { written += ok.length; writtenFiles.add(path); }
         else { inTabs += ok.length; inTabFiles.add(path); }
@@ -324,7 +469,7 @@
           for (const l of lines) {
             const why = r.error ?? bad.get(l.line);
             if (why) skips.push({ path: r.path, line: l.line, why });
-            else { landed(l); written++; writtenFiles.add(r.path); }
+            else { landed(r.path, l); written++; writtenFiles.add(r.path); }
           }
         }
       }
@@ -343,6 +488,17 @@
     }
     const note = parts.join('. ') + '.';
     if (landedHeld.size) waiting = waiting.filter((h) => !landedHeld.has(h));
+    // Lines under a written line that grew now sit lower in the file; move
+    // what this editor points at with them, so a later write lands right.
+    if (grew.size) {
+      const shift = (e: { path: string; line: number }) => {
+        for (const [at, k] of grew.get(e.path) ?? []) if (e.line > at) e.line += k;
+      };
+      const seen = new Set<LineRef>();
+      for (const m of lineMap) { const h = m?.cont ?? m; if (h && !seen.has(h)) { seen.add(h); shift(h); } }
+      for (const m of lineMap) if (m?.cont) m.line = m.cont.line;
+      waiting.forEach(shift);
+    }
     if (view !== v) return true;
     v.dispatch({ effects: recheck.of(null) });
     // Nothing left unsaved: search again so the results show the files as
@@ -367,9 +523,8 @@
   const heldKey = (e: { path: string; line: number }) => `${e.path}\n${e.line}`;
   function pendingEdits(v: EditorView): Held[] {
     const out: Held[] = [];
-    for (const n of [...v.state.field(dirtyField)].sort((a, b) => a - b)) {
-      const m = lineMap[n];
-      if (m && m.pre != null && m.orig != null) out.push({ path: m.path, line: m.line, orig: m.orig, to: v.state.doc.line(n).text.slice(m.pre) });
+    for (const [n, m] of linesOf(v.state.field(dirtyField))) {
+      if (m.pre != null && m.orig != null) out.push({ path: m.path, line: m.line, orig: m.orig, to: entryText(v.state.doc, n) });
     }
     return out;
   }
@@ -663,10 +818,15 @@
           wordOccurrences(),
           overviewRuler([matchTicks]),
           keymap.of([
-            // Enter is swallowed: result lines are editable and a line break
-            // cannot be written, so it neither adds a line nor opens the file.
-            // Mod+Enter opens, beside F12, a double-click and Mod+click.
-            { key: 'Enter', run: () => true },
+            // Enter breaks the line at every cursor inside result text (a
+            // continuation row, written back with it); elsewhere it does
+            // nothing, and never opens the file. Mod+Enter opens, beside
+            // F12, a double-click and Mod+click.
+            { key: 'Enter', run: newlineInResults },
+            // VS Code's Select All Matches (Ctrl/Cmd+Shift+L); Shift+D is the
+            // same chord the other editors bind to select all occurrences.
+            { key: 'Mod-Shift-l', preventDefault: true, run: selectAllMatches },
+            { key: 'Mod-Shift-d', preventDefault: true, run: selectAllMatches },
             { key: 'Mod-Enter', run: (v) => openAt(v.state.selection.main.head) },
             { key: 'F12', run: (v) => openAt(v.state.selection.main.head) },
             // VS Code's search editor keys: F4 selects matches (context lines

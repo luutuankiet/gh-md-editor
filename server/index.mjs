@@ -2197,7 +2197,8 @@ async function apiReplace(req, res) {
 //
 // Each edited line names the text the search showed (from) and the text to
 // write (to). A line whose text on disk is no longer `from` is skipped, never
-// overwritten: the file changed since the search ran. Line endings, including
+// overwritten: the file changed since the search ran. A `to` holding line
+// breaks writes several lines in place of one. Line endings, including
 // a missing final newline, are kept as they are.
 
 async function editLinesInFile(rel, lines) {
@@ -2215,11 +2216,12 @@ async function editLinesInFile(rel, lines) {
     const idx = (l.line - 1) * 2;
     let reason = null;
     if (!Number.isInteger(l.line) || l.line < 1 || typeof l.from !== 'string' || typeof l.to !== 'string') reason = 'malformed edit';
-    else if (/[\r\n]/.test(l.to)) reason = 'a line break cannot be written';
     else if (idx >= parts.length) reason = 'the file is now shorter';
     else if (parts[idx] !== l.from) reason = 'the line changed on disk since the search';
     if (reason) { skippedLines.push({ line: l.line, reason }); continue; }
-    parts[idx] = l.to;
+    // A line that now holds line breaks becomes several lines, each ended
+    // with this file's own break; the lines after it move down.
+    parts[idx] = l.to.split(/\r\n|\n|\r/).join(parts[idx + 1] || parts[idx - 1] || '\n');
     changed++;
   }
   if (changed) {

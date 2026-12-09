@@ -983,6 +983,16 @@
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
   import { dbt, dbtBoot, dbtPreview } from '../lib/dbt/state.svelte';
+  // A dbt model open in a code tab gets Query and Compiled SQL icons at the right of its group's tab
+  // bar, as in the dbt VS Code extension. The open CodeTab acts on them (it holds the buffer and the
+  // selection); same test as its own dbtSql.
+  const dbtModelTab = (t: { path: string; kind?: string; untitled?: boolean; ro?: boolean; error?: string } | null) =>
+    !!t && dbt.present && dbt.state === 'ready' && t.kind === 'code' && !t.untitled && !t.ro && !t.error
+    && /\.sql$/i.test(t.path) && !t.path.startsWith('/') && !t.path.includes(':') && !/(^|\/)macros\//.test(t.path);
+  function dbtTabAction(e: MouseEvent, path: string, action: 'query' | 'compiled') {
+    const group = (e.currentTarget as HTMLElement).closest('section.group');
+    window.dispatchEvent(new CustomEvent('gmd:dbt-tab-action', { detail: { path, group, action: action === 'compiled' && e.altKey ? 'pane' : action } }));
+  }
   import { untrack } from 'svelte';
   import { COMPILED_PREFIX, compiledTabKey, compiledSource, compiledTabName, compiledText } from '../lib/dbt/compiled-tab.svelte';
 
@@ -3245,6 +3255,16 @@
               {#if (dragSrc || pathDrag) && dropTarget?.groupId === g.id && dropIndex === g.tabs.length}
                 <span class="tab-caret"></span>
               {/if}
+              {#if at && dbtModelTab(at)}
+                <div class="tab-actions">
+                  <button type="button" class="tab-action" title="Query: run this model against the warehouse with a row limit (the selection if there is one)" aria-label="Query model" onclick={(e) => dbtTabAction(e, at.path, 'query')}>
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12H2V2zm1 1v2.5h10V3H3zm0 3.5V9h4V6.5H3zm5 0V9h5V6.5H8zM3 10v3h4v-3H3zm5 0v3h5v-3H8z"/></svg>
+                  </button>
+                  <button type="button" class="tab-action" title="Compiled SQL: open it in its own tab (refreshes on save). Alt+click: side pane with run-mode controls" aria-label="Show compiled SQL" onclick={(e) => dbtTabAction(e, at.path, 'compiled')}>
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4.7 4.3 5.4 5 2.4 8l3 3-.7.7L1 8l3.7-3.7zm6.6 0L15 8l-3.7 3.7-.7-.7 3-3-3-3 .7-.7zM9.6 2.5l.9.3-4.1 10.7-.9-.3 4.1-10.7z"/></svg>
+                  </button>
+                </div>
+              {/if}
             </div>
             {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled')}
               <!-- Synthetic tabs (untitled:, diff, compare, merge) key on ':'
@@ -3884,6 +3904,26 @@
   /* Wraps like VS Code with wrapTabs on: never a horizontal scrollbar, at most
      three 30px rows, then it scrolls vertically inside itself. border-box is
      global, so the 1px bottom border is added on top of the three rows. */
+  .tab-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 6px;
+  }
+  .tab-action {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #c5c5c5;
+    cursor: pointer;
+  }
+  .tab-action:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
   .tabstrip {
     flex: 0 0 auto;
     display: flex;

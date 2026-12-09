@@ -31,7 +31,9 @@
   import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
-  import { dbt } from '../../lib/dbt/state.svelte';
+  import { dbt, requestPreview } from '../../lib/dbt/state.svelte';
+  import { cteLens } from '../../lib/dbt/cte-lens';
+  import { cteQuery } from '../../lib/dbt/cte';
   import { dbtLanguage, definitionAtAsync as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
@@ -617,6 +619,27 @@
   });
   // Compiled SQL opens as its own read-only editor tab (App-server owns it); Alt+click keeps the side pane with the run-mode controls.
   function openCompiledTab() { window.dispatchEvent(new CustomEvent('gmd:dbt-open-compiled', { detail: { path: gitPath } })); }
+  // Preview CTE (the CodeLens above each CTE): the CTEs up to `name`, taken from the model's source
+  // with its config/set tags kept, so the server compiles the snippet in the model's context.
+  function previewCte(name: string, vw: EditorView) {
+    const text = vw.state.doc.toString();
+    const q = cteQuery(text, name, true);
+    if (q) requestPreview(gitPath, text, q, 'CTE ' + name);
+  }
+  function selectedText() { const r = view?.state.selection.main; return r && !r.empty ? view!.state.sliceDoc(r.from, r.to) : ''; }
+  // The editor tab bar's dbt actions (Query, Compiled SQL) live in App-server; they name the tab's
+  // path and the editor group element, so a file open in two groups answers only in the clicked one.
+  $effect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { path: string; group: Element | null; action: 'query' | 'compiled' | 'pane' };
+      if (!dbtSql || d.path !== viewKey || !d.group || !host || !d.group.contains(host)) return;
+      if (d.action === 'query') requestPreview(gitPath, value, selectedText());
+      else if (d.action === 'pane') setCompiled(!compiledOpen);
+      else openCompiledTab();
+    };
+    window.addEventListener('gmd:dbt-tab-action', on);
+    return () => window.removeEventListener('gmd:dbt-tab-action', on);
+  });
   function setCompiled(on: boolean) { compiledOpen = on; try { if (on) localStorage.setItem(compiledKey(), '1'); else localStorage.removeItem(compiledKey()); } catch {} }
 
   let host: HTMLDivElement;
@@ -1045,7 +1068,7 @@
     const p = gitPath;
     const vw = view;
     if (!vw) return;
-    vw.dispatch({ effects: dbtLangCompartment.reconfigure(on ? dbtLanguage(p) : []) });
+    vw.dispatch({ effects: dbtLangCompartment.reconfigure(on ? [dbtLanguage(p), cteLens(previewCte)] : []) });
     if (!on) untrack(() => { if (!lsp) vw.dispatch(setDiagnostics(vw.state, [])); });
   });
 
@@ -2077,7 +2100,6 @@
       {/each}
     </div>
     {#if dbtSql}
-      <button type="button" class="lang-picker dbt-compile" class:on={compiledOpen} title="Open the compiled SQL in its own tab (refreshes on save). Alt+click: side pane with run-mode controls" onclick={(e) => e.altKey ? setCompiled(!compiledOpen) : openCompiledTab()}>Compile</button>
       <button type="button" class="lang-picker dbt-compile" title="Show this model's lineage" onclick={() => { dbt.focus = gitPath; dbt.openLineage++; }}>Lineage</button>
     {/if}
     <button
@@ -2094,7 +2116,7 @@
     <div class="code-host" bind:this={host} onfocusin={() => { if (dbtSql) dbt.focus = gitPath; }}></div>
     {#if dbtSql && compiledOpen}
       <div class="compiled-host">
-        {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} selection={() => { const r = view?.state.selection.main; return r && !r.empty ? view!.state.sliceDoc(r.from, r.to) : ''; }} />{/await}
+        {#await import('./dbt/CompiledPane.svelte') then m}<m.default path={gitPath} text={value} onclose={() => setCompiled(false)} selection={selectedText} />{/await}
       </div>
     {/if}
     {#if ctxMenu}

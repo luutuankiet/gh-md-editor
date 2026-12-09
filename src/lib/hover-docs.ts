@@ -14,7 +14,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export function docCardHtml(name: string, e: DocEntry, label: string): string {
   return '<pre class="sig">' + esc(e.sig || name) + '</pre>' +
     '<p class="k">' + esc(e.kind || 'function') + (e.returns ? ' · returns <code>' + esc(e.returns) + '</code>' : '') + '</p>' +
-    '<p>' + esc(e.doc) + '</p>' +
+    e.doc.split(/\n\s*\n/).map((para) => '<p>' + esc(para).replace(/\n/g, '<br>') + '</p>').join('') +
     (e.example ? '<pre class="ex">' + esc(e.example) + '</pre>' : '') +
     (e.url ? '<p><a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(label) + '</a></p>' : '');
 }

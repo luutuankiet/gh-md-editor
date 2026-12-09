@@ -1,19 +1,20 @@
-// SQL function hover for dbt models: signature, summary and a docs link for the project's warehouse
-// dialect, from GET /api/dbt/functions (a catalog bundled with the server, loaded on first hover).
+// SQL function hover for dbt models: signature, description, return type, an example and a docs link for the
+// project's warehouse dialect, from GET /api/dbt/functions (an offline DocCatalog bundled with the server,
+// built by scripts/gen-sql-functions.mjs, fetched on first hover).
 // Only plain SQL is looked at: a word inside {{ }} or {% %} belongs to Jinja and gets no function card.
 import { DBT_API } from './api';
 import type { EditorState } from '@codemirror/state';
+import { lookupDoc, docCardHtml, type DocCatalog } from '../hover-docs';
 
-type Fn = { sig: string; sum: string; url: string };
-type Catalog = { dialect: string | null; fns: Record<string, Fn> | null };
+type Catalog = { dialect: string | null } & (DocCatalog | { label?: string; entries: null });
 let catalog: Promise<Catalog> | null = null;
 export let lastCatalogMs = 0;
 
 function load(): Promise<Catalog> {
   if (!catalog) {
     const t0 = performance.now();
-    catalog = fetch(DBT_API + 'functions').then((r) => r.json() as Promise<Catalog>).then((c) => { lastCatalogMs = performance.now() - t0; if (!c.fns) catalog = null; return c; })
-      .catch(() => { catalog = null; return { dialect: null, fns: null }; });
+    catalog = fetch(DBT_API + 'functions').then((r) => r.json() as Promise<Catalog>).then((c) => { lastCatalogMs = performance.now() - t0; if (!c.entries) catalog = null; return c; })
+      .catch(() => { catalog = null; return { dialect: null, entries: null }; });
   }
   return catalog;
 }
@@ -40,19 +41,15 @@ export function fnAt(state: EditorState, pos: number): { name: string; from: num
   return { name: s.slice(a, b), from: line.from + a, to: line.from + b };
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-
 /** Hover card HTML for the function at pos, or null when there is none for this dialect. */
 export async function fnCard(state: EditorState, pos: number): Promise<{ from: number; to: number; html: string } | null> {
   const f = fnAt(state, pos);
   if (!f) return null;
   const c = await load();
-  if (!c.fns) return null;
-  let key = f.name.toLowerCase();
-  if (!c.fns[key] && key.startsWith('safe.')) key = key.slice(5);
-  const fn = c.fns[key];
-  if (!fn) return null;
-  const html = (fn.sig ? '<pre class="sig">' + esc(fn.sig) + '</pre>' : '<b>' + esc(f.name) + '</b>')
-    + '<p>' + esc(fn.sum) + '</p><p><a href="' + esc(fn.url) + '" target="_blank" rel="noopener">' + esc(c.dialect || '') + ' docs</a></p>';
-  return { from: f.from, to: f.to, html };
+  if (!c.entries) return null;
+  const cat = c as DocCatalog;
+  // SAFE.fn(...) is fn with errors turned into NULL; the docs describe fn.
+  const e = lookupDoc(cat, f.name, true) ?? (/^safe\./i.test(f.name) ? lookupDoc(cat, f.name.slice(5), true) : null);
+  if (!e) return null;
+  return { from: f.from, to: f.to, html: docCardHtml(f.name, e, cat.label) };
 }

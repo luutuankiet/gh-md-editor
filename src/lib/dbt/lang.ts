@@ -382,20 +382,20 @@ export function dbtLanguage(path: string): Extension {
     destroy() { this.off(); if (this.timer) clearTimeout(this.timer); publish('dbt', path, []); }
   });
   const hover = hoverTooltip(async (view, pos) => {
-    // A dbt built-in under the pointer is dbtBuiltinHover's card, on every engine.
-    if (await builtinAt(view.state, pos)) return null;
+    // A dbt built-in or a catalogued SQL function under the pointer is dbtBuiltinHover's card, on every engine.
+    if (await builtinAt(view.state, pos) || await fnCard(view.state, pos)) return null;
     if (onFusion()) {
       const c = callAt(view.state.doc.toString(), pos);
       const r = await fusionLsp('textDocument/hover', path, lspPos(view.state, pos)).catch(() => null) as { contents?: string | { value?: string } } | null;
       const v = typeof r?.contents === 'string' ? r.contents : r?.contents?.value;
-      if (!v) return fnHover(view, pos);
+      if (!v) return null;
       const w = view.state.wordAt(pos);
       return { pos: c?.nameFrom ?? w?.from ?? pos, end: c?.to ?? w?.to ?? pos, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = mdLite(v); return { dom }; } };
     }
     const idx = index;
     const c = idx && callAt(view.state.doc.toString(), pos);
     const html = c && card(c, idx!);
-    if (!c || !html) return fnHover(view, pos);
+    if (!c || !html) return null;
     return { pos: c.nameFrom, end: c.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } };
   }, { hoverTime: 250 });
   // Compile-on-save is driven by CodeTab from the shell's gmd:saved event, after the write succeeds.
@@ -433,20 +433,13 @@ export async function builtinAt(state: EditorState, pos: number): Promise<{ from
   return { from: line.from + a, to: line.from + a + name.length, html: docCardHtml(name, lookupDoc(cat, name)!, cat.label) };
 }
 
-/** Hover cards for dbt built-ins. */
+/** Hover cards that need no engine: dbt built-ins inside Jinja, the warehouse's SQL functions outside it. */
 export function dbtBuiltinHover(): Extension {
   return [hoverTooltip(async (view, pos) => {
-    const b = await builtinAt(view.state, pos);
+    const b = await builtinAt(view.state, pos) ?? await fnCard(view.state, pos);
     if (!b) return null;
     return { pos: b.from, end: b.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = b.html; return { dom }; } };
   }, { hoverTime: 250 }), hoverTheme];
-}
-
-// SQL function hover (signature, summary, docs link) when no dbt card applies.
-async function fnHover(view: EditorView, pos: number) {
-  const f = await fnCard(view.state, pos);
-  if (!f) return null;
-  return { pos: f.from, end: f.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = f.html; return { dom }; } };
 }
 
 /** After a save: compile the saved text; a compile error that points into this file shows at its line. */

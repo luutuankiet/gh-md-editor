@@ -138,14 +138,33 @@ def _pkg_rel(pkg, rel):
     return None if r.startswith("..") else r.replace(os.sep, "/")
 
 _files = {}
-def _line_of(rel, pattern, start=0):
-    if not rel: return 1
+_JCOMMENT = re.compile(r"\{#.*?#\}", re.S)
+
+def _macro_line(rel, name):
+    # The {% macro name( %} tag itself, with Jinja {# #} comments blanked first (newlines kept), so a
+    # commented-out copy or a doc line mentioning "macro name(" above the real one is never picked. SQL -- and
+    # /* */ are not comments to Jinja: a {% macro %} tag inside one is live, and dbt parses it.
+    text = _files.get((rel, "nocomment"))  # cleared with _files on every symbols build
+    if text is None:
+        text = _files[(rel, "nocomment")] = _JCOMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), "\n".join(_lines(rel)))
+    hit = re.search(r"\{%-?\s*macro\s+" + re.escape(name) + r"\s*\(", text)
+    if not hit and name.startswith("test_"):  # dbt stores {% test x(...) %} as the macro test_x
+        hit = re.search(r"\{%-?\s*test\s+" + re.escape(name[5:]) + r"\s*\(", text)
+    if hit: return text.count("\n", 0, hit.start()) + 1
+    return _line_of(rel, r"macro\s+" + re.escape(name) + r"\s*\(")
+
+def _lines(rel):
     lines = _files.get(rel)
     if lines is None:
         try:
             with open(os.path.join(config.project_root, rel), encoding="utf-8", errors="replace") as f: lines = f.read().split("\n")
         except Exception: lines = []
         _files[rel] = lines
+    return lines
+
+def _line_of(rel, pattern, start=0):
+    if not rel: return 1
+    lines = _lines(rel)
     rx = re.compile(pattern)
     for i in range(start, len(lines)):
         if rx.search(lines[i]): return i + 1
@@ -220,7 +239,7 @@ def _symbols():
         rel = _pkg_rel(m.package_name, m.original_file_path)
         sig = _sig(m.macro_sql)
         item = {"id": uid, "name": m.name, "pkg": m.package_name, "path": rel,
-                "line": _line_of(rel, r"macro\s+" + re.escape(m.name) + r"\s*\(") if rel else 1,
+                "line": _macro_line(rel, m.name) if rel else 1,
                 "desc": (m.description or "")[:400], "sig": sig,
                 "calls": list(getattr(m.depends_on, "macros", None) or [])}
         d = _dispatch(m.macro_sql, deps, internal)

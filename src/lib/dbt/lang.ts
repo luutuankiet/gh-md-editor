@@ -214,11 +214,11 @@ function nearest(name: string, pool: Iterable<string>): string | null {
 }
 const hint = (n: string | null) => (n ? "; did you mean '" + n + "'?" : '');
 
-/** Names a file defines for itself: set targets, for loop variables, macro names and their parameters. */
+/** Names a file defines for itself: set targets, for loop variables, macro and generic test names and their parameters. */
 function localNames(text: string): Set<string> {
   const s = new Set<string>();
   for (const m of text.matchAll(/\{%-?\s*(?:set|for)\s+([\w\s,]+?)\s*(?:=|in\b|-?%\})/g)) for (const n of m[1].split(',')) s.add(n.trim());
-  for (const m of text.matchAll(/\{%-?\s*macro\s+(\w+)\s*\(([^)]*)\)/g)) { s.add(m[1]); for (const a of m[2].split(',')) s.add(a.split('=')[0].trim()); }
+  for (const m of text.matchAll(/\{%-?\s*(?:macro|test|materialization)\s+(\w+)\s*\(([^)]*)\)/g)) { s.add(m[1]); for (const a of m[2].split(',')) s.add(a.split('=')[0].trim()); }
   return s;
 }
 
@@ -243,7 +243,9 @@ export function check(text: string, idx: DbtIndex | null): Problem[] {
     opens.lastIndex = Math.max(m.index + 2, end + 2);
   }
   const stack: { tag: string; from: number; to: number }[] = [];
-  for (const t of text.matchAll(/\{%-?\s*(end)?(\w+)([^%]*)-?%\}/g)) {
+  // A tag inside a {# #} comment (a commented-out old macro) is not a block; blank comments, offsets kept.
+  const live = text.replace(/\{#[\s\S]*?#\}/g, (c) => c.replace(/[^\n]/g, ' '));
+  for (const t of live.matchAll(/\{%-?\s*(end)?(\w+)([^%]*)-?%\}/g)) {
     const [, end, tag, rest] = t;
     const from = t.index!, to = from + t[0].length;
     if (!end && (BLOCKS.has(tag) || (tag === 'set' && !rest.includes('=')))) stack.push({ tag, from, to });

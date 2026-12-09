@@ -600,7 +600,10 @@
   // per path in localStorage so a reload brings the compiled pane back.
   // Any .sql file of a dbt project, engine running or not: its calls are Jinja macros.
   let dbtJinja = $derived(dbt.present && /\.sql$/i.test(gitPath));
-  let dbtSql = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !gitPath.startsWith('/') && !/(^|\/)macros\//.test(gitPath) && !readOnly);
+  // dbtIdx: index-backed Cmd+click, hover and checks, macros/ included. dbtSql: those plus Compile, Query,
+  // Lineage and the CTE lens, which need a model, so macros/ files are left out.
+  let dbtIdx = $derived(dbt.present && dbt.state === 'ready' && /\.sql$/i.test(gitPath) && !gitPath.startsWith('/') && !readOnly);
+  let dbtSql = $derived(dbtIdx && !/(^|\/)macros\//.test(gitPath));
   // Inactive tabs are unmounted, so a mounted model tab is the one its group
   // shows: opening or switching to it moves the lineage focus without waiting
   // for the editor to take keyboard focus (focusin below still covers splits).
@@ -940,7 +943,7 @@
     closePeek(vw);
 
     // dbt ref/source/macro: the engine's symbol index answers first.
-    const dt = dbtSql ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
+    const dt = dbtIdx ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
     if (dt) {
       window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word: dt.word ?? word } }));
       return;
@@ -1068,13 +1071,14 @@
   // dbt language features (definition, hover, diagnostics) while the engine is ready.
   const dbtLangCompartment = new Compartment();
   $effect(() => {
-    const on = dbtSql;
+    const on = dbtIdx;
+    const lens = dbtSql;
     const jinja = dbtJinja;
     const p = gitPath;
     const vw = view;
     if (!vw) return;
     // Built-in cards (ref, this, is_incremental, ...) need no engine: any .sql of a dbt project.
-    vw.dispatch({ effects: dbtLangCompartment.reconfigure([jinja ? dbtBuiltinHover() : [], on ? [dbtLanguage(p), cteLens(previewCte)] : []]) });
+    vw.dispatch({ effects: dbtLangCompartment.reconfigure([jinja ? dbtBuiltinHover() : [], on ? [dbtLanguage(p), lens ? cteLens(previewCte) : []] : []]) });
     if (!on) untrack(() => { if (!lsp) vw.dispatch(setDiagnostics(vw.state, [])); });
   });
 
@@ -1091,7 +1095,7 @@
   // Where the symbol at `pos` is defined: the server first, then a declaration
   // in this file, then the first workspace-wide guess.
   async function definitionTarget(vw: EditorView, pos: number): Promise<{ path: string; line: number } | null> {
-    const dt = dbtSql ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
+    const dt = dbtIdx ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
     if (dt) return dt;
     const ls = lsp;
     if (ls) {

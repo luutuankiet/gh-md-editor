@@ -64,6 +64,12 @@ function parse(sec) {
     if (tag === 'pre') {
       const code = text(inner).replace(/\s+$/, '');
       if (!part && !sig) sig = code.split(/\n\s*\n/)[0].split('\n').slice(0, 12).join('\n');
+      else if (part === 'description' && doc.join('\n\n').length < DOC_MAX) {
+        // A query the description refers to ("the following query ..."): kept as a fenced block, blank lines
+        // dropped so the card's paragraph split keeps it whole.
+        const lines = code.split('\n').filter((l) => l.trim());
+        doc.push('```\n' + lines.slice(0, 8).join('\n') + (lines.length > 8 ? '\n…' : '') + '\n```');
+      }
       else if (part.startsWith('example') && !example) {
         const lines = code.split('\n');
         example = lines.slice(0, EX_LINES).join('\n') + (lines.length > EX_LINES ? '\n…' : '');

@@ -53,6 +53,10 @@
     reveal?: { line: number; seq: number; endLine?: number; select?: { from: number; to: number }; word?: string; col?: [number, number] };
     // A file as it stood at a commit: real content, no path to write back to.
     ro?: boolean;
+    // A dbt compiled SQL tab: editable, never saved, never dirty. `compiled` is the last compiler
+    // output; while `content` differs from it the user has edited it and refreshes leave it alone.
+    scratch?: boolean;
+    compiled?: string;
     // The bare file name, for when `name` carries a decoration the editor must
     // not see. Grammar is detected off the end of the string, so a tab titled
     // `app.js @ v1.2` reads as extension `js @ v1.2` and gets no language.
@@ -985,24 +989,27 @@
   import { dbt, dbtBoot, dbtPreview, dbtTab, setDbtSeg, type DbtSeg } from '../lib/dbt/state.svelte';
   // A dbt model open in a code tab gets Query and Compiled SQL icons at the right of its group's tab
   // bar, as in the dbt VS Code extension. The open CodeTab acts on them (it holds the buffer and the
-  // selection); same test as its own dbtSql.
+  // selection); same test as its own dbtSql. In a dbt project they show even before dbt is ready,
+  // dimmed: a click then opens the dbt panel to start it, so the features never look absent.
   const dbtModelTab = (t: { path: string; kind?: string; untitled?: boolean; ro?: boolean; error?: string } | null) =>
-    !!t && dbt.present && dbt.state === 'ready' && t.kind === 'code' && !t.untitled && !t.ro && !t.error
+    !!t && dbt.present && t.kind === 'code' && !t.untitled && !t.ro && !t.error
     && /\.sql$/i.test(t.path) && !t.path.startsWith('/') && !t.path.includes(':') && !/(^|\/)macros\//.test(t.path);
   function dbtTabAction(e: MouseEvent, path: string, action: 'query' | 'compiled') {
     const group = (e.currentTarget as HTMLElement).closest('section.group');
     window.dispatchEvent(new CustomEvent('gmd:dbt-tab-action', { detail: { path, group, action: action === 'compiled' && e.altKey ? 'pane' : action } }));
   }
   import { untrack } from 'svelte';
-  import { COMPILED_PREFIX, compiledTabKey, compiledSource, compiledTabName, compiledText } from '../lib/dbt/compiled-tab.svelte';
+  import { COMPILED_PREFIX, compiledTabKey, compiledSource, compiledTabName, compiledText, jinjaBalanced } from '../lib/dbt/compiled-tab.svelte';
+  import CompiledHeader from './server/dbt/CompiledHeader.svelte';
+  import { dbtMode } from '../lib/dbt/state.svelte';
 
-  // Compiled SQL tab: a read-only code tab per model, so find, occurrence highlight, split and move
-  // all work as on any file. CodeTab's Compile button asks for it with gmd:dbt-open-compiled.
+  // Compiled SQL tab: a scratch code tab per model (editable, never saved), so find, occurrence
+  // highlight, split, move and edits all work as on any file. CodeTab's Compile button asks for it with gmd:dbt-open-compiled.
   function openCompiled(src: string) {
     const key = compiledTabKey(src);
     for (const g of groups) if (g.tabs.some((t) => t.path === key)) { activeGroupId = g.id; g.activePath = key; return; }
     const msg = '-- compiling ' + src + ' ...\n';
-    const tab: Tab = { path: key, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: msg, savedContent: msg, mtimeMs: 0, ro: true };
+    const tab: Tab = { path: key, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: msg, savedContent: msg, mtimeMs: 0, scratch: true, compiled: msg };
     // It opens beside the model, as VS Code's "Open to the Side": in the group right of the one showing
     // the model (reused when there is one, created when not), so the model stays visible on the left.
     const showing = (g: Group) => g.activePath === src;
@@ -1021,12 +1028,17 @@
     activeGroupId = home.id;
   }
   const compiledCtl = new Map<string, AbortController>();
+  let compiledBusy = $state<Record<string, boolean>>({});
   async function refreshCompiled(key: string) {
     const src = compiledSource(key);
     if (!src) return;
     compiledCtl.get(key)?.abort();
     const ctl = new AbortController();
     compiledCtl.set(key, ctl);
+    compiledBusy[key] = true;
+    try { await refreshCompiledWith(key, src, ctl); } finally { if (compiledCtl.get(key) === ctl || !compiledCtl.has(key)) compiledBusy[key] = false; }
+  }
+  async function refreshCompiledWith(key: string, src: string, ctl: AbortController) {
     // dbt-core compiles the text it is sent: the open buffer if there is one, else the file on disk.
     let text = groups.flatMap((g) => g.tabs).find((t) => t.path === src)?.content;
     if (text == null) { try { text = (await (await fetch(`/api/file?path=${encodeURIComponent(src)}`, { signal: ctl.signal })).json()).content ?? ''; } catch { text = ''; } }
@@ -1035,10 +1047,18 @@
     catch (e) { if ((e as Error).name === 'AbortError') return; out = '-- compile failed: ' + (e as Error).message + '\n'; }
     if (out == null || ctl.signal.aborted) return;
     compiledCtl.delete(key);
-    for (const g of groups) for (const t of g.tabs) if (t.path === key) { t.content = out; t.savedContent = out; }
+    // Edits to the compiled text are the user's scratch work: a refresh updates `compiled` but leaves
+    // edited text in place until Discard edits.
+    for (const g of groups) for (const t of g.tabs) if (t.path === key) {
+      const edited = t.compiled != null && t.content !== t.compiled;
+      t.compiled = out;
+      if (!edited) t.content = out;
+      t.savedContent = t.content;
+    }
   }
-  // Every open compiled tab refreshes on any dbt save (an upstream model or macro can change it too)
-  // and when the engine, its state or the target changes. The last state each tab compiled against is
+  // Every open compiled tab refreshes on any dbt save (an upstream model or macro can change it too),
+  // when the engine, its state, the target or the run mode changes, and (dbt-core, which compiles the
+  // text it is sent) as its model's unsaved buffer changes, 150 ms after the last keystroke. The last state each tab compiled against is
   // kept per tab, so a tab closed and reopened with nothing else changed still compiles (a single
   // signature over all open tabs matched the earlier one and left it on "compiling ...").
   let compiledTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1046,14 +1066,23 @@
   const compiledDue = new Set<string>();
   $effect(() => {
     const keys = new Set(groups.flatMap((g) => g.tabs).map((t) => t.path).filter((p) => p.startsWith(COMPILED_PREFIX)));
-    const sig = [dbt.saved, dbt.state, dbt.target, dbt.engine].join('|');
+    const base = [dbt.saved, dbt.state, dbt.target, dbt.engine, dbtMode.incremental, dbtMode.defer, dbtMode.favorState, dbtMode.warehouse].join('|');
+    const live = dbt.engine !== 'fusion';
+    const sigs = new Map<string, string>();
+    for (const k of keys) {
+      const src = compiledSource(k)!;
+      const buf = live ? groups.flatMap((g) => g.tabs).find((t) => t.path === src)?.content ?? '' : '';
+      sigs.set(k, base + '|' + buf);
+      // A half-typed Jinja tag would only compile to an error: wait for it to close.
+      if (live && !jinjaBalanced(buf)) sigs.set(k, untrack(() => compiledSig.get(k)) ?? sigs.get(k)!);
+    }
     untrack(() => {
       for (const k of [...compiledSig.keys()]) if (!keys.has(k)) compiledSig.delete(k);
-      const due = [...keys].filter((k) => compiledSig.get(k) !== sig);
+      const due = [...keys].filter((k) => compiledSig.get(k) !== sigs.get(k));
       if (!due.length) return;
-      for (const k of due) { compiledSig.set(k, sig); compiledDue.add(k); }
+      for (const k of due) { compiledSig.set(k, sigs.get(k)!); compiledDue.add(k); }
       if (compiledTimer) clearTimeout(compiledTimer);
-      compiledTimer = setTimeout(() => { for (const k of compiledDue) void refreshCompiled(k); compiledDue.clear(); }, 300);
+      compiledTimer = setTimeout(() => { for (const k of compiledDue) void refreshCompiled(k); compiledDue.clear(); }, 150);
     });
   });
   $effect(() => {
@@ -1384,7 +1413,7 @@
         if (typeof st.path === 'string' && st.path.startsWith(COMPILED_PREFIX)) {
           // Compiled SQL is rebuilt, never stored: the refresh effect fills it in once dbt is ready.
           const src = st.path.slice(COMPILED_PREFIX.length);
-          tab = { path: st.path, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: '', savedContent: '', mtimeMs: 0, ro: true };
+          tab = { path: st.path, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: '', savedContent: '', mtimeMs: 0, scratch: true, compiled: '' };
         } else if (st.untitled) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'code', pinned: true, content: st.content ?? '', savedContent: '', mtimeMs: 0, untitled: true };
         } else if (st.kind === 'diff' && st.cmp) {
@@ -1538,6 +1567,7 @@
 
   function isDirty(t: Tab): boolean {
     if (t.kind === 'search') return !!t.edited;
+    if (t.scratch) return false;
     return !t.binary && !t.error && t.content !== t.savedContent;
   }
 
@@ -2243,7 +2273,7 @@
     if (tab.kind !== 'code' && tab.kind !== 'md') return;
     // A snapshot of a commit is not a checkout: there is no working-tree file
     // this buffer belongs to, and Save As is the wrong offer for one.
-    if (tab.ro) return;
+    if (tab.ro || tab.scratch) return;
     if (tab.untitled) { saveAs = { tab }; return; }
     if (tab.kind === 'code') await runBeforeSave(tab.path);
     // The text actually sent. Typing goes on while the request is in flight,
@@ -2926,7 +2956,7 @@
     const textTab = (path: string) => {
       for (const g of groups) {
         const t = g.tabs.find((x) => x.path === path);
-        if (t && (t.kind === 'code' || t.kind === 'md') && !t.ro && !t.binary && !t.error && !t.untitled) return t;
+        if (t && (t.kind === 'code' || t.kind === 'md') && !t.ro && !t.scratch && !t.binary && !t.error && !t.untitled) return t;
       }
       return null;
     };
@@ -3292,12 +3322,22 @@
               {#if (dragSrc || pathDrag) && dropTarget?.groupId === g.id && dropIndex === g.tabs.length}
                 <span class="tab-caret"></span>
               {/if}
-              {#if at && dbtModelTab(at)}
+              {#if at && dbtModelTab(at) && dbt.state !== 'ready'}
+                <div class="tab-actions" title={`dbt is ${dbt.state === 'off' ? 'not running' : dbt.state}: click to open the dbt panel and start it`}>
+                  <button type="button" class="tab-action off" aria-disabled="true" title={`Query: needs dbt, which is ${dbt.state === 'off' ? 'not running' : dbt.state}. Click to open the dbt panel and start it`} aria-label="Query model (start dbt first)" onclick={() => showDbt()}>
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12H2V2zm1 1v2.5h10V3H3zm0 3.5V9h4V6.5H3zm5 0V9h5V6.5H8zM3 10v3h4v-3H3zm5 0v3h5v-3H8z"/></svg>
+                  </button>
+                  <button type="button" class="tab-action off" aria-disabled="true" title={`Compiled SQL: needs dbt, which is ${dbt.state === 'off' ? 'not running' : dbt.state}. Click to open the dbt panel and start it`} aria-label="Show compiled SQL (start dbt first)" onclick={() => showDbt()}>
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4.7 4.3 5.4 5 2.4 8l3 3-.7.7L1 8l3.7-3.7zm6.6 0L15 8l-3.7 3.7-.7-.7 3-3-3-3 .7-.7zM9.6 2.5l.9.3-4.1 10.7-.9-.3 4.1-10.7z"/></svg>
+                  </button>
+                  <span class="tab-action-hint">start dbt</span>
+                </div>
+              {:else if at && dbtModelTab(at)}
                 <div class="tab-actions">
                   <button type="button" class="tab-action" title="Query: run this model against the warehouse with a row limit (the selection if there is one)" aria-label="Query model" onclick={(e) => dbtTabAction(e, at.path, 'query')}>
                     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12H2V2zm1 1v2.5h10V3H3zm0 3.5V9h4V6.5H3zm5 0V9h5V6.5H8zM3 10v3h4v-3H3zm5 0v3h5v-3H8z"/></svg>
                   </button>
-                  <button type="button" class="tab-action" title="Compiled SQL: open it in a tab beside the model (refreshes on save). Alt+click: side pane with run-mode controls" aria-label="Show compiled SQL" onclick={(e) => dbtTabAction(e, at.path, 'compiled')}>
+                  <button type="button" class="tab-action" title="Compiled SQL: open it in a tab beside the model (follows your unsaved edits). Alt+click: side pane with run-mode controls" aria-label="Show compiled SQL" onclick={(e) => dbtTabAction(e, at.path, 'compiled')}>
                     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4.7 4.3 5.4 5 2.4 8l3 3-.7.7L1 8l3.7-3.7zm6.6 0L15 8l-3.7 3.7-.7-.7 3-3-3-3 .7-.7zM9.6 2.5l.9.3-4.1 10.7-.9-.3 4.1-10.7z"/></svg>
                   </button>
                 </div>
@@ -3366,6 +3406,12 @@
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}
                     <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} />
+                  {:else if at.scratch}
+                    {@const src = compiledSource(at.path) ?? ''}
+                    <div class="compiled-tab">
+                      <CompiledHeader {src} busy={!!compiledBusy[at.path]} edited={at.content !== at.compiled} onrevert={() => { at.content = at.compiled ?? ''; at.savedContent = at.content; }} onopen={() => void openFile(src, { pinned: true })} />
+                      <div class="compiled-body"><CodeTab bind:value={at.content} filename={at.fileName ?? at.name} gitPath="" {folder} reveal={at.reveal ?? null} viewKey={at.path} historyKey={at.path} /></div>
+                    </div>
                   {:else}
                     <CodeTab bind:value={at.content} filename={at.fileName ?? at.name} gitPath={at.untitled || at.ro ? '' : at.path} {folder} reveal={at.reveal ?? null} readOnly={!!at.ro} viewKey={at.path} historyKey={at.path} />
                   {/if}
@@ -3946,6 +3992,9 @@
     cursor: pointer;
   }
   .tab-action:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  .tab-action.off { opacity: 0.4; }
+  .tab-action.off:hover { opacity: 0.8; }
+  .tab-action-hint { font-size: 11px; color: #888; padding: 0 4px; white-space: nowrap; }
   .tabstrip {
     flex: 0 0 auto;
     display: flex;
@@ -3984,6 +4033,8 @@
   }
   .group:focus-within .tab.active { box-shadow: inset 0 -2px 0 #e58520; }
   .tab.preview .tab-name { font-style: italic; }
+  .compiled-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .compiled-body { flex: 1; min-height: 0; }
   .tab-icon { width: 16px; height: 16px; flex: 0 0 auto; margin-right: -2px; }
   .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tab-dir {

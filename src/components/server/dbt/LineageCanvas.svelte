@@ -5,9 +5,10 @@
   import { dbt, dbtWaitText } from '../../../lib/dbt/state.svelte';
   import { splitSelector, type Graph, type GNode } from '../../../lib/dbt/selector';
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES, toTemplate, fromTemplate } from '../../../lib/dbt/lineage-prefs';
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
+  import { lineageSvg, svgToPng, download } from '../../../lib/dbt/lineage-export';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
-  import { choice } from '../../../lib/toasts.svelte';
+  import { choice, error as toastError, info as toastInfo } from '../../../lib/toasts.svelte';
   import { dbtIcon, matPill } from '../../../lib/dbt/icons';
   import { requestPreview } from '../../../lib/dbt/state.svelte';
   let { visible = false }: { visible?: boolean } = $props();
@@ -129,6 +130,7 @@
   function down(e: PointerEvent, id?: string) {
     if (e.button !== 0) return;
     e.stopPropagation();
+    root?.focus({ preventScroll: true });
     try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch {}
     const [ox, oy] = id ? pos[id] : [view.x, view.y];
     drag = { id, sx: e.clientX, sy: e.clientY, ox, oy, moved: false };
@@ -175,7 +177,20 @@
       open(n); requestPreview(n.path, text, '', n.name);
     } catch (e) { err = (e as Error).message; }
   }
-  function compiled(n: GNode) { menu = null; open(n); setTimeout(() => window.dispatchEvent(new CustomEvent('gmd:dbt-show-compiled', { detail: { path: n.path } })), 300); }
+  // Opens the model, waits until its tab is mounted (a mounted model tab sets dbt.focus to its path, in
+  // the same flush that registers its listener), then asks that tab for its compiled pane. A fixed delay
+  // missed tabs that took longer to open.
+  async function compiled(n: GNode) {
+    menu = null;
+    const p = n.path;
+    if (!p) return;
+    open(n);
+    const mounted = () => !!dbt.focus && (dbt.focus === p || dbt.focus.endsWith('/' + p));
+    for (const t0 = Date.now(); !mounted() && Date.now() - t0 < 15000; ) await new Promise((r) => setTimeout(r, 50));
+    if (!mounted()) { toastError('Show compiled SQL: ' + n.name + ' did not open'); return; }
+    await tick();
+    window.dispatchEvent(new CustomEvent('gmd:dbt-show-compiled', { detail: { path: p } }));
+  }
   function copy(s: string) { menu = null; navigator.clipboard?.writeText(s).catch(() => {}); }
   function setOpt(k: 'showMat' | 'showTags', v: boolean) { prefs[k] = v; persist(); }
   // Wheel zoom in the capture phase with passive off, so the page never scrolls instead.
@@ -202,7 +217,7 @@
     const x1 = Math.max(...ps.map((p) => p[0] + p[2])), y1 = Math.max(...ps.map((p) => p[1])) + H;
     const k = Math.min(1.5, (vp.clientWidth - 40) / (x1 - x0), (vp.clientHeight - 40) / (y1 - y0));
     const c = auto && k < MIN_AUTO ? (focusNode && pos[focusNode.id] && [...pos[focusNode.id], wOf(focusNode.id)]) || ps[0] : null;
-    view = c ? { x: vp.clientWidth / 2 - (c[0] + (c[2] ?? W) / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: 20 - x0 * k, y: 20 - y0 * k, k };
+    view = c ? { x: vp.clientWidth / 2 - (c[0] + (c[2] ?? W) / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: Math.max(20, (vp.clientWidth - (x1 - x0) * k) / 2) - x0 * k, y: Math.max(20, (vp.clientHeight - (y1 - y0) * k) / 2) - y0 * k, k };
   }
   // Fit once per new layout or newly opened model; a manual pan or zoom stays until the next one.
   // Waits while the canvas is hidden (zero size), then fits when it is shown.
@@ -246,9 +261,107 @@
   }
   let widths = $derived<Record<string, number>>(shown ? Object.fromEntries(shown.nodes.map((n) => [n.id, cardW(n)])) : {});
   const wOf = (id: string) => widths[id] ?? W;
+  // Find over the drawn cards: a name substring ranks first, then the letters in order (fct_tsk finds
+  // fct_tasks). Enter centres and highlights the current match; Enter again or Down moves to the next.
+  let root: HTMLDivElement | undefined = $state();
+  let findOpen = $state(false), findQ = $state(''), findI = $state(0), findAt = '';
+  let findEl: HTMLInputElement | undefined = $state();
+  function fuzzy(s: string, q: string) { let i = 0; for (const ch of s) if (ch === q[i]) i++; return i === q.length; }
+  const hits = $derived.by(() => {
+    const q = findQ.trim().toLowerCase();
+    if (!q || !shown) return [];
+    const r: [number, GNode][] = [];
+    for (const n of shown.nodes) {
+      if (!pos[n.id]) continue;
+      const s = (label(n) + ' ' + n.name).toLowerCase(), at = s.indexOf(q);
+      if (at >= 0) r.push([at, n]); else if (fuzzy(s, q)) r.push([1000, n]);
+    }
+    return r.sort((a, b) => a[0] - b[0] || pos[a[1].id][0] - pos[b[1].id][0] || pos[a[1].id][1] - pos[b[1].id][1]).map((x) => x[1]);
+  });
+  const hitIds = $derived(new Set(hits.map((n) => n.id)));
+  const curHit = $derived(hits.length ? hits[Math.min(findI, hits.length - 1)] : undefined);
+  function openFind() { findOpen = true; tick().then(() => { findEl?.focus(); findEl?.select(); }); }
+  function closeFind() { findOpen = false; findQ = ''; findI = 0; findAt = ''; root?.focus({ preventScroll: true }); }
+  function centre(id: string) {
+    if (!vp || !pos[id]) return;
+    const k = Math.min(1.5, Math.max(view.k, MIN_AUTO)), p = pos[id];
+    view = { x: vp.clientWidth / 2 - (p[0] + wOf(id) / 2) * k, y: vp.clientHeight / 2 - (p[1] + H / 2) * k, k };
+    sel = id;
+  }
+  function step(d: number) {
+    if (!hits.length) return;
+    const i = Math.min(findI, hits.length - 1);
+    findI = findAt === hits[i].id ? (i + d + hits.length) % hits.length : i;
+    findAt = hits[findI].id; centre(findAt);
+  }
+  function findKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); step(e.shiftKey || e.key === 'ArrowUp' ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+  }
+  // Keys while the canvas has focus (a click on it gives it focus): Ctrl/Cmd+F or / opens find, Escape
+  // leaves the maximised view.
+  function rootKey(e: KeyboardEvent) {
+    if (e.target instanceof HTMLInputElement && e.target !== findEl && e.key !== 'Escape') return;
+    if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') || (e.key === '/' && !(e.target instanceof HTMLInputElement))) { e.preventDefault(); e.stopPropagation(); openFind(); }
+    else if (e.key === 'Escape' && max && !findOpen) { e.preventDefault(); e.stopPropagation(); setMax(false); }
+  }
+
+  // Maximise: the canvas covers the window (the bottom panel can also be dragged taller), refits, and
+  // Escape or the same button restores it.
+  let max = $state(false);
+  // The refit waits for the viewport's new size (a ResizeObserver), not a frame: the fixed layout can land later.
+  let refit = false;
+  function setMax(on: boolean) { max = on; refit = true; if (on) root?.focus({ preventScroll: true }); }
+  $effect(() => {
+    if (!vp) return;
+    const ro = new ResizeObserver(() => { if (refit && vp?.clientWidth) { refit = false; fit(true); } });
+    ro.observe(vp);
+    return () => ro.disconnect();
+  });
+
+  // Export the drawn graph as it is laid out (dragged positions, highlight and card options included).
+  let exportOpen = $state(false);
+  function exportSvg() {
+    if (!shown || !vp) return null;
+    const cs = getComputedStyle(vp), bgEl = root ? getComputedStyle(root) : cs;
+    let bg = bgEl.backgroundColor;
+    for (let el: Element | null = root || null; el && (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'); el = el.parentElement) bg = getComputedStyle(el).backgroundColor;
+    const cards = shown.nodes.filter((n) => pos[n.id]).map((n) => ({ id: n.id, label: label(n), type: n.type, x: pos[n.id][0], y: pos[n.id][1], w: wOf(n.id), tags: n.tags, mat: n.mat, dim: !!near && !near.has(n.id), focus: n.id === focusNode?.id, picked: n.id === sel }));
+    if (!cards.length) return null;
+    const edges = shown.edges.map((e) => ({ d: edgePath(e[0], e[1]), dash: !!e[2], hot: !!near && near.has(e[0]) && near.has(e[1]), dim: !!near && !(near.has(e[0]) && near.has(e[1])) }));
+    return lineageSvg({ cards, edges, h: H, fg: cs.color, bg: bg && bg !== 'rgba(0, 0, 0, 0)' ? bg : '#1e1e1e', font: cs.fontFamily || 'sans-serif', showTags: prefs.showTags, showMat: prefs.showMat });
+  }
+  const fileBase = () => 'lineage-' + (shown?.sel || 'graph').replace(/[^\w+.-]+/g, '_').slice(0, 80);
+  async function doExport(kind: 'svg' | 'png' | 'copy') {
+    exportOpen = false;
+    const r = exportSvg();
+    if (!r) return;
+    try {
+      if (kind === 'svg') return download(new Blob([r.svg], { type: 'image/svg+xml' }), fileBase() + '.svg');
+      const png = await svgToPng(r.svg, r.w, r.h, 2);
+      if (kind === 'png') return download(png, fileBase() + '.png');
+      // Browsers expose the image clipboard only on HTTPS or localhost; over plain http on a LAN name it is undefined.
+      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+        download(png, fileBase() + '.png');
+        return toastInfo('Copying images needs HTTPS or localhost, so the PNG was downloaded instead', { timeout: 5000 });
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toastInfo('Lineage image copied', { timeout: 2500 });
+    } catch (e) { toastError('Export failed: ' + (e as Error).message); }
+  }
 </script>
 
-<div class="lin">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
+<div class="lin" class:max bind:this={root} tabindex="-1" onkeydown={rootKey}>
+  {#if findOpen}
+    <div class="find" role="search" onpointerdown={(e) => e.stopPropagation()}>
+      <input bind:this={findEl} bind:value={findQ} oninput={() => { findI = 0; findAt = ''; }} onkeydown={findKey} placeholder="Find a drawn node" spellcheck="false" aria-label="Find a drawn node" />
+      <span class="cnt muted">{findQ.trim() ? (hits.length ? Math.min(findI, hits.length - 1) + 1 + '/' + hits.length : 'no match') : ''}</span>
+      <button class="ib" onclick={() => step(-1)} disabled={!hits.length} title="Previous match (Shift+Enter)" aria-label="Previous match">&uarr;</button>
+      <button class="ib" onclick={() => step(1)} disabled={!hits.length} title="Next match (Enter)" aria-label="Next match">&darr;</button>
+      <button class="ib" onclick={closeFind} title="Close (Escape)" aria-label="Close find">&times;</button>
+    </div>
+  {/if}
   <!-- Floating toolbar, bottom right of the canvas, as in the dbt VS Code extension. -->
   <div class="bar" role="toolbar" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
     <svg class="srch" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -274,10 +387,22 @@
         </div>
       {/if}
     </span>
+    <button class="ib" class:on={findOpen} onclick={() => (findOpen ? closeFind() : openFind())} title="Find a drawn node (Ctrl+F or / on the canvas): Enter centres and highlights it" aria-label="Find node"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/><path d="M5 7h4" stroke="currentColor" stroke-width="1.2"/></svg></button>
     <button class="ib" onclick={() => zoom(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
     <button class="ib" onclick={() => zoom(0.8)} title="Zoom out" aria-label="Zoom out">&minus;</button>
     <button onclick={() => fit()} title="Zoom to show every card">Fit</button>
     <button onclick={resetLayout} title="Forget dragged positions for this selector">Reset</button>
+    <span class="optw">
+      <button class="ib" class:on={exportOpen} disabled={!shown?.nodes.length} onclick={() => { exportOpen = !exportOpen; opts = false; typesOpen = false; }} title="Export the drawn graph as an image" aria-label="Export image"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11v2.5h11V11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
+      {#if exportOpen}
+        <div class="pop exp" role="menu">
+          <button onclick={() => doExport('png')}>Download PNG</button>
+          <button onclick={() => doExport('svg')}>Download SVG</button>
+          <button onclick={() => doExport('copy')}>Copy PNG to clipboard</button>
+        </div>
+      {/if}
+    </span>
+    <button class="ib" class:on={max} onclick={() => setMax(!max)} title={max ? 'Restore (Escape)' : 'Maximise the canvas to the whole window'} aria-label={max ? 'Restore canvas' : 'Maximise canvas'} aria-pressed={max}><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">{#if max}<path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" fill="none" stroke="currentColor" stroke-width="1.4"/>{:else}<path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" fill="none" stroke="currentColor" stroke-width="1.4"/>{/if}</svg></button>
     <button class="ib" onclick={() => load()} title="Reload the graph from dbt" aria-label="Refresh"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
   </div>
   <div class="stat">
@@ -308,7 +433,7 @@
           {#if pos[n.id]}
             {@const ic = dbtIcon(n.type)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; --tile: {ic.tile}; width: {wOf(n.id)}px; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
+            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} class:hit={hitIds.has(n.id)} class:cur={n.id === curHit?.id} class:miss={hits.length > 0 && !hitIds.has(n.id)} style="--tc: {ic.color}; --tile: {ic.tile}; width: {wOf(n.id)}px; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
               <span class="ic">{@html ic.svg}<i>{ic.abbr}</i></span>
               <span class="txt"><span class="nm">{label(n)}</span>{#if prefs.showTags && n.tags?.length}<span class="tags">{#each n.tags as t}<em>{t}</em>{/each}</span>{/if}</span>
               {#if prefs.showMat && n.mat}{@const mp = matPill(n.mat)}<span class="mat" style="background: {mp.bg}; border-color: {mp.border}">{mp.label}</span>{/if}
@@ -341,7 +466,16 @@
 </div>
 
 <style>
-  .lin { position: relative; display: flex; flex-direction: column; height: 100%; font-size: 12px; }
+  .lin { position: relative; display: flex; flex-direction: column; height: 100%; font-size: 12px; outline: none; }
+  .lin.max { position: fixed; inset: 0; z-index: 1000; height: auto; background: var(--bg, var(--bg-1, #1e1e1e)); }
+  .find { position: absolute; left: 10px; top: 8px; z-index: 26; display: flex; gap: 4px; align-items: center; padding: 4px 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+  .find input { font: inherit; width: 200px; background: transparent; color: inherit; border: 0; outline: none; padding: 3px 6px; }
+  .find .cnt { min-width: 52px; font-size: 11px; }
+  .pop.exp { min-width: 190px; display: flex; flex-direction: column; } .pop.exp > button { text-align: left; border: 0; background: none; padding: 5px 10px; margin: 0; border-radius: 4px; }
+  .pop.exp > button:hover { background: color-mix(in srgb, var(--accent, #4f9fe0) 25%, transparent); }
+  .card.hit { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #4f9fe0) 60%, transparent); }
+  .card.cur { box-shadow: 0 0 0 2px var(--accent, #4f9fe0), 0 3px 10px rgba(0, 0, 0, .3); }
+  .card.miss { opacity: .4; }
   .bar { position: absolute; right: 12px; bottom: 12px; z-index: 25; display: flex; gap: 4px; align-items: center; max-width: calc(100% - 24px); padding: 4px 6px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
   .srch { flex: none; opacity: .7; margin: 0 2px 0 4px; }
   .sel { font: inherit; font-family: var(--mono, monospace); width: 320px; min-width: 120px; flex: 0 1 auto; background: transparent; color: inherit; border: 0; border-right: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: 3px 6px; outline: none; }

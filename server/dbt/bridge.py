@@ -281,9 +281,12 @@ def _compile_text(text, path):
             if node.config.materialized == "incremental":
                 node.schema, node.database, node.alias = orig.schema, orig.database, orig.alias
         process_node(config, manifest, node)
-        with adapter.connection_named("master"):
-            runner = SqlCompileRunner(config, adapter, node, 1, 1)
-            compiled = runner.compile(manifest)
+        # Keep the "master" connection acquired across compiles: connection_named() releases on exit, and the
+        # BigQuery adapter's close() resolves the lazy handle first, building a client (service-account key
+        # parse, about 40 ms) only to close it. The handle stays lazy, so no warehouse call is made here.
+        adapter.acquire_connection("master")
+        runner = SqlCompileRunner(config, adapter, node, 1, 1)
+        compiled = runner.compile(manifest)
         return compiled.compiled_code
     finally:
         manifest.nodes.pop(node.unique_id, None)

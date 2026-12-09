@@ -18,7 +18,6 @@
 
   async function run(confirm: boolean) {
     if (dbt.state !== 'ready') { err = dbt.state === 'reparsing' ? dbtWaitText('') : 'dbt is not running: start it from the dbt panel.'; return; }
-    if (dbt.engine === 'fusion') { err = 'Preview is not available on the dbt Fusion engine yet: point the dbt path at a dbt-core virtualenv to preview.'; return; }
     const p = { ...dbtPreview };
     if (!p.path) return;
     const mode = $state.snapshot(dbtMode);
@@ -37,9 +36,9 @@
         err = 'Preview not run: it would scan about ' + gb + ' GB.'; return;
       }
       res = r;
-      label = name + (p.what ? ' (' + p.what + ')' : r.fragment ? ' (selection)' : '') + ' · incremental ' + mode.incremental + ' · defer ' + (r.defer ? 'on' : 'off') + ' · target ' + (r.target ?? '-');
+      label = name + (p.what ? ' (' + p.what + ')' : r.fragment ? ' (selection)' : '') + (r.engine === 'fusion' ? ' · dbt Fusion' : ' · incremental ' + mode.incremental + ' · defer ' + (r.defer ? 'on' : 'off') + ' · target ' + (r.target ?? '-'));
     } catch (e) {
-      err = (e as Error).name === 'AbortError' ? 'Preview cancelled; the warehouse was asked to stop the query.' : (e as Error).message;
+      err = (e as Error).name === 'AbortError' ? (dbt.engine === 'fusion' ? 'Preview cancelled.' : 'Preview cancelled; the warehouse was asked to stop the query.') : (e as Error).message;
     } finally { running = false; }
   }
 
@@ -75,7 +74,7 @@
   {#if res}
     <div class="body"><ResultsGrid columns={res.columns} rows={res.rows} /></div>
   {:else if !err}
-    <p class="muted">Open a dbt model and press Preview in its compiled view (or select SQL first to run just that part).</p>
+    <p class="muted">Nothing previewed yet. Open a dbt model and press Query in its tab bar, or Preview in its compiled view (select SQL first to run just that part).</p>
   {/if}
 </div>
 

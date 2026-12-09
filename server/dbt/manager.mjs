@@ -447,10 +447,10 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   // the bridge runs it on a worker thread. An abort of the request sends the bridge "cancel", which
   // cancels the warehouse job, then the reply is dropped. BigQuery asks first above previewMaxGb (10).
   async function show(b, signal) {
-    if (fus) throw new Error('Preview is not available on the Fusion engine yet; use a dbt-core virtualenv for preview');
     const s = await readStore();
     const limit = Math.max(1, Math.min(Number(b.limit) || Number(s.previewLimit) || 500, 10000));
     const rel = relPath(b.path);
+    if (fus) return fusionShow(rel, b, limit, signal);
     let sql = String(b.sql || '');
     const mode = { ...(b.mode || {}) };
     if (mode.warehouse === 'block') mode.warehouse = 'cache';
@@ -471,6 +471,19 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       const r = await request('show', { sql, limit, maxBytes }, signal, 600000);
       return { ...r, limit, roundMs: Date.now() - t0, fragment: !!b.sql, defer: c ? c.defer : !!deferKey, target: st.ready?.target || null, adapterType: st.ready?.adapterType || null };
     } finally { signal?.removeEventListener('abort', onAbort); }
+  }
+  // Fusion preview: dbt lsp's own "show" command (the one the official dbt extension sends), given the model's
+  // URI and, for a selection, its text as `inline`. Fusion compiles and runs it; no bytes estimate, so no
+  // previewMaxGb prompt, and a cancel only drops the reply (the warehouse job runs to its end).
+  async function fusionShow(rel, b, limit, signal) {
+    const t0 = Date.now();
+    const r = await fus.x('show', [{ uri: fus.uri(rel), inline: b.sql ? String(b.sql) : undefined, limit: limit + 1 }], signal, 600000);
+    const v = r.value || {};
+    if (v.error) throw new Error(typeof v.error === 'string' ? v.error : (v.error.message || JSON.stringify(v.error)));
+    const cols = (v.columns || []).map((c) => typeof c === 'string' ? { name: c, type: '' } : { name: String(c.name ?? c.column ?? ''), type: String(c.type ?? c.data_type ?? '') });
+    const cell = (x) => x === null || ['number', 'string', 'boolean'].includes(typeof x) ? x : JSON.stringify(x);
+    const rows = (v.data || v.rows || []).map((row) => (Array.isArray(row) ? row : cols.map((c) => row?.[c.name])).map(cell));
+    return { columns: cols, rows: rows.slice(0, limit), truncated: rows.length > limit, total: null, bytes: null, limit, roundMs: Date.now() - t0, fragment: !!b.sql, defer: false, target: null, adapterType: null, engine: 'fusion' };
   }
   function relPath(p) {
     const raw = String(p || '');

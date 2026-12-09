@@ -427,6 +427,10 @@ for line in sys.stdin:
             print("[bridge] cancel requested; closed connections: " + ", ".join(names or []), file=sys.stderr, flush=True)
             res = {"cancelled": names}
         elif op == "reparse":
+            if req.get("full"):
+                # After a git checkout: drop partial parse state so the next load is a full parse.
+                pp = os.path.join(getattr(config, "project_target_path", None) or os.path.join(config.project_root, config.target_path), "partial_parse.msgpack")
+                if os.path.exists(pp): os.remove(pp)
             config, adapter, manifest = load(); index(); instrument(); _icache.clear(); res = {"nodes": len(manifest.nodes), "counts": _counts()}
         elif op == "exit": send({"id": rid, "ok": True}); break
         else: raise ValueError("unknown op " + op)

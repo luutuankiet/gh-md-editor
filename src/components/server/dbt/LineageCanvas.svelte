@@ -2,7 +2,7 @@
   import { DBT_API } from '../../../lib/dbt/api';
   // dbt lineage canvas: the type-filtered graph from the server, a selector over it (default: the
   // focused model's parents and children), dagre layout in a worker, draggable cards, pan and zoom.
-  import { dbt } from '../../../lib/dbt/state.svelte';
+  import { dbt, dbtWaitText } from '../../../lib/dbt/state.svelte';
   import { splitSelector, type Graph, type GNode } from '../../../lib/dbt/selector';
   import { loadPrefs, savePrefs, touchPos, DEFAULT_TYPES } from '../../../lib/dbt/lineage-prefs';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
@@ -223,7 +223,7 @@
     <span class="muted">{shown ? shown.nodes.length + ' of ' + graph?.nodes.length + ' nodes' : ''}{layoutMs != null ? ', layout ' + layoutMs + ' ms' : ''}{sel ? ' (click empty canvas to clear highlight)' : ''}</span>
   </div>
   {#if dbt.state !== 'ready'}
-    <p class="muted pad">Start dbt to see lineage.</p>
+    <p class="muted pad">{dbtWaitText('lineage')}</p>
   {:else if err}
     <p class="err pad">Could not load lineage: {err}</p>
   {:else if !selector}

@@ -2,7 +2,7 @@
 // and serves /api/dbt/*. Nothing here runs until the user starts dbt for the workspace.
 // Launch settings live outside the workspace (per-workspace file under the editor's config home), so a
 // cloned repo cannot choose what command the editor runs.
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { startFusion } from './fusion.mjs';
 import { sqlFunctions } from './functions.mjs';
 import fs from 'node:fs';
@@ -312,10 +312,65 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   const IDLE_MS = Math.max(0, Number(process.env.GH_MD_EDITOR_DBT_IDLE_MIN ?? 30)) * 60000;
   let idleTimer = null;
   function touch() {
+    if ((child || fus) && st.state === 'ready' && !gitW) armGit();
     clearTimeout(idleTimer); idleTimer = null;
     if (!child || !IDLE_MS) return;
     idleTimer = setTimeout(() => { if (child) { pushLog('[gh-md-editor] idle for ' + IDLE_MS / 60000 + ' min: stopping dbt'); stop(); } }, IDLE_MS);
     idleTimer.unref?.();
+  }
+
+  // Follow git: a checkout, switch, reset, merge or pull rewrites HEAD or ORIG_HEAD in the git dir, so one
+  // non-recursive watch on that dir sees every branch move. A changed HEAD (branch + commit) runs one full
+  // reparse on dbt-core (partial_parse.msgpack deleted first: a checkout can change macros, vars, packages or
+  // dbt_project.yml in ways partial parse misses) and restarts Fusion. Runs never pile up: a move while one
+  // runs queues exactly one more. Armed while an engine is ready; stop() disarms.
+  let gitW = null, gitSig = '', gitTimer = null, branchRun = null, branchAgain = false;
+  const git = (args) => new Promise((r) => execFile('git', args, { cwd: ws, timeout: 5000 }, (e, out) => r(e ? '' : String(out).trim())));
+  const headSig = async () => { const [b, c] = await Promise.all([git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['rev-parse', 'HEAD'])]); return c ? (b === 'HEAD' ? c.slice(0, 7) : b) + ' ' + c : ''; };
+  function armGit() {
+    gitW = { closed: false, w: null };
+    const me = gitW;
+    git(['rev-parse', '--absolute-git-dir']).then(async (dir) => {
+      if (!dir || me !== gitW) return;
+      gitSig = await headSig();
+      try {
+        me.w = fs.watch(dir, { persistent: false }, (_t, name) => {
+          if (name !== 'HEAD' && name !== 'ORIG_HEAD') return;
+          clearTimeout(gitTimer);
+          gitTimer = setTimeout(checkHead, 700); gitTimer.unref?.();
+        });
+        me.w.on('error', () => { try { me.w.close(); } catch {} });
+      } catch {}
+    });
+  }
+  function disarmGit() { clearTimeout(gitTimer); if (gitW?.w) try { gitW.w.close(); } catch {} gitW = null; }
+  async function checkHead() {
+    const sig = await headSig();
+    if (!sig || sig === gitSig) return;
+    gitSig = sig;
+    if (branchRun) { branchAgain = true; return; }
+    branchRun = followBranch(sig.split(' ')[0]).finally(() => { branchRun = null; if (branchAgain) { branchAgain = false; gitSig = ''; checkHead(); } });
+  }
+  async function followBranch(branch) {
+    const t0 = Date.now();
+    st.reparse = { branch, since: t0 };
+    symbols = null; graphP = null;
+    pushLog('[gh-md-editor] git HEAD moved to ' + branch + ': full reparse');
+    try {
+      if (fus) {
+        const keep = gitW; gitW = null; // keep the watch across the Fusion restart
+        stop(); st.error = null; await new Promise((r) => setTimeout(r, 400));
+        await start({});
+        if (gitW?.w) try { gitW.w.close(); } catch {}
+        gitW = keep;
+      } else if (child && st.ready) {
+        const r = await request('reparse', { full: true }, undefined, 600000);
+        st.ready.nodes = r.nodes; st.ready.counts = r.counts;
+      }
+      pushLog('[gh-md-editor] reparse for branch ' + branch + ': ' + (Date.now() - t0) + ' ms');
+      if (needsDeps()) pushLog('[gh-md-editor] branch ' + branch + ' needs dbt deps (packages changed)');
+    } catch (e) { pushLog('[gh-md-editor] reparse for branch ' + branch + ' failed: ' + redact(e.message)); }
+    finally { symbols = null; graphP = null; st.reparse = null; touch(); }
   }
 
   // Reparse on save: a saved project file (not build output, packages, logs or a venv) triggers one
@@ -433,7 +488,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   }
 
   function stop() {
-    deferKey = ''; symbols = null; graphP = null;
+    deferKey = ''; symbols = null; graphP = null; disarmGit();
     if (fus) { const e = fus; fus = null; e.close(); }
     clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
@@ -488,7 +543,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     const prefix = (() => { try { return shellWords(s.launchPrefix || ''); } catch { return []; } })();
     const python = resolvePython(s);
     return JSON.parse(redact(JSON.stringify({
-      present: present(), missing: present() && dbtMissing(s), state: st.state, error: st.error, engine: st.engine,
+      present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, error: st.error, engine: st.engine,
       dbtVersion: r?.dbtVersion || st.detect?.version || null, adapterType: r?.adapterType || null,
       project: r?.project || null, profile: r?.profile || null, target: r?.target || null,
       nodes: r?.nodes ?? null, counts: r?.counts || null, targets: r?.targets || [], caps: r?.caps || null,
@@ -520,7 +575,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     try {
       if (p === 'status' && req.method === 'GET') {
         const s = present() ? await readStore() : {};
-        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.state, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
+        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
       }
       if (p === 'info' && req.method === 'GET') return sendJson(res, 200, await info());
       if (p === 'logs' && req.method === 'GET') return sendJson(res, 200, { lines: log.slice(-Number(url.searchParams.get('tail') || 2000)) });

@@ -9,7 +9,7 @@
   import { EditorState } from '@codemirror/state';
   import { sql } from '@codemirror/lang-sql';
   import { monokaiCodeBundle } from '../../../lib/monokai-dimmed';
-  import { dbt, dbtMode, saveMode, switchTarget, refreshDbtInfo, requestPreview } from '../../../lib/dbt/state.svelte';
+  import { dbt, dbtWaitText, dbtMode, saveMode, switchTarget, refreshDbtInfo, requestPreview } from '../../../lib/dbt/state.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
   import { findCtes, cteQuery } from '../../../lib/dbt/cte';
 
@@ -44,7 +44,7 @@
   }
 
   async function run(once?: 'allow') {
-    if (dbt.state !== 'ready') { err = 'dbt is not running: start it from the dbt panel.'; return; }
+    if (dbt.state !== 'ready') { err = dbt.state === 'reparsing' ? dbtWaitText('') : 'dbt is not running: start it from the dbt panel.'; return; }
     ctl?.abort(); ctl = new AbortController();
     busy = true;
     const mode = { ...$state.snapshot(dbtMode), ...(once ? { warehouse: once } : {}) };

@@ -4,7 +4,7 @@ import { DBT_API } from './api';
 import { choice, error as errorToast, progress } from '../toasts.svelte';
 
 // focus: path of the dbt SQL file last focused in an editor (the lineage canvas follows it); openLineage: bump to show it.
-export const dbt = $state<{ present: boolean; missing: boolean; state: string; openPanel: number; target: string | null; targets: string[]; version: string | null; workspace: string; focus: string; openLineage: number; engine: string | null; saved: number }>({ present: false, missing: false, state: 'off', openPanel: 0, target: null, targets: [], version: null, workspace: '', focus: '', openLineage: 0, engine: null, saved: 0 });
+export const dbt = $state<{ present: boolean; missing: boolean; state: string; openPanel: number; target: string | null; targets: string[]; version: string | null; workspace: string; focus: string; openLineage: number; engine: string | null; saved: number; reparse: string }>({ present: false, missing: false, state: 'off', openPanel: 0, target: null, targets: [], version: null, workspace: '', focus: '', openLineage: 0, engine: null, saved: 0 , reparse: ''});
 
 // Run mode for live compile, kept per browser. Target is not here: changing it restarts the engine.
 export type DbtMode = { incremental: 'auto' | 'on' | 'off'; warehouse: '' | 'cache' | 'block'; defer: boolean; favorState: boolean };
@@ -19,6 +19,7 @@ function noteInfo(info: { state?: string; target?: string | null; targets?: stri
   if (info.workspace) dbt.workspace = info.workspace;
   if (info.engine !== undefined) dbt.engine = info.engine;
   if (info.state) dbt.state = info.state;
+  dbt.reparse = (info as { reparse?: string | null }).reparse || '';
   dbt.target = info.target ?? null; dbt.targets = info.targets ?? []; dbt.version = info.dbtVersion ?? null;
 }
 
@@ -75,6 +76,7 @@ export async function dbtBoot() {
   try {
     const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
     dbt.present = !!s.present; dbt.missing = !!s.missing; dbt.state = s.state;
+    followGit();
     if (s.state === 'ready') void refreshDbtInfo();
     if (!s.present || s.state !== 'off') return;
     // A dbt project with no dbt to run: say so instead of offering a start that cannot work.
@@ -82,4 +84,28 @@ export async function dbtBoot() {
     if (s.autoStart) { void startDbt(); return; }
     if ((await choice('dbt project detected: start dbt?', ['Start dbt', 'Not now'], { key: 'dbt-detected' })) === 'Start dbt') void startDbt();
   } catch {}
+}
+
+// Not-ready text for the dbt views: while the server re-parses after a git branch move, say so instead of
+// "start dbt", so no view shows the last branch's graph as current.
+export const dbtWaitText = (what: string) => dbt.state === 'reparsing' ? 'Re-parsing dbt for branch ' + dbt.reparse + '...' : 'Start dbt to see ' + what + '.';
+
+// Follow git branch moves: while an engine runs, ask the server for its state every 2 s (tab visible only)
+// and at once on a git refresh event. The server notices the checkout itself; this only carries
+// 'reparsing' and the return to 'ready' (which every view keys its reload on) to the browser.
+let followTimer: ReturnType<typeof setInterval> | null = null;
+async function followStatus() {
+  if (document.hidden || (dbt.state !== 'ready' && dbt.state !== 'reparsing')) return;
+  try {
+    const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
+    if (!['ready', 'reparsing', 'parsing', 'detecting'].includes(s.state)) { dbt.state = s.state; return; }
+    dbt.reparse = s.reparse || '';
+    const st = s.state === 'parsing' || s.state === 'detecting' ? 'reparsing' : s.state;
+    if (st !== dbt.state) { dbt.state = st; if (st === 'ready') void refreshDbtInfo(); }
+  } catch {}
+}
+export function followGit() {
+  if (followTimer || typeof window === 'undefined') return;
+  followTimer = setInterval(followStatus, 2000);
+  window.addEventListener('gmd:git-refresh', () => void followStatus());
 }

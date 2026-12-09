@@ -3,7 +3,7 @@
   // Macro chain for the focused model or macro file: the macros it calls (recursive), each dispatch shown with the
   // implementation dbt picks for this adapter and the other candidates, and for a macro the places that call it.
   // Every row opens its file at the macro's line.
-  import { dbt } from '../../../lib/dbt/state.svelte';
+  import { dbt, dbtWaitText } from '../../../lib/dbt/state.svelte';
   import { openDbtPath } from '../../../lib/dbt/errlinks';
   let { visible = false }: { visible?: boolean } = $props();
 
@@ -53,7 +53,7 @@
 
 <div class="chain">
   <div class="bar"><b>Macro chain</b> <span class="k">{dbt.focus || 'focus a model or macro file'}{ms != null ? ' · ' + ms + ' ms' : ''}</span></div>
-  {#if dbt.state !== 'ready'}<p class="k">Start dbt to see macro calls.</p>
+  {#if dbt.state !== 'ready'}<p class="k">{dbtWaitText('macro calls')}</p>
   {:else if err}<p class="err">{err}</p>
   {:else if !dbt.focus}<p class="k">Open a model or macro file to see its macro calls.</p>
   {:else if !loaded}<p class="k">Loading macro calls...</p>

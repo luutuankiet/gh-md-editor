@@ -3,7 +3,7 @@
   // dbt Preview tab: runs the model (or the selected fragment) against the warehouse with a row limit,
   // dbt show style, in the current run mode. Cancel lives on the progress toast. Results: ResultsGrid,
   // CSV and JSON download, Copy as CSV.
-  import { dbt, dbtMode, dbtPreview } from '../../../lib/dbt/state.svelte';
+  import { dbt, dbtWaitText, dbtMode, dbtPreview } from '../../../lib/dbt/state.svelte';
   import { progress, choice, info as infoToast } from '../../../lib/toasts.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
   import ResultsGrid from './ResultsGrid.svelte';
@@ -17,7 +17,7 @@
   $effect(() => { const n = dbtPreview.req; if (n && n !== seen) { seen = n; run(false); } });
 
   async function run(confirm: boolean) {
-    if (dbt.state !== 'ready') { err = 'dbt is not running: start it from the dbt panel.'; return; }
+    if (dbt.state !== 'ready') { err = dbt.state === 'reparsing' ? dbtWaitText('') : 'dbt is not running: start it from the dbt panel.'; return; }
     if (dbt.engine === 'fusion') { err = 'Preview is not available on the dbt Fusion engine yet: point the dbt path at a dbt-core virtualenv to preview.'; return; }
     const p = { ...dbtPreview };
     if (!p.path) return;

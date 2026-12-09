@@ -42,6 +42,15 @@ async function fusionRefFile(state: EditorState, pos: number): Promise<Target | 
   const n = (j.nodes || []).find((x) => x.name === name && x.path);
   return n?.path ? { path: n.path, line: 1 } : null;
 }
+// dbt lsp has no hover for the project's own macros; GET /api/dbt/macros scans macros/ for their signature,
+// doc comment and line. Read once per page (cleared on a failed read so the next hover asks again).
+type ScannedMacro = { name: string; args: string; line: number; doc: string; pkg: string | null; path: string };
+let ownMacros: Promise<ScannedMacro[]> | null = null;
+async function fusionMacroCard(name: string): Promise<string | null> {
+  ownMacros ??= fetch(DBT_API + 'macros', { cache: 'no-cache' }).then((r) => r.json()).then((j) => j.macros as ScannedMacro[]).catch(() => { ownMacros = null; return []; });
+  const m = (await ownMacros).find((x) => x.name === name && x.pkg == null);
+  return m ? '<b>' + esc(m.name) + '(' + esc(m.args) + ')</b> <span class="k">macro</span>' + (m.doc ? '<p>' + mdLite(m.doc) + '</p>' : '') + '<p class="k">' + esc(m.path) + ':' + m.line + '</p>' : null;
+}
 // Fusion hover markdown: inline bold and code, "- " lists, "#" headings and pipe tables.
 function mdInline(s: string): string {
   return esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -400,8 +409,8 @@ export function dbtLanguage(path: string): Extension {
       const c = callAt(view.state.doc.toString(), pos);
       const r = await fusionLsp('textDocument/hover', path, lspPos(view.state, pos)).catch(() => null) as { contents?: string | { value?: string } } | null;
       const v = typeof r?.contents === 'string' ? r.contents : r?.contents?.value;
-      if (!v) return null;
       const w = view.state.wordAt(pos);
+      if (!v) { const html = c && await fusionMacroCard(c.name); return html ? { pos: c!.nameFrom, end: c!.to, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = html; return { dom }; } } : null; }
       return { pos: c?.nameFrom ?? w?.from ?? pos, end: c?.to ?? w?.to ?? pos, above: true, create: () => { const dom = document.createElement('div'); dom.className = 'cm-dbt-hover'; dom.innerHTML = mdLite(v); return { dom }; } };
     }
     const idx = index;

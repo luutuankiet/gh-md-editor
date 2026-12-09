@@ -331,6 +331,12 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   let gitW = null, gitSig = '', gitTimer = null, branchRun = null, branchAgain = false;
   let compileWait = []; // Fusion: resolvers waiting for a compile that counted models (listNodes is empty before it)
   let branchGen = 0, branchLast = null; // finished branch follows, so a poll that missed the short reparsing window still reloads
+  // Package files as of the last follow (or arm): a branch whose packages differ sets pkgChanged, which the
+  // browser turns into a "run dbt deps?" prompt; a successful deps run clears it.
+  const PKG_FILES = ['packages.yml', 'dependencies.yml', 'package-lock.yml'];
+  const pkgSig = () => PKG_FILES.map((f) => { try { return crypto.createHash('sha1').update(fs.readFileSync(path.join(ws, f))).digest('hex'); } catch { return '-'; } }).join(',');
+  let pkgBase = null, pkgChanged = null; // pkgChanged: { branch, gen }
+  let pkgGen = 0;
   const git = (args) => new Promise((r) => execFile('git', args, { cwd: ws, timeout: 5000 }, (e, out) => r(e ? '' : String(out).trim())));
   const headSig = async () => { const [b, c] = await Promise.all([git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['rev-parse', 'HEAD'])]); return c ? (b === 'HEAD' ? c.slice(0, 7) : b) + ' ' + c : ''; };
   function armGit() {
@@ -339,6 +345,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     git(['rev-parse', '--absolute-git-dir']).then(async (dir) => {
       if (!dir || me !== gitW) return;
       gitSig = await headSig();
+      if (pkgBase === null) pkgBase = pkgSig();
       try {
         me.w = fs.watch(dir, { persistent: false }, (_t, name) => {
           if (name !== 'HEAD' && name !== 'ORIG_HEAD') return;
@@ -378,7 +385,10 @@ export function createDbtManager({ root, configHome, pre = '' }) {
         st.ready.nodes = r.nodes; st.ready.counts = r.counts;
       }
       pushLog('[gh-md-editor] reparse for branch ' + branch + ': ' + (Date.now() - t0) + ' ms');
-      if (needsDeps()) pushLog('[gh-md-editor] branch ' + branch + ' needs dbt deps (packages changed)');
+      const sig = pkgSig();
+      if (pkgBase !== null && sig !== pkgBase) { pkgChanged = { branch, gen: ++pkgGen }; pushLog('[gh-md-editor] branch ' + branch + ' changed packages: dbt deps offered'); }
+      else if (needsDeps()) { pkgChanged = { branch, gen: ++pkgGen }; pushLog('[gh-md-editor] branch ' + branch + ' needs dbt deps (dbt_packages is empty)'); }
+      pkgBase = sig;
     } catch (e) { pushLog('[gh-md-editor] reparse for branch ' + branch + ' failed: ' + redact(e.message)); }
     finally { symbols = null; graphP = null; st.reparse = null; branchGen++; branchLast = branch; touch(); }
   }
@@ -538,7 +548,52 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     depsChild = null;
     pushLog('[gh-md-editor] dbt deps exited ' + (r.sig || r.code));
     st.needsDeps = needsDeps();
+    if (r.code === 0) { pkgChanged = null; pkgBase = pkgSig(); }
     return r;
+  }
+
+  // Macro definitions read straight from the files: {% macro name(args) %} in the project's macro-paths and in
+  // each installed package's, with the comment just above (or first inside) the macro and a YAML description.
+  // Engine-independent, so Fusion (whose LSP has no hover for project macros) gets the same card as dbt-core.
+  async function scanMacros() {
+    const t0 = Date.now();
+    const roots = [{ dir: ws, pkg: null }];
+    try { for (const d of await fsp.readdir(path.join(ws, 'dbt_packages'), { withFileTypes: true })) if (d.isDirectory()) roots.push({ dir: path.join(ws, 'dbt_packages', d.name), pkg: d.name }); } catch {}
+    const out = [];
+    for (const r of roots) {
+      let proj = '';
+      try { proj = await fsp.readFile(path.join(r.dir, 'dbt_project.yml'), 'utf8'); } catch {}
+      const pkg = r.pkg === null ? null : ((proj.match(/^name:\s*['"]?([\w-]+)/m) || [])[1] || r.pkg);
+      const mp = proj.match(/^macro-paths:\s*\[([^\]]*)\]/m);
+      const dirs = mp ? mp[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean) : ['macros'];
+      const files = [];
+      const walk = async (d, depth) => {
+        let ents; try { ents = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
+        for (const e of ents) { const f = path.join(d, e.name); if (e.isDirectory()) { if (depth < 12) await walk(f, depth + 1); } else if (/\.(sql|ya?ml)$/.test(e.name)) files.push(f); }
+      };
+      for (const d of dirs) await walk(path.join(r.dir, d), 0);
+      const yamlDoc = new Map();
+      for (const f of files) {
+        let text; try { text = await fsp.readFile(f, 'utf8'); } catch { continue; }
+        const rel = path.relative(ws, f).split(path.sep).join('/');
+        if (!f.endsWith('.sql')) { for (const [k, v] of macroYamlDocs(text)) yamlDoc.set(k, v); continue; }
+        for (const m of parseMacroDefs(text)) out.push({ ...m, pkg, path: rel });
+      }
+      for (const m of out) if (m.pkg === pkg && !m.doc && yamlDoc.has(m.name)) m.doc = yamlDoc.get(m.name);
+    }
+    return { macros: out, ms: Date.now() - t0 };
+  }
+
+  // After a deps run the user asked for: the installed packages change macros and nodes, so dbt-core does
+  // one full reparse and Fusion restarts (it loads packages only at start).
+  async function reparseAfterDeps() {
+    if (fus) { stop(); st.error = null; await new Promise((r) => setTimeout(r, 400)); await start({}); return info(); }
+    if (!child || !st.ready) return info();
+    const t0 = Date.now();
+    const r = await request('reparse', { full: true }, undefined, 600000);
+    st.ready.nodes = r.nodes; st.ready.counts = r.counts; symbols = null; graphP = null;
+    pushLog('[gh-md-editor] reparse after dbt deps: ' + (Date.now() - t0) + ' ms, ' + r.nodes + ' nodes');
+    return info();
   }
 
   // Fusion reports no adapter until its first compile notification, which may never come, so the
@@ -598,7 +653,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     try {
       if (p === 'status' && req.method === 'GET') {
         const s = present() ? await readStore() : {};
-        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, branchGen, branchLast, needsDeps: present() ? needsDeps() : false, autoStart: !!s.autoStart });
+        return sendJson(res, 200, { present: present(), missing: present() && dbtMissing(s), state: st.reparse ? 'reparsing' : st.state, reparse: st.reparse?.branch || null, branchGen, branchLast, needsDeps: present() ? needsDeps() : false, pkgChanged, autoStart: !!s.autoStart });
       }
       if (p === 'info' && req.method === 'GET') return sendJson(res, 200, await info());
       if (p === 'logs' && req.method === 'GET') return sendJson(res, 200, { lines: log.slice(-Number(url.searchParams.get('tail') || 2000)) });
@@ -607,7 +662,14 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       if (p === 'start' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await start(b, signal)); }
       if (p === 'restart' && req.method === 'POST') { const b = await body(); stop(); await new Promise((r) => setTimeout(r, 400)); return sendJson(res, 200, await start(b, signal)); }
       if (p === 'stop' && req.method === 'POST') { stop(); st.error = null; st.state = 'off'; return sendJson(res, 200, await info()); }
-      if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
+      if (p === 'deps' && req.method === 'POST') {
+        const b = await body();
+        const r = await runDeps(signal);
+        if (r.code !== 0) return sendJson(res, 500, { code: r.code, error: 'dbt deps failed; see logs', needsDeps: needsDeps() });
+        return sendJson(res, 200, { code: 0, error: null, needsDeps: needsDeps(), ...(b.reparse ? { info: await reparseAfterDeps() } : {}) });
+      }
+      if (p === 'deps-dismiss' && req.method === 'POST') { pkgChanged = null; return sendJson(res, 200, { ok: true }); }
+      if (p === 'macros' && req.method === 'GET') return sendJson(res, 200, await scanMacros());
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
       if (p === 'show' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await show(b, signal)); }
       if (p === 'functions' && req.method === 'GET') return sendJson(res, 200, sqlFunctions(st.ready?.adapterType || fus?.compile?.adapter || profileAdapter()));
@@ -690,6 +752,64 @@ export function createDbtManager({ root, configHome, pre = '' }) {
   }
 
   return { handle, request, stop, killAll, info, present, fileSaved };
+}
+
+// {% macro name(args) %} definitions in one file, each with its 1-based line and its doc: a {# #} or -- comment
+// right above the tag, else a {# #} comment opening the body.
+export function parseMacroDefs(text) {
+  const out = [];
+  const re = /\{%-?\s*macro\s+([A-Za-z_][\w]*)\s*\(/g;
+  let m;
+  while ((m = re.exec(text))) {
+    // args: up to the matching close paren, so defaults like f(a, b=(1, 2)) survive
+    let i = re.lastIndex, depth = 1, q = '';
+    for (; i < text.length && depth; i++) { const c = text[i]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') depth++; else if (c === ')') depth--; }
+    const args = text.slice(re.lastIndex, i - 1).replace(/\s+/g, ' ').trim();
+    const line = text.slice(0, m.index).split('\n').length;
+    const before = text.slice(0, m.index).replace(/[ \t]*$/, '');
+    let doc = '';
+    const tail = before.trimEnd(), open = tail.lastIndexOf('{#');
+    if (tail.endsWith('#}') && open >= 0) doc = tail.slice(open + 2, -2).replace(/^-|-$/g, '');
+    else {
+      const ls = tail.split('\n'), got = [];
+      for (let k = ls.length - 1; k >= 0 && /^\s*--/.test(ls[k]); k--) got.unshift(ls[k].replace(/^\s*--\s?/, ''));
+      doc = got.join('\n');
+    }
+    if (!doc) { const end = text.indexOf('%}', i); const inner = end >= 0 ? text.slice(end + 2).match(/^\s*\{#-?([\s\S]*?)-?#\}/) : null; if (inner) doc = inner[1]; }
+    out.push({ name: m[1], args, line, doc: dedent(doc) });
+  }
+  return out;
+}
+const dedent = (s) => {
+  const lines = String(s).replace(/^\s*\n|\s+$/g, '').split('\n');
+  // the first line often sits right after {# with no indent of its own, so it does not set the indent
+  const rest = lines.slice(1).filter((l) => l.trim());
+  const pad = rest.length ? Math.min(...rest.map((l) => l.match(/^\s*/)[0].length)) : 0;
+  return [lines[0].trim(), ...lines.slice(1).map((l) => l.slice(Math.min(pad, l.match(/^\s*/)[0].length)))].join('\n').trim();
+};
+// name -> description from a properties file's macros: section (one-line, quoted, or | / > block).
+export function macroYamlDocs(text) {
+  const out = new Map();
+  const lines = text.split(/\r?\n/);
+  let inMacros = false, name = null;
+  for (let k = 0; k < lines.length; k++) {
+    const l = lines[k];
+    if (/^\S/.test(l)) { inMacros = /^macros:\s*$/.test(l); name = null; continue; }
+    if (!inMacros) continue;
+    const n = l.match(/^\s*-\s*name:\s*['"]?([\w]+)/); if (n) { name = n[1]; continue; }
+    const d = name && l.match(/^(\s*)description:\s*(.*)$/);
+    if (!d) continue;
+    let v = d[2].trim();
+    if (/^[|>][-+]?$/.test(v)) {
+      const body = [];
+      for (k++; k < lines.length && (!lines[k].trim() || lines[k].match(/^\s*/)[0].length > d[1].length); k++) body.push(lines[k]);
+      k--;
+      v = dedent(body.join('\n'));
+    } else v = v.replace(/^(['"])([\s\S]*)\1$/, '$2');
+    if (v) out.set(name, v);
+    name = null;
+  }
+  return out;
 }
 
 // Call tree for the models and macros defined in `path` (or the one macro `name` there). Each macro row carries

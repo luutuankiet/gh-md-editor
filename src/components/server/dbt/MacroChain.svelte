@@ -26,7 +26,9 @@
       roots = j.roots; ms = j.ms; err = ''; loaded = true;
     } catch (e) { err = (e as Error).message; }
   }
-  $effect(() => { const f = dbt.focus; if (visible && dbt.state === 'ready' && f && f !== loadedFor) void load(f); });
+  // Fusion's language server exposes no macro call graph, so the chain is a dbt-core feature: say so, ask nothing.
+  const fusion = $derived(dbt.engine === 'fusion');
+  $effect(() => { const f = dbt.focus; if (visible && dbt.state === 'ready' && !fusion && f && f !== loadedFor) void load(f); });
 
   const open = (r: Row) => { if (r.path) openDbtPath(r.path, r.line); };
   const label = (r: Row) => (r.pkg && r.pkg !== 'dbt' ? r.pkg + '.' : '') + r.name;
@@ -53,7 +55,8 @@
 
 <div class="chain">
   <div class="bar"><b>Macro chain</b> <span class="k">{dbt.focus || 'focus a model or macro file'}{ms != null ? ' · ' + ms + ' ms' : ''}</span></div>
-  {#if dbt.state !== 'ready'}<p class="k">{dbtWaitText('macro calls')}</p>
+  {#if fusion}<p class="k">The macro chain needs the dbt-core engine. This project runs on dbt Fusion, which does not expose which macros call which. To use it, point "dbt executable" in the dbt launch settings at a dbt-core install (for example .venv/bin/dbt) and restart dbt.</p>
+  {:else if dbt.state !== 'ready'}<p class="k">{dbtWaitText('macro calls')}</p>
   {:else if err}<p class="err">{err}</p>
   {:else if !dbt.focus}<p class="k">Open a model or macro file to see its macro calls.</p>
   {:else if !loaded}<p class="k">Loading macro calls...</p>

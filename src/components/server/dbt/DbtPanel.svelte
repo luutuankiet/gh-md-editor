@@ -71,6 +71,9 @@
       {/if}
       {#if info.state === 'ready'}
         <button onclick={() => act(() => post('stop'))}>Stop</button>
+      {/if}
+      <!-- Fusion reparses on its own (save, branch move) and keeps no warehouse cache this server can clear. -->
+      {#if info.state === 'ready' && info.engine !== 'fusion'}
         <button onclick={() => act(() => progress('Reparsing the dbt project', (signal) => fetch(DBT_API + 'reparse', { method: 'POST', signal })))}>Reparse</button>
         <button onclick={() => act(() => post('clear-cache'))} title="Forget cached warehouse metadata">Clear cache</button>
       {/if}

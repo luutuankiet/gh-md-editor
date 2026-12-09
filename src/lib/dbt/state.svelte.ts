@@ -76,12 +76,25 @@ export async function startDbt(restart = false) {
   }
 }
 
-export async function runDeps() {
+// reparse: after deps, dbt-core reparses and Fusion restarts, so new package macros and nodes show up.
+export async function runDeps(reparse = false) {
   try {
-    await progress('Running dbt deps', (signal) => post('deps', {}, signal), { key: 'dbt-deps-run' });
+    const r = await progress(reparse ? 'Running dbt deps, then reparsing' : 'Running dbt deps', (signal) => post('deps', { reparse }, signal), { key: 'dbt-deps-run' });
+    if (r?.info) noteInfo(r.info);
   } catch (e) {
     if ((e as Error).name !== 'AbortError') fail('dbt deps failed', (e as Error).message);
   }
+}
+
+// A branch move that changed packages.yml, dependencies.yml or package-lock.yml: the server sets pkgChanged
+// (a counter per change); the browser asks once per change. "Not now" clears it on the server too.
+let pkgAsked = 0;
+async function offerDeps(p: { branch: string; gen: number } | null | undefined) {
+  if (!p || p.gen === pkgAsked) return;
+  pkgAsked = p.gen;
+  const a = await choice('Packages changed on ' + p.branch + ': run dbt deps?', ['Run', 'Not now'], { key: 'dbt-pkg-changed' });
+  if (a === 'Run') await runDeps(true);
+  else if (a === 'Not now') void fetch(DBT_API + 'deps-dismiss', { method: 'POST' }).catch(() => {});
 }
 
 export async function dbtBoot() {
@@ -92,6 +105,7 @@ export async function dbtBoot() {
     // and a checkout finished before it turns visible would otherwise become the baseline and never reload.
     followGen = s.branchGen ?? 0;
     followGit();
+    void offerDeps(s.pkgChanged);
     if (s.state === 'ready') void refreshDbtInfo();
     if (!s.present || s.state !== 'off') return;
     // A dbt project with no dbt to run: say so instead of offering a start that cannot work.
@@ -123,6 +137,7 @@ async function followStatus() {
     followGen = s.branchGen ?? 0;
     if (missed) { dbt.reparse = s.branchLast || ''; dbt.state = 'reparsing'; await tick(); }
     dbt.reparse = s.reparse || '';
+    void offerDeps(s.pkgChanged);
     if (s.state !== dbt.state) { dbt.state = s.state; if (s.state === 'ready') void refreshDbtInfo(); }
   } catch {}
 }

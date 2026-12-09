@@ -60,7 +60,7 @@
         pos = { ...e.data.pos, ...Object.fromEntries(Object.entries(saved).filter(([id]) => id in e.data.pos)) };
         layoutMs = e.data.ms;
       };
-      worker.postMessage({ ids: s.nodes.map((n) => n.id), edges: s.edges.map(([a, b]) => [a, b]), w: W, h: H });
+      worker.postMessage({ ids: s.nodes.map((n) => n.id), edges: s.edges.map(([a, b]) => [a, b]), w: { ...widths }, h: H });
     })();
   });
   $effect(() => () => worker?.terminate());
@@ -135,13 +135,13 @@
   const MIN_AUTO = 0.75;
   function fit(auto = false) {
     if (!vp || !shown?.nodes.length) return;
-    const ps = shown.nodes.map((n) => pos[n.id]).filter(Boolean);
+    const ps = shown.nodes.filter((n) => pos[n.id]).map((n) => [pos[n.id][0], pos[n.id][1], wOf(n.id)]);
     if (!ps.length) return;
     const x0 = Math.min(...ps.map((p) => p[0])), y0 = Math.min(...ps.map((p) => p[1]));
-    const x1 = Math.max(...ps.map((p) => p[0])) + W, y1 = Math.max(...ps.map((p) => p[1])) + H;
+    const x1 = Math.max(...ps.map((p) => p[0] + p[2])), y1 = Math.max(...ps.map((p) => p[1])) + H;
     const k = Math.min(1.5, (vp.clientWidth - 40) / (x1 - x0), (vp.clientHeight - 40) / (y1 - y0));
-    const c = auto && k < MIN_AUTO ? (focusNode && pos[focusNode.id]) || ps[0] : null;
-    view = c ? { x: vp.clientWidth / 2 - (c[0] + W / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: 20 - x0 * k, y: 20 - y0 * k, k };
+    const c = auto && k < MIN_AUTO ? (focusNode && pos[focusNode.id] && [...pos[focusNode.id], wOf(focusNode.id)]) || ps[0] : null;
+    view = c ? { x: vp.clientWidth / 2 - (c[0] + (c[2] ?? W) / 2) * MIN_AUTO, y: vp.clientHeight / 2 - (c[1] + H / 2) * MIN_AUTO, k: MIN_AUTO } : { x: 20 - x0 * k, y: 20 - y0 * k, k };
   }
   let fitted = '';
   $effect(() => { const k = selector + '|' + typesKey; if (layoutMs != null && Object.keys(pos).length && fitted !== k) { fitted = k; fit(true); } });
@@ -155,12 +155,30 @@
     for (const m of [up, dn]) { const q = [sel]; while (q.length) for (const x of m.get(q.pop()!) || []) if (!s.has(x)) { s.add(x); q.push(x); } }
     return s;
   });
-  function edgePath(a: [number, number] | undefined, b: [number, number] | undefined) {
+  function edgePath(ia: string, ib: string) {
+    const a = pos[ia], b = pos[ib];
     if (!a || !b) return '';
-    const x1 = a[0] + W, y1 = a[1] + H / 2, x2 = b[0], y2 = b[1] + H / 2, c = Math.max(30, Math.abs(x2 - x1) / 2);
+    const x1 = a[0] + wOf(ia), y1 = a[1] + H / 2, x2 = b[0], y2 = b[1] + H / 2, c = Math.max(30, Math.abs(x2 - x1) / 2);
     return 'M' + x1 + ',' + y1 + ' C' + (x1 + c) + ',' + y1 + ' ' + (x2 - c) + ',' + y2 + ' ' + (x2 - 1) + ',' + y2;
   }
   const label = (n: GNode) => n.label || (n.type === 'source' && n.src ? n.src + '.' + n.name : n.name);
+  // Cards grow to fit their full name (and tag row) so a title is never cut; W is the floor.
+  // 66 = 2x12 padding + 30 type tile + 10 gap + 2 border.
+  let measure: CanvasRenderingContext2D | null = null;
+  function cardW(n: GNode): number {
+    measure ||= document.createElement('canvas').getContext('2d');
+    if (!measure) return W;
+    const cs = vp ? getComputedStyle(vp) : null, fam = cs?.fontFamily || 'sans-serif';
+    measure.font = '500 ' + (cs?.fontSize || '13px') + ' ' + fam;
+    let t = measure.measureText(label(n)).width;
+    if (prefs.showTags && n.tags?.length) {
+      measure.font = '9.5px ' + fam;
+      t = Math.max(t, n.tags.reduce((s, g) => s + measure!.measureText(g).width + 11, -3));
+    }
+    return Math.max(W, Math.ceil(66 + t + 6));
+  }
+  let widths = $derived<Record<string, number>>(shown ? Object.fromEntries(shown.nodes.map((n) => [n.id, cardW(n)])) : {});
+  const wOf = (id: string) => widths[id] ?? W;
 </script>
 
 <div class="lin">
@@ -199,14 +217,14 @@
         <svg class="edges" width="1" height="1">
           <defs><marker id="lin-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1,1 L7,4 L1,7" class="arr" /></marker></defs>
           {#each shown.edges as e (e[0] + '>' + e[1])}
-            <path d={edgePath(pos[e[0]], pos[e[1]])} marker-end="url(#lin-arrow)" class:dash={e[2]} class:hot={near && near.has(e[0]) && near.has(e[1])} class:dim={near && !(near.has(e[0]) && near.has(e[1]))} />
+            <path d={edgePath(e[0], e[1])} marker-end="url(#lin-arrow)" class:dash={e[2]} class:hot={near && near.has(e[0]) && near.has(e[1])} class:dim={near && !(near.has(e[0]) && near.has(e[1]))} />
           {/each}
         </svg>
         {#each shown.nodes as n (n.id)}
           {#if pos[n.id]}
             {@const ic = dbtIcon(n.type)}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
+            <div class="card" data-id={n.id} class:focus={n.id === focusNode?.id} class:picked={n.id === sel} class:dim={near && !near.has(n.id)} style="--tc: {ic.color}; width: {wOf(n.id)}px; transform: translate({pos[n.id][0]}px, {pos[n.id][1]}px)" title="{n.id}{n.path ? '\n' + n.path : ''}\nClick to highlight lineage, double-click to open, right-click for actions" onpointerdown={(e) => down(e, n.id)} ondblclick={() => open(n)} oncontextmenu={(e) => ctx(e, n)}>
               <span class="ic">{@html ic.svg}<i>{ic.abbr}</i></span>
               <span class="txt"><span class="nm">{label(n)}</span>{#if prefs.showTags && n.tags?.length}<span class="tags">{#each n.tags as t}<em>{t}</em>{/each}</span>{/if}</span>
               {#if prefs.showMat && n.mat}<span class="mat">{n.mat}</span>{/if}
@@ -266,7 +284,7 @@
   .ic { flex: none; width: 30px; height: 32px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: color-mix(in srgb, var(--tc) 22%, transparent); color: var(--tc); border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent); }
   .ic i { font-style: normal; font-size: 8px; font-weight: 600; letter-spacing: .3px; font-family: var(--mono, monospace); }
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .nm { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .nm { font-weight: 500; }
   .tags { display: flex; gap: 3px; overflow: hidden; } .tags em { font-style: normal; font-size: 9.5px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, currentColor 12%, transparent); opacity: .85; }
   .mat { position: absolute; right: 8px; top: -9px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 4px; background: #4b3fd6; color: #fff; }
   .menu { position: absolute; z-index: 30; min-width: 200px; padding: 4px; border-radius: 8px; background: var(--bg-1, #1e1e1e); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); display: flex; flex-direction: column; }

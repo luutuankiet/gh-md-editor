@@ -207,7 +207,7 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     pushLog('[gh-md-editor] $ ' + st.argv.join(' '));
     try {
       const e = await startFusion({ argv: [...prefix, d.dbt], ws, env, args, onLog: (t) => pushLog(t),
-        onNote: (m) => { if (m.method === 'dbt/lspCompileComplete') { symbols = null; graphP = null; if (m.params?.models_count != null) { for (const w of compileWait.splice(0)) w(); } } if (m.method === 'dbt/lspCompileComplete') pushLog('[fusion] compile complete: ' + (m.params?.models_count ?? '?') + ' models, ' + ((m.params?.errors || []).length) + ' errors'); },
+        onNote: (m) => { if (m.method === 'dbt/lspCompileComplete') { if (!graphAsk) { symbols = null; graphP = null; } if (m.params?.models_count != null) { for (const w of compileWait.splice(0)) w(); } } if (m.method === 'dbt/lspCompileComplete') pushLog('[fusion] compile complete: ' + (m.params?.models_count ?? '?') + ' models, ' + ((m.params?.errors || []).length) + ' errors'); },
         onExit: () => { if (fus === e) { fus = null; graphP = null; if (st.state === 'ready') { st.state = 'error'; st.error = 'dbt lsp (Fusion) exited; restart dbt'; } pushLog('[gh-md-editor] dbt lsp connection closed'); } } });
       if (signal?.aborted) { e.close(); return cancelled(); }
       fus = e;
@@ -218,8 +218,12 @@ export function createDbtManager({ root, configHome, pre = '' }) {
     return info();
   }
   // Fusion lineage: listNodes has no source nodes, so sources are rebuilt from the ids models depend on.
+  // A listNodes request makes Fusion compile; that compile-complete is the answer arriving, not a change, so
+  // it must not drop the graph it is about to fill (else every fetch recompiles and the etag never holds).
+  let graphAsk = 0;
   async function fusionGraph(signal) {
-    const r = await fus.x('listNodes', ['*'], signal);
+    graphAsk++;
+    const r = await fus.x('listNodes', ['*'], signal).finally(() => { setTimeout(() => graphAsk--, 50); });
     const items = [], have = new Set();
     for (const n of r.value?.nodes || []) {
       have.add(n.unique_id);
@@ -364,7 +368,9 @@ export function createDbtManager({ root, configHome, pre = '' }) {
         stop(); st.error = null; await new Promise((r) => setTimeout(r, 400));
         const compiled = new Promise((r) => { compileWait.push(r); setTimeout(r, 180000); });
         await start({});
-        if (fus) await compiled; // stay 'reparsing' until the new branch is compiled, so no view caches an empty graph
+        // A fresh Fusion compiles only once something asks it for data: one cheap request starts the compile,
+        // and its compile-complete ends the follow (the timeout is only a fallback).
+        if (fus) { fus.x('listNodes', ['*']).catch(() => {}); await compiled; }
         if (gitW?.w) try { gitW.w.close(); } catch {}
         gitW = keep;
       } else if (child && st.ready) {
@@ -630,7 +636,8 @@ export function createDbtManager({ root, configHome, pre = '' }) {
       if (p === 'graph' && req.method === 'GET') {
         // Lineage, filtered by resource type on the server: the full graph never reaches the browser.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
-        if (!graphP) graphP = (fus ? fusionGraph(signal) : request('graph', {}, signal).then((r) => ({ items: r.graph }))).then((r) => ({ items: r.items, gen: ++graphGen }), (e) => { graphP = null; throw e; });
+        // An empty Fusion answer means its compile has not finished yet: answer it, never cache it.
+        if (!graphP) graphP = (fus ? fusionGraph(signal) : request('graph', {}, signal).then((r) => ({ items: r.graph }))).then((r) => { if (fus && !r.items.length) graphP = null; return { items: r.items, gen: ++graphGen }; }, (e) => { graphP = null; throw e; });
         const g = await graphP;
         const types = [...new Set((url.searchParams.get('types') || 'model,seed,source').split(',').filter(Boolean))].sort();
         const etag = '"g' + g.gen + '-' + types.join('.') + '"';

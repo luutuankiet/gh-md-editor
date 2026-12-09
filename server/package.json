@@ -11,6 +11,7 @@
     "daemon.mjs",
     "dbt/env.mjs",
     "dbt/manager.mjs",
+    "dbt/fusion.mjs",
     "dbt/bridge.py",
     "bin",
     "dist/web"

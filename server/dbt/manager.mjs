@@ -3,6 +3,7 @@
 // Launch settings live outside the workspace (per-workspace file under the editor's config home), so a
 // cloned repo cannot choose what command the editor runs.
 import { spawn } from 'node:child_process';
+import { startFusion } from './fusion.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -23,6 +24,7 @@ export function createDbtManager({ root, configHome }) {
   const ws = (() => { try { return fs.realpathSync(root); } catch { return root; } })();
   const storeFile = path.join(configHome, 'dbt', crypto.createHash('sha256').update(ws).digest('hex').slice(0, 16) + '.json');
   let st = { state: 'off', error: null, engine: null, detect: null, ready: null, startedAt: 0, readyMs: null, argv: null, needsDeps: false, envKeys: [], envFileKeys: 0, adc: null };
+  let fus = null; // Fusion engine (server/dbt/fusion.mjs) when the dbt binary is Fusion
   let child = null, pending = new Map(), nextId = 1, redact = (s) => String(s);
   let log = [], logBytes = 0, depsChild = null, startPromise = null;
 
@@ -148,10 +150,7 @@ export function createDbtManager({ root, configHome }) {
     if (signal?.aborted) return cancelled();
     st.detect = d; st.engine = d.fusion ? 'fusion' : 'core';
     pushLog('[gh-md-editor] ' + d.dbt + ' --version: ' + (d.version || 'unknown'));
-    if (d.fusion) {
-      st.state = 'error'; st.error = 'dbt Fusion detected. The Fusion engine is not supported yet; point "Python" at a dbt-core virtualenv to use the core engine.';
-      return info();
-    }
+    if (d.fusion) return await startFusionEngine(s, env, prefix, d, signal);
     if (!d.python) { st.state = 'error'; st.error = 'no python found: set "Python" or create .venv in the project'; return info(); }
     st.needsDeps = needsDeps();
     if (st.needsDeps && deps) {
@@ -170,6 +169,49 @@ export function createDbtManager({ root, configHome }) {
     st.argv = argv.map((a) => redact(a));
     pushLog('[gh-md-editor] $ ' + st.argv.join(' '));
     return await spawnBridge(argv, env, signal);
+  }
+
+  async function startFusionEngine(s, env, prefix, d, signal) {
+    st.state = 'parsing';
+    const args = [];
+    if (s.profilesDir) args.push('--profiles-dir', path.resolve(ws, s.profilesDir));
+    if (s.target) args.push('--target', s.target);
+    if (s.profile) args.push('--profile', s.profile);
+    st.argv = [...prefix, d.dbt, 'lsp', '--project-dir', ws, ...args].map((a) => redact(a));
+    pushLog('[gh-md-editor] $ ' + st.argv.join(' '));
+    try {
+      const e = await startFusion({ argv: [...prefix, d.dbt], ws, env, args, onLog: (t) => pushLog(t),
+        onNote: (m) => { if (m.method === 'dbt/lspCompileComplete') pushLog('[fusion] compile complete: ' + (m.params?.models_count ?? '?') + ' models, ' + ((m.params?.errors || []).length) + ' errors'); },
+        onExit: () => { if (fus === e) { fus = null; graphP = null; if (st.state === 'ready') { st.state = 'error'; st.error = 'dbt lsp (Fusion) exited; restart dbt'; } pushLog('[gh-md-editor] dbt lsp connection closed'); } } });
+      if (signal?.aborted) { e.close(); return cancelled(); }
+      fus = e;
+    } catch (err) { st.state = 'error'; st.error = redact(err.message); pushLog('[gh-md-editor] ' + st.error); return info(); }
+    st.state = 'ready'; st.readyMs = Date.now() - st.startedAt;
+    st.ready = { dbtVersion: d.version, project: path.basename(ws), target: s.target || null, profile: s.profile || null, caps: fus.caps };
+    pushLog('[gh-md-editor] Fusion ready in ' + st.readyMs + ' ms');
+    return info();
+  }
+  // Fusion lineage: listNodes has no source nodes, so sources are rebuilt from the ids models depend on.
+  async function fusionGraph(signal) {
+    const r = await fus.x('listNodes', ['*'], signal);
+    const items = [], have = new Set();
+    for (const n of r.value?.nodes || []) {
+      have.add(n.unique_id);
+      items.push({ id: n.unique_id, type: n.resource_type, name: n.name, path: n.original_file_path || '', parents: n.depends_on?.nodes || [], ...(n.config?.materialized ? { mat: n.config.materialized } : {}) });
+    }
+    for (const n of [...items]) for (const p of n.parents) if (p.startsWith('source.') && !have.has(p)) {
+      have.add(p); const parts = p.split('.');
+      items.push({ id: p, type: 'source', name: parts.slice(3).join('.'), path: '', parents: [], src: parts[2] || '' });
+    }
+    return { items, ms: r.ms };
+  }
+  // Fusion compiles the saved file (unsaved edits are ignored), then the compiled file is read back.
+  async function fusionCompile(rel, signal) {
+    const t0 = Date.now();
+    const r = await fus.x('compileFile', [fus.uri(rel)], signal);
+    let sql = null, error = r.value?.error ? redact(String(r.value.error.message || r.value.error)) : null;
+    if (!error && r.value?.file_uri) { try { sql = await fs.promises.readFile(fileURLToPath(r.value.file_uri), 'utf8'); } catch (e) { error = e.message; } }
+    return { sql, error, engine: 'fusion', onSave: true, roundMs: Date.now() - t0, target: st.ready?.target || null, dbtVersion: st.ready?.dbtVersion || null };
   }
 
   function cancelled() { stop(); st.state = 'off'; st.error = 'cancelled'; pushLog('[gh-md-editor] start cancelled'); return info(); }
@@ -284,6 +326,7 @@ export function createDbtManager({ root, configHome }) {
     return null;
   }
   async function compileOnce(rel, text, mode, signal) {
+    if (fus) return fusionCompile(rel, signal);
     const s = await readStore();
     const deferNote = await applyDefer(mode, s, signal);
     const inc = mode.incremental === 'on' ? true : mode.incremental === 'off' ? false : null;
@@ -296,6 +339,7 @@ export function createDbtManager({ root, configHome }) {
   // the bridge runs it on a worker thread. An abort of the request sends the bridge "cancel", which
   // cancels the warehouse job, then the reply is dropped. BigQuery asks first above previewMaxGb (10).
   async function show(b, signal) {
+    if (fus) throw new Error('Preview is not available on the Fusion engine yet; use a dbt-core virtualenv for preview');
     const s = await readStore();
     const limit = Math.max(1, Math.min(Number(b.limit) || Number(s.previewLimit) || 500, 10000));
     const rel = relPath(b.path);
@@ -347,6 +391,7 @@ export function createDbtManager({ root, configHome }) {
 
   function stop() {
     deferKey = ''; symbols = null; graphP = null;
+    if (fus) { const e = fus; fus = null; e.close(); }
     clearTimeout(idleTimer); idleTimer = null; clearTimeout(saveTimer);
     const p = child; child = null;
     if (p) { try { p.stdin.write(JSON.stringify({ id: 0, op: 'exit' }) + '\n'); } catch {} setTimeout(() => killGroup(p), 300).unref?.(); }
@@ -355,7 +400,7 @@ export function createDbtManager({ root, configHome }) {
     st.ready = null;
   }
   function killAll() {
-    for (const p of [child, depsChild]) if (p) { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }
+    for (const p of [child, depsChild, fus?.child]) if (p) { try { process.kill(-p.pid, 'SIGKILL'); } catch {} }
   }
 
   async function runDeps(signal, ctx) {
@@ -391,8 +436,9 @@ export function createDbtManager({ root, configHome }) {
       nodes: r?.nodes ?? null, counts: r?.counts || null, targets: r?.targets || [], caps: r?.caps || null,
       python: r?.python || python, dbt: st.detect?.dbt || resolveDbt(s, python),
       argv: st.argv || [...prefix, python || 'python', 'bridge.py', '--project-dir', ws],
+      fusion: fus ? { port: fus.port, caps: fus.caps, compile: fus.compile ? { adapter: fus.compile.adapter, version: fus.compile.version, models: fus.compile.models_count, errors: (fus.compile.errors || []).length } : null, clients: fus.clients.size, sharesTargetLsp: true } : null,
       readyMs: st.readyMs, importMs: r?.importMs ?? null, loadMs: r?.loadMs ?? null, rssMb: child ? rssMb() : null,
-      pid: child?.pid ?? null, needsDeps: needsDeps(), envFile: st.envFile ?? null, envKeys: st.envKeys, adc: st.adc,
+      pid: child?.pid ?? fus?.child.pid ?? null, needsDeps: needsDeps(), envFile: st.envFile ?? null, envKeys: st.envKeys, adc: st.adc,
       settings: s, settingsFile: storeFile, ignored: await ignoredWorkspaceKeys(), workspace: ws,
     })));
   }
@@ -415,6 +461,25 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'deps' && req.method === 'POST') { const r = await runDeps(signal); return sendJson(res, r.code === 0 ? 200 : 500, { code: r.code, error: r.code === 0 ? null : 'dbt deps failed; see logs', needsDeps: needsDeps() }); }
       if (p === 'compile' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await compile(b.path, String(b.text ?? ''), b.mode || {}, signal)); }
       if (p === 'show' && req.method === 'POST') { const b = await body(); return sendJson(res, 200, await show(b, signal)); }
+      if (fus && ['symbols', 'macro-chain', 'clear-cache', 'reparse', 'deps'].includes(p)) return sendJson(res, 409, { error: 'not available on the Fusion engine', engine: 'fusion' });
+      if (p === 'diagnostics' && req.method === 'GET') {
+        // Fusion's publishDiagnostics, keyed by workspace-relative path.
+        if (!fus) return sendJson(res, 200, { engine: st.engine, files: {} });
+        const files = {};
+        for (const [u, d] of fus.diags) if (d.length) { let f; try { f = path.relative(ws, fileURLToPath(u)).split(path.sep).join('/'); } catch { continue; } files[f] = d; }
+        return sendJson(res, 200, { engine: 'fusion', files });
+      }
+      if (p === 'lsp' && req.method === 'POST') {
+        // One LSP request through the node-owned Fusion connection (definition, hover, ...). Paths, not URIs.
+        if (!fus) return sendJson(res, 409, { error: 'the Fusion engine is not running' });
+        const b = await body();
+        if (!/^textDocument\/(definition|hover|references|documentSymbol|codeLens)$/.test(String(b.method))) return sendJson(res, 400, { error: 'method not allowed' });
+        const rel = String(b.path || '').replace(/^\/+/, '');
+        const params = { textDocument: { uri: fus.uri(rel) }, ...(b.position ? { position: b.position } : {}) };
+        const r = await fus.req(b.method, params, signal, 30000);
+        const out = JSON.parse(JSON.stringify(r.value ?? null), (k, v) => (k === 'uri' || k === 'targetUri') && typeof v === 'string' && v.startsWith('file:') ? (() => { const a = fileURLToPath(v); return a.startsWith(ws + path.sep) ? path.relative(ws, a).split(path.sep).join('/') : a; })() : v);
+        return sendJson(res, 200, { result: out, ms: r.ms });
+      }
       if (p === 'symbols' && req.method === 'GET') {
         // Language index (models, sources, macros with file and line). Cached until the manifest changes.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
@@ -433,7 +498,7 @@ export function createDbtManager({ root, configHome }) {
       if (p === 'graph' && req.method === 'GET') {
         // Lineage, filtered by resource type on the server: the full graph never reaches the browser.
         if (!st.ready) return sendJson(res, 409, { error: 'dbt is not running' });
-        if (!graphP) graphP = request('graph', {}, signal).then((r) => ({ items: r.graph, gen: ++graphGen }), (e) => { graphP = null; throw e; });
+        if (!graphP) graphP = (fus ? fusionGraph(signal) : request('graph', {}, signal).then((r) => ({ items: r.graph }))).then((r) => ({ items: r.items, gen: ++graphGen }), (e) => { graphP = null; throw e; });
         const g = await graphP;
         const types = [...new Set((url.searchParams.get('types') || 'model,seed,source').split(',').filter(Boolean))].sort();
         const etag = '"g' + g.gen + '-' + types.join('.') + '"';

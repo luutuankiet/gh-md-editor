@@ -1003,7 +1003,18 @@
     for (const g of groups) if (g.tabs.some((t) => t.path === key)) { activeGroupId = g.id; g.activePath = key; return; }
     const msg = '-- compiling ' + src + ' ...\n';
     const tab: Tab = { path: key, name: compiledTabName(src), fileName: baseName(src), kind: 'code', pinned: true, content: msg, savedContent: msg, mtimeMs: 0, ro: true };
-    const home = groups.includes(activeGroup) ? activeGroup : groups[0];
+    // It opens beside the model, as VS Code's "Open to the Side": in the group right of the one showing
+    // the model (reused when there is one, created when not), so the model stays visible on the left.
+    const showing = (g: Group) => g.activePath === src;
+    let i = showing(activeGroup) ? groups.indexOf(activeGroup) : groups.findIndex(showing);
+    if (i < 0) i = Math.max(0, groups.indexOf(activeGroup));
+    if (i + 1 >= groups.length) {
+      const half = groups[i].size / 2;
+      groups[i].size = half;
+      groups.splice(i + 1, 0, { id: nextGroupId++, size: half, tabs: [], activePath: null });
+      normalizeSizes();
+    }
+    const home = groups[i + 1];
     const at = home.tabs.findIndex((t) => t.path === home.activePath);
     home.tabs.splice(at >= 0 ? at + 1 : home.tabs.length, 0, tab);
     home.activePath = key;
@@ -1027,15 +1038,23 @@
     for (const g of groups) for (const t of g.tabs) if (t.path === key) { t.content = out; t.savedContent = out; }
   }
   // Every open compiled tab refreshes on any dbt save (an upstream model or macro can change it too)
-  // and when the engine, its state or the target changes. Tab moves rerun this effect but match `compiledSig`.
+  // and when the engine, its state or the target changes. The last state each tab compiled against is
+  // kept per tab, so a tab closed and reopened with nothing else changed still compiles (a single
+  // signature over all open tabs matched the earlier one and left it on "compiling ...").
   let compiledTimer: ReturnType<typeof setTimeout> | null = null;
-  let compiledSig = '';
+  const compiledSig = new Map<string, string>();
+  const compiledDue = new Set<string>();
   $effect(() => {
-    const keys = [...new Set(groups.flatMap((g) => g.tabs).map((t) => t.path).filter((p) => p.startsWith(COMPILED_PREFIX)))].join('\n');
-    const sig = [keys, dbt.saved, dbt.state, dbt.target, dbt.engine].join('|');
-    if (!keys || sig === compiledSig) return;
-    compiledSig = sig;
-    untrack(() => { if (compiledTimer) clearTimeout(compiledTimer); compiledTimer = setTimeout(() => { for (const k of keys.split('\n')) void refreshCompiled(k); }, 300); });
+    const keys = new Set(groups.flatMap((g) => g.tabs).map((t) => t.path).filter((p) => p.startsWith(COMPILED_PREFIX)));
+    const sig = [dbt.saved, dbt.state, dbt.target, dbt.engine].join('|');
+    untrack(() => {
+      for (const k of [...compiledSig.keys()]) if (!keys.has(k)) compiledSig.delete(k);
+      const due = [...keys].filter((k) => compiledSig.get(k) !== sig);
+      if (!due.length) return;
+      for (const k of due) { compiledSig.set(k, sig); compiledDue.add(k); }
+      if (compiledTimer) clearTimeout(compiledTimer);
+      compiledTimer = setTimeout(() => { for (const k of compiledDue) void refreshCompiled(k); compiledDue.clear(); }, 300);
+    });
   });
   $effect(() => {
     const on = (e: Event) => { const p = (e as CustomEvent).detail?.path; if (typeof p === 'string' && p) openCompiled(p); };
@@ -3260,7 +3279,7 @@
                   <button type="button" class="tab-action" title="Query: run this model against the warehouse with a row limit (the selection if there is one)" aria-label="Query model" onclick={(e) => dbtTabAction(e, at.path, 'query')}>
                     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12H2V2zm1 1v2.5h10V3H3zm0 3.5V9h4V6.5H3zm5 0V9h5V6.5H8zM3 10v3h4v-3H3zm5 0v3h5v-3H8z"/></svg>
                   </button>
-                  <button type="button" class="tab-action" title="Compiled SQL: open it in its own tab (refreshes on save). Alt+click: side pane with run-mode controls" aria-label="Show compiled SQL" onclick={(e) => dbtTabAction(e, at.path, 'compiled')}>
+                  <button type="button" class="tab-action" title="Compiled SQL: open it in a tab beside the model (refreshes on save). Alt+click: side pane with run-mode controls" aria-label="Show compiled SQL" onclick={(e) => dbtTabAction(e, at.path, 'compiled')}>
                     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4.7 4.3 5.4 5 2.4 8l3 3-.7.7L1 8l3.7-3.7zm6.6 0L15 8l-3.7 3.7-.7-.7 3-3-3-3 .7-.7zM9.6 2.5l.9.3-4.1 10.7-.9-.3 4.1-10.7z"/></svg>
                   </button>
                 </div>

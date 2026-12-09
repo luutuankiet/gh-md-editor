@@ -617,7 +617,7 @@
     window.addEventListener('gmd:saved', on);
     return () => window.removeEventListener('gmd:saved', on);
   });
-  // Compiled SQL opens as its own read-only editor tab (App-server owns it); Alt+click keeps the side pane with the run-mode controls.
+  // Compiled SQL opens as its own read-only editor tab in the group to the right (App-server owns it); Alt+click keeps the side pane with the run-mode controls.
   function openCompiledTab() { window.dispatchEvent(new CustomEvent('gmd:dbt-open-compiled', { detail: { path: gitPath } })); }
   // Preview CTE (the CodeLens above each CTE): the CTEs up to `name`, taken from the model's source
   // with its config/set tags kept, so the server compiles the snippet in the model's context.

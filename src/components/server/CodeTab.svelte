@@ -36,7 +36,7 @@
   import { dbt, requestPreview } from '../../lib/dbt/state.svelte';
   import { cteLens } from '../../lib/dbt/cte-lens';
   import { cteQuery } from '../../lib/dbt/cte';
-  import { dbtLanguage, dbtBuiltinHover, definitionAtAsync as dbtDefinitionAt, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
+  import { dbtLanguage, dbtBuiltinHover, definitionAtAsync as dbtDefinitionAt, refFileByName as dbtRefFile, compileOnSave as dbtCompileOnSave } from '../../lib/dbt/lang';
   import { gutterExtensions, prefsExtensions, indentExtensions, stickyExtensions, saveTrims } from '../../lib/editor-prefs';
   import { setting } from '../../lib/settings-schema.svelte';
 
@@ -933,6 +933,13 @@
     return null;
   }
 
+  // dbt ref/source/macro through the engine's index; with dbt stopped (or a model the index has not
+  // seen yet) ref('name') still opens the file named after the model.
+  async function dbtTarget(vw: EditorView, pos: number) {
+    const dt = dbtIdx ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
+    return dt ?? (dbtJinja && !gitPath.startsWith('/') ? await dbtRefFile(vw.state, pos, searchScope()) : null);
+  }
+
   // Resolution order, cheapest and most certain first: a declaration in this
   // very file, then the module this file imports the name from, then a
   // workspace-wide scan for anything shaped like a declaration.
@@ -945,7 +952,7 @@
     closePeek(vw);
 
     // dbt ref/source/macro: the engine's symbol index answers first.
-    const dt = dbtIdx ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
+    const dt = await dbtTarget(vw, pos);
     if (dt) {
       window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word: dt.word ?? word } }));
       return;
@@ -1128,7 +1135,7 @@
   // Where the symbol at `pos` is defined: the server first, then a declaration
   // in this file, then the first workspace-wide guess.
   async function definitionTarget(vw: EditorView, pos: number): Promise<{ path: string; line: number } | null> {
-    const dt = dbtIdx ? await dbtDefinitionAt(gitPath, vw.state, pos) : null;
+    const dt = await dbtTarget(vw, pos);
     if (dt) return dt;
     const ls = lsp;
     if (ls) {

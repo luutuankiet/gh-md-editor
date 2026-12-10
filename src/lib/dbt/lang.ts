@@ -42,6 +42,25 @@ async function fusionRefFile(state: EditorState, pos: number): Promise<Target | 
   const n = (j.nodes || []).find((x) => x.name === name && x.path);
   return n?.path ? { path: n.path, line: 1 } : null;
 }
+/** ref('name') to the file named after the model (or seed), found by file name; scope is the dbt workspace,
+ * '.' at the served root. Works with dbt stopped: the index-backed lookup needs a running engine. */
+export async function refFileByName(state: EditorState, pos: number, scope: string): Promise<Target | null> {
+  const c = callAt(state.doc.toString(), pos);
+  const a = c && !c.pkg && c.name === 'ref' ? c.args.filter((x) => !x.kw) : [];
+  const name = a.length >= 2 ? a[1].value : a[0]?.value;
+  if (!name || !/^[\w.-]+$/.test(name)) return null;
+  try {
+    const r = await fetch('/api/quickopen?q=' + encodeURIComponent(name) + '&path=' + encodeURIComponent(scope));
+    const files = ((await r.json()) as { files?: { path: string }[] }).files ?? [];
+    const rank = (p: string) => {
+      const m = /(?:^|\/)([^/]+)\.(sql|py|csv)$/i.exec(p);
+      if (!m || m[1] !== name) return -1;
+      return (/(^|\/)(dbt_packages|dbt_internal_packages|target)\//.test(p) ? 0 : 3) - ['sql', 'py', 'csv'].indexOf(m[2].toLowerCase()) / 10;
+    };
+    const best = files.map((f) => ({ p: f.path, r: rank(f.path) })).filter((x) => x.r >= 0).sort((x, y) => y.r - x.r)[0];
+    return best ? { path: scope === '.' ? best.p : scope + '/' + best.p, line: 1 } : null;
+  } catch { return null; }
+}
 // dbt lsp has no hover for the project's own macros; GET /api/dbt/macros scans macros/ for their signature,
 // doc comment and line. Read once per page (cleared on a failed read so the next hover asks again).
 type ScannedMacro = { name: string; args: string; line: number; doc: string; pkg: string | null; path: string };

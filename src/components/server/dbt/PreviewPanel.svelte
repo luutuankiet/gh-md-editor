@@ -63,7 +63,7 @@
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   // Results as an unsaved editor tab (CSV), to search, edit or Save As like any buffer.
-  function openInEditor() { window.dispatchEvent(new CustomEvent('gmd:open-untitled', { detail: { content: toCsv() } })); }
+  function openInEditor() { window.dispatchEvent(new CustomEvent('gmd:open-untitled', { detail: { content: toCsv(), lang: 'CSV' } })); }
   async function copyCsv() { await navigator.clipboard.writeText(toCsv()); infoToast('Copied ' + res.rows.length + ' rows as CSV'); }
   // Bytes as KB, MB or GB so a small scan does not read "0.0 GB".
   function sizeOf(b: number) { return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB'; }

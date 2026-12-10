@@ -1080,9 +1080,9 @@
   // dbt language features (definition, hover, diagnostics) while the engine is ready.
   const dbtLangCompartment = new Compartment();
   // Rainbow CSV: column colours, column hover and the pinned header line for
-  // a .csv/.tsv file; empty for anything else.
+  // a .csv/.tsv file, or any tab whose language is CSV or TSV (an untitled
+  // buffer picked or detected as one); empty for anything else.
   const csvCompartment = new Compartment();
-  let csvDelim = $derived(csvDelimiterFor(filename ?? ''));
   let csvConsoleOpen = $state(false);
   $effect(() => {
     const d = csvDelim;
@@ -1378,6 +1378,8 @@
   const PLAIN = PLAIN_TEXT;
   const languageNames = [PLAIN, ...LANGS.map((l) => l.name).sort((a, b) => a.localeCompare(b))];
   let selectedLanguage = $state(PLAIN);
+  // Rainbow CSV's delimiter; declared here, below the language it reads.
+  let csvDelim = $derived(csvDelimiterFor(filename ?? '') ?? (selectedLanguage === 'CSV' ? ',' : selectedLanguage === 'TSV' ? '\t' : null));
 
   const lightTheme = EditorView.theme({}, { dark: false });
 

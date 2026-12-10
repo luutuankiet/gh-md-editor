@@ -90,7 +90,7 @@
   import OutlinePanel from './server/OutlinePanel.svelte';
   import type { OutlineNode } from '../lib/code-outline';
   import { wrapPref } from '../lib/wrap-pref.svelte';
-  import { initTabViewState, toggleWrapFor, renameTabView, tabViewOf, patchTabView, pinnedLangFor, autoLangFor } from '../lib/tab-view-state.svelte';
+  import { initTabViewState, toggleWrapFor, renameTabView, tabViewOf, patchTabView, pinnedLangFor, pinLangFor, autoLangFor } from '../lib/tab-view-state.svelte';
   import { renameHistory, pruneHistory } from '../lib/tab-history';
   import { describeFor, shebangLang, extensionFor } from '../lib/lang-detect';
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
@@ -987,7 +987,10 @@
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
     // An unsaved buffer holding text a panel produced (dbt Preview's "Open in editor").
-    const onOpenUntitled = (e: Event) => newUntitledTab(String((e as CustomEvent).detail?.content ?? ''));
+    const onOpenUntitled = (e: Event) => {
+      const det = (e as CustomEvent<{ content?: string; lang?: string }>).detail;
+      newUntitledTab(String(det?.content ?? ''), det?.lang);
+    };
     window.addEventListener('gmd:open-untitled', onOpenUntitled);
     return () => { window.removeEventListener('gmd:open-request', onOpenRequest); window.removeEventListener('gmd:open-untitled', onOpenUntitled); };
   });
@@ -2481,12 +2484,15 @@
   }
 
   let untitledSeq = 1;
-  function newUntitledTab(content = '') {
+  function newUntitledTab(content = '', lang?: string) {
     const used = new Set(groups.flatMap((g) => g.tabs.map((t) => t.path)));
     let n = untitledSeq;
     while (used.has(`untitled:Untitled-${n}`)) n++;
     untitledSeq = n + 1;
     const tab: Tab = { path: `untitled:Untitled-${n}`, name: `Untitled-${n}`, kind: 'code', pinned: true, content, savedContent: '', mtimeMs: 0, untitled: true };
+    // A caller that knows what it is handing over (the dbt preview's CSV) pins
+    // the language, so the tab never waits on or loses to content detection.
+    if (lang) pinLangFor(tab.path, lang);
     const home = activeGroup;
     home.tabs.push(tab);
     home.activePath = tab.path;
@@ -2935,11 +2941,13 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB') {
         e.preventDefault();
         layout.showLeft = !layout.showLeft;
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyG') {
-        // Source control, VS Code's Cmd+Shift+G. Bare Cmd/Ctrl+G is not bound
-        // anywhere (not here, not in either CodeMirror keymap): the owner's OS
-        // uses it, so it must reach the browser untouched. Go to line stays in
-        // the command palette and as : in quick open.
+      } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyG') {
+        // Right sidebar (source control), bare or with Shift (VS Code's
+        // Cmd+Shift+G). The bare chord must be caught here too: left alone it
+        // reaches Firefox, which opens its find bar as "find next". It is not
+        // go to line (the command palette and : in quick open do that), and
+        // CodeMirror's own Mod-g find-next stays filtered out of the editor
+        // keymaps so it cannot fire alongside this.
         e.preventDefault();
         layout.showRight = !layout.showRight;
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyL') {

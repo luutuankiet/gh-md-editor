@@ -14,8 +14,25 @@ export const LANGS: LanguageDescription[] = [
   lookmlLanguage,
   markdownSource(),
   sqlWithJinja(),
+  delimited('CSV', ['csv']),
+  delimited('TSV', ['tsv', 'tab']),
   ...languages.filter((l) => l.name !== 'Markdown' && l.name !== 'SQL'),
 ];
+
+// CSV and TSV carry no grammar of their own: Rainbow CSV colours the columns
+// once the editor sees one of these names. Listing them here is what lets an
+// untitled tab be switched to CSV from the language picker, and lets content
+// detection name a pasted table.
+function delimited(name: string, extensions: string[]): LanguageDescription {
+  return LanguageDescription.of({
+    name,
+    extensions,
+    load: async () => {
+      const { StreamLanguage, LanguageSupport } = await import('@codemirror/language');
+      return new LanguageSupport(StreamLanguage.define({ name: name.toLowerCase(), token: (s) => { s.skipToEnd(); return null; } }));
+    },
+  });
+}
 
 // SQL with Jinja on top, as VS Code's jinja-sql does: `{{ }}`, `{% %}` and
 // `{# #}` are parsed by the Jinja grammar and everything between them as SQL.
@@ -295,7 +312,35 @@ export function detectPlan(text: string): { lang: string } | 'model' | null {
   const head = text.slice(0, DETECT.maxChars);
   const sb = shebangLang(head);
   if (sb) return { lang: sb };
+  const table = delimitedLang(head);
+  if (table) return { lang: table };
   return head.replace(/\s+/g, '').length >= DETECT.minModelChars ? 'model' : null;
+}
+
+// A table pasted or opened as text: at least two lines, every one of the first
+// twenty splitting into the same number (two or more) of comma or tab separated
+// fields, quotes respected. The model has no CSV answer of its own and tends to
+// call a CSV JSON. The last line is skipped when the text was cut mid-line.
+export function delimitedLang(text: string): 'CSV' | 'TSV' | null {
+  const lines = text.split(/\r?\n/).slice(0, 21);
+  if (text.length >= DETECT.maxChars) lines.pop();
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  if (lines.length < 2) return null;
+  for (const [d, lang] of [['\t', 'TSV'], [',', 'CSV']] as const) {
+    const n = fieldCount(lines[0], d);
+    if (n >= 2 && lines.every((l) => fieldCount(l, d) === n)) return lang;
+  }
+  return null;
+}
+
+function fieldCount(line: string, d: string): number {
+  let n = 1;
+  let q = false;
+  for (const c of line) {
+    if (c === '"') q = !q;
+    else if (c === d && !q) n++;
+  }
+  return n;
 }
 
 // The extension Save As appends for a language, or '' when it has none. The

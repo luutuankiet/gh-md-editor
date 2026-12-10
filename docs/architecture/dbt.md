@@ -16,7 +16,7 @@ When the workspace root is a dbt project (it holds `dbt_project.yml`), server mo
 | Launch settings | **dbt** tab, **Info** view, Launch form | launch prefix (for example a credential wrapper), Python or dbt path, profiles dir, target, `.env` loading, preview row limit and byte cap. Stored per workspace under `~/.config/gh-md-editor/dbt/`, never in the project |
 | Compiled SQL | editor title **Compile** | split pane that recompiles unsaved text as you type; toggles for incremental, defer, target and warehouse access (`cache` by default: metadata reads are cached per session, no data is read) |
 | Preview | **Query** in the model's tab bar, **Preview** in the compiled pane, **Preview CTE** list; results in the **dbt** tab, **Preview** view | runs the model, the selection or one CTE with a row limit; results grid with CSV, JSON and copy; Cancel stops the warehouse job; BigQuery dry-run guard on bytes (dbt-core only) |
-| Go to definition, hover | Cmd+click or F12 on `ref`, `source`, macro calls; hover | opens the model, source YAML or macro (dispatched macros land on the implementation dbt uses); hover shows descriptions; BigQuery function hover outside Jinja |
+| Go to definition, hover | Cmd+click or F12 on `ref`, `source`, macro calls; hover | opens the model, source YAML or macro (dispatched macros land on the implementation dbt uses); hover shows descriptions; SQL function hover outside Jinja for BigQuery, Snowflake and PostgreSQL, picked by the project's adapter type |
 | Diagnostics | squiggles and the **Problems** tab | unknown ref, source or macro while typing; compile errors on save |
 | Lineage | **dbt** tab, **Lineage** view; **Lineage** in the editor title opens it | graph of the open model; floating toolbar bottom right with selector, resource-type filter (default: seeds, sources, models), materialization and tags on cards, zoom, fit, reset; filter and selector persist; drag nodes, double-click to open |
 | Macro chain | **dbt** tab, **Macro chain** view | macros the open model calls, recursively, with dispatch candidates in search order |
@@ -59,7 +59,7 @@ Compile used to cost about 50 ms on BigQuery projects that authenticate with a s
 | dbt-core bridge | `server/dbt/bridge.py` (one JSON request per stdin line, one reply per line) |
 | Fusion | `server/dbt/fusion.mjs` |
 | env and secrets redaction | `server/dbt/env.mjs` |
-| BigQuery function catalog | `server/dbt/functions/bigquery.json`, `server/dbt/functions.mjs` |
+| SQL function catalogs | `server/dbt/functions/<dialect>.json` (`bigquery`, `snowflake`, `postgres`; only the active one is read), adapter map in `server/dbt/functions.mjs`, generators `scripts/gen-sql-functions.mjs` (BigQuery) and `scripts/gen-sql-functions-dialects.mjs` |
 | browser panes | `src/components/server/dbt/` (`DbtPanel`, `CompiledPane`, `PreviewPanel`, `ResultsGrid`, `LineageCanvas`, `MacroChain`) |
 | browser logic | `src/lib/dbt/` (`lang.ts` checks and hover, `selector.ts`, `lineage-worker.ts`, `cte.ts`, `sqlfn.ts`, `state.svelte.ts`) |
 

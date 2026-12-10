@@ -1,12 +1,12 @@
 <script lang="ts">
   import { DBT_API } from '../../../lib/dbt/api';
   // dbt Preview tab: runs the model (or the selected fragment) against the warehouse with a row limit,
-  // dbt show style, in the current run mode. Cancel lives on the progress toast. Results: ResultsGrid,
+  // dbt show style, in the current run mode. Cancel lives on the progress toast. Results: the shared DataGrid,
   // CSV and JSON download, Copy as CSV.
   import { dbt, dbtWaitText, dbtMode, dbtPreview, saveMode } from '../../../lib/dbt/state.svelte';
   import { progress, choice, info as infoToast } from '../../../lib/toasts.svelte';
   import { errorParts, openErrorFile } from '../../../lib/dbt/errlinks';
-  import ResultsGrid from './ResultsGrid.svelte';
+  import DataGrid from '../grid/DataGrid.svelte';
 
   let res = $state<any>(null);
   let err = $state('');
@@ -92,7 +92,7 @@
   </div>
   {#if err}<div class="err">{#each errorParts(err) as p, i (i)}{#if p.path}<button type="button" class="lnk" onclick={() => openErrorFile(p.path!, p.line)}>{p.text}</button>{:else}{p.text}{/if}{/each}</div>{/if}
   {#if res}
-    <div class="body"><ResultsGrid columns={res.columns} rows={res.rows} /></div>
+    <div class="body"><DataGrid columns={res.columns} rows={res.rows} /></div>
   {:else if !err}
     <p class="muted">Nothing previewed yet. Open a dbt model and press Query in its tab bar, or Preview in its compiled view (select SQL first to run just that part).</p>
   {/if}

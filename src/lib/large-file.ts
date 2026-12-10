@@ -32,7 +32,7 @@ export class BinaryFileError extends Error {}
 // VS Code's own key, in MB, so a settings.json shared with VS Code sets both.
 export function largeFileLimitBytes(): number {
   const mb = Number(setting<number>('workbench.editorLargeFileConfirmation'));
-  return (Number.isFinite(mb) && mb > 0 ? mb : 20) * 1024 * 1024;
+  return (Number.isFinite(mb) && mb > 0 ? mb : 50) * 1024 * 1024;
 }
 
 export function formatBytes(n: number): string {

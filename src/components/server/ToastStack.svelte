@@ -21,7 +21,7 @@
         {#if t.kind === 'progress'}<span class="spin" aria-hidden="true"></span>{:else if t.kind === 'error'}<span class="ico" aria-hidden="true">!</span>{/if}
         <span class="title">{t.title}</span>
         {#if t.kind === 'progress'}<span class="secs">{secs(t)}s</span>{/if}
-        <button type="button" class="x" title={t.kind === 'progress' ? 'Cancel' : 'Dismiss (Escape)'} aria-label="Dismiss" onclick={() => dismiss(t.id)}>✕</button>
+        <button type="button" class="x" title={t.kind === 'progress' ? 'Cancel' : 'Dismiss (Escape)'} aria-label="Dismiss" onclick={() => dismiss(t.id)}><i class="codicon codicon-close" aria-hidden="true"></i></button>
       </div>
       {#if t.kind === 'progress' || t.actions.length}
         <div class="acts">

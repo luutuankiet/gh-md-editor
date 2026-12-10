@@ -1,0 +1,4 @@
+/* Icons are codicons (the VS Code icon font, bundled by vite into dist/web/assets).
+   ci-inline sizes an icon that sits inside a line of text. */
+.codicon { vertical-align: middle; }
+.codicon.ci-inline { font-size: 1.15em; line-height: 1; vertical-align: -0.15em; }

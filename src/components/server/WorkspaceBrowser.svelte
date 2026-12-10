@@ -130,7 +130,7 @@
     {#if listError}<div class="merror">{listError}</div>{/if}
     <div class="mlist" bind:this={listEl}>
       <button type="button" class="wrow" class:selected={sel === 0} onclick={goUp} disabled={!parent}>
-        <span class="mup">↰</span>
+        <span class="mup"><i class="codicon codicon-arrow-up" aria-hidden="true"></i></span>
         <span class="mname">..</span>
       </button>
       {#each filtered as e (e.name)}

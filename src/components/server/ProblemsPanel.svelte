@@ -102,7 +102,7 @@
           {@const s = r.d.severity ?? 1}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div class="row item" class:sel={i === selected} role="option" tabindex="-1" aria-selected={i === selected} onclick={() => activate(i)} title={r.d.message}>
-            <span class="dot sev-{sevName(s)}" aria-label={sevName(s)}>{s === 1 ? '✕' : s === 2 ? '⚠' : 'ℹ'}</span>
+            <span class="dot sev-{sevName(s)}" aria-label={sevName(s)}><i class="codicon codicon-{s === 1 ? 'error' : s === 2 ? 'warning' : 'info'} ci-inline" aria-hidden="true"></i></span>
             <span class="msg">{r.d.message.split('\n')[0]}</span>
             <span class="src">{r.d.source ?? ''}{r.d.code != null ? `(${r.d.code})` : ''}</span>
             <span class="pos">[Ln {r.d.range.start.line + 1}, Col {r.d.range.start.character + 1}]</span>

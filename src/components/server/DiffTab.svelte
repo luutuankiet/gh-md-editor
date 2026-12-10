@@ -1220,7 +1220,7 @@
       <button type="button" class:on={shownView === 'inline'} disabled={cmBlocked} onclick={() => setView('inline')}>Inline</button>
       <button type="button" class:on={shownView === 'hunks'} onclick={() => setView('hunks')}>Hunks</button>
     </span>
-    <button type="button" class="icon-btn" title="Reload both sides from disk" onclick={reloadAll}>⟳</button>
+    <button type="button" class="icon-btn" title="Reload both sides from disk" onclick={reloadAll}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
   {#if shownView !== 'hunks' && savable && repo && !compare}
     <!-- Commit without switching tabs: the file is staged first, so the commit
@@ -1274,10 +1274,10 @@
                      side. A column with no file behind it is not a target —
                      the split view edits it directly instead. -->
                 {#if compare.leftPath}
-                  <button type="button" onclick={() => void applyCompare(hi, 'left')}>⇤ Apply {sel[hi]?.size ? 'selected' : 'hunk'} to left</button>
+                  <button type="button" onclick={() => void applyCompare(hi, 'left')}><i class="codicon codicon-arrow-left ci-inline" aria-hidden="true"></i> Apply {sel[hi]?.size ? 'selected' : 'hunk'} to left</button>
                 {/if}
                 {#if compare.rightPath}
-                  <button type="button" onclick={() => void applyCompare(hi, 'right')}>Apply {sel[hi]?.size ? 'selected' : 'hunk'} to right ⇥</button>
+                  <button type="button" onclick={() => void applyCompare(hi, 'right')}>Apply {sel[hi]?.size ? 'selected' : 'hunk'} to right <i class="codicon codicon-arrow-right ci-inline" aria-hidden="true"></i></button>
                 {/if}
               {:else if base}
                 <button type="button" class="danger" onclick={() => void apply(hi, 'revert')}>Restore {sel[hi]?.size ? 'selected' : 'hunk'} from base</button>

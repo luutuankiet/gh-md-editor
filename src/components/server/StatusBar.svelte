@@ -327,7 +327,7 @@
            opens the picker, where the row for this repository carries the
            reason and the command that fixes it. -->
       <button type="button" class="seg err" title={cur.error} onclick={() => (menuOpen = true)}>
-        ⚠ {leafOf(cur.repo) || 'repository'} — {cur.kind === 'worktree-broken' ? 'broken worktree' : 'unavailable'}
+        <i class="codicon codicon-warning ci-inline" aria-hidden="true"></i> {leafOf(cur.repo) || 'repository'} — {cur.kind === 'worktree-broken' ? 'broken worktree' : 'unavailable'}
       </button>
     {:else}
       <button
@@ -350,8 +350,8 @@
           onclick={() => void sync(cur.repo)}
         >
           {#if syncing}<span class="num">syncing…</span>
-          {:else if !cur.upstream}<span class="num">☁</span>
-          {:else}<span class="num">⟳{#if cur.behind} ↓{cur.behind}{/if}{#if cur.ahead} ↑{cur.ahead}{/if}</span>{/if}
+          {:else if !cur.upstream}<span class="num"><i class="codicon codicon-cloud-upload ci-inline" aria-hidden="true"></i></span>
+          {:else}<span class="num"><i class="codicon codicon-sync ci-inline" aria-hidden="true"></i>{#if cur.behind}<i class="codicon codicon-arrow-down ci-inline" aria-hidden="true"></i>{cur.behind}{/if}{#if cur.ahead}<i class="codicon codicon-arrow-up ci-inline" aria-hidden="true"></i>{cur.ahead}{/if}</span>{/if}
         </button>
       {/if}
       {#if cur.changes}
@@ -365,9 +365,9 @@
        with no way to reach any other — the one moment a picker is needed most.
        It also stopped the bar jumping sideways between workspaces. -->
   <button type="button" class="seg" title={anchorTitle} onclick={() => (menuOpen = !menuOpen)}>
-    {#if current?.kind === 'worktree'}<span class="wt" aria-hidden="true" title="linked worktree">⌗</span>{/if}
+    {#if current?.kind === 'worktree'}<span class="wt" aria-hidden="true" title="linked worktree"><i class="codicon codicon-layers ci-inline" aria-hidden="true"></i></span>{/if}
     <span class="repo-name">{repos.length ? leafOf(anchor) || '‹root›' : 'no repository'}</span>
-    <span class="caret">▴</span>
+    <span class="caret"><i class="codicon codicon-chevron-up ci-inline" aria-hidden="true"></i></span>
   </button>
 
   {#if onOpenGraph && current && !current.error}
@@ -383,8 +383,8 @@
     title="{diag.errors} error{diag.errors === 1 ? '' : 's'}, {diag.warnings} warning{diag.warnings === 1 ? '' : 's'}: show the Problems panel"
     onclick={() => window.dispatchEvent(new CustomEvent('gmd:show-problems'))}
   >
-    <span class="pe" class:none={!diag.errors}>✕ {diag.errors}</span>
-    <span class="pw" class:none={!diag.warnings}>⚠ {diag.warnings}</span>
+    <span class="pe" class:none={!diag.errors}><i class="codicon codicon-error ci-inline" aria-hidden="true"></i> {diag.errors}</span>
+    <span class="pw" class:none={!diag.warnings}><i class="codicon codicon-warning ci-inline" aria-hidden="true"></i> {diag.warnings}</span>
   </button>
 
   <span class="gap"></span>
@@ -426,7 +426,7 @@
             onclick={() => toggleGroup(row.groupKey)}
           >{collapsed.has(row.groupKey) ? '▸' : '▾'}</button>
         {:else if row.depth}
-          <span class="rm-chev wt" title="linked worktree">⌗</span>
+          <span class="rm-chev wt" title="linked worktree"><i class="codicon codicon-layers ci-inline" aria-hidden="true"></i></span>
         {:else}
           <span class="rm-chev"></span>
         {/if}
@@ -444,11 +444,11 @@
                one guaranteed to differ. -->
           <span class="rm-path">{row.depth ? r.worktree || leafOf(r.repo) : r.repo || '‹root›'}</span>
           {#if r.error}
-            <span class="rm-branch err">⚠ {r.kind === 'worktree-broken' ? 'broken' : 'unavailable'}</span>
+            <span class="rm-branch err"><i class="codicon codicon-warning ci-inline" aria-hidden="true"></i> {r.kind === 'worktree-broken' ? 'broken' : 'unavailable'}</span>
           {:else}
             <span class="rm-branch">{r.branch ?? ''}</span>
-            {#if r.behind}<span class="num">↓{r.behind}</span>{/if}
-            {#if r.ahead}<span class="num">↑{r.ahead}</span>{/if}
+            {#if r.behind}<span class="num"><i class="codicon codicon-arrow-down ci-inline" aria-hidden="true"></i>{r.behind}</span>{/if}
+            {#if r.ahead}<span class="num"><i class="codicon codicon-arrow-up ci-inline" aria-hidden="true"></i>{r.ahead}</span>{/if}
             {#if r.changes}<span class="num">● {r.changes}</span>{/if}
           {/if}
         </button>

@@ -9,6 +9,9 @@ export interface QoItem {
   // Icon URL (files) or a text glyph (commands, folders) — whichever is set.
   icon?: string;
   glyph?: string;
+  // A codicon name (`git-branch`), drawn from the bundled icon font. Wins over
+  // glyph: symbols outside the base fonts render as boxes on some systems.
+  codicon?: string;
   run: () => void;
 }
 

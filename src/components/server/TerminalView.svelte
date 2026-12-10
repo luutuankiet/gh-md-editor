@@ -494,9 +494,9 @@
         <button class="opt" class:on={findRegex} title="Use Regular Expression" aria-pressed={findRegex} onclick={() => { findRegex = !findRegex; runFind('live'); }}>.*</button>
       </div>
       <span class="find-count" class:none={!!findQuery && findResult.count === 0}>{findLabel}</span>
-      <button class="nav" title="Previous Match (Shift+Enter)" disabled={!findResult.count} onclick={() => runFind('prev')}>↑</button>
-      <button class="nav" title="Next Match (Enter)" disabled={!findResult.count} onclick={() => runFind('next')}>↓</button>
-      <button class="nav" title="Close (Escape)" onclick={closeFind}>✕</button>
+      <button class="nav" title="Previous Match (Shift+Enter)" disabled={!findResult.count} onclick={() => runFind('prev')}><i class="codicon codicon-arrow-up" aria-hidden="true"></i></button>
+      <button class="nav" title="Next Match (Enter)" disabled={!findResult.count} onclick={() => runFind('next')}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
+      <button class="nav" title="Close (Escape)" onclick={closeFind}><i class="codicon codicon-close" aria-hidden="true"></i></button>
     </div>
   {/if}
   {#if status === 'connecting'}

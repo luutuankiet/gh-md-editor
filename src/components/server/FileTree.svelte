@@ -1350,7 +1350,7 @@
     <span class="etitle">Explorer</span>
     {#if clip}
       <button type="button" class="clip-pill" title="Escape also cancels" onclick={() => (clip = null)}>
-        {clip.mode === 'cut' ? 'cut' : 'copied'} {clip.paths.length} ✕
+        {clip.mode === 'cut' ? 'cut' : 'copied'} {clip.paths.length} <i class="codicon codicon-close ci-inline" aria-hidden="true"></i>
       </button>
     {/if}
     <button type="button" class="ebtn" title="New file" aria-label="New file" onclick={() => void createAtSelection('file')}>
@@ -1530,7 +1530,7 @@
         <div class="dl-top">
           <span class="dl-name" title={j.name}>{j.name}</span>
           {#if j.state === 'active'}
-            <button type="button" class="dl-x" title="Cancel" aria-label="Cancel transfer" onclick={() => j.cancel()}>✕</button>
+            <button type="button" class="dl-x" title="Cancel" aria-label="Cancel transfer" onclick={() => j.cancel()}><i class="codicon codicon-close" aria-hidden="true"></i></button>
           {/if}
         </div>
         <div class="dl-bar" class:indet={j.state === 'active' && !j.total}>

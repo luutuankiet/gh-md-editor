@@ -103,6 +103,8 @@
           >
             {#if item.icon}
               <img class="qo-icon" alt="" src={item.icon} />
+            {:else if item.codicon}
+              <span class="qo-glyph"><i class="codicon codicon-{item.codicon}" aria-hidden="true"></i></span>
             {:else}
               <span class="qo-glyph">{item.glyph ?? ''}</span>
             {/if}

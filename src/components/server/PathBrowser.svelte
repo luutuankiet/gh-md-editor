@@ -157,7 +157,7 @@
   {#if listError}<div class="perror">{listError}</div>{/if}
   <div class="plist" bind:this={listEl} role="listbox">
     <button type="button" role="option" aria-selected={sel === 0} class="prow" class:selected={sel === 0} onclick={goUp} disabled={!parent}>
-      <span class="pup">↰</span>
+      <span class="pup"><i class="codicon codicon-arrow-up" aria-hidden="true"></i></span>
       <span class="pname">..</span>
     </button>
     {#each filtered as e, i (e.name)}

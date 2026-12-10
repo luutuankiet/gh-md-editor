@@ -108,7 +108,7 @@
     {#if listError}<div class="merror">{listError}</div>{/if}
     <div class="mlist">
       <button type="button" class="mrow" onclick={goUp}>
-        <span class="mup">↰</span>
+        <span class="mup"><i class="codicon codicon-arrow-up" aria-hidden="true"></i></span>
         <span class="mname">..</span>
       </button>
       {#each filtered as e (e.name)}

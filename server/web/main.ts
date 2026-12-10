@@ -2,6 +2,8 @@ import { mount } from 'svelte';
 import App from '@gmd/components/App-server.svelte';
 import '@gmd/app.css';
 import './scrollbars.css';
+import '@vscode/codicons/dist/codicon.css';
+import './icons.css';
 import 'markdown-it-github-alerts/styles/github-base.css';
 import 'markdown-it-github-alerts/styles/github-colors-light.css';
 import 'markdown-it-github-alerts/styles/github-colors-dark-class.css';

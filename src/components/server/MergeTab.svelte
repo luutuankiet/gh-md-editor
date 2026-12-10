@@ -501,8 +501,8 @@
   <div class="bar">
     <span class="file" title={full}>{leaf}</span>
     {#if regions.length}
-      <button type="button" class="btn" onclick={() => go(-1)} title="Previous conflict (Shift+Alt+F3)">↑</button>
-      <button type="button" class="btn" onclick={() => go(1)} title="Next conflict (Alt+F3)">↓</button>
+      <button type="button" class="btn" onclick={() => go(-1)} title="Previous conflict (Shift+Alt+F3)"><i class="codicon codicon-arrow-up" aria-hidden="true"></i></button>
+      <button type="button" class="btn" onclick={() => go(1)} title="Next conflict (Alt+F3)"><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
       <span class="counter">Conflict {Math.min(current + 1, regions.length)} of {regions.length}</span>
     {/if}
     <span class="spacer"></span>

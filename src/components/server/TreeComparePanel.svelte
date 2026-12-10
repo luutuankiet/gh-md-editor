@@ -302,7 +302,7 @@
       style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#949494"
       title={repo ? 'Anchored repository — change it in the status bar' : 'No repository is anchored for this workspace'}
     >{repo || 'no repository'}</span>
-    <button type="button" class="icon-btn" title="Refresh" onclick={() => void loadRefs()}>⟳</button>
+    <button type="button" class="icon-btn" title="Refresh" onclick={() => void loadRefs()}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
   <div class="tcmp-top">
     <span class="sidelbl" title="Base — the side everything is compared against">base</span>
@@ -334,7 +334,7 @@
       value={hashDraft.incoming}
       onkeydown={(e) => commitHash('incoming', e)}
     />
-    <button type="button" class="icon-btn" title="Swap base and incoming" disabled={!incoming} onclick={swapSides}>⇄</button>
+    <button type="button" class="icon-btn" title="Swap base and incoming" disabled={!incoming} onclick={swapSides}><i class="codicon codicon-arrow-swap" aria-hidden="true"></i></button>
   </div>
   <div class="tcmp-top">
     <label class="direct" title="Compare trees directly instead of against the merge-base (PR view)">
@@ -342,7 +342,7 @@
     </label>
   </div>
   {#if head}
-    <div class="headline" title={resolvedHead || resolved}>⎇ {incoming || head} vs {base}{direct ? '' : ' (merge-base)'}{incoming ? ' · read-only' : ''}</div>
+    <div class="headline" title={resolvedHead || resolved}><i class="codicon codicon-git-branch ci-inline" aria-hidden="true"></i> {incoming || head} vs {base}{direct ? '' : ' (merge-base)'}{incoming ? ' · read-only' : ''}</div>
   {/if}
   {#if error}<div class="tcmp-error">{error}</div>{/if}
   <div class="rows">

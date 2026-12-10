@@ -428,10 +428,10 @@
         <span class="fname">{baseOf(f.path)}</span>
       </button>
       <span class="factions">
-        <button type="button" class="fact" title="Copy path" aria-label="Copy path" onclick={() => copyPath(f.path)}>⧉</button>
-        <button type="button" class="fact" title="Open this file as it was at this commit" aria-label="Open at this commit" onclick={() => openAtCommit(f)}>◷</button>
+        <button type="button" class="fact" title="Copy path" aria-label="Copy path" onclick={() => copyPath(f.path)}><i class="codicon codicon-copy" aria-hidden="true"></i></button>
+        <button type="button" class="fact" title="Open this file as it was at this commit" aria-label="Open at this commit" onclick={() => openAtCommit(f)}><i class="codicon codicon-history" aria-hidden="true"></i></button>
         {#if f.status !== 'D'}
-          <button type="button" class="fact" title="Open the current file" aria-label="Open current file" onclick={() => onOpenFile(repo, f.path)}>↗</button>
+          <button type="button" class="fact" title="Open the current file" aria-label="Open current file" onclick={() => onOpenFile(repo, f.path)}><i class="codicon codicon-link-external" aria-hidden="true"></i></button>
         {/if}
       </span>
     </li>
@@ -505,7 +505,7 @@
         {:else}
           <div class="dhead">
             <span class="dsubject">{detail.subject}</span>
-            <button type="button" class="btn close" title="Close details" onclick={closeDetail}>✕</button>
+            <button type="button" class="btn close" title="Close details" onclick={closeDetail}><i class="codicon codicon-close" aria-hidden="true"></i></button>
           </div>
           <div class="meta">{detail.author} &lt;{detail.email}&gt;</div>
           <div class="meta">{detail.date}</div>

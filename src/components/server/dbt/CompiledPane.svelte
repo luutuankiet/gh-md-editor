@@ -113,7 +113,7 @@
     <button type="button" class="pv" title="Run against the warehouse with a row limit: the selection if there is one, else the whole model" onclick={() => requestPreview(path, text, selection?.() || '')}>Preview</button>
     {#if ctes.length}<select class="cte" title="Preview one CTE of the compiled SQL: runs the CTEs up to it with the row limit" value="" onchange={(e) => { const s = e.currentTarget as HTMLSelectElement; const v = s.value; s.value = ''; if (v) previewCte(v); }}>
       <option value="">Preview CTE...</option>{#each ctes as c (c)}<option value={c}>{c}</option>{/each}</select>{/if}
-    <button type="button" class="x" title="Close compiled view" aria-label="Close compiled view" onclick={onclose}>×</button>
+    <button type="button" class="x" title="Close compiled view" aria-label="Close compiled view" onclick={onclose}><i class="codicon codicon-close" aria-hidden="true"></i></button>
   </div>
   {#if blocked.length}
     <div class="banner">Block mode stopped a warehouse call: {blocked.join(', ')}.

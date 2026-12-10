@@ -281,7 +281,7 @@
                         tabindex="-1"
                         onclick={(e) => { e.stopPropagation(); kill(t.id); }}
                         onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); kill(t.id); } }}
-                      >×</span>
+                      ><i class="codicon codicon-close" aria-hidden="true"></i></span>
                     </button>
                   </li>
                 {/each}

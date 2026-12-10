@@ -2,7 +2,6 @@
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
   import { EditorView } from '@codemirror/view';
-  import { gotoLine } from '@codemirror/search';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
   import MarkdownTab from './server/MarkdownTab.svelte';
@@ -281,7 +280,7 @@
     { label: "Open Diff's File at This Commit", hint: 'active diff, side shown', run: () => openActiveDiffAt('this') },
     { label: "Open Diff's File at Base Commit", hint: 'active diff, old side', run: () => openActiveDiffAt('base') },
     { label: "Open Diff's File", hint: 'active diff, working copy', run: openActiveDiffFile },
-    { label: 'Go to Line…', hint: 'Mod+G in an editor, or : in quick open', run: () => qoShow(':') },
+    { label: 'Go to Line…', hint: ': in quick open', run: () => qoShow(':') },
     { label: 'Checkout Branch…', hint: 'anchored repository', run: () => void openRefPicker(gitAnchor) },
     { label: 'Toggle Hidden Values', hint: '.env files', run: () => window.dispatchEvent(new CustomEvent('gmd:toggle-cloak')) },
     { label: 'Toggle Git Blame', hint: 'code editors', run: toggleBlame },
@@ -514,7 +513,7 @@
       return filterLangModes(qoTerm).map((m) => ({
         key: `lang:${m.value ?? ''}`,
         label: m.label,
-        glyph: m.value === null ? '✦' : '',
+        codicon: m.value === null ? 'sparkle' : undefined,
         run: () => window.dispatchEvent(new CustomEvent('gmd:set-language', { detail: { viewKey, lang: m.value } })),
       }));
     }
@@ -525,7 +524,7 @@
         key: `ref:${r.kind}:${r.name}`,
         label: r.name,
         detail: [r.sha, r.author, r.when, r.subject].filter(Boolean).join(' · '),
-        glyph: r.name === qoRefHead ? '●' : r.kind === 'tag' ? '⚑' : r.kind === 'remote' ? '☁' : '⑂',
+        ...(r.name === qoRefHead ? { glyph: '●' } : { codicon: r.kind === 'tag' ? 'tag' : r.kind === 'remote' ? 'cloud' : 'git-branch' }),
         run: () => void gitCheckout(qoRefRepo, r.name),
       }));
       // The typed name doubles as a new-branch offer, but only while it is not
@@ -537,7 +536,7 @@
           key: `ref:new:${qoTerm}`,
           label: `Create branch “${qoTerm}”`,
           detail: `branching from ${qoRefHead || 'HEAD'}`,
-          glyph: '＋',
+          codicon: 'add',
           run: () => void gitBranch(qoRefRepo, qoTerm),
         });
       }
@@ -2846,24 +2845,11 @@
       } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB') {
         e.preventDefault();
         layout.showLeft = !layout.showLeft;
-      } else if (
-        (e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyG' &&
-        (e.target as HTMLElement | null)?.closest?.('section.group .cm-editor')
-      ) {
-        // Go to line, VS Code's Ctrl/Cmd+G, while an editor in the editor area
-        // has focus; Ctrl/Cmd+Alt+G (CodeMirror's own binding) lands here too.
-        // It has to run from this capture listener: the preventDefault below
-        // is what CodeMirror checks before running any key binding of its own.
-        e.preventDefault();
-        const host = (e.target as HTMLElement).closest('section.group .cm-editor') as HTMLElement;
-        const v = EditorView.findFromDOM(host);
-        if (v) gotoLine(v);
-      } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyG') {
-        // Source control, with or without Shift: VS Code ships Cmd+Shift+G and
-        // the bare chord is ours outside an editor (inside one it is go to line,
-        // the branch above). CodeMirror's find-next binding for Mod-g is
-        // filtered out of both editor keymaps precisely so it cannot fire
-        // alongside this one — it preventDefaults but never stops propagation.
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyG') {
+        // Source control, VS Code's Cmd+Shift+G. Bare Cmd/Ctrl+G is not bound
+        // anywhere (not here, not in either CodeMirror keymap): the owner's OS
+        // uses it, so it must reach the browser untouched. Go to line stays in
+        // the command palette and as : in quick open.
         e.preventDefault();
         layout.showRight = !layout.showRight;
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyL') {
@@ -3136,14 +3122,14 @@
                         title="Open in this window"
                         aria-label="Open in this window"
                         onclick={() => openWorkspaceIn(toWorkspacePath(w), 'same')}
-                      >↵</button>
+                      ><i class="codicon codicon-newline" aria-hidden="true"></i></button>
                       <button
                         type="button"
                         class="recent-act"
                         title="Open in new window"
                         aria-label="Open in new window"
                         onclick={() => openWorkspaceIn(toWorkspacePath(w), 'window')}
-                      >⧉</button>
+                      ><i class="codicon codicon-copy" aria-hidden="true"></i></button>
                     </span>
                   </div>
                 {/each}
@@ -3293,7 +3279,7 @@
                   onkeydown={(e) => { if (e.key === 'Enter') g.activePath = tab.path; }}
                 >
                   <!-- Same icon set as the explorer, keyed on the tab's file name. -->
-                  <img class="tab-icon" alt="" aria-hidden="true" draggable="false" src={fileIconUrl(tab.fileName ?? tab.name)} />
+                  {#if tab.kind === 'graph'}<i class="tab-icon codicon codicon-git-commit" aria-hidden="true"></i>{:else}<img class="tab-icon" alt="" aria-hidden="true" draggable="false" src={fileIconUrl(tab.fileName ?? tab.name)} />{/if}
                   <span class="tab-name">{tab.name}</span>
                   {#if dir}<span class="tab-dir">{dir}</span>{/if}
                   <!-- One fixed slot for both glyphs, so hovering never changes
@@ -3318,7 +3304,7 @@
                     aria-label={isDirty(tab) ? 'Close tab (unsaved changes)' : 'Close tab'}
                     onclick={(e) => { e.stopPropagation(); closeTab(g, tab.path); }}
                     ondblclick={(e) => e.stopPropagation()}
-                  ><span class="glyph-x">×</span><span class="glyph-dot">●</span></button>
+                  ><span class="glyph-x"><i class="codicon codicon-close" aria-hidden="true"></i></span><span class="glyph-dot">●</span></button>
                   {/if}
                 </div>
               {/each}

@@ -310,9 +310,9 @@
       <span class="fname dirname">{d.name}</span>
       <span class="actions">
         {#if isStaged}
-          <button type="button" class="icon-btn" title="Unstage folder" onclick={(e) => { e.stopPropagation(); void action({ op: 'unstage', paths: descPaths(d) }); }}>−</button>
+          <button type="button" class="icon-btn" title="Unstage folder" onclick={(e) => { e.stopPropagation(); void action({ op: 'unstage', paths: descPaths(d) }); }}><i class="codicon codicon-remove" aria-hidden="true"></i></button>
         {:else}
-          <button type="button" class="icon-btn" title="Discard folder" onclick={(e) => { e.stopPropagation(); discardDir(d); }}>⨯</button>
+          <button type="button" class="icon-btn" title="Discard folder" onclick={(e) => { e.stopPropagation(); discardDir(d); }}><i class="codicon codicon-discard" aria-hidden="true"></i></button>
           <button type="button" class="icon-btn" title="Stage folder" onclick={(e) => { e.stopPropagation(); void action({ op: 'stage', paths: descPaths(d) }); }}>+</button>
         {/if}
       </span>
@@ -344,11 +344,11 @@
           class="icon-btn"
           title="Open file"
           onclick={(e) => { e.stopPropagation(); onOpenFile(repo, f.path); }}
-        >↗</button>
+        ><i class="codicon codicon-link-external" aria-hidden="true"></i></button>
         {#if isStaged}
-          <button type="button" class="icon-btn" title="Unstage" onclick={(e) => { e.stopPropagation(); void action({ op: 'unstage', paths: [f.path] }); }}>−</button>
+          <button type="button" class="icon-btn" title="Unstage" onclick={(e) => { e.stopPropagation(); void action({ op: 'unstage', paths: [f.path] }); }}><i class="codicon codicon-remove" aria-hidden="true"></i></button>
         {:else}
-          <button type="button" class="icon-btn" title={f.untracked ? 'Delete file' : 'Discard changes'} onclick={(e) => { e.stopPropagation(); discard(f); }}>⨯</button>
+          <button type="button" class="icon-btn" title={f.untracked ? 'Delete file' : 'Discard changes'} onclick={(e) => { e.stopPropagation(); discard(f); }}><i class="codicon codicon-discard" aria-hidden="true"></i></button>
           <button type="button" class="icon-btn" title="Stage" onclick={(e) => { e.stopPropagation(); void action({ op: 'stage', paths: [f.path] }); }}>+</button>
         {/if}
       </span>
@@ -366,10 +366,10 @@
       style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#949494"
       title={repo ? 'Anchored repository — change it in the status bar' : 'No repository is anchored for this workspace'}
     >{repo || 'no repository'}</span>
-    <button type="button" class="icon-btn" title="Git Graph" disabled={!repo} onclick={() => onOpenGraph(repo)}>⎇</button>
-    <button type="button" class="icon-btn" title="Refresh" onclick={() => window.dispatchEvent(new CustomEvent('gmd:git-changed'))}>⟳</button>
+    <button type="button" class="icon-btn" title="Git Graph" disabled={!repo} onclick={() => onOpenGraph(repo)}><i class="codicon codicon-git-commit" aria-hidden="true"></i></button>
+    <button type="button" class="icon-btn" title="Refresh" onclick={() => window.dispatchEvent(new CustomEvent('gmd:git-changed'))}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
     <div class="more">
-      <button type="button" class="icon-btn" title="More actions: pull, push, fetch" disabled={!repo} onclick={() => (menuOpen = !menuOpen)}>⋯</button>
+      <button type="button" class="icon-btn" title="More actions: pull, push, fetch" disabled={!repo} onclick={() => (menuOpen = !menuOpen)}><i class="codicon codicon-ellipsis" aria-hidden="true"></i></button>
       {#if menuOpen}
         <!-- A click anywhere outside closes it; the backdrop is that click. -->
         <div class="more-backdrop" role="presentation" onclick={() => (menuOpen = false)}></div>
@@ -384,7 +384,7 @@
   </div>
   {#if status}
     <div class="branchline" title={status.upstream ? `upstream ${status.upstream}` : 'no upstream'}>
-      <span class="branch">⎇ {status.branch || '(detached)'}</span>
+      <span class="branch"><i class="codicon codicon-git-branch ci-inline" aria-hidden="true"></i> {status.branch || '(detached)'}</span>
       <!-- The counts are the sync button, as in VS Code: they are the reason
            to press it. With no upstream the same spot publishes the branch. -->
       <button
@@ -396,7 +396,7 @@
           : 'Publish this branch to its remote'}
         onclick={() => void remoteOp('sync')}
       >
-        {#if netOp}{NET_LABEL[netOp]}…{:else if !status.upstream}☁ publish{:else}⟳{#if status.behind} ↓{status.behind}{/if}{#if status.ahead} ↑{status.ahead}{/if}{/if}
+        {#if netOp}{NET_LABEL[netOp]}…{:else if !status.upstream}<i class="codicon codicon-cloud-upload ci-inline" aria-hidden="true"></i> publish{:else}<i class="codicon codicon-sync ci-inline" aria-hidden="true"></i>{#if status.behind}<i class="codicon codicon-arrow-down ci-inline" aria-hidden="true"></i>{status.behind}{/if}{#if status.ahead}<i class="codicon codicon-arrow-up ci-inline" aria-hidden="true"></i>{status.ahead}{/if}{/if}
       </button>
     </div>
   {/if}
@@ -486,7 +486,7 @@
           <span>Staged changes</span>
           <span class="count">{status.staged.length}</span>
           {#if status.staged.length}
-            <button type="button" class="icon-btn" title="Unstage all" onclick={unstageAll}>−</button>
+            <button type="button" class="icon-btn" title="Unstage all" onclick={unstageAll}><i class="codicon codicon-remove" aria-hidden="true"></i></button>
           {/if}
         </div>
         {@render gitTree(stagedTree, 0, true)}

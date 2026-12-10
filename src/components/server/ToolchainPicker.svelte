@@ -175,7 +175,7 @@
 
 {#if applies && view}
   <button type="button" class="seg" class:warn={!!view.warning} title={statusTitle} onclick={show}>
-    {#if view.warning}<span class="warn-icon" aria-hidden="true">⚠</span>{/if}
+    {#if view.warning}<span class="warn-icon" aria-hidden="true"><i class="codicon codicon-warning ci-inline" aria-hidden="true"></i></span>{/if}
     <span>{statusText}</span>
   </button>
 {/if}
@@ -196,7 +196,7 @@
       />
     {/if}
     {#if view?.warning}
-      <div class="banner">⚠ {view.warning}</div>
+      <div class="banner"><i class="codicon codicon-warning ci-inline" aria-hidden="true"></i> {view.warning}</div>
     {/if}
     {#if error}<div class="banner err">{error}</div>{/if}
     {#if mode === 'list'}

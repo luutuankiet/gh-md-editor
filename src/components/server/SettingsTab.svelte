@@ -324,8 +324,8 @@
                     <span class="mono">{pattern}</span>
                     <span class="mono" class:warn={unknownLang(lang)} title={unknownLang(lang) ? 'No language by this name; the file opens as if no rule matched' : undefined}>{lang}</span>
                     <span class="acts">
-                      <button type="button" title="Edit item" aria-label="Edit item" disabled={busy} onclick={() => startEdit(d.key, pattern, lang)}>✎</button>
-                      <button type="button" title="Remove item" aria-label="Remove item" disabled={busy} onclick={() => removeRow(d.key, pattern)}>×</button>
+                      <button type="button" title="Edit item" aria-label="Edit item" disabled={busy} onclick={() => startEdit(d.key, pattern, lang)}><i class="codicon codicon-edit" aria-hidden="true"></i></button>
+                      <button type="button" title="Remove item" aria-label="Remove item" disabled={busy} onclick={() => removeRow(d.key, pattern)}><i class="codicon codicon-close" aria-hidden="true"></i></button>
                     </span>
                   </div>
                 {/if}

@@ -380,6 +380,16 @@ export const SETTINGS: SettingDef[] = [
     perLanguage: true,
     desc: 'Remove the empty lines after the last line of text when the file is saved, keeping one newline.',
   },
+  {
+    key: 'workbench.editorLargeFileConfirmation',
+    cat: 'Files',
+    title: 'Large File Confirmation',
+    type: 'number',
+    default: 20,
+    min: 1,
+    max: 4096,
+    desc: 'Size in MB above which a file is not loaded on open. The tab shows "Open Anyway" instead, which streams the file with a progress bar into a lightweight read-only viewer.',
+  },
   // Workbench
   {
     key: 'workbench.editor.enablePreview',

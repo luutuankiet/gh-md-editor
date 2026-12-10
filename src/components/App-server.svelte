@@ -37,6 +37,12 @@
     stale?: boolean;
     binary?: boolean;
     error?: string;
+    // A text file past /api/file's cap. `prompt` asks before loading (VS
+    // Code's "Open Anyway"), `loading` streams it with a progress bar, `open`
+    // shows it in the read-only large file viewer. A file within the user's
+    // limit but past the cap streams straight into the normal editor and loses
+    // this field when it lands.
+    large?: { size: number; phase: 'prompt' | 'loading' | 'open' | 'failed'; loaded: number; error?: string };
     // A reload could not read this file back (missing, refused, server down).
     // The tab is kept so nothing is lost: with a saved draft it shows the
     // draft as unsaved edits, without one it shows the error. The next
@@ -986,6 +992,8 @@
   import TerminalPanel from './server/TerminalPanel.svelte';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
+  import LargeFileView from './server/LargeFileView.svelte';
+  import { streamTextFile, largeFileLimitBytes, largeDocs, BinaryFileError } from '../lib/large-file';
   import SettingsTab from './server/SettingsTab.svelte';
   import { currentWorkspace } from '../lib/lsp-control.svelte';
   import type { SearchOpts } from '../lib/search-stream';
@@ -1454,7 +1462,11 @@
             if (!res.ok) fail = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
           } catch { fail = 'server unreachable'; }
           const name = st.name ?? baseName(st.path);
-          if (fail) {
+          if (res?.status === 413 && typeof data?.size === 'number') {
+            // Never reloaded on its own: a restored session should not start
+            // streaming a huge file nobody has looked at yet.
+            tab = { ...largeTab(st.path, name, st.pinned !== false, data.size, false), large: { size: data.size, phase: 'prompt', loaded: 0 } };
+          } else if (fail) {
             if (typeof st.draft === 'string') {
               // savedContent '' and mtimeMs 0 keep the draft dirty, and a save
               // with base 0 still gets the server's overwrite check if the
@@ -1609,7 +1621,7 @@
 
   async function revalidateTab(tab: Tab) {
     if (tab.restoreFailed) return retryRestore(tab);
-    if (tab.untitled || tab.binary || tab.error || tab.kind === 'diff' || !tab.mtimeMs) return;
+    if (tab.untitled || tab.binary || tab.error || tab.large || tab.kind === 'diff' || !tab.mtimeMs) return;
     // A save in flight changes the file under this read. Without these two
     // checks the save's own write reads as someone else's, and the periodic
     // poll would raise the stale bar on a buffer that is mid-save.
@@ -1806,7 +1818,9 @@
     } else try {
       const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
       const data = await res.json();
-      if (!res.ok) {
+      if (res.status === 413 && typeof data.size === 'number') {
+        tab = largeTab(path, name, opt.pinned, data.size);
+      } else if (!res.ok) {
         tab = { path, name, kind: 'code', pinned: opt.pinned, content: '', savedContent: '', mtimeMs: 0, error: data.error ?? `HTTP ${res.status}` };
       } else if (data.binary) {
         tab = { path, name, kind: 'code', pinned: opt.pinned, content: '', savedContent: '', mtimeMs: data.mtimeMs ?? 0, binary: true };
@@ -1827,7 +1841,9 @@
     const home = groups.includes(target) ? target : groups[0];
     const previewIdx = previewIdxIn(home, tab.kind);
     if (!tab.pinned && previewIdx >= 0) {
+      const gone = home.tabs[previewIdx];
       home.tabs[previewIdx] = tab;
+      if (gone.large && gone.path !== tab.path) dropLarge(gone.path);
     } else {
       home.tabs.push(tab);
     }
@@ -1975,10 +1991,71 @@
     openSearchEditor({ q: sel.includes('\n') ? '' : sel });
   }
 
+  // Files past /api/file's cap. A tab within the user's limit streams at once
+  // and lands in the normal editor; one past it waits for Open Anyway and
+  // lands in the read-only large file viewer. Streams are tracked by path so
+  // Cancel and closing the tab can abort them.
+  const largeLoads = new Map<string, AbortController>();
+  function largeTab(path: string, name: string, pinned: boolean, size: number, autoload = true): Tab {
+    const within = size <= largeFileLimitBytes();
+    if (within && autoload) queueMicrotask(() => void loadLarge(path));
+    return { path, name, kind: 'code', pinned, content: '', savedContent: '', mtimeMs: 0, large: { size, phase: within && autoload ? 'loading' : 'prompt', loaded: 0 } };
+  }
+  const liveTab = (path: string) => groups.flatMap((g) => g.tabs).find((t) => t.path === path);
+  async function loadLarge(path: string) {
+    const t0 = liveTab(path);
+    if (!t0?.large || largeLoads.has(path)) return;
+    const ctl = new AbortController();
+    largeLoads.set(path, ctl);
+    t0.large = { size: t0.large.size, phase: 'loading', loaded: 0 };
+    try {
+      const got = await streamTextFile(path, {
+        signal: ctl.signal,
+        onProgress: (p) => { const t = liveTab(path); if (t?.large) t.large.loaded = p.loaded; },
+      });
+      const t = liveTab(path);
+      if (!t?.large) return;
+      if (got.size <= largeFileLimitBytes()) {
+        // Within the limit: an ordinary editable tab, as if /api/file had
+        // answered. The string is built once here and nowhere earlier.
+        const text = got.doc.sliceString(0, got.doc.length, got.eol);
+        t.kind = kindOf(t.name);
+        t.content = text;
+        t.savedContent = text;
+        t.mtimeMs = got.mtimeMs;
+        t.large = undefined;
+      } else {
+        largeDocs.set(path, got.doc);
+        t.mtimeMs = got.mtimeMs;
+        t.ro = true;
+        t.large = { size: got.size, phase: 'open', loaded: got.size };
+      }
+    } catch (err) {
+      const t = liveTab(path);
+      if (!t?.large) return;
+      if (err instanceof BinaryFileError) { t.large = undefined; t.binary = true; }
+      else if (ctl.signal.aborted) t.large = { size: t.large.size, phase: 'prompt', loaded: 0 };
+      else t.large = { size: t.large.size, phase: 'failed', loaded: 0, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      largeLoads.delete(path);
+    }
+  }
+  function cancelLarge(path: string) {
+    largeLoads.get(path)?.abort();
+  }
+  function dropLarge(path: string) {
+    // The same file may still be open in another group.
+    if (groups.some((g) => g.tabs.some((t) => t.path === path))) return;
+    largeLoads.get(path)?.abort();
+    largeDocs.delete(path);
+  }
+
   // Preferences: Open Settings. One tab, like VS Code; the editor holds no
   // state worth persisting beyond being open, so its key is fixed.
   const SETTINGS_TAB = 'gmd-settings:';
-  function openSettings() {
+  let settingsQuery = $state('');
+  function openSettings(query = '') {
+    settingsQuery = query;
     for (const g of groups) {
       if (g.tabs.some((t) => t.path === SETTINGS_TAB)) {
         activeGroupId = g.id;
@@ -2414,6 +2491,7 @@
     const tab = g.tabs[idx];
     if (!force && isDirty(tab) && !window.confirm(`${tab.name} has unsaved changes. Close anyway?`)) return;
     g.tabs.splice(idx, 1);
+    if (tab.large) dropLarge(path);
     // A closed search editor's unsaved edits go with it. Cleared after the tab
     // unmounts, since its teardown stores them, so a later tab given the same
     // gmd-search:<n> name never shows them again.
@@ -3373,6 +3451,18 @@
                       name={baseName(at.path)}
                       onOpenAsText={/\.svg$/i.test(at.path) ? () => void openMediaAsText(at) : undefined}
                     />
+                  {:else if at.large}
+                    <LargeFileView
+                      path={at.path}
+                      name={at.name}
+                      size={at.large.size}
+                      phase={at.large.phase}
+                      loaded={at.large.loaded}
+                      error={at.large.error ?? ''}
+                      onOpen={() => void loadLarge(at.path)}
+                      onCancel={() => cancelLarge(at.path)}
+                      onConfigure={() => openSettings('workbench.editorLargeFileConfirmation')}
+                    />
                   {:else if at.binary}
                     <div class="placeholder">{at.name} is a binary file.</div>
                   {:else if at.kind === 'diff' && at.cmp}
@@ -3391,7 +3481,7 @@
                       onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />
                   {:else if at.kind === 'settings'}
-                    <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} />
+                    <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} query={settingsQuery} />
                   {:else if at.kind === 'graph' && at.graph}
                     <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
                   {:else if at.kind === 'merge' && at.merge}

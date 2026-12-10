@@ -440,6 +440,41 @@ async function apiFileGet(res, params) {
   sendJson(res, 200, { content: buf.toString('utf8'), mtimeMs: st.mtimeMs, size: st.size });
 }
 
+// A text file of any size as raw bytes, for the client's opt-in "Open Anyway"
+// on a file past /api/file's cap. Streamed, never buffered, so a multi-GB file
+// costs the server one read buffer; Content-Length lets the client draw a
+// progress bar. The first 8 KB are sniffed the same way /api/file does, and a
+// binary file is refused with 415 rather than streamed as text.
+async function apiFileStream(res, params) {
+  const abs = resolveSafe(params.get('path'));
+  if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
+  let st;
+  try {
+    st = await fs.stat(abs);
+  } catch (e) {
+    return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
+  }
+  if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
+  const head = Buffer.alloc(Math.min(st.size, 8192));
+  const fh = await fs.open(abs, 'r');
+  try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
+  if (looksBinary(head)) return sendJson(res, 415, { error: 'binary file', binary: true, size: st.size });
+  res.writeHead(200, {
+    'content-type': 'text/plain; charset=utf-8',
+    'content-length': String(st.size),
+    'x-content-type-options': 'nosniff',
+    'x-mtime-ms': String(st.mtimeMs),
+    'cache-control': 'no-store',
+  });
+  await new Promise((resolve) => {
+    const s = createReadStream(abs, { highWaterMark: 1 << 20 });
+    s.on('error', () => { res.destroy(); resolve(); });
+    res.on('close', () => { s.destroy(); resolve(); });
+    s.on('end', resolve);
+    s.pipe(res);
+  });
+}
+
 // Raw bytes with their real content type, so an <img> or <iframe> can show a
 // file in place. /api/file answers JSON and /api/download forces a save
 // dialog; neither can be pointed at by a media element. Only types in
@@ -1473,6 +1508,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/browse' && req.method === 'GET') return await apiBrowse(res, url.searchParams);
     if (url.pathname === '/api/file' && req.method === 'GET') return await apiFileGet(res, url.searchParams);
     if (url.pathname === '/api/file' && req.method === 'PUT') return await apiFilePut(req, res);
+    if (url.pathname === '/api/file/stream' && req.method === 'GET') return await apiFileStream(res, url.searchParams);
     if (url.pathname === '/api/raw' && (req.method === 'GET' || req.method === 'HEAD')) return await apiRaw(req, res, url.searchParams);
     if (url.pathname === '/api/exists' && req.method === 'GET') return await apiExists(res, url.searchParams);
     if (url.pathname === '/api/upload' && req.method === 'POST') return await apiUpload(req, res);

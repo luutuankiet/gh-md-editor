@@ -24,12 +24,16 @@
 
   let {
     onOpenJson,
+    query: preset = '',
   }: {
     onOpenJson: (scope: Scope) => void;
+    // A search to open on, e.g. the one key a "Configure Limit" link is about.
+    query?: string;
   } = $props();
 
   let scope = $state<Scope>('user');
   let query = $state('');
+  $effect(() => { if (preset) query = preset; });
   let data = $state<View | null>(null);
   let loadError = $state<string | null>(null);
   // Per key: the last write's failure, or a value the input refused.

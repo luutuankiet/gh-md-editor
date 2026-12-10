@@ -272,3 +272,46 @@ export async function fetchLspOffers(path: string): Promise<LspOffer[]> {
     return [];
   }
 }
+
+/** Stops every running language server; resolves to an error message or null. */
+export function stopAllLanguageServers(): Promise<string | null> {
+  return call('/api/lsp/stop-all', { method: 'POST' }, 'stop all');
+}
+
+/** Removes every Java index folder no running server uses. Shared npm and uv caches are never touched. */
+export function clearUnusedLspCaches(): Promise<string | null> {
+  return call('/api/lsp/caches?unused=1', { method: 'DELETE' }, 'clear caches');
+}
+
+const mb = (n: number | null | undefined) => (n == null ? '?' : `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`);
+
+/** Disk used by language servers, as plain text for the log popup. */
+export async function fetchLspCachesText(): Promise<string> {
+  try {
+    const r = await fetch('/api/lsp/caches', { cache: 'no-store' });
+    if (!r.ok) return `caches unavailable: HTTP ${r.status}`;
+    const d = (await r.json()) as {
+      owned: { id: string; folder: string | null; folderExists: boolean | null; bytes: number | null; lastUsed: string; inUse: boolean }[];
+      shared: { name: string; path: string; bytes: number | null; note: string }[];
+      servers: number;
+      policy: { jdtlsMaxAgeDays: number; jdtlsCapBytes: number; idleStopMinutes: number };
+    };
+    const lines: string[] = [];
+    lines.push(`Running language servers: ${d.servers}`);
+    lines.push(`Idle stop: ${d.policy.idleStopMinutes ? `after ${d.policy.idleStopMinutes} min with no editor attached` : 'off'}`);
+    lines.push('');
+    const total = d.owned.reduce((n, o) => n + (o.bytes ?? 0), 0);
+    lines.push(`Owned by the IDE (Java index folders): ${d.owned.length}, ${mb(total)}`);
+    lines.push(`  kept under ${mb(d.policy.jdtlsCapBytes)}; dropped after ${d.policy.jdtlsMaxAgeDays} days unused or when the project is gone`);
+    for (const o of d.owned) {
+      const tag = o.inUse ? 'in use' : o.folderExists === false ? 'project gone' : `last used ${o.lastUsed.slice(0, 10)}`;
+      lines.push(`  ${o.id}  ${mb(o.bytes).padStart(8)}  ${tag}  ${o.folder ?? '(unknown project)'}`);
+    }
+    lines.push('');
+    lines.push('Shared download caches (measured only, never cleared here):');
+    for (const s of d.shared) lines.push(`  ${s.name.padEnd(4)} ${mb(s.bytes).padStart(8)}  ${s.path}\n       ${s.note}`);
+    return lines.join('\n');
+  } catch (e) {
+    return String((e as Error)?.message ?? e);
+  }
+}

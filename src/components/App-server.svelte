@@ -299,6 +299,9 @@
     { label: 'Language Server: Restart', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'restart' } })) },
     { label: 'Language Server: Stop', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'stop' } })) },
     { label: 'Language Server: Show Log', hint: "active file's server", run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'log' } })) },
+    { label: 'Language Server: Show Disk Use', hint: 'downloads and Java indexes', run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'caches' } })) },
+    { label: 'Language Server: Clear Unused Caches', hint: 'Java indexes no server uses', run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'clear-caches' } })) },
+    { label: 'Language Server: Stop All', hint: 'every running server', run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'stop-all' } })) },
   ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([

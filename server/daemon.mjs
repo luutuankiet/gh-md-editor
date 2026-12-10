@@ -24,6 +24,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { lspSweepOrphans } from './lsp-lifecycle.mjs';
 import os from 'node:os';
 import http from 'node:http';
 import readline from 'node:readline';
@@ -432,6 +433,9 @@ async function stop(e) {
   if (!gone) {
     try { process.kill(e.pid, 'SIGKILL'); } catch {}
     await sleep(400);
+    // A SIGKILL skips the server's own cleanup, so sweep the language
+    // servers it recorded now rather than at the next start.
+    lspSweepOrphans({ onlyIdePid: e.pid, log: (m) => console.log(m) });
   }
   unregisterServer(e.port);
   return !alive(e.pid);

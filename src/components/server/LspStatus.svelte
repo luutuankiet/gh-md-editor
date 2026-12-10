@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     LSP_KINDS,
+    clearUnusedLspCaches,
+    fetchLspCachesText,
     fetchLspLog,
     fetchLspOffers,
     lspLanguageFor,
@@ -8,6 +10,7 @@
     restartLanguageServer,
     setLspKinds,
     startLanguageServer,
+    stopAllLanguageServers,
     stopLanguageServer,
     type LspOffer,
   } from '../../lib/lsp-control.svelte';
@@ -124,6 +127,17 @@
   $effect(() => {
     const on = (ev: Event) => {
       const action = (ev as CustomEvent<{ action: string }>).detail?.action;
+      // These act on every server, not the active file's one.
+      if (action === 'caches') { void openCaches(); return; }
+      if (action === 'clear-caches') { void clearCaches(); return; }
+      if (action === 'stop-all') {
+        void act(async () => {
+          const e = await stopAllLanguageServers();
+          if (!e) alert('Stopped every language server. They start again when you open a file that needs one.');
+          return e;
+        });
+        return;
+      }
       const running = servers.filter((s) => s.state !== 'exited');
       const target = current ?? (running.length === 1 ? running[0] : null);
       if (!target) {
@@ -153,9 +167,22 @@
     return () => window.removeEventListener('keydown', on, true);
   });
 
+  // The caches report reuses the log popup; an empty id marks it.
+  async function openCaches() {
+    menuOpen = false;
+    log = { id: '', title: 'Language server disk use', text: 'Measuring…' };
+    log.text = await fetchLspCachesText();
+  }
+
+  async function clearCaches() {
+    const e = await clearUnusedLspCaches();
+    if (e) { error = e; return; }
+    await openCaches();
+  }
+
   async function reloadLog() {
     if (!log) return;
-    log.text = await fetchLspLog(log.id);
+    log.text = log.id ? await fetchLspLog(log.id) : await fetchLspCachesText();
   }
 </script>
 
@@ -222,6 +249,7 @@
   <div class="log" role="dialog" aria-label={log.title}>
     <div class="log-head">
       <span class="log-title">{log.title}</span>
+      {#if !log.id}<button type="button" title="Remove every Java index folder no running server uses" onclick={() => void clearCaches()}>Clear unused</button>{/if}
       <button type="button" onclick={() => void reloadLog()}>Refresh</button>
       <button type="button" onclick={() => (log = null)}>Close</button>
     </div>

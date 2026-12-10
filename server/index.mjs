@@ -139,6 +139,7 @@ import dns from 'node:dns';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
+import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist', 'web');
@@ -1523,6 +1524,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/lsp' && req.method === 'GET') return await apiLspList(res, url.searchParams);
     if (url.pathname === '/api/lsp' && req.method === 'POST') return await apiLspStart(req, res);
     if (url.pathname === '/api/lsp' && req.method === 'DELETE') return await apiLspStop(res, url.searchParams);
+    if (url.pathname === '/api/lsp/caches' && req.method === 'GET') return await apiLspCaches(res);
+    if (url.pathname === '/api/lsp/caches' && req.method === 'DELETE') return await apiLspCachesDelete(res, url.searchParams);
+    if (url.pathname === '/api/lsp/stop-all' && req.method === 'POST') return await apiLspStopAll(res);
     if (url.pathname === '/api/lsp/restart' && req.method === 'POST') return await apiLspRestart(req, res);
     if (url.pathname === '/api/lsp/autostart' && req.method === 'POST') return await apiLspAutostart(req, res);
     if (url.pathname === '/api/lsp/offer' && req.method === 'GET') return await apiLspOffer(res, url.searchParams.get('path'), url.searchParams.get('workspace'));
@@ -4039,7 +4043,7 @@ const LSP_KINDS = {
     // Older `tsc` binaries are everywhere and have no --lsp; only 7+ counts.
     minMajor: 7,
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'typescript@7', 'tsc', '--lsp', '--stdio'], package: 'typescript@7' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'typescript@7.0.2', 'tsc', '--lsp', '--stdio'], package: 'typescript@7.0.2' },
     sections: ['typescript', 'javascript'],
     defaults: {},
   },
@@ -4053,7 +4057,7 @@ const LSP_KINDS = {
     bin: 'ty',
     args: ['server'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'uvx', bin: 'uvx', args: ['ty', 'server'], package: 'ty' },
+    download: { via: 'uvx', bin: 'uvx', args: ['ty@1.3.0', 'server'], package: 'ty@1.3.0' },
     sections: ['ty'],
     defaults: {},
     derive({ shared }) {
@@ -4073,7 +4077,7 @@ const LSP_KINDS = {
     bin: 'yaml-language-server',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'yaml-language-server', 'yaml-language-server', '--stdio'], package: 'yaml-language-server' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'yaml-language-server@2.0.0', 'yaml-language-server', '--stdio'], package: 'yaml-language-server@2.0.0' },
     sections: ['yaml'],
     // SchemaStore matching is built in: Compose, GitHub workflows and dbt
     // project and properties files get their schema by file name.
@@ -4094,7 +4098,7 @@ const LSP_KINDS = {
     bin: 'vscode-json-language-server',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'vscode-langservers-extracted', 'vscode-json-language-server', '--stdio'], package: 'vscode-langservers-extracted' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'vscode-langservers-extracted@4.10.0', 'vscode-json-language-server', '--stdio'], package: 'vscode-langservers-extracted@4.10.0' },
     sections: ['json'],
     // This server never pulls settings, and validation turns off on the
     // first push that lacks json.validate.enable, so it is always sent.
@@ -4121,7 +4125,7 @@ const LSP_KINDS = {
     bin: 'docker-langserver',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'dockerfile-language-server-nodejs', 'docker-langserver', '--stdio'], package: 'dockerfile-language-server-nodejs' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'dockerfile-language-server-nodejs@0.15.0', 'docker-langserver', '--stdio'], package: 'dockerfile-language-server-nodejs@0.15.0' },
     sections: ['docker'],
     defaults: {},
     pushOnInit: true,
@@ -4139,7 +4143,7 @@ const LSP_KINDS = {
     bin: 'bash-language-server',
     args: ['start'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'bash-language-server', 'bash-language-server', 'start'], package: 'bash-language-server' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'bash-language-server@5.8.1', 'bash-language-server', 'start'], package: 'bash-language-server@5.8.1' },
     sections: ['bashIde'],
     defaults: {},
     // The server runs these itself, from PATH; without them it still serves
@@ -4197,7 +4201,7 @@ const LSP_KINDS = {
     bin: 'svelteserver',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'svelte-language-server', 'svelteserver', '--stdio'], package: 'svelte-language-server' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'svelte-language-server@0.18.8', 'svelteserver', '--stdio'], package: 'svelte-language-server@0.18.8' },
     sections: ['svelte', 'typescript', 'javascript'],
     defaults: {},
   },
@@ -4211,7 +4215,7 @@ const LSP_KINDS = {
     bin: 'vscode-html-language-server',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'vscode-langservers-extracted', 'vscode-html-language-server', '--stdio'], package: 'vscode-langservers-extracted' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'vscode-langservers-extracted@4.10.0', 'vscode-html-language-server', '--stdio'], package: 'vscode-langservers-extracted@4.10.0' },
     sections: ['html', 'css', 'javascript'],
     // Hover, completion and formatting; HTML itself has no diagnostics or
     // go to definition in this server, only the embedded CSS and script.
@@ -4228,7 +4232,7 @@ const LSP_KINDS = {
     bin: 'vscode-css-language-server',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'vscode-langservers-extracted', 'vscode-css-language-server', '--stdio'], package: 'vscode-langservers-extracted' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'vscode-langservers-extracted@4.10.0', 'vscode-css-language-server', '--stdio'], package: 'vscode-langservers-extracted@4.10.0' },
     sections: ['css', 'scss', 'less'],
     // Lint only runs when the pulled section says validate: true.
     defaults: { css: { validate: true }, scss: { validate: true }, less: { validate: true } },
@@ -4244,7 +4248,7 @@ const LSP_KINDS = {
     bin: 'intelephense',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'intelephense', 'intelephense', '--stdio'], package: 'intelephense' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'intelephense@1.18.5', 'intelephense', '--stdio'], package: 'intelephense@1.18.5' },
     sections: ['intelephense'],
     defaults: {},
   },
@@ -4273,7 +4277,7 @@ const LSP_KINDS = {
     args: [],
     lookup: ['path'],
     // The clangd wheel on PyPI is a single static binary (about 25 MB).
-    download: { via: 'uvx', bin: 'uvx', args: ['--from', 'clangd', 'clangd'], package: 'clangd' },
+    download: { via: 'uvx', bin: 'uvx', args: ['--from', 'clangd==22.1.1', 'clangd'], package: 'clangd==22.1.1' },
     sections: [],
     defaults: {},
   },
@@ -4288,7 +4292,8 @@ const LSP_KINDS = {
     args: [],
     // jdtls keeps its index in a data folder; one per project folder, under
     // the cache, so two projects never share or lock one index.
-    argsFor: (folderAbs) => ['-data', path.join(CACHE_HOME, 'jdtls', crypto.createHash('sha1').update(folderAbs).digest('hex').slice(0, 16))],
+    dataDirFor: (folderAbs) => path.join(CACHE_HOME, 'jdtls', crypto.createHash('sha1').update(folderAbs).digest('hex').slice(0, 16)),
+    argsFor: (folderAbs) => ['-data', LSP_KINDS.jdtls.dataDirFor(folderAbs)],
     lookup: ['path'],
     install: 'brew install jdtls, or the snapshot tarball from download.eclipse.org/jdtls (the current snapshot needs Java 25; point JAVA_HOME at it)',
     // A JVM: seconds to start and several hundred MB. Never offered for an
@@ -4337,7 +4342,7 @@ const LSP_KINDS = {
     bin: 'perlnavigator',
     args: ['--stdio'],
     lookup: ['node_modules', 'path'],
-    download: { via: 'npx', bin: 'npx', args: ['-y', '-p', 'perlnavigator-server', 'perlnavigator', '--stdio'], package: 'perlnavigator-server' },
+    download: { via: 'npx', bin: 'npx', args: ['-y', '--prefer-offline', '-p', 'perlnavigator-server@0.8.20', 'perlnavigator', '--stdio'], package: 'perlnavigator-server@0.8.20' },
     // Syntax checks run `perl -c`; without perl on PATH only navigation works.
     tools: [{ bin: 'perl', gives: 'diagnostics', install: 'apt install perl, brew install perl' }],
     sections: ['perlnavigator'],
@@ -5800,7 +5805,35 @@ function lspDetach(s, sock, code, reason) {
   sock.docs.clear();
   s.socket = null;
   lspFailForwarded(s, 'the editor detached');
+  lspArmIdle(s);
   if (code && sock.ws.readyState === sock.ws.OPEN) sock.ws.close(code, reason);
+}
+
+// A server no editor is attached to stops after this long; autostart brings
+// it back when a file it serves is opened again. 0 disables. The env var
+// (minutes, fractions allowed) wins over the workspace's shared setting
+// `idleStopMinutes`.
+const LSP_IDLE_DEFAULT_MIN = 15;
+function lspIdleMs(s) {
+  const env = process.env.GH_MD_EDITOR_LSP_IDLE_MINUTES;
+  const v = env != null && env !== '' ? Number(env) : s.sharedSettings?.idleStopMinutes;
+  const min = typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : LSP_IDLE_DEFAULT_MIN;
+  return Math.round(min * 60000);
+}
+
+function lspArmIdle(s) {
+  clearTimeout(s.idleTimer);
+  s.idleTimer = null;
+  if (s.socket || s.stopRequested || s.state === 'exited' || s.state === 'stopping') return;
+  const ms = lspIdleMs(s);
+  if (!ms) return;
+  s.idleTimer = setTimeout(() => {
+    s.idleTimer = null;
+    if (s.socket || s.stopRequested) return;
+    lspLog(s, 'bridge', `no editor attached for ${Math.round(ms / 1000)} s, stopping (autostart brings it back)`);
+    void lspStop(s);
+  }, ms);
+  s.idleTimer.unref?.();
 }
 
 async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
@@ -5826,8 +5859,22 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
   // A toolchain chosen in the picker (gopls: the go binary) reaches the
   // server as environment, not settings.
   const extraEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
-  // Its own process group, so npx/uvx and whatever they start die together.
-  const child = spawn(resolved.cmd, resolved.args, {
+  // jdtls's index: note whose it is and mark it used, so the pruner can tell
+  // a dir whose project is gone and order the rest by last use.
+  if (spec.dataDirFor) {
+    const dir = spec.dataDirFor(folderAbs);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'folder.txt'), folderAbs + '\n');
+      const now = new Date();
+      await fs.utimes(dir, now, now);
+    } catch {}
+  }
+  // Its own process group, so npx/uvx and whatever they start die together;
+  // on Linux also a parent-death signal, so it dies with this process even
+  // when this process is SIGKILLed.
+  const launch = pdeathsigWrap(resolved.cmd, resolved.args);
+  const child = spawn(launch.cmd, launch.args, {
     cwd: folderAbs,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
@@ -5838,6 +5885,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     kind,
     folderAbs,
     workspaceAbs,
+    dataDir: spec.dataDirFor ? spec.dataDirFor(folderAbs) : null,
     rootUri: pathToFileURL(folderAbs).href,
     child,
     pid: child.pid,
@@ -5912,6 +5960,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     try { process.kill(-s.pid, 'SIGKILL'); } catch {}
     s.groupGone = true;
     s.state = 'exited';
+    clearTimeout(s.idleTimer);
+    lspUnrecord(s.id);
     s.exitCode = code ?? (signal ? 128 : 0);
     s.progress.clear();
     lspLog(s, 'bridge', `exited with ${signal ?? `code ${code}`}${s.stopRequested ? ' (stopped)' : ''}`);
@@ -5923,6 +5973,9 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     s.onExit?.();
   });
   lspServers.set(s.id, s);
+  // Recorded so a later start can sweep it if this process is hard-killed.
+  lspRecord(s.id, child.pid, kind);
+  lspArmIdle(s);
   return { server: s };
 }
 
@@ -5942,6 +5995,7 @@ function lspKillGroup(s, sig) {
 function lspStop(s) {
   if (s.stopping) return s.stopping;
   s.stopRequested = true;
+  clearTimeout(s.idleTimer);
   s.stopping = new Promise((resolve) => {
     const done = () => {
       if (lspServers.get(s.id) === s) lspServers.delete(s.id);
@@ -6154,6 +6208,60 @@ async function apiLspStop(res, params) {
   }
   res.writeHead(204);
   return res.end();
+}
+
+// Data dirs a live server is using; never pruned or cleared.
+function lspDataDirsInUse() {
+  const set = new Set();
+  for (const s of lspServers.values()) if (s.dataDir && s.state !== 'exited') set.add(s.dataDir);
+  return set;
+}
+
+// Paths go to the browser with the home directory folded to ~.
+function lspTildify(p) {
+  const h = os.homedir();
+  return p === h || p.startsWith(h + path.sep) ? '~' + p.slice(h.length) : p;
+}
+
+async function apiLspCaches(res) {
+  const rows = await jdtlsDirs(lspDataDirsInUse());
+  const shared = await Promise.all(sharedCaches().map(async (c) => ({ name: c.name, path: lspTildify(c.dir), bytes: await duBytes(c.dir), note: c.note })));
+  return sendJson(res, 200, {
+    owned: rows.map((r) => ({
+      kind: 'jdtls', id: r.id, path: lspTildify(r.dir), folder: r.folder ? lspTildify(r.folder) : null,
+      folderExists: r.folderExists, bytes: r.bytes, lastUsed: new Date(r.lastUsed).toISOString(), inUse: r.inUse,
+    })),
+    shared,
+    servers: [...lspServers.values()].filter((s) => s.state !== 'exited').length,
+    policy: { jdtlsMaxAgeDays: 30, jdtlsCapBytes: 2 * 1024 ** 3, idleStopMinutes: lspIdleMs({ sharedSettings: {} }) / 60000 },
+  });
+}
+
+// ?id=<jdtls dir name> clears one; ?unused=1 clears every one not in use;
+// ?prune=1 runs the startup prune (gone, stale, over the cap). Nothing in the
+// shared npm or uv caches is ever deleted.
+async function apiLspCachesDelete(res, params) {
+  const inUse = lspDataDirsInUse();
+  const id = params.get('id');
+  if (id) {
+    if (!/^[0-9a-f]{16}$/.test(id)) return sendJson(res, 400, { error: 'not a cache id' });
+    const dir = path.join(jdtlsRoot(), id);
+    if (inUse.has(dir)) return sendJson(res, 409, { error: 'a running language server is using it' });
+    try { statSync(dir); } catch { return sendJson(res, 404, { error: 'no such cache' }); }
+    await fs.rm(dir, { recursive: true, force: true });
+    return sendJson(res, 200, { removed: [{ id, why: 'cleared' }] });
+  }
+  if (params.get('unused') === '1' || params.get('prune') === '1') {
+    const removed = await lspPruneCaches({ inUse, all: params.get('unused') === '1', log: (m) => console.log(m) });
+    return sendJson(res, 200, { removed });
+  }
+  return sendJson(res, 400, { error: 'give id=, unused=1 or prune=1' });
+}
+
+async function apiLspStopAll(res) {
+  const all = [...lspServers.values()].filter((s) => s.state !== 'exited');
+  await Promise.all(all.map((s) => lspStop(s)));
+  return sendJson(res, 200, { stopped: all.length });
 }
 
 async function apiLspRestart(req, res) {
@@ -6742,6 +6850,8 @@ lspWss.on('connection', (ws, req) => {
   if (s.socket) lspDetach(s, s.socket, 4000, 'replaced by a newer attach');
   const sock = { ws, docs: new Set(), swallowInitialized: false };
   s.socket = sock;
+  clearTimeout(s.idleTimer);
+  s.idleTimer = null;
   ws.on('message', (raw) => {
     if (s.socket !== sock) return;
     let msg;
@@ -6755,6 +6865,7 @@ lspWss.on('connection', (ws, req) => {
 // whole group, because an exit hook cannot wait for a polite shutdown.
 process.on('exit', () => {
   for (const s of lspServers.values()) lspKillGroup(s, 'SIGKILL');
+  lspDropPidfile();
 });
 
 server.on('upgrade', (req, socket, head) => {
@@ -7049,6 +7160,16 @@ function watchTunnel(provider) {
   // Never hold the process open just to run a health check.
   timer.unref();
 }
+
+// Before listening: a previous instance that was SIGKILLed (or OOM-killed)
+// may have left language servers behind. Then trim the indexes on disk, now
+// and once a day.
+lspSweepOrphans({ log: (m) => console.log(m) });
+setTimeout(() => {
+  const prune = () => lspPruneCaches({ inUse: lspDataDirsInUse(), log: (m) => console.log(m) }).catch(() => {});
+  void prune();
+  setInterval(prune, 24 * 3600 * 1000).unref();
+}, 5000).unref();
 
 server.listen(port, host, () => {
   console.log(`gh-md-editor server mode`);

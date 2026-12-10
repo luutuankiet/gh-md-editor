@@ -28,6 +28,8 @@
   import { selectAllOccurrences } from '../../lib/select-occurrences';
   import { dotenvCloak, setCloak, cloakState } from '../../lib/dotenv-cloak';
   import { isDotenvFile } from '../../lib/lang-dotenv';
+  import { rainbowCsv, csvDelimiterFor, alignText, shrinkText } from '../../lib/rainbow-csv';
+  import CsvConsole from './CsvConsole.svelte';
   import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../../lib/cm-overview-ruler';
   import { lineDiffConfig } from '../../lib/cm-line-diff';
   import { monokaiCodeBundle } from '../../lib/monokai-dimmed';
@@ -1070,6 +1072,37 @@
 
   // dbt language features (definition, hover, diagnostics) while the engine is ready.
   const dbtLangCompartment = new Compartment();
+  // Rainbow CSV: column colours, column hover and the pinned header line for
+  // a .csv/.tsv file; empty for anything else.
+  const csvCompartment = new Compartment();
+  let csvDelim = $derived(csvDelimiterFor(filename ?? ''));
+  let csvConsoleOpen = $state(false);
+  $effect(() => {
+    const d = csvDelim;
+    const vw = view;
+    if (!vw) return;
+    untrack(() => vw.dispatch({ effects: csvCompartment.reconfigure(d ? rainbowCsv(d) : []) }));
+  });
+  function csvRewrite(kind: 'align' | 'shrink') {
+    const vw = view;
+    const d = csvDelim;
+    if (!vw || !d || readOnly) return;
+    const text = vw.state.doc.toString();
+    const r = kind === 'align' ? alignText(text, d) : { text: shrinkText(text, d) };
+    if ('error' in r) { showNotice(r.error); return; }
+    if (r.text === text) { showNotice(kind === 'align' ? 'Already aligned' : 'Nothing to shrink'); return; }
+    vw.dispatch({ changes: { from: 0, to: vw.state.doc.length, insert: r.text }, userEvent: 'input.csv-' + kind });
+  }
+  $effect(() => {
+    const on = (e: Event) => {
+      const det = (e as CustomEvent<{ viewKey?: string; action?: string }>).detail;
+      if (!det || det.viewKey !== viewKey || !untrack(() => csvDelim)) return;
+      if (det.action === 'align' || det.action === 'shrink') csvRewrite(det.action);
+      else if (det.action === 'query') csvConsoleOpen = true;
+    };
+    window.addEventListener('gmd:csv', on);
+    return () => window.removeEventListener('gmd:csv', on);
+  });
   $effect(() => {
     const on = dbtIdx;
     const lens = dbtSql;
@@ -1504,6 +1537,7 @@
         // same file edits the same text.
         shareCompartment.of([]),
         dbtLangCompartment.of([]),
+        csvCompartment.of([]),
         wrapCompartment.of(untrack(() => wrapFor(viewKey)) ? EditorView.lineWrapping : []),
         markCompartment.of([]),
         languageCompartment.of([]),
@@ -2109,6 +2143,11 @@
         </button>
       {/each}
     </div>
+    {#if csvDelim}
+      <button type="button" class="lang-picker" title="Pad every column to the same width (Rainbow CSV Align)" disabled={readOnly} onclick={() => csvRewrite('align')}>Align</button>
+      <button type="button" class="lang-picker" title="Remove the padding Align added (Rainbow CSV Shrink)" disabled={readOnly} onclick={() => csvRewrite('shrink')}>Shrink</button>
+      <button type="button" class="lang-picker dbt-compile" class:on={csvConsoleOpen} title="Query this file with RBQL, a SQL-like language" onclick={() => (csvConsoleOpen = !csvConsoleOpen)}>RBQL</button>
+    {/if}
     {#if dbtSql}
       <button type="button" class="lang-picker dbt-compile" title="Show this model's lineage" onclick={() => { dbt.focus = gitPath; dbt.openLineage++; }}>Lineage</button>
     {/if}
@@ -2137,6 +2176,11 @@
       </div>
     {/if}
   </div>
+  {#if csvDelim && csvConsoleOpen}
+    <div class="csv-console">
+      <CsvConsole getText={() => view?.state.doc.toString() ?? value} delim={csvDelim} onclose={() => { csvConsoleOpen = false; view?.focus(); }} />
+    </div>
+  {/if}
 </div>
 {#if notice}
   <div class="notice">{notice}</div>
@@ -2187,6 +2231,7 @@
     min-height: 0;
   }
   .code-body.split { display: flex; }
+  .csv-console { flex: 0 0 42%; min-height: 140px; }
   .code-body.split .code-host { width: 50%; flex: 1 1 50%; min-width: 0; }
   .compiled-host { flex: 1 1 50%; min-width: 0; height: 100%; }
   .dbt-compile.on { color: #fff; background: #0e639c; }

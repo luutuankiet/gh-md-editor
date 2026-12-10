@@ -276,6 +276,9 @@
     { label: 'Show Outline', run: () => { layout.showLeft = true; sideView = 'explorer'; toggleOutline(true); } },
     { label: 'New Untitled File', hint: 'Alt+N', run: () => newUntitledTab() },
     { label: 'Change Language Mode', hint: 'active code editor', run: changeLanguageMode },
+    { label: 'Rainbow CSV: Align Columns', hint: 'active .csv/.tsv file', run: () => csvCommand('align') },
+    { label: 'Rainbow CSV: Shrink Columns', hint: 'undo Align padding', run: () => csvCommand('shrink') },
+    { label: 'Rainbow CSV: RBQL Query', hint: 'SQL-like query over the active .csv/.tsv', run: () => csvCommand('query') },
     { label: 'Copy Path of Active File', hint: 'absolute', run: () => void copyActivePath(false) },
     { label: 'Copy Relative Path of Active File', hint: 'from the workspace folder', run: () => void copyActivePath(true) },
     { label: 'Copy Link to Active File', hint: 'opens this workspace and file', run: () => void copyActiveLink() },
@@ -790,6 +793,12 @@
 
   // Palette entry: the active tab of the focused group, and only when that tab
   // renders as a code editor. Anything else is a silent no-op.
+  function csvCommand(action: 'align' | 'shrink' | 'query') {
+    const t = activeTab;
+    if (!t || t.kind !== 'code') return;
+    window.dispatchEvent(new CustomEvent('gmd:csv', { detail: { viewKey: t.path, action } }));
+  }
+
   function changeLanguageMode() {
     const t = activeTab;
     if (!t || t.kind !== 'code' || t.binary || t.error) return;

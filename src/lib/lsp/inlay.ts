@@ -1,11 +1,14 @@
 // Inlay hints (`textDocument/inlayHint`): parameter names and inferred types
-// drawn inline, for the visible lines only. VS Code's editor.inlayHints.enabled
-// decides per language; the palette's Toggle Inlay Hints flips that for the
-// session. What a server puts in its hints (typescript.inlayHints.* and the
-// like) is its own setting, delivered through workspace/configuration.
-
+// drawn inline. A file up to WHOLE_DOC_LINES lines is asked for in one go, a
+// longer one in a wide band around the viewport. Each answer is merged into
+// the hints already shown rather than replacing them, so scrolling back to a
+// part of the file seen before draws it as it was, with no shift. VS Code's
+// editor.inlayHints.enabled decides per language; the palette's Toggle Inlay
+// Hints flips that for the session. What a server puts in its hints
+// (typescript.inlayHints.* and the like) is its own setting, delivered through
+// workspace/configuration.
 import { LSPPlugin } from '@codemirror/lsp-client';
-import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { RangeSetBuilder, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { languageIdFor, pathForUri } from './client';
 import { editorSetting } from '../lang-assoc.svelte';
@@ -52,13 +55,22 @@ class HintWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
-const setHints = StateEffect.define<DecorationSet>();
+// `set` holds the hints for `from`..`to`; hints outside that span stay as
+// they are. `null` clears every hint.
+const setHints = StateEffect.define<{ set: DecorationSet; from: number; to: number } | null>();
 
 const hintField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(set, tr) {
     set = set.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setHints)) set = e.value;
+    for (const e of tr.effects) {
+      if (!e.is(setHints)) continue;
+      if (!e.value) { set = Decoration.none; continue; }
+      const { from, to } = e.value;
+      const add: Range<Decoration>[] = [];
+      for (const it = e.value.set.iter(); it.value; it.next()) add.push(it.value.range(it.from, it.to));
+      set = set.update({ filter: (f) => f < from || f > to, add });
+    }
     return set;
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -67,27 +79,33 @@ const hintField = StateField.define<DecorationSet>({
 const textOf = (t: unknown) => (typeof t === 'string' ? t : (t as { value?: string } | undefined)?.value ?? '');
 
 const DEBOUNCE_MS = 300;
-// Lines asked for beyond the viewport, so a short scroll needs no new request.
-const MARGIN_LINES = 40;
+// A file this short is asked for whole: every hint is in place before its
+// line is first scrolled to.
+const WHOLE_DOC_LINES = 5000;
+// Lines asked for beyond the viewport in a longer file.
+const MARGIN_LINES = 500;
 
 const hintPlugin = ViewPlugin.fromClass(class {
   timer: ReturnType<typeof setTimeout> | undefined;
   seq = 0;
-  asked: { from: number; to: number } | null = null;
+  // Spans of the current document whose hints are up to date. An edit empties
+  // it; the hints themselves stay, mapped through the edit, until the answer
+  // for the new text replaces them.
+  covered: { from: number; to: number }[] = [];
   readonly onChanged: () => void;
 
   constructor(readonly view: EditorView) {
-    this.onChanged = () => { this.asked = null; this.schedule(0); };
+    this.onChanged = () => { this.covered = []; this.schedule(0); };
     window.addEventListener(INLAY_CHANGED, this.onChanged);
     this.schedule(DEBOUNCE_MS);
   }
 
   update(u: ViewUpdate) {
-    if (u.docChanged) { this.asked = null; this.schedule(DEBOUNCE_MS); return; }
+    if (u.docChanged) { this.covered = []; this.schedule(DEBOUNCE_MS); return; }
     // Setting the hints can itself report a viewport change; only a scroll
-    // past what was already asked for needs a new request.
+    // into a span not asked for yet needs a new request.
     const vp = u.view.viewport;
-    if (u.viewportChanged && (!this.asked || vp.from < this.asked.from || vp.to > this.asked.to)) this.schedule(DEBOUNCE_MS);
+    if (u.viewportChanged && !this.covered.some((c) => c.from <= vp.from && c.to >= vp.to)) this.schedule(DEBOUNCE_MS);
   }
 
   schedule(ms: number) {
@@ -96,7 +114,7 @@ const hintPlugin = ViewPlugin.fromClass(class {
   }
 
   clear() {
-    if (this.view.state.field(hintField, false)?.size) this.view.dispatch({ effects: setHints.of(Decoration.none) });
+    if (this.view.state.field(hintField, false)?.size) this.view.dispatch({ effects: setHints.of(null) });
   }
 
   async run() {
@@ -106,21 +124,28 @@ const hintPlugin = ViewPlugin.fromClass(class {
     // Attached before the server finished initializing: ask again shortly.
     if (plugin && !plugin.client.serverCapabilities) { this.schedule(1000); return; }
     if (!plugin || !plugin.client.serverCapabilities?.inlayHintProvider || !enabledFor(plugin.uri)) {
-      this.asked = null;
+      this.covered = [];
       this.clear();
       return;
     }
     const doc = view.state.doc;
-    const from = doc.lineAt(view.viewport.from).number;
-    const to = doc.lineAt(view.viewport.to).number;
-    const range = { from: doc.line(Math.max(1, from - MARGIN_LINES)).from, to: doc.line(Math.min(doc.lines, to + MARGIN_LINES)).to };
+    let range = { from: 0, to: doc.length };
+    if (doc.lines > WHOLE_DOC_LINES) {
+      const from = doc.lineAt(view.viewport.from).number;
+      const to = doc.lineAt(view.viewport.to).number;
+      range = { from: doc.line(Math.max(1, from - MARGIN_LINES)).from, to: doc.line(Math.min(doc.lines, to + MARGIN_LINES)).to };
+    }
     plugin.client.sync();
     const hints = await plugin.client.request<unknown, Hint[] | null>('textDocument/inlayHint', {
       textDocument: { uri: plugin.uri },
       range: { start: plugin.toPosition(range.from), end: plugin.toPosition(range.to) },
     }).catch(() => null);
     if (seq !== this.seq || LSPPlugin.get(view) !== plugin) return;
-    if (!hints) { this.clear(); return; }
+    // Edited while the server answered: the edit has already asked again, and
+    // the hints shown meanwhile are mapped through it.
+    if (view.state.doc !== doc) return;
+    // A failed request keeps what is shown; the next scroll or edit asks again.
+    if (!hints) return;
     const len = plugin.syncedDoc.length;
     const out = hints.map((h) => {
       let at: number;
@@ -132,8 +157,8 @@ const hintPlugin = ViewPlugin.fromClass(class {
     }).filter((x) => x.w.text).sort((a, b) => a.at - b.at);
     const b = new RangeSetBuilder<Decoration>();
     for (const x of out) b.add(x.at, x.at, Decoration.widget({ widget: x.w, side: 1 }));
-    this.asked = range;
-    view.dispatch({ effects: setHints.of(b.finish()) });
+    this.covered.push(range);
+    view.dispatch({ effects: setHints.of({ set: b.finish(), ...range }) });
   }
 
   destroy() {

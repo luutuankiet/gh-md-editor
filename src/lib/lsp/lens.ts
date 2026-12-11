@@ -23,6 +23,9 @@ interface Row {
   name: string;
   at: LspPosition; // where the symbol's name is
   locs: LspLoc[] | null; // what a click opens; null asks the server again
+  // Not counted yet: an empty row that only holds the row's height, so the
+  // count arriving later changes text, never layout.
+  pending?: boolean;
 }
 
 // Module, Namespace, Class, Method, Constructor, Enum, Interface, Function.
@@ -80,12 +83,14 @@ function flatten(raw: unknown): Sym[] {
 class LensWidget extends WidgetType {
   constructor(readonly row: Row, readonly indent: number, readonly click: (row: Row, dom: HTMLElement) => void) { super(); }
   eq(o: LensWidget) {
-    return o.row.title === this.row.title && o.row.line === this.row.line && o.indent === this.indent && o.row.locs === this.row.locs;
+    return o.row.title === this.row.title && o.row.line === this.row.line && o.indent === this.indent && o.row.locs === this.row.locs
+      && !!o.row.pending === !!this.row.pending;
   }
   toDOM() {
     const wrap = document.createElement('div');
-    const live = this.row.locs == null || this.row.locs.length > 0;
+    const live = !this.row.pending && (this.row.locs == null || this.row.locs.length > 0);
     wrap.className = live ? 'cm-refLens' : 'cm-refLens empty';
+    if (this.row.pending) { wrap.textContent = ' '; return wrap; }
     // Aligned with its declaration: a nested method's row at column zero reads
     // as belonging to the class above it.
     wrap.style.paddingLeft = `${this.indent}ch`;
@@ -120,6 +125,7 @@ export function referencesLens(opts: LensOpts): Extension {
     seq = 0;
     syms = new WeakMap<Text, Promise<Sym[]>>();
     counts = new WeakMap<Text, Map<string, Promise<LspLoc[] | null>>>();
+    done = new WeakMap<Text, Map<string, LspLoc[]>>();
     lenses = new WeakMap<Text, Promise<Row[] | null>>();
     // A server still indexing answers "no references"; re-ask a few times.
     emptyTries = 0;
@@ -144,7 +150,11 @@ export function referencesLens(opts: LensOpts): Extension {
       let rows: Row[] | null = null;
       try {
         if (caps.codeLensProvider) rows = await this.serverLenses(doc);
-        if (!rows && caps.referencesProvider) rows = await this.countedRows(doc);
+        if (!rows && caps.referencesProvider) {
+          rows = await this.countedRows(doc, (early) => {
+            if (seq === this.seq && view.state.doc === doc) view.dispatch({ effects: setRows.of({ rows: early, view }) });
+          });
+        }
       } catch { return; /* keep the last rows; the next settle asks again */ }
       if (seq !== this.seq || view.state.doc !== doc || !rows) return;
       view.dispatch({ effects: setRows.of({ rows, view }) });
@@ -168,7 +178,10 @@ export function referencesLens(opts: LensOpts): Extension {
       return p;
     }
 
-    async countedRows(doc: Text): Promise<Row[]> {
+    // Every declaration in the file gets its row, counted or not: a row that
+    // appeared only once its line was on screen pushed the code below it down
+    // after it was drawn, each time the line came back into view.
+    async countedRows(doc: Text, early: (rows: Row[]) => void): Promise<Row[]> {
       const syms = await this.symbols(doc);
       // Only what is on screen is counted; each row's count is one search of
       // the whole project.
@@ -178,14 +191,22 @@ export function referencesLens(opts: LensOpts): Extension {
       let map = this.counts.get(doc);
       if (!map) this.counts.set(doc, (map = new Map()));
       const per = map;
+      let got = this.done.get(doc);
+      if (!got) this.done.set(doc, (got = new Map()));
+      const known = got;
       const seen = new Set<number>();
-      const rows: Row[] = [];
+      const todo: { s: Sym; line: number; at: LspPosition; key: string }[] = [];
       const jobs: Promise<void>[] = [];
       for (const s of syms) {
-        if (s.line < first - 1 || s.line > last + 1 || seen.has(s.line)) continue;
-        seen.add(s.line);
         const at = s.exact ? s.at : nameAt(doc, s.at, s.name);
+        // A flat symbol's range starts at its decorator; its row goes on the
+        // line where the name was found, as a nested symbol's does.
+        const line = s.exact ? s.line : at.line + 1;
+        if (seen.has(line)) continue;
+        seen.add(line);
         const key = `${at.line}:${at.character}`;
+        todo.push({ s, line, at, key });
+        if (line < first - 1 || line > last + 1) continue;
         let p = per.get(key);
         if (!p) {
           p = lspReferencesAt(opts.conn, opts.uri, at, false).catch(() => null);
@@ -196,11 +217,19 @@ export function referencesLens(opts: LensOpts): Extension {
             per.delete(key);
             this.sawEmpty = true;
           }
-          if (locs) rows.push({ line: s.line, title: plural(locs.length), name: s.name, at, locs });
+          if (locs) known.set(key, locs);
         }));
       }
+      const build = () => todo.map(({ s, line, at, key }): Row => {
+        const locs = known.get(key);
+        return locs
+          ? { line, title: plural(locs.length), name: s.name, at, locs }
+          : { line, title: '', name: s.name, at, locs: null, pending: true };
+      }).sort((a, b) => a.line - b.line);
+      // The rows' room is taken now, before the counts come back.
+      if (jobs.length) early(build());
       await Promise.all(jobs);
-      return rows.sort((a, b) => a.line - b.line);
+      return build();
     }
 
     serverLenses(doc: Text): Promise<Row[] | null> {
@@ -258,8 +287,17 @@ export function referencesLens(opts: LensOpts): Extension {
         if (!e.is(setRows)) continue;
         const doc = tr.state.doc;
         const view = e.value.view;
+        // After an edit a row not yet counted again keeps the count it showed,
+        // as VS Code does, instead of going blank until it is back on screen.
+        const shown = new Map<number, Row>();
+        for (const it = next.iter(); it.value; it.next()) {
+          const w = it.value.spec.widget;
+          if (w instanceof LensWidget && !w.row.pending && it.from <= doc.length) shown.set(doc.lineAt(it.from).number, w.row);
+        }
         const b = new RangeSetBuilder<Decoration>();
-        for (const r of e.value.rows) {
+        for (let r of e.value.rows) {
+          const old = r.pending ? shown.get(r.line) : undefined;
+          if (old) r = { ...r, title: old.title, locs: null, pending: false };
           if (r.line < 1 || r.line > doc.lines) continue;
           const ln = doc.line(r.line);
           const indent = /^[ \t]*/.exec(ln.text)?.[0].length ?? 0;

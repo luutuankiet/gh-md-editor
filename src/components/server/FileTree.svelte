@@ -6,6 +6,7 @@
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { problems } from '../../lib/lsp/diag-store.svelte';
   import { toClipboard } from '../../lib/clipboard';
+  import { ideLink as buildIdeLink, absPath as toAbsPath } from '../../lib/copy-link';
   import { info } from '../../lib/toasts.svelte';
   import { PATH_DND_MIME } from '../../lib/dnd';
   import { estimateTokens, formatTokens } from '../../lib/token-estimate';
@@ -780,10 +781,7 @@
   // Client-side absolute join — /api/root already exposes root + sep, no
   // extra server round-trip needed.
   function absPath(rel: string): string {
-    if (!rootInfo) return rel;
-    if (rel.startsWith('/')) return rel; // outside-root anchor: already absolute
-    if (!rel) return rootInfo.root;
-    return rootInfo.root + rootInfo.sep + rel.split('/').join(rootInfo.sep);
+    return toAbsPath(rootInfo, rel);
   }
 
   async function copyFullPath(paths: string[]) {
@@ -799,14 +797,9 @@
     showToast(paths.length === 1 ? 'Copied relative path.' : `Copied ${paths.length} relative paths.`);
   }
 
-  // An address that opens this file in this IDE on any browser that can reach
-  // the host (a folder opens as its own workspace). The access token is left
-  // out on purpose: a link is meant to be pasted, the cookie already carries it.
+  // Built in src/lib/copy-link.ts, shared with the editor's Copy lines as link.
   function ideLink(p: string, dir: boolean): string {
-    const enc = (s: string) => encodeURIComponent(s).replace(/%2F/g, '/');
-    const base = `${location.origin}${location.pathname}`;
-    if (dir) return `${base}?folder=${enc(p)}`;
-    return `${base}?folder=${enc(folder)}&file=${enc(stripFolder(p))}`;
+    return dir ? buildIdeLink(folder, p, { dir: true }) : buildIdeLink(folder, stripFolder(p));
   }
 
   async function copyLink(paths: string[], dir: boolean) {

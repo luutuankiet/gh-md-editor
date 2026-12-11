@@ -8,6 +8,9 @@
 
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { toClipboard } from '../../lib/clipboard';
+  import { info } from '../../lib/toasts.svelte';
+  import { ideLink, serverRoot, absPath, contextPayload, selectedLineSpan } from '../../lib/copy-link';
   import { EditorView, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
   import type { DecorationSet, ViewUpdate } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
@@ -1196,7 +1199,9 @@
 
   // Right-click menu. Positioned in viewport coordinates, so it sits wherever
   // the click was regardless of how the tab is laid out.
-  let ctxMenu = $state<{ x: number; y: number; pos: number } | null>(null);
+  // `lsp` and `lines` decide which groups show: the language-server actions
+  // need a server, the copy actions need a selection (and a saved file).
+  let ctxMenu = $state<{ x: number; y: number; pos: number; lsp: boolean; lines: [number, number] | null } | null>(null);
 
   function ctxRun(act: 'def' | 'peek' | 'refs') {
     const m = ctxMenu;
@@ -1207,6 +1212,38 @@
     else if (act === 'peek') void peekDefinition(vw, m.pos);
     else findReferences(vw, m.pos);
     vw.focus();
+  }
+
+  // Copy the selected lines as a link (the explorer's Copy link plus &line=),
+  // or as context (the explorer's Copy as context, holding only those lines).
+  // Multiple selections copy the span from the first selected line to the
+  // last. Whole lines always: a selection starting mid-line takes the line.
+  async function copyLines(kind: 'text' | 'link' | 'context') {
+    const m = ctxMenu;
+    const vw = view;
+    ctxMenu = null;
+    if (!m || !vw) return;
+    vw.focus();
+    const st = vw.state;
+    if (kind === 'text') {
+      await toClipboard(st.selection.ranges.filter((r) => !r.empty).map((r) => st.sliceDoc(r.from, r.to)).join(st.lineBreak));
+      return;
+    }
+    const span = m.lines;
+    if (!span || !gitPath) return;
+    const ws = folder.replace(/\/+$/, '');
+    const rel = ws && gitPath.startsWith(ws + '/') ? gitPath.slice(ws.length + 1) : gitPath;
+    const url = ideLink(ws, rel, { lines: span });
+    const label = span[0] === span[1] ? `line ${span[0]}` : `lines ${span[0]}-${span[1]}`;
+    if (kind === 'link') {
+      await toClipboard(url);
+      info(`Copied link to ${label}.`, { key: 'editor-copy', timeout: 3000 });
+      return;
+    }
+    const body = st.sliceDoc(st.doc.line(span[0]).from, st.doc.line(span[1]).to);
+    const src = absPath(await serverRoot(), gitPath);
+    await toClipboard(contextPayload(src, body, { lines: span[0] === span[1] ? `${span[0]}` : `${span[0]}-${span[1]}`, url }));
+    info(`Copied ${label} as context.`, { key: 'editor-copy', timeout: 3000 });
   }
 
   $effect(() => {
@@ -1610,17 +1647,19 @@
             return false;
           },
           contextmenu: (event, vw) => {
-            // Without a language server on this file the browser's own menu
-            // (copy, paste, spellcheck) is the more useful one.
-            if (!lsp) return false;
             const pos = vw.posAtCoords({ x: event.clientX, y: event.clientY });
             if (pos == null) return false;
-            event.preventDefault();
             // A right-click inside the selection keeps it; elsewhere it moves
             // the caret, so the menu acts on the word that was clicked.
             const inSel = vw.state.selection.ranges.some((r) => !r.empty && pos >= r.from && pos <= r.to);
+            // Without a language server, and with nothing selected to copy
+            // lines from, the browser's own menu (paste, spellcheck) is the
+            // more useful one.
+            if (!lsp && !inSel) return false;
+            event.preventDefault();
             if (!inSel) vw.dispatch({ selection: EditorSelection.cursor(pos) });
-            ctxMenu = { x: event.clientX, y: event.clientY, pos: inSel ? vw.state.selection.main.head : pos };
+            const lines = inSel ? selectedLineSpan(vw.state.doc, vw.state.selection.ranges) : null;
+            ctxMenu = { x: event.clientX, y: event.clientY, pos: inSel ? vw.state.selection.main.head : pos, lsp: !!lsp, lines };
             return true;
           },
           dragover: (event) => {
@@ -2179,9 +2218,19 @@
     {/if}
     {#if ctxMenu}
       <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
-        <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
-        <button role="menuitem" onclick={() => ctxRun('peek')}>Peek Definition <kbd>Alt+F12</kbd></button>
-        <button role="menuitem" onclick={() => ctxRun('refs')}>Find All References <kbd>Shift+F12</kbd></button>
+        {#if ctxMenu.lsp}
+          <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
+          <button role="menuitem" onclick={() => ctxRun('peek')}>Peek Definition <kbd>Alt+F12</kbd></button>
+          <button role="menuitem" onclick={() => ctxRun('refs')}>Find All References <kbd>Shift+F12</kbd></button>
+        {/if}
+        {#if ctxMenu.lines}
+          {#if ctxMenu.lsp}<div class="ctx-sep" role="separator"></div>{/if}
+          <button role="menuitem" onclick={() => void copyLines('text')}>Copy</button>
+          {#if gitPath}
+            <button role="menuitem" onclick={() => void copyLines('link')}>Copy Lines as Link</button>
+            <button role="menuitem" onclick={() => void copyLines('context')}>Copy Lines as Context</button>
+          {/if}
+        {/if}
       </div>
     {/if}
   </div>
@@ -2224,6 +2273,7 @@
   }
   .ctx-menu button:hover { background: rgba(77, 170, 252, 0.25); }
   .ctx-menu kbd { opacity: 0.6; font: inherit; }
+  .ctx-sep { height: 1px; margin: 4px 0; background: #454545; }
   .code-container {
     position: relative;
     height: 100%;

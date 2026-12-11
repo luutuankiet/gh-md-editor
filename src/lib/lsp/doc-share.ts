@@ -6,6 +6,7 @@
 
 import { Annotation, type Extension } from '@codemirror/state';
 import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
+import { eolOf, withEol } from '../eol';
 
 /** Marks a transaction replayed from another view of the same file. */
 export const fromShare = Annotation.define<boolean>();
@@ -112,7 +113,11 @@ function forward(u: ViewUpdate, path: string) {
   }
   // A peek edit to a file whose tab is open in the background goes into that
   // tab's buffer, which is what marks the tab dirty.
-  if (!main && m.get(u.view) === 'peek') host?.setContent(path, u.state.doc.toString());
+  // The tab keeps the file's own line ending, so a CRLF file stays CRLF.
+  if (!main && m.get(u.view) === 'peek') {
+    const buf = host?.content(path);
+    host?.setContent(path, withEol(u.state.doc, eolOf(buf ?? '')));
+  }
 }
 
 /** Joins this view to the set of editors showing `path`. */

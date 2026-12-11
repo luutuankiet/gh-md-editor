@@ -181,7 +181,8 @@ export function applyRegion(result: string, regions: Region[], i: number, patch:
   return { result: result.slice(0, change.from) + insert + result.slice(change.to), regions: next, change };
 }
 
-export const toText = (s: string) => Text.of(s.split('\n'));
+// Split as EditorState splits a doc, so chunk positions match the editors.
+export const toText = (s: string) => Text.of(s.split(/\r\n?|\n/));
 
 export function chunksOf(a: string, b: string): readonly Chunk[] {
   return Chunk.build(toText(a), toText(b));

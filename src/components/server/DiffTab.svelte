@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { eolOf, withEol } from '../../lib/eol';
   let { repo = '', path = '', staged = false, untracked = false, compare = null, onScratch = undefined, onOpenAtRef = undefined, onOpenFile = undefined, base = '', baseLabel = '', to = '', toLabel = '', viewKey = '' }: {
     repo?: string;
     path?: string;
@@ -1017,7 +1018,8 @@
     const b = mv ? mv.b : uv;
     if (!writable || !b) return;
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-    const content = b.state.doc.toString();
+    // The editor joins lines with \n; a CRLF file is written back as CRLF.
+    const content = withEol(b.state.doc, eolOf(rightText ?? ''));
     if (!savable) {
       // Nothing on disk to write to, so the edit goes back to whoever owns the
       // buffer and the hunks refresh against it. The auto path deliberately:

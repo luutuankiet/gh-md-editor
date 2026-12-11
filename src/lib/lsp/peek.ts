@@ -27,6 +27,7 @@ import { lspDefinition, lspReferences, type LspLoc } from './actions';
 import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 import { dotenvCloakArmed } from '../dotenv-cloak';
 import { isDotenvFile } from '../lang-dotenv';
+import { eolOf, splitLines, textOf, withEol, type Eol } from '../eol';
 
 export interface PeekHit { path: string; line: number; text: string; cols?: [number, number][] }
 
@@ -48,6 +49,8 @@ export const setPeek = StateEffect.define<PeekSpec | null>();
 // How many lines of code the left pane shows at once, until the user drags
 // the bottom edge; the dragged height (pixels of the body) is kept per browser.
 const ROWS = 18;
+// Each file's own line ending, kept so a save from the peek writes it back.
+const eols = new Map<string, Eol>();
 const HEAD = 24;
 const GRIP = 5;
 const HEIGHT_KEY = 'gmd:peek-height';
@@ -367,7 +370,7 @@ class Peek {
     if (tabOwns(path)) { saveViaTab(path); return; }
     const inner = this.inner;
     if (!inner || this.innerPath !== path) return;
-    const content = inner.state.doc.toString();
+    const content = withEol(inner.state.doc, eols.get(path) ?? '\n');
     const put = (baseMtimeMs?: number) => fetch('/api/file', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
@@ -584,7 +587,7 @@ class Peek {
       // A file with no open tab keeps its edits here until saved or discarded.
       EditorView.updateListener.of((u) => {
         if (!u.docChanged || tabOwns(path)) return;
-        this.st.cache.set(path, u.state.doc.toString());
+        this.st.cache.set(path, withEol(u.state.doc, eols.get(path) ?? '\n'));
         if (!u.transactions.some((tr) => tr.annotation(fromShare))) this.st.dirty.add(path);
       }),
       // Escape is handled above; stopping it here keeps the same keystroke from
@@ -633,7 +636,9 @@ class Peek {
         try { lang = desc.support ?? (await desc.load()); } catch { /* plain text */ }
       }
       if (seq !== this.seq || !this.inner) return;
-      const doc = Text.of((content ?? `Could not load ${hit.path}`).split('\n'));
+      const raw = content ?? `Could not load ${hit.path}`;
+      eols.set(hit.path, eolOf(raw));
+      const doc = textOf(raw);
       inner.setState(EditorState.create({ doc, extensions: this.innerExtensions(lang, hit.path, doc) }));
       this.innerPath = hit.path;
       void this.attachLsp(hit.path);
@@ -886,7 +891,7 @@ export async function hitsFromLocs(locs: LspLoc[]): Promise<PeekHit[]> {
         t = ((await (await fetch(`/api/file?path=${encodeURIComponent(path)}`)).json()) as { content?: string }).content ?? '';
       } catch { t = ''; }
     }
-    texts.set(path, t.split('\n'));
+    texts.set(path, splitLines(t));
   }
   return locs.map((l) => {
     const text = texts.get(l.path)?.[l.line - 1] ?? '';

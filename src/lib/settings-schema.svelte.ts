@@ -105,7 +105,7 @@ export const SETTINGS: SettingDef[] = [
     max: 1000,
     default: 43,
     perLanguage: true,
-    desc: 'Longest inlay hint shown, in characters. A longer hint is cut with an ellipsis and its full text shows on hover. 0 shows hints in full.',
+    desc: 'Longest inlay hint shown, in characters. A longer hint is cut with an ellipsis; hover it for the full text. Hints also shrink, down to a bare ellipsis, when a line would otherwise push its code past the right edge of the editor. 0 removes this cap; the fitting to the editor width still applies.',
   },
   // Editor: text
   {

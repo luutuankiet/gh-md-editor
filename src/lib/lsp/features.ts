@@ -391,10 +391,10 @@ function btn(label: string, kbd: string | null, run: () => void): HTMLElement {
 // True while the pointer is over a peek open inside this editor. The peek has
 // its own editor and card, so this one stays quiet.
 const overPeek = (view: EditorView) => !!view.dom.querySelector('.cm-peekW:hover');
-// True while the pointer is over an inlay hint that carries its own hover
-// text (a cut hint's full label, or the server's tooltip). The browser shows
-// that text; a symbol card on top of it would hide it.
-const overHintTitle = (view: EditorView) => !!view.dom.querySelector('.cm-inlay-hint[title]:hover');
+// True while the pointer is over an inlay hint that opens its own card (a cut
+// hint's full label, or the server's tooltip; see inlay.ts), or over that
+// card. A symbol card on top of it would hide it.
+const overHintTitle = (view: EditorView) => !!view.dom.querySelector('.cm-inlay-more:hover, .gmd-hint-card:hover');
 
 const hoverCard = hoverTooltip(async (view, pos) => {
   const plugin = LSPPlugin.get(view);

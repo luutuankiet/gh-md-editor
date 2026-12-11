@@ -95,6 +95,18 @@ export const SETTINGS: SettingDef[] = [
     perLanguage: true,
     desc: 'Show parameter names and inferred types inline when the language server offers them.',
   },
+  {
+    key: 'editor.inlayHints.maximumLength',
+    cat: 'Editor › Inlay Hints',
+    title: 'Maximum Length',
+    type: 'number',
+    int: true,
+    min: 0,
+    max: 1000,
+    default: 43,
+    perLanguage: true,
+    desc: 'Longest inlay hint shown, in characters. A longer hint is cut with an ellipsis and its full text shows on hover. 0 shows hints in full.',
+  },
   // Editor: text
   {
     key: 'editor.fontSize',

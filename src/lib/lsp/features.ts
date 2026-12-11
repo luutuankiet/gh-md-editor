@@ -391,10 +391,14 @@ function btn(label: string, kbd: string | null, run: () => void): HTMLElement {
 // True while the pointer is over a peek open inside this editor. The peek has
 // its own editor and card, so this one stays quiet.
 const overPeek = (view: EditorView) => !!view.dom.querySelector('.cm-peekW:hover');
+// True while the pointer is over an inlay hint that carries its own hover
+// text (a cut hint's full label, or the server's tooltip). The browser shows
+// that text; a symbol card on top of it would hide it.
+const overHintTitle = (view: EditorView) => !!view.dom.querySelector('.cm-inlay-hint[title]:hover');
 
 const hoverCard = hoverTooltip(async (view, pos) => {
   const plugin = LSPPlugin.get(view);
-  if (!plugin || overPeek(view)) return null;
+  if (!plugin || overPeek(view) || overHintTitle(view)) return null;
   const diags: { d: Diagnostic; from: number; to: number }[] = [];
   forEachDiagnostic(view.state, (d, from, to) => { if (from <= pos && to >= pos) diags.push({ d, from, to }); });
   plugin.client.sync();
@@ -409,7 +413,7 @@ const hoverCard = hoverTooltip(async (view, pos) => {
   const previewP: Promise<DefPreview | null> = definitionPreview(plugin, view, pos).catch(() => null);
   const [hover, fixes, preview] = await Promise.all([hoverP, fixesP, previewP]);
   // Checked again: the pointer may have entered a peek while the server answered.
-  if (overPeek(view) || (!hover && !preview && !diags.length)) return null;
+  if (overPeek(view) || overHintTitle(view) || (!hover && !preview && !diags.length)) return null;
   // Anchor on the whole word, as VS Code does. With pos == end the package
   // closes the card as soon as the pointer crosses into the next character.
   const word = view.state.wordAt(pos);

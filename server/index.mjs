@@ -4703,7 +4703,7 @@ const SCROLLBAR_MAX = 100;
 const SCROLLBAR_DEFAULT = 14;
 // VS Code editor keys the browser acts on (save participants, inlay hints),
 // read top-level and inside `[python]`-style language blocks.
-const EDITOR_KEYS = ['editor.formatOnSave', 'editor.codeActionsOnSave', 'editor.inlayHints.enabled'];
+const EDITOR_KEYS = ['editor.formatOnSave', 'editor.codeActionsOnSave', 'editor.inlayHints.enabled', 'editor.inlayHints.maximumLength'];
 
 function editorKeysIn(obj) {
   const out = {};

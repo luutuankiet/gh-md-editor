@@ -40,6 +40,21 @@ function enabledFor(uri: string): boolean {
   return settingOn(editorSetting('editor.inlayHints.enabled', lang)) !== flipped;
 }
 
+// VS Code's editor.inlayHints.maximumLength: hints longer than this many
+// characters are cut with an ellipsis and the full label shows on hover.
+// 0 turns the limit off.
+function maxLength(uri: string): number {
+  const path = pathForUri(uri);
+  const lang = path == null ? null : languageIdFor(path);
+  // Unset (undefined) or not a number falls back to VS Code's default.
+  const v = editorSetting('editor.inlayHints.maximumLength', lang);
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 43;
+}
+
+function trim(text: string, max: number): string {
+  return max > 0 && text.length > max ? text.slice(0, max).trimEnd() + '\u2026' : text;
+}
+
 class HintWidget extends WidgetType {
   constructor(readonly text: string, readonly title: string, readonly padL: boolean, readonly padR: boolean) { super(); }
   eq(o: HintWidget) { return o.text === this.text && o.title === this.title && o.padL === this.padL && o.padR === this.padR; }
@@ -147,12 +162,15 @@ const hintPlugin = ViewPlugin.fromClass(class {
     // A failed request keeps what is shown; the next scroll or edit asks again.
     if (!hints) return;
     const len = plugin.syncedDoc.length;
+    const max = maxLength(plugin.uri);
     const out = hints.map((h) => {
       let at: number;
       try { at = plugin.fromPosition(h.position, plugin.syncedDoc); } catch { at = len; }
       at = plugin.unsyncedChanges.mapPos(Math.min(Math.max(at, 0), len));
-      const text = typeof h.label === 'string' ? h.label : h.label.map((p) => p.value).join('');
-      const title = textOf(h.tooltip) || (Array.isArray(h.label) ? h.label.map((p) => textOf(p.tooltip)).filter(Boolean).join('\n') : '');
+      const full = typeof h.label === 'string' ? h.label : h.label.map((p) => p.value).join('');
+      const text = trim(full, max);
+      const tip = textOf(h.tooltip) || (Array.isArray(h.label) ? h.label.map((p) => textOf(p.tooltip)).filter(Boolean).join('\n') : '');
+      const title = text === full ? tip : [full.trim(), tip].filter(Boolean).join('\n\n');
       return { at, w: new HintWidget(text, title, !!h.paddingLeft, !!h.paddingRight) };
     }).filter((x) => x.w.text).sort((a, b) => a.at - b.at);
     const b = new RangeSetBuilder<Decoration>();

@@ -67,9 +67,9 @@ function flatten(raw: unknown): Sym[] {
         if (KINDS.has(s.kind)) out.push({ name: s.name, line: s.location.range.start.line + 1, at: s.location.range.start, exact: false });
         continue;
       }
-      // The row sits above the full range, which in Python starts at the
-      // decorator, and the count is asked at the name itself.
-      if (KINDS.has(s.kind)) out.push({ name: s.name, line: s.range.start.line + 1, at: s.selectionRange.start, exact: true });
+      // The row sits above the name's line, not the full range: that starts
+      // at a decorator or a doc comment, and the row would drift off the name.
+      if (KINDS.has(s.kind)) out.push({ name: s.name, line: s.selectionRange.start.line + 1, at: s.selectionRange.start, exact: true });
       if (s.children) walk(s.children);
     }
   };

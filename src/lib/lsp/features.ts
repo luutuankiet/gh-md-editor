@@ -20,6 +20,7 @@ import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRan
 import { lineHasDiagnostic } from './error-lens';
 import { liveText, setTabText, tabOwns } from './doc-share';
 import { inlayHints } from './inlay';
+import { definitionPreview, PREVIEW_MAX_LINES, type DefPreview } from './def-preview';
 
 type TextEdit = { range: LspRange; newText: string };
 type LspCommand = { title: string; command: string; arguments?: unknown[] };
@@ -404,9 +405,11 @@ const hoverCard = hoverTooltip(async (view, pos) => {
   const fixesP = diags.length
     ? Promise.race([codeActions(view, diags[0].from, diags[0].to, ['quickfix']), new Promise<[]>((r) => setTimeout(() => r([]), 1500))])
     : Promise.resolve([]);
-  const [hover, fixes] = await Promise.all([hoverP, fixesP]);
+  // The source of a class, struct or interface under the server's own text.
+  const previewP: Promise<DefPreview | null> = definitionPreview(plugin, view, pos).catch(() => null);
+  const [hover, fixes, preview] = await Promise.all([hoverP, fixesP, previewP]);
   // Checked again: the pointer may have entered a peek while the server answered.
-  if (overPeek(view) || (!hover && !diags.length)) return null;
+  if (overPeek(view) || (!hover && !preview && !diags.length)) return null;
   // Anchor on the whole word, as VS Code does. With pos == end the package
   // closes the card as soon as the pointer crosses into the next character.
   const word = view.state.wordAt(pos);
@@ -443,6 +446,19 @@ const hoverCard = hoverTooltip(async (view, pos) => {
         body.className = 'gmd-hover-body';
         body.innerHTML = renderHover(plugin, hover.contents);
         dom.appendChild(body);
+      }
+      if (preview) {
+        if (diags.length || hover) dom.appendChild(document.createElement('hr'));
+        const src = document.createElement('div');
+        src.className = 'gmd-hover-body gmd-hover-source';
+        src.innerHTML = preview.html;
+        if (preview.more) {
+          const more = document.createElement('div');
+          more.className = 'gmd-hover-more';
+          more.textContent = `${preview.more} more line${preview.more === 1 ? '' : 's'} (first ${PREVIEW_MAX_LINES} shown)`;
+          src.appendChild(more);
+        }
+        dom.appendChild(src);
       }
       if (diags.length) {
         const bar = document.createElement('div');
@@ -528,6 +544,7 @@ const theme = EditorView.baseTheme({
   // Servers indent the "because" lines of a message; keep them on their own lines like VS Code.
   '.gmd-hover-msg': { whiteSpace: 'pre-wrap' },
   '.gmd-hover-rule': { opacity: '0.75', marginLeft: '4px' },
+  '.gmd-hover-more': { opacity: '0.6', fontSize: '11px', paddingTop: '2px' },
   'a.gmd-hover-rule': { color: '#3794ff', textDecoration: 'none' },
   'a.gmd-hover-rule:hover': { textDecoration: 'underline' },
   '.gmd-hover-actions': {
@@ -572,6 +589,10 @@ export function lspFeatures(serverId: string): LSPClientExtension {
         },
         rename: { prepareSupport: false },
         inlayHint: { dynamicRegistration: false },
+        // A LocationLink's targetRange and a nested symbol's range both span
+        // the whole definition, which the hover card's source preview shows.
+        definition: { linkSupport: true },
+        documentSymbol: { hierarchicalDocumentSymbolSupport: true },
       },
       workspace: { applyEdit: true, workspaceEdit: { documentChanges: true } },
     },

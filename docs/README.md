@@ -16,7 +16,7 @@ something is implemented.
 | page | covers | verified |
 |---|---|---|
 | [dbt support (server mode)](architecture/dbt.md) | what the opt-in dbt features do and how to turn them on, which dbt versions work, the two engines (dbt-core python bridge and Fusion), where each feature lives in the code, its HTTP routes, and the measured speed | 2026-12-09 |
-| [Language servers (LSP bridge and client)](architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-07 |
+| [Language servers (LSP bridge and client)](architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-11 |
 | [Release and delivery](architecture/release-and-delivery.md) | which manifest publishes what, what a v* tag triggers, and how a running server upgrades itself | 2026-08-20 |
 | [The server HTTP surface](architecture/server-http-surface.md) | where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified | 2026-12-07 |
 | [Source-line mapping and reveal-counterpart](architecture/source-line-mapping.md) | how a preview element knows which markdown line produced it, and why the panes do not scroll together | 2026-08-20 |

@@ -10,7 +10,6 @@ import {
   LSPClient,
   LSPPlugin,
   Workspace,
-  serverCompletion,
   signatureHelp,
   type Transport,
   type WorkspaceFile,
@@ -18,6 +17,7 @@ import {
 import { ChangeSet, Text, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { errorLens } from './error-lens';
+import { lspCompletion } from './completion';
 import { answerServerRequest, lspFeatures } from './features';
 import { dropServer } from './diag-store.svelte';
 import { tabText } from './doc-share';
@@ -386,7 +386,8 @@ function makeConn(entry: ServerEntry): Conn {
     workspace: (c) => new GmdWorkspace(c),
     sanitizeHTML,
     extensions: [
-      serverCompletion({ override: true }),
+      // Auto-import: resolve on highlight, import edits applied with the item.
+      lspCompletion(),
       // In an array on purpose: LSPClient keeps a config entry only when it is
       // an array or has `.extension`, and the bare Prec wrapper baseTheme
       // returns is neither, so it would be dropped without a warning.

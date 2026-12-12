@@ -20,7 +20,7 @@
     name: string;
     // 'media' is a read-only image or PDF preview. It holds no content: the
     // preview streams the bytes itself and follows the file's mtime.
-    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search' | 'settings';
+    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search' | 'settings' | 'keybindings';
     // `pinned` predates pinned tabs and means "not a preview": a permanent tab
     // the next single click will not recycle. It stays named so because the
     // session snapshot stores it under that key.
@@ -96,6 +96,7 @@
   import { loadLangAssociations } from '../lib/lang-assoc.svelte';
   import { runBeforeSave } from '../lib/save-participants';
   import { setting, writeUserSetting } from '../lib/settings-schema.svelte';
+import { registerCommands, runCommand, hasRunner, isRecording, domContext, resolve as resolveKey, label as kbLabel, labelSuffix as kbSuffix, DEFAULTS as KB_DEFAULTS } from '../lib/keybindings.svelte';
   import { toggleInlayHints } from '../lib/lsp/inlay';
   import { filterLangModes } from '../lib/lang-mode-list';
 
@@ -256,7 +257,7 @@
     upgradeNote = 'timed out waiting for the server. Check ~/.cache/gh-md-editor/logs/upgrade.log';
   }
 
-  const COMMANDS: { label: string; hint?: string; run: () => void }[] = [
+  const COMMANDS: { id?: string; label: string; hint?: string; run: () => void }[] = [
     { label: 'Open Workspace…', hint: 'this tab', run: () => { browse = { mode: 'workspace', action: 'same' }; } },
     { label: 'Open Workspace in New Tab', run: () => { browse = { mode: 'workspace', action: 'tab' }; } },
     { label: 'Open Workspace in New Window', run: () => { browse = { mode: 'workspace', action: 'window' }; } },
@@ -266,15 +267,16 @@
     { label: 'Pin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, true); } },
     { label: 'Unpin Editor', hint: 'active tab', run: () => { if (activeGroup.activePath) setSticky(activeGroupId, activeGroup.activePath, false); } },
     { label: 'Git Graph', hint: 'anchored repo', run: () => openGraph(gitAnchor) },
-    { label: 'Search Editor: Open New', hint: 'Ctrl+Shift+Cmd+F', run: () => openSearchEditorFromContext() },
+    { id: 'search.action.openNewEditor', label: 'Search Editor: Open New', run: () => openSearchEditorFromContext() },
     { label: 'Preferences: Open Settings', hint: 'settings this editor reads', run: () => openSettings() },
+    { id: 'workbench.action.openGlobalKeybindings', label: 'Preferences: Open Keyboard Shortcuts', run: () => openKeybindings() },
     { label: 'Preferences: Open User Settings (JSON)', hint: '~/.config/gh-md-editor/settings.json', run: () => void openSettingsJson('user') },
     { label: 'Preferences: Open Workspace Settings (JSON)', hint: '.vscode/settings.json', run: () => void openSettingsJson('workspace') },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
     { label: 'Refresh Explorer', run: () => window.dispatchEvent(new CustomEvent('gmd:refresh-explorer')) },
     { label: 'Refresh Outline', run: refreshOutline },
     { label: 'Show Outline', run: () => { layout.showLeft = true; sideView = 'explorer'; toggleOutline(true); } },
-    { label: 'New Untitled File', hint: 'Alt+N', run: () => newUntitledTab() },
+    { id: 'workbench.action.files.newUntitledFile', label: 'New Untitled File', run: () => newUntitledTab() },
     { label: 'Change Language Mode', hint: 'active code editor', run: changeLanguageMode },
     { label: 'Rainbow CSV: Align Columns', hint: 'active .csv/.tsv file', run: () => csvCommand('align') },
     { label: 'Rainbow CSV: Shrink Columns', hint: 'undo Align padding', run: () => csvCommand('shrink') },
@@ -282,8 +284,8 @@
     { label: 'Copy Path of Active File', hint: 'absolute', run: () => void copyActivePath(false) },
     { label: 'Copy Relative Path of Active File', hint: 'from the workspace folder', run: () => void copyActivePath(true) },
     { label: 'Copy Link to Active File', hint: 'opens this workspace and file', run: () => void copyActiveLink() },
-    { label: 'Format Document', hint: 'Shift+Alt+F', run: () => window.dispatchEvent(new CustomEvent('gmd:format-document')) },
-    { label: 'Select All Occurrences', hint: 'Mod+Shift+D', run: () => window.dispatchEvent(new CustomEvent('gmd:select-all-occurrences')) },
+    { id: 'editor.action.formatDocument', label: 'Format Document', run: () => window.dispatchEvent(new CustomEvent('gmd:format-document')) },
+    { id: 'editor.action.selectHighlights', label: 'Select All Occurrences', run: () => window.dispatchEvent(new CustomEvent('gmd:select-all-occurrences')) },
     { label: 'Compare Active File With…', run: () => { if (compareSource()) browse = { mode: 'compare', action: 'same' }; } },
     { label: 'Compare Active File With Clipboard', run: () => void compareWithClipboard() },
     { label: "Open Diff's File at This Commit", hint: 'active diff, side shown', run: () => openActiveDiffAt('this') },
@@ -312,6 +314,44 @@
     { label: 'Language Server: Clear Unused Caches', hint: 'Java indexes no server uses', run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'clear-caches' } })) },
     { label: 'Language Server: Stop All', hint: 'every running server', run: () => window.dispatchEvent(new CustomEvent('gmd:lsp-command', { detail: { action: 'stop-all' } })) },
   ];
+  // Commands the window-level key handler runs (onKey below). Editor commands
+  // bound under editorTextFocus are CodeMirror's: only their titles register.
+  const editorOwned = new Set(KB_DEFAULTS.filter((d) => d.when === 'editorTextFocus').map((d) => d.command));
+  const paletteId = (label: string) => 'gmd.palette.' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  registerCommands(COMMANDS.map((c) => ({ id: c.id ?? paletteId(c.label), label: c.label, run: c.id && editorOwned.has(c.id) ? undefined : c.run })));
+  registerCommands([
+    { id: 'workbench.action.files.save', label: 'File: Save', run: () => { if (activeTab) void saveTab(activeTab).then(() => window.dispatchEvent(new CustomEvent('gmd:git-refresh'))); } },
+    { id: 'workbench.action.closeActiveEditor', label: 'View: Close Editor', run: () => { if (activeGroup.activePath) closeTab(activeGroup, activeGroup.activePath); } },
+    { id: 'editor.action.toggleWordWrap', label: 'View: Toggle Word Wrap', run: () => { if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath); } },
+    { id: 'workbench.action.toggleSidebarVisibility', label: 'View: Toggle Explorer Sidebar', run: () => { layout.showLeft = !layout.showLeft; } },
+    { id: 'gmd.view.toggleSourceControl', label: 'View: Toggle Source Control Sidebar', run: () => { layout.showRight = !layout.showRight; } },
+    { id: 'workbench.action.togglePanel', label: 'View: Toggle Bottom Panel', run: () => { layout.showBottom = !layout.showBottom; } },
+    { id: 'workbench.action.terminal.focus', label: 'Terminal: Focus Terminal', run: () => {
+      // A hidden panel focuses its shell on reveal (or spawns one if none
+      // exists); an already visible one is told to take focus.
+      layout.showBottom = true;
+      bottomView = 'terminal';
+      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('gmd:focus-terminal')));
+    } },
+    { id: 'workbench.action.replaceInFiles', label: 'Search: Replace in Files', run: () => {
+      // Sidebar search with replace open, seeded with a one-line selection.
+      const sel = (window.getSelection?.()?.toString() ?? '').trim();
+      layout.showLeft = true;
+      sideView = 'search';
+      window.dispatchEvent(new CustomEvent('gmd:focus-search', { detail: { seed: sel.includes('\n') ? '' : sel, replace: true } }));
+    } },
+    { id: 'search.action.focusNextSearchResult', label: 'Search: Next Result', run: () => window.dispatchEvent(new CustomEvent('gmd:search-step', { detail: 1 })) },
+    { id: 'search.action.focusPreviousSearchResult', label: 'Search: Previous Result', run: () => window.dispatchEvent(new CustomEvent('gmd:search-step', { detail: -1 })) },
+    { id: 'workbench.action.quickOpen', label: 'Go to File (Quick Open)', run: () => qoShow('') },
+    { id: 'workbench.action.showCommands', label: 'Show All Commands', run: () => qoShow('>') },
+    { id: 'workbench.action.terminal.new', label: 'Terminal: Create New Terminal', run: () => {
+      layout.showBottom = true;
+      bottomView = 'terminal';
+      window.dispatchEvent(new CustomEvent('gmd:new-terminal'));
+    } },
+    { id: 'gmd.panel.grow', label: 'Grow Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH + 40, 80, window.innerHeight * 0.8); } },
+    { id: 'gmd.panel.shrink', label: 'Shrink Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH - 40, 80, window.innerHeight * 0.8); } },
+  ]);
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
     ...COMMANDS,
@@ -513,7 +553,7 @@
       return qoCommands.map((c) => ({
         key: `cmd:${c.label}`,
         label: c.label,
-        detail: c.hint,
+        detail: [('id' in c && c.id ? kbLabel(c.id) : ''), c.hint].filter(Boolean).join(' · '),
         glyph: '›',
         run: c.run,
       }));
@@ -1007,6 +1047,7 @@
   import LargeFileView from './server/LargeFileView.svelte';
   import { streamTextFile, largeFileLimitBytes, largeDocs, BinaryFileError } from '../lib/large-file';
   import SettingsTab from './server/SettingsTab.svelte';
+  import KeybindingsTab from './server/KeybindingsTab.svelte';
   import { currentWorkspace } from '../lib/lsp-control.svelte';
   import type { SearchOpts } from '../lib/search-stream';
   import PortsPanel from './server/PortsPanel.svelte';
@@ -1445,6 +1486,8 @@
           tab = { path: st.path, name: st.name ?? st.path, kind: 'diff', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0, cmp: st.cmp };
         } else if (st.kind === 'settings') {
           tab = { path: SETTINGS_TAB, name: 'Settings', kind: 'settings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
+        } else if (st.kind === 'keybindings') {
+          tab = { path: KEYBINDINGS_TAB, name: 'Keyboard Shortcuts', kind: 'keybindings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
         } else if (st.kind === 'search' && st.search) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search: st.search };
         } else if (st.kind === 'graph' && st.graph) {
@@ -2076,6 +2119,23 @@
       }
     }
     const tab: Tab = { path: SETTINGS_TAB, name: 'Settings', kind: 'settings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
+    const home = groups.includes(activeGroup) ? activeGroup : groups[0];
+    home.tabs.push(tab);
+    home.activePath = tab.path;
+    activeGroupId = home.id;
+  }
+
+  // Preferences: Open Keyboard Shortcuts. One tab, like Settings.
+  const KEYBINDINGS_TAB = 'gmd-keybindings:';
+  function openKeybindings() {
+    for (const g of groups) {
+      if (g.tabs.some((t) => t.path === KEYBINDINGS_TAB)) {
+        activeGroupId = g.id;
+        g.activePath = KEYBINDINGS_TAB;
+        return;
+      }
+    }
+    const tab: Tab = { path: KEYBINDINGS_TAB, name: 'Keyboard Shortcuts', kind: 'keybindings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
     const home = groups.includes(activeGroup) ? activeGroup : groups[0];
     home.tabs.push(tab);
     home.activePath = tab.path;
@@ -2908,112 +2968,34 @@
         ((e.metaKey || e.ctrlKey) &&
           (e.shiftKey || e.code === 'Digit1' || e.code === 'Digit5' || e.code === 'ArrowUp' || e.code === 'ArrowDown'));
       if (inShell && !workbenchClaim) return;
-      // A peek's editor may show another file than the active tab; it saves
-      // that file itself (lib/lsp/peek.ts).
-      // The search editor saves its edited lines into their files itself.
-      const inPeek = !!(e.target as HTMLElement | null)?.closest?.('.cm-peekCode, .se-body');
-      if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS' && !inPeek) {
-        e.preventDefault();
-        if (activeTab) void saveTab(activeTab).then(() => window.dispatchEvent(new CustomEvent('gmd:git-refresh')));
-      } else if (e.altKey && e.code === 'KeyW') {
-        e.preventDefault();
-        if (activeGroup.activePath) closeTab(activeGroup, activeGroup.activePath);
-      } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyN') {
-        // Alt/Opt+N — new untitled buffer (the browser owns plain Ctrl/Cmd+N).
-        e.preventDefault();
-        newUntitledTab();
-      } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyZ') {
-        // Word wrap for the active tab, from anywhere in the workbench: the diff
-        // panes, the merge view, the graph, a commit-message box. None of those
-        // are CodeMirror editors with a keymap of their own, which is why the
-        // chord used to do nothing there but paste a character.
-        //
-        // Matching event.code rather than event.key is the whole point. On macOS
-        // Option+Z IS a character — `Ω` — so CodeMirror looks up a binding named
-        // `Alt-Ω`, finds none, and lets the insertion through; it explicitly
-        // disables its own physical-key fallback for Alt-only chords on that
-        // platform. stopPropagation then keeps the editors' identical DOM-level
-        // handlers from toggling the same tab straight back.
-        e.preventDefault();
-        e.stopPropagation();
-        wrapChordAt = Date.now();
-        if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath);
-      } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB') {
-        e.preventDefault();
-        layout.showLeft = !layout.showLeft;
-      } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyG') {
-        // Right sidebar (source control), bare or with Shift (VS Code's
-        // Cmd+Shift+G). The bare chord must be caught here too: left alone it
-        // reaches Firefox, which opens its find bar as "find next". It is not
-        // go to line (the command palette and : in quick open do that), and
-        // CodeMirror's own Mod-g find-next stays filtered out of the editor
-        // keymaps so it cannot fire alongside this.
-        e.preventDefault();
-        layout.showRight = !layout.showRight;
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyL') {
-        // Explorer toggle, twin of Cmd+B. Firefox lets a page cancel the
-        // address-bar focus this would otherwise trigger; Chrome does not,
-        // which is why Cmd+B stays as the portable binding.
-        e.preventDefault();
-        layout.showLeft = !layout.showLeft;
-      } else if ((e.metaKey || e.ctrlKey) && e.code === 'Digit1') {
-        e.preventDefault();
-        layout.showBottom = !layout.showBottom;
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'Digit5') {
-        // Open the panel on the terminal view and put the cursor in the shell.
-        // A hidden panel focuses its shell on reveal (or spawns one if none
-        // exists); an already visible one is told to take focus.
-        e.preventDefault();
-        layout.showBottom = true;
-        bottomView = 'terminal';
-        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('gmd:focus-terminal')));
-      } else if (e.metaKey && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyF') {
-        // Search editor: Ctrl+Shift+Cmd+F. Must sit before the Quick Open
-        // branch below, which would otherwise swallow the chord. Matched on
-        // e.code so the layout cannot change the key it reads.
-        e.preventDefault();
-        openSearchEditorFromContext();
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyH') {
-        // Sidebar search with replace open, seeded with a one-line selection
-        // (VS Code's Replace in Files). Ctrl+Shift+F stays quick open.
-        e.preventDefault();
-        const sel = (window.getSelection?.()?.toString() ?? '').trim();
-        layout.showLeft = true;
-        sideView = 'search';
-        window.dispatchEvent(new CustomEvent('gmd:focus-search', { detail: { seed: sel.includes('\n') ? '' : sel, replace: true } }));
-      } else if (e.key === 'F4' && !e.ctrlKey && !e.metaKey && !e.altKey && activeTab?.kind !== 'search') {
-        // Next / previous sidebar result from anywhere; a focused search
-        // editor tab steps its own results instead.
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent('gmd:search-step', { detail: e.shiftKey ? -1 : 1 }));
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyF') {
-        // Quick open (user-chosen binding — find-in-files moved to the
-        // activity-bar icon).
-        e.preventDefault();
-        qoShow('');
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyX') {
-        // Command palette — same modal, `>` prefix.
-        e.preventDefault();
-        qoShow('>');
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'Backquote') {
-        // VS Code's new-terminal binding. Reveal the panel first, then let the
-        // terminal panel (always mounted) do the spawn.
-        e.preventDefault();
-        layout.showBottom = true;
-        bottomView = 'terminal';
-        window.dispatchEvent(new CustomEvent('gmd:new-terminal'));
-      } else if ((e.metaKey || e.ctrlKey) && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
-        // Terminal-focused height nudge, VS Code style.
+      // The Keyboard Shortcuts tab is recording: every key is its input.
+      if (isRecording()) return;
+      // Which command the key selects comes from the merged shortcut list
+      // (defaults, then gh-md-editor.keybindings); the runners are registered
+      // below. A bare Cmd/Ctrl+G must stay caught: left alone it reaches
+      // Firefox, which opens its find bar.
+      const t = e.target as HTMLElement | null;
+      const ctx = {
+        ...domContext(t),
         // A click on something that cannot take focus (a Preview grid cell,
         // the lineage canvas background) leaves focus on <body>, so the key
-        // target alone misses it; fall back to where the last click landed.
-        const t = e.target as HTMLElement | null;
-        const inTerminal = t?.closest?.('.bottompanel') || ((t === document.body || !t) && lastPointerInPanel);
-        if (inTerminal && layout.showBottom) {
-          e.preventDefault();
-          layout.bottomH = clamp(layout.bottomH + (e.code === 'ArrowUp' ? 40 : -40), 80, window.innerHeight * 0.8);
-        }
-      }
+        // target alone misses the panel; fall back to where the last click landed.
+        panelFocus: !!t?.closest?.('.bottompanel') || ((t === document.body || !t) && lastPointerInPanel),
+        searchEditorActive: activeTab?.kind === 'search',
+      };
+      const res = resolveKey(e, ctx);
+      if (res.kind === 'pending') { e.preventDefault(); e.stopPropagation(); return; }
+      if (res.kind !== 'rule' || !hasRunner(res.rule.command)) return;
+      // A peek's editor may show another file than the active tab; it saves
+      // that file itself (lib/lsp/peek.ts). The search editor saves its
+      // edited lines into their files itself.
+      if (res.rule.command === 'workbench.action.files.save' && t?.closest?.('.cm-peekCode, .se-body')) return;
+      e.preventDefault();
+      // Word wrap: on macOS Option+Z IS a character (`Ω`), so CodeMirror finds
+      // no binding and lets the insertion through; stopPropagation keeps the
+      // editors' identical DOM-level handlers from toggling the tab straight back.
+      if (res.rule.command === 'editor.action.toggleWordWrap') { e.stopPropagation(); wrapChordAt = Date.now(); }
+      runCommand(res.rule.command, res.rule.args);
     };
     // Belt and braces for the macOS Option+Z character described above:
     // cancelling the keydown should already stop the insertion, but if a browser
@@ -3106,20 +3088,20 @@
     <button
       type="button"
       class="cmd-center"
-      title="Go to file (Ctrl+Shift+F) — type &gt; for commands"
+      title={`Go to file${kbSuffix('workbench.action.quickOpen')}: type > for commands`}
       onclick={() => qoShow('')}
     >
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" /><path d="M10.5 10.5 14 14" stroke="currentColor" /></svg>
       <span class="cmd-center-label">{folder ? baseName(folder) : 'Search'}</span>
     </button>
     <div class="layout-toggles">
-      <button type="button" class:on={layout.showLeft} title="Toggle explorer (Ctrl+B)" aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>
+      <button type="button" class:on={layout.showLeft} title={`Toggle explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`} aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M6 3v10" stroke="currentColor" />{#if layout.showLeft}<rect x="2.75" y="3.75" width="2.25" height="8.5" fill="currentColor" />{/if}</svg>
       </button>
-      <button type="button" class:on={layout.showBottom} title="Toggle panel (Ctrl+1)" aria-pressed={layout.showBottom} onclick={() => { layout.showBottom = !layout.showBottom; }}>
+      <button type="button" class:on={layout.showBottom} title={`Toggle panel${kbSuffix('workbench.action.togglePanel')}`} aria-pressed={layout.showBottom} onclick={() => { layout.showBottom = !layout.showBottom; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M2 9.5h12" stroke="currentColor" />{#if layout.showBottom}<rect x="2.75" y="10.5" width="10.5" height="2" fill="currentColor" />{/if}</svg>
       </button>
-      <button type="button" class:on={layout.showRight} title="Toggle source control (Ctrl+Shift+G)" aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
+      <button type="button" class:on={layout.showRight} title={`Toggle source control${kbSuffix('gmd.view.toggleSourceControl')}`} aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M10 3v10" stroke="currentColor" />{#if layout.showRight}<rect x="11" y="3.75" width="2.25" height="8.5" fill="currentColor" />{/if}</svg>
       </button>
     </div>
@@ -3158,7 +3140,7 @@
       <button
         type="button"
         class:on={layout.showLeft && sideView === 'explorer'}
-        title="Explorer (Ctrl+B)"
+        title={`Explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`}
         onclick={() => pickSide('explorer')}
       >
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2h4.2l1.3 1.6h7.5v10.4H1.5zm1.3 1.3v9.4h10.9V4.9H6.4L5.1 3.3z" /></svg>
@@ -3166,7 +3148,7 @@
       <button
         type="button"
         class:on={layout.showLeft && sideView === 'search'}
-        title="Search (Ctrl+Shift+F)"
+        title="Search"
         onclick={() => pickSide('search')}
       >
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.7 9.6a4.6 4.6 0 1 0-1.1 1.1l3.4 3.4 1.1-1.1zM3.1 6.7a3.3 3.3 0 1 1 6.6 0 3.3 3.3 0 0 1-6.6 0z" /></svg>
@@ -3498,7 +3480,9 @@
                       onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })}
                     />
                   {:else if at.kind === 'settings'}
-                    <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} query={settingsQuery} />
+                    <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} onOpenKeybindings={openKeybindings} query={settingsQuery} />
+                  {:else if at.kind === 'keybindings'}
+                    <KeybindingsTab onOpenJson={() => void openSettingsJson('user')} />
                   {:else if at.kind === 'graph' && at.graph}
                     <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
                   {:else if at.kind === 'merge' && at.merge}

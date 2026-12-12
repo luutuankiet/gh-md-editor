@@ -22,6 +22,7 @@ something is implemented.
 | page | covers | verified |
 |---|---|---|
 | [dbt support (server mode)](../../../docs/architecture/dbt.md) | what the opt-in dbt features do and how to turn them on, which dbt versions work, the two engines (dbt-core python bridge and Fusion), where each feature lives in the code, its HTTP routes, and the measured speed | 2026-12-09 |
+| [Keyboard shortcuts (server mode)](../../../docs/architecture/keybindings.md) | the gh-md-editor.keybindings setting and its entry shape, the cross-OS mod key and the mac field, how entries from several settings files add up, the when-clause subset, where the resolver lives and who reads it, live rebinding of editor keys, the Keyboard Shortcuts tab, and which keys stay fixed and why | 2026-12-12 |
 | [Language servers (LSP bridge and client)](../../../docs/architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-11 |
 | [Release and delivery](../../../docs/architecture/release-and-delivery.md) | which manifest publishes what, what a v* tag triggers, and how a running server upgrades itself | 2026-08-20 |
 | [The server HTTP surface](../../../docs/architecture/server-http-surface.md) | where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified | 2026-12-07 |

@@ -1,5 +1,6 @@
 <script lang="ts">
   import TerminalView from './TerminalView.svelte';
+  import { labelSuffix } from '../../lib/keybindings.svelte';
 
   // Multi-terminal container, VS Code integrated-terminal model: the server
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
@@ -207,7 +208,7 @@
       <span class="tbar-sub">{terms.length} session{terms.length === 1 ? '' : 's'}</span>
     {/if}
     <span class="tbar-gap"></span>
-    <button type="button" class="tbar-btn" title="New terminal (Ctrl+Shift+`)" onclick={() => spawn()}>
+    <button type="button" class="tbar-btn" title={`New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2.75h1.5v4.5h4.5v1.5h-4.5v4.5h-1.5v-4.5h-4.5v-1.5h4.5z" /></svg>
     </button>
     <button

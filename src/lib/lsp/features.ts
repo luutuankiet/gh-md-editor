@@ -7,15 +7,16 @@
 // resulting WorkspaceEdit to open editors and to closed files on disk alike.
 
 import { LSPPlugin, formatDocument as lspFormat, type LSPClient, type LSPClientExtension } from '@codemirror/lsp-client';
-import { Prec, Text, type Extension } from '@codemirror/state';
+import { Text, type Extension } from '@codemirror/state';
 import { indentUnit } from '@codemirror/language';
 import {
-  EditorView, GutterMarker, ViewPlugin, gutter, hoverTooltip, keymap, type Command,
+  EditorView, GutterMarker, ViewPlugin, gutter, hoverTooltip, type Command,
 } from '@codemirror/view';
 import {
   forEachDiagnostic, linter, nextDiagnostic, openLintPanel, previousDiagnostic, setDiagnostics, type Diagnostic,
 } from '@codemirror/lint';
 import { pathForUri, type Conn } from './client';
+import { rebindableKeymap, label as kbLabel } from '../keybindings.svelte';
 import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRange } from './diag-store.svelte';
 import { lineHasDiagnostic } from './error-lens';
 import { liveText, setTabText, tabOwns } from './doc-share';
@@ -468,8 +469,8 @@ const hoverCard = hoverTooltip(async (view, pos) => {
         const bar = document.createElement('div');
         bar.className = 'gmd-hover-actions';
         bar.append(
-          btn('View Problem', 'Alt+F8', () => { view.dispatch({ selection: { anchor: diags[0].from } }); viewProblem(view); }),
-          btn('Quick Fix...', 'Ctrl+.', () => { view.dispatch({ selection: { anchor: diags[0].from } }); view.focus(); quickFix(view); }),
+          btn('View Problem', kbLabel('gmd.editor.showProblem'), () => { view.dispatch({ selection: { anchor: diags[0].from } }); viewProblem(view); }),
+          btn('Quick Fix...', kbLabel('editor.action.quickFix'), () => { view.dispatch({ selection: { anchor: diags[0].from } }); view.focus(); quickFix(view); }),
         );
         const best = (fixes as CodeAction[]).find((f) => f.isPreferred) ?? (fixes as CodeAction[])[0];
         if (best && !best.disabled) bar.append(btn(best.title, null, () => void runAction(plugin.client, best)));
@@ -618,14 +619,17 @@ export function lspFeatures(serverId: string): LSPClientExtension {
       bulbGutter,
       inlayHints,
       theme,
-      Prec.high(keymap.of([
-        { key: 'Mod-.', run: quickFix, preventDefault: true },
-        { key: 'F2', run: renameSymbol, preventDefault: true },
-        { key: 'Shift-Alt-f', run: formatViaServer },
-        { key: 'F8', run: nextDiagnostic, preventDefault: true },
-        { key: 'Shift-F8', run: previousDiagnostic, preventDefault: true },
-        { key: 'Alt-F8', run: viewProblem, preventDefault: true },
-      ])),
+      // Keys come from the shortcut table (keybindings.svelte.ts) and follow
+      // the user's rebinding live. Format falls through to the tab's own
+      // formatter when no server formats this file.
+      rebindableKeymap({
+        'editor.action.quickFix': quickFix,
+        'editor.action.rename': renameSymbol,
+        'editor.action.formatDocument': formatViaServer,
+        'editor.action.marker.next': nextDiagnostic,
+        'editor.action.marker.prev': previousDiagnostic,
+        'gmd.editor.showProblem': viewProblem,
+      }, 'high'),
     ] as Extension,
   };
 }

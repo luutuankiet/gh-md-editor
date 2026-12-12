@@ -217,7 +217,7 @@ export const SETTINGS: SettingDef[] = [
     default: 'off',
     options: ['off', 'on', 'wordWrapColumn', 'bounded'],
     optionDesc: ['Lines never wrap', 'Lines wrap at the window edge', 'Treated as on', 'Treated as on'],
-    desc: 'Whether long lines wrap, in every editor, diff and merge pane. Alt+Z still switches one tab; the palette command Toggle Word Wrap Default writes this setting.',
+    desc: 'Whether long lines wrap, in every editor, diff and merge pane. The Toggle Word Wrap key (Alt+Z by default) still switches one tab; the palette command Toggle Word Wrap Default writes this setting.',
   },
   {
     key: 'editor.lineNumbers',

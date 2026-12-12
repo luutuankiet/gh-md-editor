@@ -66,6 +66,7 @@
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
   import { peekInline, showPeek, closePeek, hitsFromLocs } from '../../lib/lsp/peek';
   import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
+  import { rebindableKeymap, matches as matchesKey, label as kbLabel, labelSuffix as kbLabelSuffix } from '../../lib/keybindings.svelte';
 
 
   // --- inline change gutter ---------------------------------------------------
@@ -234,8 +235,8 @@
       // document edit, so it joins the undo history and is saved like any other.
       button('Revert', this.text !== null ? 'Put this change back to the version shown' : 'Remove these added lines',
         () => { rejectChunk(vw, this.pos); });
-      const prev = button('\u2191', 'Previous change (Shift+Alt+F3)', () => { peekChange(vw, -1, this.pos); });
-      const next = button('\u2193', 'Next change (Alt+F3)', () => { peekChange(vw, 1, this.pos); });
+      const prev = button('\u2191', `Previous change${kbLabelSuffix('editor.action.dirtydiff.previous')}`, () => { peekChange(vw, -1, this.pos); });
+      const next = button('\u2193', `Next change${kbLabelSuffix('editor.action.dirtydiff.next')}`, () => { peekChange(vw, 1, this.pos); });
       if (this.count < 2) prev.disabled = next.disabled = true;
       button('\u2715', 'Close (Escape)', () => { vw.dispatch({ effects: toggleChangePeek.of(this.pos) }); });
       const body = wrap.appendChild(document.createElement('div'));
@@ -1610,9 +1611,9 @@
             boxShadow: 'inset 2px 0 0 rgba(229, 133, 32, 0.7)',
           },
         }),
-        // Alt/Opt+Z toggles wrap. Firefox on macOS delivers `Ω` as event.key
-        // for Alt+Z, so a keymap entry alone never fires — match event.code at
-        // the DOM level and keep the keymap entry as a backup.
+        // The word-wrap key (Alt/Opt+Z by default) is matched on event.code:
+        // Firefox on macOS delivers `Ω` as event.key for Alt+Z, so a keymap
+        // entry alone never fires.
         // drop/dragover: tab drags carry a custom MIME, but preventDefault here
         // guarantees CodeMirror never treats a tab drag as text insertion.
         EditorView.domEventHandlers({
@@ -1628,7 +1629,9 @@
             return true;
           },
           keydown: (event, vw) => {
-            if (event.altKey && !event.metaKey && !event.ctrlKey && event.code === 'KeyZ') {
+            // Backup for the shell's word-wrap key (Alt+Z by default), matched
+            // on the physical key through the shortcut table.
+            if (matchesKey(event, 'editor.action.toggleWordWrap')) {
               event.preventDefault();
               toggleWrap(vw);
               return true;
@@ -1682,34 +1685,22 @@
         // No Mod-s here — the shell owns save.
         // This tab's own chords, ahead of the shared set (editingKeymap below)
         // so they win any chord both bind.
-        keymap.of([
-          // VS Code's Show Next / Previous Change: open the change peek on the
-          // git change after or before the caret. Escape closes the peek before
-          // defaultKeymap's Escape gets to collapse the selection.
-          { key: 'Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, 1) },
-          { key: 'Shift-Alt-F3', preventDefault: true, run: (vw) => peekChange(vw, -1) },
-          { key: 'Escape', run: closeChangePeeks },
-          { key: 'Alt-z', preventDefault: true, run: (vw) => { toggleWrap(vw); return true; } },
-          // VS Code's Format Document chord, same on every platform.
-          { key: 'Shift-Alt-f', preventDefault: true, run: formatDocument },
-          // VS Code's chords: Find All References, Peek References, Peek
-          // Definition, Go to Definition.
-          ...['Shift-Alt-F12', 'Shift-F12'].map((key) => ({
-            key,
-            preventDefault: true,
-            run: (vw: EditorView) => { findReferences(vw, vw.state.selection.main.head); return true; },
-          })),
-          {
-            key: 'Alt-F12',
-            preventDefault: true,
-            run: (vw) => { void peekDefinition(vw, vw.state.selection.main.head); return true; },
-          },
-          {
-            key: 'F12',
-            preventDefault: true,
-            run: (vw) => { void goToDefinition(vw, vw.state.selection.main.head); return true; },
-          },
-        ]),
+        // Rebindable through the shortcut table (keybindings.svelte.ts); the
+        // defaults are VS Code's: Alt+F3 / Shift+Alt+F3 open the change peek
+        // on the next / previous git change, Shift+Alt+F formats, F12 goes to
+        // the definition, Alt+F12 peeks it, Shift+F12 and Shift+Alt+F12 find
+        // references.
+        rebindableKeymap({
+          'editor.action.dirtydiff.next': (vw) => peekChange(vw, 1),
+          'editor.action.dirtydiff.previous': (vw) => peekChange(vw, -1),
+          'editor.action.formatDocument': formatDocument,
+          'editor.action.referenceSearch.trigger': (vw) => { findReferences(vw, vw.state.selection.main.head); return true; },
+          'editor.action.peekDefinition': (vw) => { void peekDefinition(vw, vw.state.selection.main.head); return true; },
+          'editor.action.revealDefinition': (vw) => { void goToDefinition(vw, vw.state.selection.main.head); return true; },
+        }),
+        // Fixed: Escape closes the change peek before defaultKeymap's Escape
+        // collapses the selection.
+        keymap.of([{ key: 'Escape', run: closeChangePeeks }]),
         // Expand / shrink selection, select all occurrences, Tab indent, the
         // defaults, undo, find and fold: shared with the peek's code pane.
         editingKeymap(),
@@ -2219,9 +2210,9 @@
     {#if ctxMenu}
       <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
         {#if ctxMenu.lsp}
-          <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition <kbd>F12</kbd></button>
-          <button role="menuitem" onclick={() => ctxRun('peek')}>Peek Definition <kbd>Alt+F12</kbd></button>
-          <button role="menuitem" onclick={() => ctxRun('refs')}>Find All References <kbd>Shift+F12</kbd></button>
+          <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition {#if kbLabel('editor.action.revealDefinition')}<kbd>{kbLabel('editor.action.revealDefinition')}</kbd>{/if}</button>
+          <button role="menuitem" onclick={() => ctxRun('peek')}>Peek Definition {#if kbLabel('editor.action.peekDefinition')}<kbd>{kbLabel('editor.action.peekDefinition')}</kbd>{/if}</button>
+          <button role="menuitem" onclick={() => ctxRun('refs')}>Find All References {#if kbLabel('editor.action.referenceSearch.trigger')}<kbd>{kbLabel('editor.action.referenceSearch.trigger')}</kbd>{/if}</button>
         {/if}
         {#if ctxMenu.lines}
           {#if ctxMenu.lsp}<div class="ctx-sep" role="separator"></div>{/if}

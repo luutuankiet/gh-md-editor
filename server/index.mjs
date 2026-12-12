@@ -4648,6 +4648,8 @@ const lspWss = new WebSocketServer({ noServer: true });
 // served folder's .vscode/settings.json.
 
 const LANG_ASSOC_KEY = 'gh-md-editor.files.associations';
+// An array in VS Code keybindings.json shape, concatenated across files.
+const KEYBINDINGS_KEY = 'gh-md-editor.keybindings';
 
 // VS Code's own user-level files: read for their values, never written.
 function vscodeUserSettingsFiles() {
@@ -4767,7 +4769,14 @@ async function collectSettings(wsAbs) {
       }
       // Every plain top-level key, so the Settings UI and the browser see the
       // whole layer and not only the keys this server knows by name.
-      if (!langs.length && SETTING_KEY_RE.test(key)) { values[key] = doc[key]; merged[key] = doc[key]; }
+      if (!langs.length && SETTING_KEY_RE.test(key)) {
+        values[key] = doc[key];
+        // Shortcuts add up across files instead of replacing: an entry synced
+        // in VS Code's settings and a host-local one both apply, in file order.
+        if (key === KEYBINDINGS_KEY && Array.isArray(doc[key])) {
+          merged[key] = [...(Array.isArray(merged[key]) ? merged[key] : []), ...doc[key]];
+        } else merged[key] = doc[key];
+      }
     }
     for (const k of SCROLLBAR_KEYS) {
       const n = doc[k];

@@ -12,35 +12,17 @@ import { search, searchKeymap } from '@codemirror/search';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { expandSelection, shrinkSelection, resetSelectionHistory } from './expand-selection';
 import { selectAllOccurrences } from './select-occurrences';
+import { rebindableKeymap } from './keybindings.svelte';
 import { multiCursorMouse } from './cm-multi-cursor';
 import { matchCountBadge } from './search-count';
 import { wordHighlight } from './word-highlight';
 
-/** The shared key bindings, in priority order. A pane puts its own keymap before this one. */
+/** The shared key bindings, in priority order. A pane puts its own keymap before this one.
+ *  Structural selection and select-all-occurrences are not here: they come from
+ *  the shortcut table in keybindings.svelte.ts (`rebindableEditingKeys`), so a
+ *  user can rebind them, and they sit ahead of these so they win the chord over
+ *  searchKeymap's own Mod-Shift-l. */
 export const editingKeys: readonly KeyBinding[] = [
-  // Structural selection. Declared before defaultKeymap so these win
-  // the chord outright rather than depending on list order luck.
-  // Deliberately NOT bound to Mod-, which is Cmd on macOS and would
-  // shadow the platform-native select-to-line-start/end.
-  { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-  { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-  // VS Code's own chord for the same pair on Windows/Linux. Left off
-  // macOS, where Alt+Shift+Arrow is native select-word-left/right.
-  { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-  { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-  // macOS swallows Ctrl+Shift+Arrow at the window-server level, so the
-  // chord above never reaches the page there. Adding Cmd clears it
-  // while keeping right = expand, left = shrink on every platform, the
-  // same direction as VS Code's Shift+Alt+Right.
-  { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandSelection },
-  { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-  // Select all occurrences of the selection, the all-at-once form of
-  // Mod-d. Bound twice on purpose: Shift+D is the chord asked for, and
-  // Shift+L is VS Code's own; some browsers claim Shift+D for
-  // "bookmark all tabs" and never let the page see the keystroke.
-  // Declared here so it beats searchKeymap's own Mod-Shift-l below.
-  { key: 'Mod-Shift-d', preventDefault: true, run: selectAllOccurrences },
-  { key: 'Mod-Shift-l', preventDefault: true, run: selectAllOccurrences },
   // Tab indents, Shift-Tab outdents. Without this nothing consumes Tab,
   // so the browser falls back to native focus traversal and lands on the
   // language picker in the corner instead of touching the document.
@@ -140,7 +122,20 @@ export function editingCore(): Extension {
 
 /** The shared keys as one keymap. Declare the pane's own keymap before it to win a chord. */
 export function editingKeymap(): Extension {
-  return [acceptOnTab, keymap.of(editingKeys as KeyBinding[])];
+  return [acceptOnTab, rebindableEditingKeys(), keymap.of(editingKeys as KeyBinding[])];
+}
+
+// Defaults live in keybindings.svelte.ts: Ctrl+Shift+Arrow and Alt+Shift+Arrow
+// expand or shrink (Cmd+Ctrl+Shift+Arrow on macOS, where the window server
+// swallows Ctrl+Shift+Arrow and Alt+Shift+Arrow is native word selection), and
+// Mod+Shift+L / Mod+Shift+D select every occurrence (some browsers keep
+// Shift+D for "bookmark all tabs").
+function rebindableEditingKeys(): Extension {
+  return rebindableKeymap({
+    'editor.action.smartSelect.expand': expandSelection,
+    'editor.action.smartSelect.shrink': shrinkSelection,
+    'editor.action.selectHighlights': selectAllOccurrences,
+  });
 }
 
 // Tab accepts the highlighted suggestion while the completion list is open,

@@ -24,9 +24,11 @@
 
   let {
     onOpenJson,
+    onOpenKeybindings,
     query: preset = '',
   }: {
     onOpenJson: (scope: Scope) => void;
+    onOpenKeybindings?: () => void;
     // A search to open on, e.g. the one key a "Configure Limit" link is about.
     query?: string;
   } = $props();
@@ -203,6 +205,7 @@
     <div class="row">
       <input class="search" type="search" placeholder="Search settings (@modified for changed ones)" bind:value={query} aria-label="Search settings" />
       <span class="count">{shown.length} setting{shown.length === 1 ? '' : 's'}</span>
+      {#if onOpenKeybindings}<button type="button" class="link" onclick={onOpenKeybindings}>Keyboard Shortcuts</button>{/if}
     </div>
     <div class="row tabs">
       <button type="button" class="tab" class:on={scope === 'user'} onclick={() => { scope = 'user'; editing = null; }} title={data?.files.user}>User</button>

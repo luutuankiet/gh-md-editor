@@ -3,6 +3,7 @@
   import { replaceRegex, replacementAt } from '../../lib/search-replace';
   import { makeHistory } from '../../lib/search-history';
   import { tick } from 'svelte';
+  import { labelSuffix } from '../../lib/keybindings.svelte';
   import { toClipboard } from '../../lib/clipboard';
   // Workspace search, VS Code layout, backed by the streamed /api/search
   // ripgrep endpoint. Results are rendered as they arrive rather than after
@@ -714,7 +715,7 @@
       <button type="button" class:on={sortPath} title={sortPath ? 'Sorted by path; click for the order found' : 'Sort by path (applied once the search finishes)'} onclick={() => setSort(!sortPath)}>A-Z</button>
       <span class="sv-gap"></span>
       {#if onOpenEditor}
-        <button type="button" class="sv-icon" title="Open in Search Editor (Ctrl+Shift+Cmd+F)" aria-label="Open in Search Editor" onclick={openInEditor}>
+        <button type="button" class="sv-icon" title={`Open in Search Editor${labelSuffix('search.action.openNewEditor')}`} aria-label="Open in Search Editor" onclick={openInEditor}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7l3 3v8H3z" /><path d="M5.5 8h5M5.5 10.5h5" /></svg>
         </button>
       {/if}

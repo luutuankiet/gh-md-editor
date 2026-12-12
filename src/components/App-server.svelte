@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
+  import { openExternal, externalHref, popupFeatures } from '../lib/open-external';
   import { EditorView } from '@codemirror/view';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
@@ -866,6 +867,23 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     item.run();
   }
 
+  // External links leave in a window (or a tab, per gh-md-editor.links.openIn)
+  // instead of the browser's default. Capture phase so a component that stops
+  // the click cannot let it fall through to a plain navigation; no component
+  // handles cross-origin anchors itself, and same-origin ones (in-app ?file=
+  // links, heading anchors, relative .md links) are never touched. Without
+  // this, a bare anchor in the preview or a hover navigates the IDE tab away.
+  $effect(() => {
+    const on = (e: MouseEvent) => {
+      const href = externalHref(e);
+      if (!href) return;
+      e.preventDefault();
+      openExternal(href);
+    };
+    window.addEventListener('click', on, true);
+    return () => window.removeEventListener('click', on, true);
+  });
+
   function workspaceUrl(path: string) {
     return `${location.pathname}?folder=${encodeURIComponent(path)}`;
   }
@@ -875,7 +893,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   function openWorkspaceIn(path: string, how: 'same' | 'tab' | 'window') {
     const url = workspaceUrl(path);
     if (how === 'tab') window.open(url, '_blank');
-    else if (how === 'window') window.open(url, '_blank', 'popup,width=1400,height=900');
+    else if (how === 'window') window.open(url, '_blank', popupFeatures());
     else location.href = url;
   }
 

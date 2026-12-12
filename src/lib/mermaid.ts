@@ -21,6 +21,7 @@
  * `_panzoom.destroy()` to release global event listeners before GC.
  */
 import type { Instance as PanZoomInstance } from 'svg-pan-zoom';
+import { openExternal } from './open-external';
 
 let mermaidIdSeq = 0;
 let mermaidInitialized = false;
@@ -218,7 +219,7 @@ function buildToolbar(source: string): HTMLElement {
     <button type="button" data-action="zoom-out" title="Zoom out (or wheel down)" aria-label="Zoom out">−</button>
     <button type="button" data-action="zoom-in" title="Zoom in (or wheel up)" aria-label="Zoom in">+</button>
     <button type="button" data-action="reset" title="Fit to view" aria-label="Reset zoom">⟲</button>
-    <button type="button" data-action="open" title="Open in mermaid.live" aria-label="Open in new tab">↗</button>
+    <button type="button" data-action="open" title="Open in mermaid.live" aria-label="Open in mermaid.live">↗</button>
   `;
   // Open-in-new-tab — uses mermaid.live's encoded URL so users get the full
   // editor + canvas. Bound here (not in the late-binding block) because it
@@ -226,17 +227,9 @@ function buildToolbar(source: string): HTMLElement {
   const openBtn = toolbar.querySelector<HTMLButtonElement>('[data-action="open"]');
   if (openBtn) {
     openBtn.addEventListener('click', () => {
-      const url = buildMermaidLiveUrl(source);
-      // v0.2.0: VS Code webview sandbox blocks window.open. When running
-      // inside the webview, the vscode bridge is exposed on globalThis by
-      // webview/main.ts; route the URL through it so the extension host can
-      // call vscode.env.openExternal which opens the user's default browser.
-      const vsApi = (globalThis as any).__vscodeApi;
-      if (vsApi && typeof vsApi.postMessage === 'function') {
-        vsApi.postMessage({ type: 'openExternal', url });
-      } else {
-        window.open(url, '_blank', 'noopener');
-      }
+      // openExternal routes through the VS Code bridge inside the webview
+      // (which blocks window.open) and opens a window or tab elsewhere.
+      openExternal(buildMermaidLiveUrl(source));
     });
   }
   // Prevent toolbar clicks from reaching svg-pan-zoom's pan handler

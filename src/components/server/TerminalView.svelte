@@ -8,6 +8,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { setting } from '../../lib/settings-schema.svelte';
   import { findPaths } from '../../lib/term-links';
+  import { openExternal } from '../../lib/open-external';
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
@@ -200,7 +201,7 @@
           return;
         }
       } catch { /* not a URL: let the browser have it */ }
-      window.open(uri, '_blank', 'noopener');
+      openExternal(uri);
     };
     // OSC 8 hyperlinks (the ones a CLI prints with hidden targets) take the
     // same path rather than xterm's default confirm-and-open.

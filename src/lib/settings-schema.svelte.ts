@@ -45,6 +45,19 @@ export const SETTINGS: SettingDef[] = [
     desc: 'Pick the language of files by glob pattern, e.g. "**/macros/**/*.sql" → Jinja. A pattern without a slash matches the file name only. The language is a name from Change Language Mode, a VS Code language id, or an extension. Only this editor reads this key, so VS Code ignores it.',
   },
   {
+    key: 'gh-md-editor.links.openIn',
+    cat: 'Gh-md-editor › Links',
+    title: 'Open In',
+    type: 'enum',
+    default: 'window',
+    options: ['window', 'tab'],
+    optionDesc: [
+      'A separate browser window, sized like this one. Browsers give it an address bar and no tab strip.',
+      "A new tab, the browser's default.",
+    ],
+    desc: 'Where external links open: terminal links, preview and hover links, and the mermaid.live button. With `window`, a plain click and a Ctrl- or Cmd-click on a link both open a window; with `tab`, a Ctrl- or Cmd-click keeps the usual browser new-tab behaviour. Shift- and Alt-clicks always keep their browser meaning.',
+  },
+  {
     key: 'editor.scrollbar.verticalScrollbarSize',
     cat: 'Editor › Scrollbar',
     title: 'Vertical Scrollbar Size',

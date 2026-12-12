@@ -132,6 +132,9 @@
   // A message or author match has no parent rewriting, so lanes would only
   // draw lines to commits that are not in the list. Draw a flat list instead.
   const flat = $derived(!!(applied.grep || applied.author));
+  const countNoun = $derived(
+    (isFiltered ? 'match' : 'commit') + (commits.length === 1 && !truncated ? '' : isFiltered ? 'es' : 's'),
+  );
 
   async function load(r: string, more = false) {
     // An empty repo id resolves server-side to the served root, which answers
@@ -739,7 +742,7 @@
     <!-- "workspace" is not a repository, and a commit count is a claim about
          one that was actually queried. With nothing anchored, neither holds. -->
     <span class="repo">{repo || 'no repository'}</span>
-    {#if repo}<span class="count">{commits.length}{truncated ? '+' : ''} {isFiltered ? 'matches' : 'commits'}</span>{/if}
+    {#if repo}<span class="count">{commits.length}{truncated ? '+' : ''} {countNoun}</span>{/if}
     {#if loading}<span class="count">loading…</span>{/if}
     <span class="search">
       <i class="codicon codicon-search" aria-hidden="true"></i>
@@ -832,7 +835,7 @@
           {loading ? 'Loading…' : `Load ${PAGE} more (${commits.length} loaded)`}
         </button>
       {:else if commits.length > PAGE}
-        <div class="note">End of history: {commits.length} {isFiltered ? 'matches' : 'commits'}.</div>
+        <div class="note">End of history: {commits.length} {countNoun}.</div>
       {/if}
     </div>
 

@@ -24,7 +24,7 @@ import { bracketMatching, codeFolding, foldGutter, foldService, indentUnit } fro
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
 import { overviewRulerSource, wordSource } from './cm-overview-ruler';
-import { cursorWordOccurrences, wordHighlight } from './word-highlight';
+import { cursorWordOccurrences, occurrenceTrigger, wordHighlight } from './word-highlight';
 import { setting } from './settings-schema.svelte';
 import { indentFoldService } from './fold-indent';
 import { indentRainbow } from './indent-rainbow';
@@ -168,9 +168,13 @@ function rulers(cols: { col: number; color?: string }[]): Extension {
 // Clicking into a word marks its other copies exactly as double-clicking it
 // does: the word highlight (word-highlight.ts) and its ruler ticks treat the
 // word around a plain cursor as selected. The setting turns that off; the
-// double-click highlight stays either way.
+// double-click highlight stays either way. gh-md-editor.occurrencesHighlight.trigger
+// picks whether only a mouse click, or any caret move, lights the word up;
+// typing never does.
 export function occurrenceHighlight(lang: string | null = null): Extension {
-  return setting<boolean>('editor.occurrencesHighlight', lang) === false ? [] : cursorWordOccurrences.of(true);
+  if (setting<boolean>('editor.occurrencesHighlight', lang) === false) return [];
+  const trigger = setting<string>('gh-md-editor.occurrencesHighlight.trigger') === 'cursor' ? 'cursor' : 'click';
+  return [cursorWordOccurrences.of(true), occurrenceTrigger.of(trigger)];
 }
 
 // For panes built without editingCore(): the word highlight itself, its ticks

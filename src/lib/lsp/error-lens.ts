@@ -3,9 +3,10 @@
 // Reads the diagnostics @codemirror/lint already holds (serverDiagnostics()
 // feeds them in), so the squiggle and its hover come from lint itself.
 
-import { RangeSetBuilder, StateField, type EditorState } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { RangeSetBuilder, StateEffect, StateField, type EditorState } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from '@codemirror/view';
 import { forEachDiagnostic, setDiagnosticsEffect, type Diagnostic } from '@codemirror/lint';
+import { typingLeft, typingPause } from './typing-pause';
 
 const RANK: Record<string, number> = { error: 0, warning: 1, info: 2, hint: 3 };
 const MAX = 500;
@@ -48,12 +49,34 @@ function build(state: EditorState): DecorationSet {
   return b.finish();
 }
 
+// While the user types, the messages and tints already shown just move with
+// the text; new ones, and the removal of fixed ones, wait for a pause of
+// TYPING_PAUSE_MS so the line being typed does not flash a message per key.
+const paused = StateEffect.define<null>();
+
 const field = StateField.define<DecorationSet>({
   create: build,
   update(deco, tr) {
-    return tr.docChanged || tr.effects.some((e) => e.is(setDiagnosticsEffect)) ? build(tr.state) : deco;
+    const due = tr.docChanged || tr.effects.some((e) => e.is(setDiagnosticsEffect) || e.is(paused));
+    if (!due) return deco;
+    if (typingLeft(tr.state)) return deco.map(tr.changes);
+    return build(tr.state);
   },
   provide: (f) => EditorView.decorations.from(f),
+});
+
+// Redraws once the typing stops, whatever arrived meanwhile.
+const pauseWatch = ViewPlugin.fromClass(class {
+  timer: ReturnType<typeof setTimeout> | undefined;
+  constructor(readonly view: EditorView) {}
+  update(u: { docChanged: boolean; state: EditorState }) {
+    if (!u.docChanged) return;
+    const left = typingLeft(u.state);
+    if (!left) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.view.dispatch({ effects: paused.of(null) }), left + 20);
+  }
+  destroy() { clearTimeout(this.timer); }
 });
 
 /** Whether any diagnostic (hints aside) starts on the line holding `pos`. */
@@ -100,4 +123,4 @@ const theme = EditorView.baseTheme({
   },
 });
 
-export const errorLens = [field, theme];
+export const errorLens = [typingPause, field, pauseWatch, theme];

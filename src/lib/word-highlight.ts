@@ -5,10 +5,14 @@
 // its literal copies. Multi-line selections clear it. A plain cursor counts as
 // a double-click on its word only where cursorWordOccurrences is on (the
 // editor.occurrencesHighlight setting), so single and double click look alike.
+// That cursor highlight never follows typing: any edit clears it, and the
+// caret moves an edit makes do not bring it back. What does bring it back is
+// set by occurrenceTrigger: a mouse click only ('click'), or also a keyboard
+// caret move ('cursor', VS Code's behaviour).
 // Imports stay inside the vite ONE-CM-CORE dedupe graph.
 import { EditorView, Decoration, ViewPlugin } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
-import { Facet, type EditorState, type Text } from '@codemirror/state';
+import { Facet, StateField, type EditorState, type Text, type Transaction } from '@codemirror/state';
 
 const MAX_MATCHES = 2000;
 // Longer selections are almost never repeated and cost a scan for nothing.
@@ -24,6 +28,8 @@ export function wordMatchRanges(state: EditorState): { from: number; to: number 
     // A plain cursor counts as a double-click on the word it sits in, when the
     // editor.occurrencesHighlight setting turned that on for this view.
     if (!state.facet(cursorWordOccurrences)) return [];
+    // Typed into, or reached in a way the trigger does not count.
+    if (!state.field(cursorWordArmed, false)) return [];
     const w = state.wordAt(sel.head);
     if (!w) return [];
     text = state.sliceDoc(w.from, w.to);
@@ -53,6 +59,31 @@ export function wordMatchRanges(state: EditorState): { from: number; to: number 
 // On in a view that wants the word around a plain cursor treated like a
 // double-clicked word (editor.occurrencesHighlight).
 export const cursorWordOccurrences = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+// Which caret moves light up the word under a plain cursor: 'click' only a
+// mouse click (gh-md-editor.occurrencesHighlight.trigger), 'cursor' any caret
+// move the user makes. A pane that never sets it keeps 'cursor'.
+export type OccurrenceTrigger = 'click' | 'cursor';
+export const occurrenceTrigger = Facet.define<OccurrenceTrigger, OccurrenceTrigger>({
+  combine: (v) => (v.length ? v[v.length - 1] : 'cursor'),
+});
+
+// Whether the plain cursor's word may light up now. Starts off so opening a
+// file highlights nothing until the first click.
+function armed(tr: Transaction, was: boolean): boolean {
+  // An edit (typing, paste, undo, format) clears it, and the caret move that
+  // comes with the edit does not count as a fresh move.
+  if (tr.docChanged) return false;
+  if (!tr.selection) return was;
+  if (tr.isUserEvent('select.pointer')) return true;
+  // Arrow keys, Home and End, go-to: user selection events that are not a
+  // pointer. Programmatic moves (search jumps, reveal) carry no user event.
+  return tr.state.facet(occurrenceTrigger) === 'cursor' && tr.isUserEvent('select');
+}
+const cursorWordArmed = StateField.define<boolean>({
+  create: () => false,
+  update: (was, tr) => armed(tr, was),
+});
 
 const cache = new WeakMap<Text, { text: string; whole: boolean; ranges: { from: number; to: number }[] }>();
 
@@ -97,4 +128,4 @@ const theme = EditorView.baseTheme({
   },
 });
 
-export const wordHighlight = [plugin, theme];
+export const wordHighlight = [cursorWordArmed, plugin, theme];

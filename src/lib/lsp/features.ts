@@ -21,6 +21,7 @@ import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRan
 import { lineHasDiagnostic } from './error-lens';
 import { liveText, setTabText, tabOwns } from './doc-share';
 import { inlayHints } from './inlay';
+import { typingLeft, typingPause } from './typing-pause';
 import { definitionPreview, PREVIEW_MAX_LINES, type DefPreview } from './def-preview';
 
 type TextEdit = { range: LspRange; newText: string };
@@ -67,7 +68,30 @@ function pushToView(view: EditorView, serverId: string) {
     rawOf.set(lint, d);
     return lint;
   });
-  view.dispatch(setDiagnostics(view.state, out));
+  view.dispatch(setDiagnostics(view.state, holdCursorLine(view, serverId, out)));
+}
+
+// Half-typed code is always wrong. While the user is typing, the line the
+// cursor is on keeps the diagnostics it had (mapped through the edits), so a
+// squiggle does not appear and vanish under every keystroke; one more push
+// after the pause brings that line up to date.
+const pauseTimers = new WeakMap<EditorView, ReturnType<typeof setTimeout>>();
+function holdCursorLine(view: EditorView, serverId: string, fresh: Diagnostic[]): Diagnostic[] {
+  clearTimeout(pauseTimers.get(view));
+  const left = typingLeft(view.state);
+  if (!left) return fresh;
+  pauseTimers.set(view, setTimeout(() => { if (view.dom.isConnected) pushToView(view, serverId); }, left + 20));
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const onLine = (from: number) => from >= line.from && from <= line.to;
+  const out = fresh.filter((d) => !onLine(d.from));
+  forEachDiagnostic(view.state, (d, from, to) => {
+    if (!onLine(from)) return;
+    const kept: Diagnostic = { ...d, from, to };
+    const raw = rawOf.get(d);
+    if (raw) rawOf.set(kept, raw);
+    out.push(kept);
+  });
+  return out.sort((a, b) => a.from - b.from);
 }
 
 function storeSync(serverId: string) {
@@ -609,6 +633,7 @@ export function lspFeatures(serverId: string): LSPClientExtension {
       },
     },
     editorExtension: [
+      typingPause,
       storeSync(serverId),
       // Squiggles only; the hover card below replaces lint's own tooltip.
       // Diagnostics reach the overview ruler through its own lint lane

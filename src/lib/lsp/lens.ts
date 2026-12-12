@@ -8,6 +8,7 @@
 import { StateEffect, StateField, RangeSetBuilder, type Extension, type Text } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { Conn } from './client';
+import { typingLeft, typingPause } from './typing-pause';
 import { askAt, lspReferencesAt, normalize, type LspLoc, type LspPosition } from './actions';
 
 export interface LensOpts {
@@ -80,36 +81,55 @@ function flatten(raw: unknown): Sym[] {
   return out;
 }
 
+// The widget a row's DOM currently shows, so a reused row clicks through to
+// its latest locations, not the ones it was first drawn with.
+const widgetOf = new WeakMap<HTMLElement, LensWidget>();
+
 class LensWidget extends WidgetType {
   constructor(readonly row: Row, readonly indent: number, readonly click: (row: Row, dom: HTMLElement) => void) { super(); }
   eq(o: LensWidget) {
     return o.row.title === this.row.title && o.row.line === this.row.line && o.indent === this.indent && o.row.locs === this.row.locs
       && !!o.row.pending === !!this.row.pending;
   }
+  get live() { return !this.row.pending && (this.row.locs == null || this.row.locs.length > 0); }
   toDOM() {
     const wrap = document.createElement('div');
-    const live = !this.row.pending && (this.row.locs == null || this.row.locs.length > 0);
-    wrap.className = live ? 'cm-refLens' : 'cm-refLens empty';
-    if (this.row.pending) { wrap.textContent = ' '; return wrap; }
+    wrap.addEventListener('mousedown', (e) => {
+      const w = widgetOf.get(wrap);
+      if (e.button !== 0 || !w?.live || !(e.target as HTMLElement).closest('.cm-refLensLink')) return;
+      // Without this the click also places the caret, which scrolls the
+      // buffer away from the declaration the peek opens under.
+      e.preventDefault();
+      e.stopPropagation();
+      w.click(w.row, wrap);
+    });
+    this.paint(wrap);
+    return wrap;
+  }
+  // A new answer for an unchanged row (new locations, the row moved down a
+  // line) reuses the row's element instead of replacing it, so rows do not
+  // flicker each time the counts come back.
+  updateDOM(dom: HTMLElement) {
+    const was = widgetOf.get(dom);
+    if (!was) return false;
+    if (was.row.title !== this.row.title || !!was.row.pending !== !!this.row.pending || was.indent !== this.indent || was.live !== this.live) this.paint(dom);
+    else widgetOf.set(dom, this);
+    return true;
+  }
+  private paint(wrap: HTMLElement) {
+    widgetOf.set(wrap, this);
+    wrap.className = this.live ? 'cm-refLens' : 'cm-refLens empty';
+    wrap.replaceChildren();
+    wrap.style.paddingLeft = '';
+    if (this.row.pending) { wrap.textContent = ' '; return; }
     // Aligned with its declaration: a nested method's row at column zero reads
     // as belonging to the class above it.
     wrap.style.paddingLeft = `${this.indent}ch`;
     const link = document.createElement('span');
     link.className = 'cm-refLensLink';
     link.textContent = this.row.title;
-    if (live) {
-      link.setAttribute('role', 'button');
-      link.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
-        // Without this the click also places the caret, which scrolls the
-        // buffer away from the declaration the peek opens under.
-        e.preventDefault();
-        e.stopPropagation();
-        this.click(this.row, wrap);
-      });
-    }
+    if (this.live) link.setAttribute('role', 'button');
     wrap.appendChild(link);
-    return wrap;
   }
   get estimatedHeight() { return LENS_H; }
   ignoreEvent() { return true; }
@@ -131,7 +151,9 @@ export function referencesLens(opts: LensOpts): Extension {
     emptyTries = 0;
     sawEmpty = false;
     constructor(readonly view: EditorView) { this.schedule(); }
-    update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged) this.schedule(); }
+    // Rows are added and removed only once the typing pauses: a row showing
+    // up above the line being typed pushed it down mid-word.
+    update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged) this.schedule(Math.max(DEBOUNCE_MS, typingLeft(u.state) + 20)); }
     destroy() { clearTimeout(this.timer); this.seq++; }
     schedule(ms = DEBOUNCE_MS) {
       clearTimeout(this.timer);
@@ -322,7 +344,7 @@ export function referencesLens(opts: LensOpts): Extension {
   // rows of a freshly opened file arrive after its first reveal.
   const margin = EditorView.scrollMargins.of(() => ({ top: LENS_H + 4 }));
 
-  return [plugin, field, lensTheme, margin];
+  return [typingPause, plugin, field, lensTheme, margin];
 }
 
 const lensTheme = EditorView.baseTheme({

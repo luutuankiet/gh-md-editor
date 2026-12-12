@@ -1065,14 +1065,28 @@
     vw.dispatch({
       effects: lspCompartment.reconfigure(got && conn ? [
         got.extension,
-        // The lens opens exactly the entries it counted.
-        referencesLens({ conn, uri: got.uri, open: (v, at, name, locs) => void openPeek(name, at, async () => locs, v) }),
+        lensCompartment.of(lensFor(untrack(() => setting<boolean>('editor.codeLens')) !== false)),
       ] : []),
     });
     // The lint state lives outside the compartment, so emptying it leaves the
     // last squiggles behind, and inline blame keeps hiding on their lines.
     if (dropped) vw.dispatch(setDiagnostics(vw.state, []));
   }
+
+  // The reference rows sit in their own slot inside the server's, so
+  // editor.codeLens turns them on and off without restarting the rest.
+  const lensCompartment = new Compartment();
+  function lensFor(on: boolean) {
+    if (!on || !lsp) return [];
+    // The lens opens exactly the entries it counted.
+    return referencesLens({ conn: lsp.conn, uri: lsp.uri, open: (v, at, name, locs) => void openPeek(name, at, async () => locs, v) });
+  }
+  $effect(() => {
+    const on = setting<boolean>('editor.codeLens') !== false;
+    const vw = untrack(() => view);
+    if (!vw || !lsp || !lensCompartment.get(vw.state)) return;
+    vw.dispatch({ effects: lensCompartment.reconfigure(lensFor(on)) });
+  });
 
   $effect(() => {
     void gitPath;

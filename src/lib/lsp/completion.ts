@@ -24,6 +24,7 @@ import {
 import { LSPPlugin, showSignatureHelp, type LSPClientExtension } from '@codemirror/lsp-client';
 import { ChangeSet, EditorSelection, StateEffect, Transaction, type ChangeDesc, type ChangeSpec, type Text, type TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { setting } from '../settings-schema.svelte';
 
 interface Pos { line: number; character: number }
 interface Range { start: Pos; end: Pos }
@@ -85,6 +86,22 @@ function shouldTrigger(plugin: LSPPlugin, ch: string): 'triggerCharacter' | 'ide
   if (triggers && triggers.includes(ch)) return 'triggerCharacter';
   if (/[a-zA-Z_]/.test(ch)) return 'identifier';
   return null;
+}
+
+// editor.quickSuggestions gates the list that opens while typing a word,
+// editor.suggestOnTriggerCharacters the one a server trigger character (`.`)
+// opens. A word typed straight after a trigger character continues that
+// list, so with quick suggestions off `foo.ba` still asks.
+function typingMayAsk(plugin: LSPPlugin, context: CompletionContext, reason: 'triggerCharacter' | 'identifier'): boolean {
+  const onTrigger = setting<boolean>('editor.suggestOnTriggerCharacters') !== false;
+  if (reason === 'triggerCharacter') return onTrigger;
+  if (setting<boolean>('editor.quickSuggestions') !== false) return true;
+  if (!onTrigger) return false;
+  const word = context.matchBefore(/\w+/);
+  const before = context.state.sliceDoc((word?.from ?? context.pos) - 1, word?.from ?? context.pos);
+  // TypeScript servers name a space as a trigger character too; a word after
+  // a space is a fresh word, not a continuation.
+  return !!before.trim() && shouldTrigger(plugin, before) === 'triggerCharacter';
 }
 
 function canResolve(plugin: LSPPlugin): boolean {
@@ -204,6 +221,8 @@ const serverCompletionSource: CompletionSource = (context) => {
   const triggerChar = context.state.sliceDoc(context.pos - 1, context.pos);
   const reason = context.explicit ? 'invoked' : shouldTrigger(plugin, triggerChar);
   if (!reason) return null;
+  // Ctrl+Space always asks; typing asks only as far as the settings allow.
+  if (reason !== 'invoked' && !typingMayAsk(plugin, context, reason)) return null;
   plugin.client.sync();
   const params = {
     position: plugin.toPosition(context.pos),
@@ -315,6 +334,13 @@ export function lspCompletion(): LSPClientExtension {
         },
       },
     },
-    editorExtension: [autocompletion({ override: [serverCompletionSource] }), trackChanges],
+    // The typing delay is read when the language server starts.
+    editorExtension: [
+      autocompletion({
+        override: [serverCompletionSource],
+        activateOnTypingDelay: Math.max(0, setting<number>('editor.quickSuggestionsDelay') ?? 150),
+      }),
+      trackChanges,
+    ],
   };
 }

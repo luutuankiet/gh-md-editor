@@ -275,6 +275,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { label: 'Preferences: Open Workspace Settings (JSON)', hint: '.vscode/settings.json', run: () => void openSettingsJson('workspace') },
     { label: 'Open Git Repository…', hint: 'anchor for every git panel', run: () => window.dispatchEvent(new CustomEvent('gmd:open-repo-picker')) },
     { label: 'Refresh Explorer', run: () => window.dispatchEvent(new CustomEvent('gmd:refresh-explorer')) },
+    { id: 'workbench.files.action.showActiveFileInExplorer', label: 'Reveal Active File in Explorer', hint: 'active tab', run: () => revealActiveFile() },
     { label: 'Refresh Outline', run: refreshOutline },
     { label: 'Show Outline', run: () => { layout.showLeft = true; sideView = 'explorer'; toggleOutline(true); } },
     { id: 'workbench.action.files.newUntitledFile', label: 'New Untitled File', run: () => newUntitledTab() },
@@ -1082,7 +1083,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const group = (e.currentTarget as HTMLElement).closest('section.group');
     window.dispatchEvent(new CustomEvent('gmd:dbt-tab-action', { detail: { path, group, action: action === 'compiled' && e.altKey ? 'pane' : action } }));
   }
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
   import { COMPILED_PREFIX, compiledTabKey, compiledSource, compiledTabName, compiledText, jinjaBalanced } from '../lib/dbt/compiled-tab.svelte';
   import CompiledHeader from './server/dbt/CompiledHeader.svelte';
   import { dbtMode } from '../lib/dbt/state.svelte';
@@ -1612,26 +1613,55 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (!b || b === a) return { line: a };
     return { line: Math.min(a, b), endLine: Math.max(a, b) };
   }
-  function openLinked(file: string, lineSpec: string | null) {
+  // A link may name a folder: ?dir=<path>, or ?file=<path> that turns out to
+  // be one. Either reveals it in the explorer instead of opening a tab. A
+  // file= link with no line is checked against the tree listing first, which
+  // answers only for a directory; one with a line is always a file.
+  async function openLinked(file: string, lineSpec: string | null, dir = false) {
     const ws = folder.replace(/\/+$/, '');
-    const rel = file.replace(/^\/+/, '');
-    const path = ws ? `${ws}/${rel}` : rel;
+    const rel = file.replace(/^\/+/, '').replace(/\/+$/, '');
+    const path = !rel || rel === '.' ? ws : ws ? `${ws}/${rel}` : rel;
+    if (!dir && !lineSpec) dir = !path || await isDirectory(path);
+    if (dir) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);
     void openFile(path, { pinned: true, line, endLine });
   }
+  async function isDirectory(path: string): Promise<boolean> {
+    try {
+      const r = await fetch(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
+      return r.ok;
+    } catch { return false; }
+  }
+  // Shows the explorer and hands the path to the tree, which expands its
+  // ancestors, selects, centres and flashes it. The workspace root itself
+  // has no row, so for it showing the explorer is the whole reveal.
+  function revealInExplorer(path: string) {
+    layout.showLeft = true;
+    sideView = 'explorer';
+    if (!path || path === folder.replace(/\/+$/, '')) return;
+    void tick().then(() => window.dispatchEvent(new CustomEvent('gmd:reveal-in-explorer', { detail: { path } })));
+  }
+  function revealActiveFile(path = activeGroup.activePath) {
+    const t = path ? groups.flatMap((g) => g.tabs).find((x) => x.path === path) : null;
+    if (!t || t.untitled || !['code', 'md', 'media'].includes(t.kind)) return;
+    revealInExplorer(t.path);
+  }
   function openFromUrl() {
     const q = new URLSearchParams(location.search);
-    const file = q.get('file');
-    if (!file) return;
+    const dirParam = q.get('dir');
+    const isDir = !q.has('file') && dirParam !== null;
+    const file = q.get('file') ?? dirParam;
+    if (file === null) return;
     const hash = location.hash.replace(/^#/, '');
     const fromHash = /^L\d+(-L?\d+)?$/i.test(hash);
     const lineSpec = q.get('line') ?? (fromHash ? hash : null);
     q.delete('file');
+    q.delete('dir');
     q.delete('line');
     q.delete('newtab');
     const qs = q.toString();
     history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
-    openLinked(file, lineSpec);
+    void openLinked(file, lineSpec, isDir);
   }
   void restoreSession().then(openFromUrl);
 
@@ -1642,14 +1672,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let linkFlashTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const onLink = (e: Event) => {
-      const d = (e as CustomEvent).detail as { file?: string; line?: string | null } | null;
-      if (d?.file) openLinked(d.file, d.line ?? null);
+      const d = (e as CustomEvent).detail as { file?: string; line?: string | null; dir?: boolean } | null;
+      if (d?.file) void openLinked(d.file, d.line ?? null, !!d.dir);
     };
     window.addEventListener('gmd:open-link', onLink);
     return () => window.removeEventListener('gmd:open-link', onLink);
   });
-  $effect(() => startHandoffResponder(folder, ({ file, line }) => {
-    openLinked(file, line);
+  $effect(() => startHandoffResponder(folder, ({ file, line, dir }) => {
+    void openLinked(file, line, !!dir);
     linkFlash = true;
     clearTimeout(linkFlashTimer);
     linkFlashTimer = setTimeout(() => { linkFlash = false; }, 6000);
@@ -2755,12 +2785,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // right edge when the tab sits at the end of a row.
   let tabMenu = $state<{ x: number; y: number; groupId: number; path: string } | null>(null);
   const menuTab = $derived(tabMenu && groups.find((x) => x.id === tabMenu?.groupId)?.tabs.find((t) => t.path === tabMenu?.path));
-  function tabMenuAct(act: 'close' | 'others' | 'right' | 'all' | 'pin' | 'unpin') {
+  function tabMenuAct(act: 'close' | 'others' | 'right' | 'all' | 'pin' | 'unpin' | 'reveal') {
     const m = tabMenu;
     tabMenu = null;
     if (!m) return;
     const g = groups.find((x) => x.id === m.groupId);
-    if (act === 'close') { if (g) closeTab(g, m.path); }
+    if (act === 'reveal') revealActiveFile(m.path);
+    else if (act === 'close') { if (g) closeTab(g, m.path); }
     else if (act === 'others') closeOtherTabs(m.groupId, m.path);
     else if (act === 'right') closeTabsToRight(m.groupId, m.path);
     else if (act === 'pin' || act === 'unpin') setSticky(m.groupId, m.path, act === 'pin');
@@ -3332,6 +3363,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
               <button type="button" role="menuitem" onclick={() => tabMenuAct('unpin')}>Unpin</button>
             {:else}
               <button type="button" role="menuitem" onclick={() => tabMenuAct('pin')}>Pin</button>
+            {/if}
+            {#if menuTab && !menuTab.untitled && ['code', 'md', 'media'].includes(menuTab.kind)}
+              <button type="button" role="menuitem" onclick={() => tabMenuAct('reveal')}>Reveal in Explorer</button>
             {/if}
           </div>
         {/if}

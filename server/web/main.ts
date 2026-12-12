@@ -45,12 +45,14 @@ function handedOffNotice(file: string, folder: string) {
 }
 
 const q = new URLSearchParams(location.search);
-const file = q.get('file');
+// ?dir= names a folder to reveal in the explorer; it is handed over the same way.
+const dir = !q.has('file') && q.get('dir') !== null;
+const file = q.get('file') ?? q.get('dir');
 const hash = location.hash.replace(/^#/, '');
-if (file && q.get('newtab') !== '1') {
+if (file !== null && q.get('newtab') !== '1') {
   const folder = q.get('folder') ?? '';
   const line = q.get('line') ?? (/^L\d+(-L?\d+)?$/i.test(hash) ? hash : null);
-  void tryHandoff(folder, { file, line }).then((taken) => {
+  void tryHandoff(folder, { file, line, dir }).then((taken) => {
     if (!taken) return bootIde();
     handedOffNotice(file, folder);
     // Allowed while this tab's history has one entry, which an opened link has.

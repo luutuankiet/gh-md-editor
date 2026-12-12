@@ -234,6 +234,40 @@
     untrack(() => { void reveal(target); });
   });
 
+  // "Reveal Active File in Explorer" and folder links (?dir=) land here. The
+  // row becomes the active and selected one, is centred, takes keyboard focus
+  // so the arrow keys start from it, and flashes once so the eye finds it.
+  // A folder is revealed, not opened: its ancestors expand, it stays shut.
+  let flashRow = $state('');
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  async function revealAndFocus(target: string) {
+    // A link opened on boot can arrive while the first listing and the saved
+    // folders are still being replayed; that replay ends by revealing the
+    // active file, which would take the highlight back. Wait it out.
+    for (let i = 0; i < 100 && !expandedRestored; i++) await new Promise((r) => setTimeout(r, 50));
+    await reveal(target);
+    if (activeRow !== target) return;
+    selected = new Set([target]);
+    selectionExplicit = false;
+    anchorPath = target;
+    const row = treeEl?.querySelector<HTMLElement>(`[data-path="${CSS.escape(target)}"]`);
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus({ preventScroll: true });
+    flashRow = '';
+    await tick();
+    flashRow = target;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { flashRow = ''; }, 1600);
+  }
+  $effect(() => {
+    const on = (e: Event) => {
+      const p = (e as CustomEvent).detail?.path;
+      if (typeof p === 'string' && p) void revealAndFocus(p);
+    };
+    window.addEventListener('gmd:reveal-in-explorer', on);
+    return () => window.removeEventListener('gmd:reveal-in-explorer', on);
+  });
+
   async function toggleDir(node: TreeNode) {
     if (node.expanded) {
       node.expanded = false;
@@ -1278,6 +1312,7 @@
       class="row"
       class:selected={selectionExplicit && selected.has(node.path)}
       class:active={node.path === activeRow}
+      class:flash={node.path === flashRow}
       class:droptarget={dropDir === node.path}
       class:ignored={node.ignored}
       class:cut={cutSet.has(node.path)}
@@ -1640,6 +1675,11 @@
   .row:hover { background: rgba(255, 255, 255, 0.06); }
   .row.selected { background: rgba(229, 133, 32, 0.32); }
   .row.active { background: rgba(255, 255, 255, 0.15); }
+  .row.flash { animation: row-flash 1.6s ease-out; }
+  @keyframes row-flash {
+    0%, 40% { box-shadow: inset 0 0 0 1px var(--accent, #3794ff); background: rgba(55, 148, 255, 0.3); }
+    100% { box-shadow: inset 0 0 0 1px transparent; }
+  }
   .guide {
     position: absolute;
     top: 0;

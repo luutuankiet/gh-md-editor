@@ -106,6 +106,7 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'mod+up', command: 'gmd.panel.grow', when: 'panelFocus' },
   { key: 'mod+down', command: 'gmd.panel.shrink', when: 'panelFocus' },
   { key: 'mod+k mod+s', command: 'workbench.action.openGlobalKeybindings' },
+  { key: 'mod+k r', command: 'workbench.files.action.showActiveFileInExplorer' },
   // Editor (CodeMirror) bindings.
   { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
   { key: 'alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },

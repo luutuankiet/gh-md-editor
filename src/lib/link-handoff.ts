@@ -17,12 +17,14 @@ const DONE_TIMEOUT_MS = 400;
 export interface HandoffTarget {
   file: string;
   line: string | null;
+  // The link was ?dir=: reveal a folder in the explorer, open nothing.
+  dir?: boolean;
 }
 
 type Msg =
   | { t: 'claim'; from: string; folder: string }
   | { t: 'here'; to: string; id: string; focusAt: number }
-  | { t: 'open'; to: string; from: string; file: string; line: string | null }
+  | { t: 'open'; to: string; from: string; file: string; line: string | null; dir?: boolean }
   | { t: 'done'; to: string };
 
 const norm = (f: string) => f.replace(/\/+$/, '');
@@ -50,7 +52,7 @@ export async function tryHandoff(folder: string, target: HandoffTarget): Promise
       onDone = () => resolve(true);
       setTimeout(() => resolve(false), DONE_TIMEOUT_MS);
     });
-    bc.postMessage({ t: 'open', to: winner.id, from: id, file: target.file, line: target.line } satisfies Msg);
+    bc.postMessage({ t: 'open', to: winner.id, from: id, file: target.file, line: target.line, dir: target.dir } satisfies Msg);
     return await done;
   } finally {
     bc.close();
@@ -74,7 +76,7 @@ export function startHandoffResponder(folder: string, onOpen: (t: HandoffTarget)
     if (m.t === 'claim' && m.folder === mine) {
       bc.postMessage({ t: 'here', to: m.from, id, focusAt } satisfies Msg);
     } else if (m.t === 'open' && m.to === id) {
-      onOpen({ file: m.file, line: m.line });
+      onOpen({ file: m.file, line: m.line, dir: m.dir });
       bc.postMessage({ t: 'done', to: m.from } satisfies Msg);
     }
   };

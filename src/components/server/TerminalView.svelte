@@ -192,12 +192,13 @@
       try {
         const u = new URL(uri, location.href);
         const here = new URLSearchParams(location.search).get('folder') ?? '';
-        const file = u.searchParams.get('file');
+        const dir = !u.searchParams.has('file') && u.searchParams.get('dir') !== null;
+        const file = u.searchParams.get('file') ?? u.searchParams.get('dir');
         const norm = (f: string) => f.replace(/\/+$/, '');
         if (u.origin === location.origin && file && norm(u.searchParams.get('folder') ?? '') === norm(here)) {
           const hash = u.hash.replace(/^#/, '');
           const line = u.searchParams.get('line') ?? (/^L\d+(-L?\d+)?$/i.test(hash) ? hash : null);
-          window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file, line } }));
+          window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file, line, dir } }));
           return;
         }
       } catch { /* not a URL: let the browser have it */ }

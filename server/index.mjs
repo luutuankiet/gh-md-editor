@@ -2325,7 +2325,8 @@ async function apiEditLines(req, res) {
 //   POST /api/diff/compare         {leftPath, rightPath|rightText} → same hunks
 //   POST /api/diff/apply           apply one compare hunk onto either side
 //   GET  /api/git/refs?repo=       branch/tag names for the compare picker
-//   GET  /api/git/log?repo=&limit=  commit DAG across all refs, for the graph
+//   GET  /api/git/log?repo=&limit=&skip=&grep=&author=&path=&sha=
+//                                  commit DAG across all refs, for the graph
 //   GET  /api/git/commit?repo=&sha= one commit's metadata + changed files
 //   GET  /api/git/compare?repo=&base=&mode=   changed files vs a base ref
 //   GET  /api/git/show?path=&stage=|&ref=     one file's committed content
@@ -2894,18 +2895,50 @@ async function apiGitLog(res, params) {
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
   const asked = Number(params.get('limit') ?? 400);
   const limit = Math.min(2000, Math.max(1, Number.isFinite(asked) ? asked : 400));
+  // Paging is offset-based: `--topo-order` over the same refs yields the same
+  // sequence every time, so page N+1 starts exactly where page N stopped as
+  // long as nothing was committed in between (the graph reloads from the top
+  // on every git-changed event for that reason).
+  const skipAsked = Number(params.get('skip') ?? 0);
+  const skip = Number.isFinite(skipAsked) ? Math.max(0, Math.floor(skipAsked)) : 0;
+  // Filters. Each value travels as ONE argv element (`--grep=<v>`) or after
+  // `--`, so no value can be read as a flag, and git runs without a shell.
+  // `-F -i`: people type words, not regexes, and an unbalanced `(` in a
+  // message search should find "fix(" rather than fail.
+  const grep = (params.get('grep') ?? '').trim();
+  const author = (params.get('author') ?? '').trim();
+  const pathspec = (params.get('path') ?? '').trim();
+  if ([grep, author, pathspec].some((v) => v.length > 500)) {
+    return sendJson(res, 400, { error: 'filter too long' });
+  }
+  const filtered = !!(grep || author || pathspec);
   const SEP = '\x1f';
+  const FORMAT = `--format=%H${SEP}%P${SEP}%an${SEP}%ad${SEP}%D${SEP}%s`;
   const r = git(
     [
       'log',
       '--all',
       '--topo-order',
       `--max-count=${limit}`,
+      ...(skip ? [`--skip=${skip}`] : []),
       '--date=short',
-      `--format=%H${SEP}%P${SEP}%an${SEP}%ad${SEP}%D${SEP}%s`,
+      // With a path, `--parents` makes %P the REWRITTEN parents (the nearest
+      // ancestor that also touched the path), which keeps the lanes connected.
+      // A message or author match rewrites nothing, so those results come back
+      // as a flat list and the client draws them without lanes.
+      ...(pathspec ? ['--parents'] : []),
+      ...(grep || author ? ['--fixed-strings', '--regexp-ignore-case'] : []),
+      ...(grep ? [`--grep=${grep}`] : []),
+      ...(author ? [`--author=${author}`] : []),
+      FORMAT,
+      ...(pathspec ? ['--', pathspec] : []),
     ],
     abs,
   );
+  // A path outside the repository is the user's typo, not a server fault.
+  if (r.code !== 0 && filtered && git(['rev-parse', '--verify', '-q', 'HEAD'], abs).code === 0) {
+    return sendJson(res, 400, { error: (r.err || 'git log failed').trim() });
+  }
   // An empty repository is not an error — it is a graph with nothing in it.
   if (r.code !== 0) {
     // "No commits yet" and "this is not a repository" look identical through
@@ -2919,11 +2952,9 @@ async function apiGitLog(res, params) {
     if (!empty) return sendJson(res, 500, { error: r.err || 'git log failed' });
     return sendJson(res, 200, { commits: [], head: '', truncated: false });
   }
-  const commits = [];
-  for (const line of r.out.split('\n')) {
-    if (!line) continue;
+  const parse = (line) => {
     const [sha, parents, author, date, refs, subject] = line.split(SEP);
-    commits.push({
+    return {
       sha,
       parents: parents ? parents.split(' ').filter(Boolean) : [],
       author,
@@ -2932,13 +2963,27 @@ async function apiGitLog(res, params) {
       // renders badges instead of re-parsing a display string.
       refs: refs ? refs.split(', ').filter(Boolean) : [],
       subject,
-    });
+    };
+  };
+  const commits = [];
+  for (const line of r.out.split('\n')) if (line) commits.push(parse(line));
+  // Plain text in the graph's search box may be a sha prefix rather than
+  // words from a message. Resolved on its own and only for the first page, so
+  // the client can pin that commit above whatever the message search found.
+  let shaMatch = null;
+  const shaQ = params.get('sha') ?? '';
+  if (!skip && /^[0-9a-f]{4,40}$/i.test(shaQ)) {
+    const one = git(['log', '-1', '--date=short', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
+    if (one.code === 0 && one.out.trim()) shaMatch = parse(one.out.trim());
   }
   const head = git(['rev-parse', 'HEAD'], abs);
   return sendJson(res, 200, {
     commits,
     head: head.code === 0 ? head.out.trim() : '',
     truncated: commits.length === limit,
+    skip,
+    filtered,
+    shaMatch,
   });
 }
 

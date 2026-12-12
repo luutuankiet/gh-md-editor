@@ -92,7 +92,48 @@
     return () => window.removeEventListener('gmd:git-changed', bump);
   });
 
-  async function load(r: string) {
+  // One page of the log. The lane layout below is recomputed over the whole
+  // concatenated list, so a page boundary is invisible in the drawing: the
+  // server's order is the same `--topo-order` walk either way.
+  const PAGE = 400;
+  // How many rows came from the paged walk. A pinned sha match is shown on
+  // top but is not part of that walk, so it must not shift the next `skip`.
+  let fetched = 0;
+  let loadToken = 0;
+
+  // The search box's grammar: `message:` `author:` `path:` prefixes, values
+  // optionally quoted, and anything else is message text. A bare hex word is
+  // ALSO tried as a sha prefix, because pasting a sha is the commonest search.
+  type Filter = { grep: string; author: string; path: string; sha: string };
+  function parseQuery(q: string): Filter {
+    const f: Filter = { grep: '', author: '', path: '', sha: '' };
+    const plain: string[] = [];
+    const re = /(?:(message|msg|author|path):)?(?:"([^"]*)"|(\S+))/gi;
+    for (const m of q.matchAll(re)) {
+      const key = (m[1] ?? '').toLowerCase();
+      const val = m[2] ?? m[3] ?? '';
+      if (!val) continue;
+      if (key === 'author') f.author = val;
+      else if (key === 'path') f.path = val;
+      else if (key) f.grep = f.grep ? `${f.grep} ${val}` : val;
+      else plain.push(val);
+    }
+    if (plain.length) {
+      const text = plain.join(' ');
+      f.grep = f.grep ? `${f.grep} ${text}` : text;
+      if (plain.length === 1 && /^[0-9a-f]{4,40}$/i.test(text)) f.sha = text;
+    }
+    return f;
+  }
+
+  let query = $state('');
+  let applied = $state<Filter>({ grep: '', author: '', path: '', sha: '' });
+  const isFiltered = $derived(!!(applied.grep || applied.author || applied.path));
+  // A message or author match has no parent rewriting, so lanes would only
+  // draw lines to commits that are not in the list. Draw a flat list instead.
+  const flat = $derived(!!(applied.grep || applied.author));
+
+  async function load(r: string, more = false) {
     // An empty repo id resolves server-side to the served root, which answers
     // with the workspace's own name and no commits — a graph that looks like a
     // real but empty repository. Say what actually happened instead.
@@ -103,24 +144,86 @@
       error = 'No repository is anchored for this workspace — pick one from the repository button in the status bar.';
       return;
     }
+    const token = ++loadToken;
+    const f = untrack(() => applied);
+    const qs = new URLSearchParams({ repo: r, limit: String(PAGE) });
+    if (more) qs.set('skip', String(fetched));
+    if (f.grep) qs.set('grep', f.grep);
+    if (f.author) qs.set('author', f.author);
+    if (f.path) qs.set('path', f.path);
+    if (f.sha && !more) qs.set('sha', f.sha);
     loading = true;
     try {
-      const res = await fetch(`/api/git/log?repo=${encodeURIComponent(r)}&limit=400`);
+      const res = await fetch(`/api/git/log?${qs}`);
       const d = await res.json();
+      // A newer load (another keystroke, a refresh) owns the list now.
+      if (token !== loadToken) return;
       if (!res.ok) {
         error = d.error ?? `HTTP ${res.status}`;
-        commits = [];
+        if (!more) commits = [];
+        truncated = false;
         return;
       }
-      commits = d.commits ?? [];
+      const page: Commit[] = d.commits ?? [];
+      if (more) {
+        const seen = new Set(untrack(() => commits).map((c) => c.sha));
+        commits = [...untrack(() => commits), ...page.filter((c) => !seen.has(c.sha))];
+        fetched += page.length;
+      } else {
+        const pin: Commit | null = d.shaMatch ?? null;
+        commits = pin ? [pin, ...page.filter((c) => c.sha !== pin.sha)] : page;
+        fetched = page.length;
+      }
       head = d.head ?? '';
       truncated = !!d.truncated;
       error = '';
     } catch (e) {
+      if (token !== loadToken) return;
       error = e instanceof Error ? e.message : String(e);
-      commits = [];
+      if (!more) commits = [];
     } finally {
-      loading = false;
+      if (token === loadToken) loading = false;
+    }
+  }
+
+  function loadMore() {
+    if (loading || !truncated || !repo) return;
+    void load(repo, true);
+  }
+
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  function applyQuery(now = false) {
+    clearTimeout(searchTimer);
+    const run = () => {
+      const next = parseQuery(query);
+      if (JSON.stringify(next) === JSON.stringify(untrack(() => applied))) return;
+      applied = next;
+      if (rowsEl) rowsEl.scrollTop = 0;
+      seq++;
+    };
+    if (now) run();
+    else searchTimer = setTimeout(run, 350);
+  }
+  $effect(() => () => clearTimeout(searchTimer));
+
+  let searchEl = $state<HTMLInputElement | null>(null);
+  function onSearchKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      applyQuery(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (query) {
+        query = '';
+        applyQuery(true);
+      } else {
+        rowsEl?.focus();
+      }
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      rowsEl?.focus();
+      if (!selected && graph.rows.length) selectAt(0);
     }
   }
 
@@ -135,6 +238,8 @@
     const lanes: (string | null)[] = [];
     const rows: Row[] = [];
     let width = 1;
+
+    if (flat) return { rows: commits.map((c) => ({ c, lane: 0, segs: [] })), width };
 
     for (const c of commits) {
       let lane = lanes.indexOf(c.sha);
@@ -236,21 +341,182 @@
   }
 
   function select(sha: string) {
+    cmp = null;
     selected = sha;
     patchTabView(viewKey, { sha });
     void loadDetail(sha);
   }
 
   function closeDetail() {
+    cmp = null;
     selected = '';
     detail = null;
     detailError = '';
     patchTabView(viewKey, { sha: '' });
   }
 
+  // ---- Keyboard. The list is ONE tab stop (rows are tabindex -1) so Tab
+  // leaves the graph instead of walking four hundred buttons; the arrow keys
+  // move the selection, and the details pane follows it like a list view.
+  const selIndex = $derived(graph.rows.findIndex((r) => r.c.sha === selected));
+
+  function reveal(i: number) {
+    const el = rowsEl;
+    if (!el) return;
+    const top = i * ROW_H;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
+  }
+
+  function selectAt(i: number) {
+    const n = graph.rows.length;
+    if (!n) return;
+    const k = Math.max(0, Math.min(n - 1, i));
+    select(graph.rows[k].c.sha);
+    reveal(k);
+    // Walking off the loaded end asks for the next page, as scrolling would.
+    if (k >= n - 5) loadMore();
+  }
+
+  function jumpToHead() {
+    const i = graph.rows.findIndex((r) => r.c.sha === head);
+    if (i >= 0) selectAt(i);
+    else showToast(head ? 'HEAD is not in the loaded commits.' : 'No HEAD.');
+  }
+
+  function onListKey(e: KeyboardEvent) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const page = Math.max(1, Math.floor((rowsEl?.clientHeight ?? 240) / ROW_H) - 1);
+    const at = selIndex;
+    let handled = true;
+    switch (e.key) {
+      case 'ArrowDown': selectAt(at < 0 ? 0 : at + 1); break;
+      case 'ArrowUp': selectAt(at < 0 ? 0 : at - 1); break;
+      case 'PageDown': selectAt(at + page); break;
+      case 'PageUp': selectAt(at - page); break;
+      case 'Home': selectAt(0); break;
+      case 'End': selectAt(graph.rows.length - 1); break;
+      case 'Enter':
+        // Already showing this commit: Enter goes one level deeper, into the
+        // first changed file, the way Enter on a tree row opens the file.
+        if (at >= 0 && detail && detail.sha === selected && !cmp && detail.files[0]) openFileDiff(detail.files[0]);
+        else if (at >= 0) select(selected);
+        else selectAt(0);
+        break;
+      case 'Escape':
+        if (menu) menu = null;
+        else if (cmp) cmp = null;
+        else if (selected) closeDetail();
+        else handled = false;
+        break;
+      case '/': searchEl?.focus(); searchEl?.select(); break;
+      case 'h': case 'H': jumpToHead(); break;
+      case 'ContextMenu':
+        if (at >= 0) openMenuAt(graph.rows[at].c.sha, at);
+        break;
+      default:
+        if (e.key === 'F10' && e.shiftKey && at >= 0) openMenuAt(graph.rows[at].c.sha, at);
+        else handled = false;
+    }
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  // Scrolling near the end of what is loaded fetches the next page.
+  $effect(() => {
+    const el = rowsEl;
+    if (!el) return;
+    const on = () => {
+      if (el.scrollTop + el.clientHeight > el.scrollHeight - ROW_H * 20) loadMore();
+    };
+    el.addEventListener('scroll', on, { passive: true });
+    return () => el.removeEventListener('scroll', on);
+  });
+
+  // ---- Commit actions: the row's context menu, the same actions on the
+  // details header, and a two-step compare (mark one commit as the base, then
+  // compare any other against it). The result is drawn in the details pane by
+  // the same `/api/git/compare?mode=direct` call the Tree Compare sidebar uses.
+  let menu = $state<{ sha: string; x: number; y: number } | null>(null);
+  let marked = $state('');
+  type Cmp = { base: string; head: string; files: FileChange[]; error: string; loading: boolean };
+  let cmp = $state<Cmp | null>(null);
+
+  function openMenu(e: MouseEvent, sha: string) {
+    e.preventDefault();
+    menu = { sha, x: e.clientX, y: e.clientY };
+  }
+  function openMenuAt(sha: string, i: number) {
+    const box = rowsEl?.getBoundingClientRect();
+    if (!box || !rowsEl) return;
+    menu = { sha, x: box.left + 40, y: box.top + (i + 1) * ROW_H - rowsEl.scrollTop };
+  }
+  $effect(() => {
+    if (!menu) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e.target instanceof Node && menuEl?.contains(e.target) && e.type !== 'keydown') return;
+      // Escape closes the menu and nothing else; the list's own Escape would
+      // otherwise close the details pane underneath on the same keypress.
+      if (e instanceof KeyboardEvent) e.stopPropagation();
+      menu = null;
+    };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', close, true);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('keydown', close, true);
+      window.removeEventListener('blur', close);
+    };
+  });
+  let menuEl = $state<HTMLElement | null>(null);
+
+  function act(fn: () => void) {
+    menu = null;
+    fn();
+    rowsEl?.focus();
+  }
+
+  async function copySha(sha: string) {
+    await toClipboard(sha);
+    showToast(`Copied ${short(sha)}.`);
+  }
+
+  function markForCompare(sha: string) {
+    marked = marked === sha ? '' : sha;
+    if (marked) showToast(`Selected ${short(sha)} for compare.`);
+  }
+
+  async function compare(base: string, to: string) {
+    if (!base || !to || base === to) return;
+    selected = to;
+    patchTabView(viewKey, { sha: to });
+    cmp = { base, head: to, files: [], error: '', loading: true };
+    try {
+      const qs = new URLSearchParams({ repo, base, head: to, mode: 'direct' });
+      const res = await fetch(`/api/git/compare?${qs}`);
+      const d = await res.json();
+      if (!cmp || cmp.base !== base || cmp.head !== to) return;
+      if (!res.ok) cmp = { ...cmp, loading: false, error: d.error ?? `HTTP ${res.status}` };
+      else cmp = { ...cmp, loading: false, files: d.files ?? [] };
+    } catch (e) {
+      if (cmp && cmp.base === base && cmp.head === to) cmp = { ...cmp, loading: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  const subjectOf = (sha: string) => commits.find((c) => c.sha === sha)?.subject ?? '';
+
   // What this commit did to this file: its own state against its first parent,
-  // which is the diff the row in the list is describing.
+  // which is the diff the row in the list is describing. In compare mode the
+  // two sides are the compared commits instead.
   function openFileDiff(f: FileChange) {
+    if (cmp) {
+      onOpenDiff(repo, { path: f.path, staged: false, base: cmp.base, baseLabel: short(cmp.base), to: cmp.head, toLabel: short(cmp.head) });
+      return;
+    }
     if (!detail) return;
     const parent = detail.parents[0];
     onOpenDiff(repo, {
@@ -324,7 +590,7 @@
     folded[dir] = !folded[dir];
     patchTabView(viewKey, { folds: Object.keys(folded).filter((k) => folded[k]) });
   }
-  const tree = $derived(detail ? buildTree(detail.files) : null);
+  const tree = $derived(cmp ? buildTree(cmp.files) : detail ? buildTree(detail.files) : null);
 
   let toast = $state('');
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -343,6 +609,10 @@
   // The file as it stood at this commit, not as it stands now — the read-only
   // twin of the ↗ button beside it.
   function openAtCommit(f: FileChange) {
+    if (cmp) {
+      onOpenAtRef(repo, f.path, cmp.head, short(cmp.head));
+      return;
+    }
     if (!detail) return;
     onOpenAtRef(repo, f.path, detail.sha, short(detail.sha));
   }
@@ -443,19 +713,52 @@
     <!-- "workspace" is not a repository, and a commit count is a claim about
          one that was actually queried. With nothing anchored, neither holds. -->
     <span class="repo">{repo || 'no repository'}</span>
-    {#if repo}<span class="count">{commits.length}{truncated ? '+' : ''} commits</span>{/if}
+    {#if repo}<span class="count">{commits.length}{truncated ? '+' : ''} {isFiltered ? 'matches' : 'commits'}</span>{/if}
     {#if loading}<span class="count">loading…</span>{/if}
+    <span class="search">
+      <i class="codicon codicon-search" aria-hidden="true"></i>
+      <input
+        bind:this={searchEl}
+        bind:value={query}
+        type="text"
+        spellcheck="false"
+        disabled={!repo}
+        placeholder="Search: text or sha, message:, author:, path:"
+        title={'Plain text matches the message or a sha prefix. Prefixes: message:  author:  path:  (quote values with spaces). Press / in the list to focus, Esc to clear.'}
+        aria-label="Search commits"
+        oninput={() => applyQuery()}
+        onkeydown={onSearchKey}
+      />
+      {#if query}
+        <button type="button" class="sclear" title="Clear search (Esc)" aria-label="Clear search" onclick={() => { query = ''; applyQuery(true); searchEl?.focus(); }}><i class="codicon codicon-close" aria-hidden="true"></i></button>
+      {/if}
+    </span>
+    {#if marked}
+      <button type="button" class="markpill" title="Commit selected for compare: click to clear" onclick={() => { marked = ''; }}>
+        base {short(marked)} <i class="codicon codicon-close" aria-hidden="true"></i>
+      </button>
+    {/if}
+    <button type="button" class="btn" disabled={!repo} title="Jump to HEAD (h)" onclick={jumpToHead}>HEAD</button>
     <button type="button" class="btn" disabled={!repo} onclick={() => { seq++; }}>Refresh</button>
   </header>
 
   {#if error}
     <div class="note err">{error}</div>
   {:else if !commits.length && !loading}
-    <div class="note">No commits yet.</div>
+    <div class="note">{isFiltered ? 'No commits match this search.' : 'No commits yet.'}</div>
   {/if}
 
   <div class="body">
-    <div class="rows" bind:this={rowsEl}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div
+      class="rows"
+      bind:this={rowsEl}
+      tabindex="0"
+      role="listbox"
+      aria-label="Commits"
+      aria-activedescendant={selected ? `gc-${selected}` : undefined}
+      onkeydown={onListKey}
+    >
       <svg class="lanes" width={graphW} height={graph.rows.length * ROW_H} aria-hidden="true">
         {#each paths as p (p.lane)}
           <path d={p.d} stroke={p.stroke} fill="none" stroke-width="1.5" />
@@ -476,10 +779,17 @@
         <button
           type="button"
           class="row"
+          id="gc-{r.c.sha}"
+          role="option"
+          aria-selected={selected === r.c.sha}
+          tabindex="-1"
           class:sel={selected === r.c.sha}
+          class:marked={marked === r.c.sha}
           style="padding-left: {graphW}px"
-          onclick={() => select(r.c.sha)}
+          onclick={() => { select(r.c.sha); rowsEl?.focus(); }}
+          oncontextmenu={(e) => { select(r.c.sha); openMenu(e, r.c.sha); }}
         >
+          {#if marked === r.c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
           {#each r.c.refs as ref (ref)}
             {@const b = badge(ref)}
             <span class="badge {b.kind}">{b.text}</span>
@@ -492,13 +802,35 @@
       {/each}
 
       {#if truncated}
-        <div class="note">Showing the most recent 400 commits.</div>
+        <button type="button" class="more" tabindex="-1" disabled={loading} onclick={loadMore}>
+          {loading ? 'Loading…' : `Load ${PAGE} more (${commits.length} loaded)`}
+        </button>
+      {:else if commits.length > PAGE}
+        <div class="note">End of history: {commits.length} {isFiltered ? 'matches' : 'commits'}.</div>
       {/if}
     </div>
 
     {#if selected}
       <aside class="detail" bind:this={detailEl}>
-        {#if detailError}
+        {#if cmp}
+          <div class="dhead">
+            <span class="dsubject">Compare {short(cmp.base)} .. {short(cmp.head)}</span>
+            <button type="button" class="btn close" title="Swap sides" onclick={() => cmp && compare(cmp.head, cmp.base)}><i class="codicon codicon-arrow-swap" aria-hidden="true"></i></button>
+            <button type="button" class="btn close" title="Back to commit details (Esc)" onclick={() => { cmp = null; }}><i class="codicon codicon-close" aria-hidden="true"></i></button>
+          </div>
+          <div class="meta"><span class="mono">{short(cmp.base)}</span> {subjectOf(cmp.base)}</div>
+          <div class="meta"><span class="mono">{short(cmp.head)}</span> {subjectOf(cmp.head)}</div>
+          {#if cmp.error}
+            <div class="note err">{cmp.error}</div>
+          {:else if cmp.loading}
+            <div class="note">Loading…</div>
+          {:else}
+            <div class="fhead">{cmp.files.length} file{cmp.files.length === 1 ? '' : 's'} differ</div>
+            <ul class="files">
+              {#if tree}{@render fileTree(tree, 0)}{/if}
+            </ul>
+          {/if}
+        {:else if detailError}
           <div class="note err">{detailError}</div>
         {:else if !detail}
           <div class="note">Loading…</div>
@@ -510,6 +842,9 @@
           <div class="meta">{detail.author} &lt;{detail.email}&gt;</div>
           <div class="meta">{detail.date}</div>
           <div class="meta mono">{detail.sha}</div>
+          <div class="cacts">
+            {@render actions(detail.sha)}
+          </div>
           {#if detail.body}<pre class="bodytext">{detail.body}</pre>{/if}
           <div class="fhead">{detail.files.length} file{detail.files.length === 1 ? '' : 's'} changed</div>
           <ul class="files">
@@ -520,6 +855,34 @@
     {/if}
   </div>
 </div>
+
+<!-- One list of commit actions, drawn twice: as the row's context menu and as
+     the button strip under the commit's details. -->
+{#snippet actions(sha: string, asMenu = false)}
+  {@const items = [
+    { icon: 'copy', label: 'Copy SHA', run: () => copySha(sha), show: true },
+    { icon: 'git-compare', label: 'Compare with HEAD', run: () => compare(sha, head), show: !!head && sha !== head },
+    { icon: 'pin', label: marked === sha ? 'Clear Compare Selection' : 'Select for Compare', run: () => markForCompare(sha), show: true },
+    { icon: 'diff', label: `Compare with Selected (${short(marked)})`, run: () => compare(marked, sha), show: !!marked && marked !== sha },
+  ]}
+  {#each items.filter((it) => it.show) as it (it.label)}
+    {#if asMenu}
+      <button type="button" class="mitem" role="menuitem" onclick={() => act(it.run)}>
+        <i class="codicon codicon-{it.icon}" aria-hidden="true"></i>{it.label}
+      </button>
+    {:else}
+      <button type="button" class="cact" title={it.label} onclick={it.run}>
+        <i class="codicon codicon-{it.icon}" aria-hidden="true"></i>{it.label}
+      </button>
+    {/if}
+  {/each}
+{/snippet}
+
+{#if menu}
+  <div class="gmenu" role="menu" bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px">
+    {@render actions(menu.sha, true)}
+  </div>
+{/if}
 
 {#if toast}<div class="gtoast">{toast}</div>{/if}
 
@@ -554,6 +917,98 @@
     cursor: pointer;
   }
   .btn:hover { background: #3a3a3a; }
+  .ghead .btn { margin-left: 0; }
+  .search {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #1e1e1e;
+    border: 1px solid #505050;
+    border-radius: 3px;
+    padding: 0 4px;
+    width: min(340px, 40%);
+  }
+  .search:focus-within { border-color: #0e639c; }
+  .search .codicon { color: #8a8a8a; font-size: 12px; }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    outline: none;
+    color: inherit;
+    font: inherit;
+    padding: 2px 0;
+  }
+  .sclear { border: 0; background: none; color: #8a8a8a; cursor: pointer; padding: 0; line-height: 1; }
+  .sclear:hover { color: #c5c8c6; }
+  .markpill {
+    background: #2d2d2d;
+    color: #c586c0;
+    border: 1px solid #c586c0;
+    border-radius: 10px;
+    padding: 0 6px;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .rows:focus { outline: none; }
+  .rows:focus-visible .row.sel { outline: 1px solid #0e639c; outline-offset: -1px; }
+  .row.marked { box-shadow: inset 2px 0 0 #c586c0; }
+  .badge.base { background: #3a2a3a; border-color: #c586c0; color: #c586c0; }
+  .more {
+    display: block;
+    width: 100%;
+    padding: 6px 12px;
+    border: 0;
+    border-top: 1px solid #333;
+    background: #232323;
+    color: #4aa3df;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .more:hover { background: #2a2a2a; }
+  .cacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .cact {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #2d2d2d;
+    color: #c5c8c6;
+    border: 1px solid #505050;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .cact:hover { background: #3a3a3a; }
+  .gmenu {
+    position: fixed;
+    z-index: 130;
+    min-width: 200px;
+    padding: 4px 0;
+    background: #252526;
+    border: 1px solid #454545;
+    border-radius: 5px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  }
+  .mitem {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 12px;
+    border: 0;
+    background: none;
+    color: #c5c8c6;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mitem:hover, .mitem:focus { background: #04395e; outline: none; }
   .note { padding: 8px 12px; color: #8a8a8a; }
   .note.err { color: #e06c75; }
   .body { display: flex; flex: 1; min-height: 0; }

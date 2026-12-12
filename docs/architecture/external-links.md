@@ -1,6 +1,6 @@
 ---
 title: External links (server mode)
-covers: how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, and why Firefox may still show a tab
+covers: how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, and how an incoming link to a folder reveals it in the explorer
 verified: 2026-12-12
 ---
 
@@ -46,3 +46,20 @@ The listener runs in the capture phase so a component that stops propagation can
 ## Firefox may still show a tab
 
 Firefox's `browser.link.open_newwindow.restriction` decides what `window.open` with a features string does. At `0` every `window.open` becomes a tab whatever the page asks for; at `2` (the default) a call with features gets a window. If links open as tabs in Firefox with `openIn: window`, check that preference first.
+
+## Incoming links to a folder
+
+A link into the IDE can name a folder instead of a file. The explorer then expands its ancestors, selects and focuses the folder row and flashes it; no editor tab opens.
+
+| URL | behaviour |
+|---|---|
+| `?folder=<ws>&dir=<rel>` | reveals `<rel>`; preferred, because nothing is probed |
+| `?folder=<ws>&file=<rel>` with no `line` | probed with `GET /api/tree?path=`; a directory is revealed, anything else opens as a file |
+| `?folder=<ws>&file=<rel>&line=N` | always a file |
+| `&dir=` empty or `.` | the workspace root: only shows the explorer |
+
+- `server/web/main.ts` reads `dir` and hands it over like a file link: `tryHandoff()` in `src/lib/link-handoff.ts` carries a `dir` flag, so an IDE tab already open on the same `folder` reveals the folder and the new tab closes itself. The handoff matches on the `folder` value exactly, so a tab booted without `folder=` never answers a link that has one.
+- In the terminal, `follow()` in `TerminalView.svelte` passes the same flag for a same-origin `?dir=` link.
+- `revealAndFocus()` in `src/components/server/FileTree.svelte` waits for the boot replay of expanded folders (`expandedRestored`) before revealing. Without that wait, the replay's own reveal of the active file steals the highlight.
+
+The same reveal backs the command `Reveal Active File in Explorer` (`workbench.files.action.showActiveFileInExplorer`, default key `mod+k r`) and the tab context menu entry `Reveal in Explorer`.

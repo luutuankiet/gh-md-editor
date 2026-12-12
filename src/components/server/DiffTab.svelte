@@ -1,8 +1,11 @@
 <script lang="ts">
   import { eolOf, withEol } from '../../lib/eol';
-  let { repo = '', path = '', staged = false, untracked = false, compare = null, onScratch = undefined, onOpenAtRef = undefined, onOpenFile = undefined, base = '', baseLabel = '', to = '', toLabel = '', viewKey = '' }: {
+  let { repo = '', path = '', from = '', staged = false, untracked = false, compare = null, onScratch = undefined, onOpenAtRef = undefined, onOpenFile = undefined, base = '', baseLabel = '', to = '', toLabel = '', viewKey = '' }: {
     repo?: string;
     path?: string;
+    // Old path when the compare view detected a rename: the base side reads
+    // the file under this name, since that is what it was called there.
+    from?: string;
     // Which tab this diff is hosted in, for the state the tab remembers on its
     // behalf: word wrap, which of the three view modes, and scroll position.
     viewKey?: string;
@@ -83,9 +86,9 @@
   // the file under the same clock icon as the two being read.
   const atRefs = $derived.by(() => {
     if (!onOpenAtRef || compare || untracked || !repo || !path) return [];
-    const out: { ref: string; label: string; incoming: boolean }[] = [];
-    out.push({ ref: base || 'HEAD', label: base ? baseLabel || base.slice(0, 7) : 'HEAD', incoming: false });
-    if (to) out.push({ ref: to, label: toLabel || to.slice(0, 7), incoming: true });
+    const out: { ref: string; label: string; incoming: boolean; rel: string }[] = [];
+    out.push({ ref: base || 'HEAD', label: base ? baseLabel || base.slice(0, 7) : 'HEAD', incoming: false, rel: base && from ? from : path });
+    if (to) out.push({ ref: to, label: toLabel || to.slice(0, 7), incoming: true, rel: path });
     return out;
   });
 
@@ -308,7 +311,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(comparePayload()),
           })
-        : await fetch(`/api/git/diff?${new URLSearchParams({ repo, path, staged: staged ? '1' : '0', untracked: untracked ? '1' : '0', ...(base ? { base } : {}), ...(to ? { to } : {}) })}`);
+        : await fetch(`/api/git/diff?${new URLSearchParams({ repo, path, staged: staged ? '1' : '0', untracked: untracked ? '1' : '0', ...(base ? { base } : {}), ...(to ? { to } : {}), ...(base && from ? { from } : {}) })}`);
       const d = await r.json();
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; hunks = []; sel = []; loading = false; return; }
       error = '';
@@ -506,6 +509,7 @@
     // A pinned base wins; a staged diff measures against HEAD; otherwise the
     // index (falling back to HEAD), which is what makes the view show UNSTAGED
     // work only — the same rule the editor's change gutter follows.
+    if (base && from) return await fetchShow(repo ? `${repo}/${from}` : from, { ref: base });
     return await fetchShow(fullPath, base ? { ref: base } : staged ? { ref: 'HEAD' } : {});
   }
 
@@ -1181,7 +1185,7 @@
             class:incoming={r.incoming}
             title="Open this file as it was at {r.label}"
             aria-label="Open at {r.label}"
-            onclick={() => onOpenAtRef?.(repo, path, r.ref, r.label)}
+            onclick={() => onOpenAtRef?.(repo, r.rel, r.ref, r.label)}
           >&#9719; {r.label}</button>
         {/each}
         {#if canOpenFile}

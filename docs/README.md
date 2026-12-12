@@ -15,6 +15,7 @@ something is implemented.
 
 | page | covers | verified |
 |---|---|---|
+| [Branch compare panel (server mode)](architecture/branch-compare.md) | how the compare sidebar picks its default base, the filterable ref pickers, the commits-in-range list and how a commit opens in the graph tab, and how renames travel from the file list to the diff tab | 2026-12-12 |
 | [dbt support (server mode)](architecture/dbt.md) | what the opt-in dbt features do and how to turn them on, which dbt versions work, the two engines (dbt-core python bridge and Fusion), where each feature lives in the code, its HTTP routes, and the measured speed | 2026-12-09 |
 | [External links (server mode)](architecture/external-links.md) | how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, and how an incoming link to a folder reveals it in the explorer | 2026-12-12 |
 | [Keyboard shortcuts (server mode)](architecture/keybindings.md) | the gh-md-editor.keybindings setting and its entry shape, the cross-OS mod key and the mac field, how entries from several settings files add up, the when-clause subset, where the resolver lives and who reads it, live rebinding of editor keys, the Keyboard Shortcuts tab, and which keys stay fixed and why | 2026-12-12 |

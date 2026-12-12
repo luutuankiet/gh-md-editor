@@ -2844,7 +2844,7 @@ function buildPatch(relPath, hunk, sel, reverse) {
   return `--- a/${relPath}\n+++ b/${relPath}\n${header}\n${body.join('\n')}\n`;
 }
 
-function rawDiff(repoAbs, rel, staged, untracked, base, head) {
+function rawDiff(repoAbs, rel, staged, untracked, base, head, from) {
   const common = ['--no-color', '--no-ext-diff', '-U3'];
   // An untracked file has nothing to diff against, so compare it to /dev/null
   // rather than synthesising a hunk by hand — this also gets binary detection
@@ -2854,10 +2854,14 @@ function rawDiff(repoAbs, rel, staged, untracked, base, head) {
   if (untracked) return git(['diff', '--no-index', ...common, '--', '/dev/null', rel], repoAbs);
   // Both sides pinned: the working tree is out of the picture entirely, which
   // is why every mutation refuses this shape (nothing on disk to patch).
-  if (base && head) return git(['diff', ...common, base, head, '--', rel], repoAbs);
-  // A base ref pins the old side to that commit's tree instead of the index —
+  // `from` is the old path of a rename the compare view detected: both paths
+  // go in the pathspec and -M pairs them, so the hunks are the edit made on
+  // top of the move rather than a whole-file delete plus a whole-file add.
+  const paths = from && from !== rel ? ['-M', '--', from, rel] : ['--', rel];
+  if (base && head) return git(['diff', ...common, base, head, ...paths], repoAbs);
+  // A base ref pins the old side to that commit's tree instead of the index:
   // exactly what the tree-compare view shows.
-  if (base) return git(['diff', ...common, base, '--', rel], repoAbs);
+  if (base) return git(['diff', ...common, base, ...paths], repoAbs);
   return git(['diff', ...common, ...(staged ? ['--cached'] : []), '--', rel], repoAbs);
 }
 
@@ -2984,7 +2988,7 @@ async function apiGitRefs(res, params) {
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
   // One spawn, six NUL-separated fields per ref: the picker wants the same
   // subtitle a log view would show — who moved it, when, and what its tip says.
-  const FIELDS = ['refname:short', 'refname', 'objectname:short', 'authorname', 'committerdate:relative', 'contents:subject'];
+  const FIELDS = ['refname:short', 'refname', 'objectname:short', 'authorname', 'committerdate:relative', 'contents:subject', 'symref:short'];
   const r = git(
     [
       'for-each-ref',
@@ -2998,9 +3002,16 @@ async function apiGitRefs(res, params) {
   );
   if (r.code !== 0) return sendJson(res, 500, { error: r.err || 'git for-each-ref failed' });
   const details = [];
+  // Remote HEAD symrefs (`origin/HEAD -> origin/main`) name the branch the
+  // remote calls its default: the base a PR would target.
+  const remoteHeads = new Map();
   for (const line of r.out.split('\n')) {
     if (!line) continue;
-    const [name, full, sha, author, when, subject] = line.split('\0');
+    const [name, full, sha, author, when, subject, symref] = line.split('\0');
+    if (symref && /^refs\/remotes\/[^/]+\/HEAD$/.test(full)) {
+      remoteHeads.set(full.split('/')[2], symref);
+      continue;
+    }
     // `origin` alone is origin/HEAD's short name — an alias, not a pickable ref.
     if (!name || name === 'origin') continue;
     const kind = full.startsWith('refs/heads/') ? 'local' : full.startsWith('refs/tags/') ? 'tag' : 'remote';
@@ -3009,7 +3020,30 @@ async function apiGitRefs(res, params) {
   // Kept beside `details` because the compare picker wants nothing but names.
   const refs = details.map((d) => d.name);
   const head = git(['rev-parse', '--abbrev-ref', 'HEAD'], abs);
-  return sendJson(res, 200, { refs, details, head: head.code === 0 ? head.out.trim() : '' });
+  const u = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs);
+  const upstream = u.code === 0 ? u.out.trim() : '';
+  // The default compare base is the repo's mainline, never "whichever other
+  // ref moved last": that picks a scratch branch as often as not. Order:
+  // origin's HEAD target, any remote's HEAD target, local main/master, their
+  // origin copies, then the current branch's upstream.
+  const has = new Set(refs);
+  const defaultBase =
+    [
+      remoteHeads.get('origin'),
+      ...remoteHeads.values(),
+      'main',
+      'master',
+      'origin/main',
+      'origin/master',
+      upstream,
+    ].find((x) => x && has.has(x)) ?? '';
+  return sendJson(res, 200, {
+    refs,
+    details,
+    head: head.code === 0 ? head.out.trim() : '',
+    upstream,
+    defaultBase,
+  });
 }
 
 async function apiGitCompare(res, params) {
@@ -3034,14 +3068,43 @@ async function apiGitCompare(res, params) {
     if (mb.code === 0) base = mb.out.trim();
   }
   const d = git(
-    ['diff', '--no-color', '--no-renames', '--name-status', '-z', base, ...(headSha ? [headSha] : []), '--'],
+    ['diff', '--no-color', '-M', '--name-status', '-z', base, ...(headSha ? [headSha] : []), '--'],
     abs,
   );
   if (d.code !== 0) return sendJson(res, 500, { error: d.err || 'git diff failed' });
   const files = [];
   const parts = d.out.split('\0');
-  for (let i = 0; i + 1 < parts.length && parts[i]; i += 2) {
-    files.push({ status: parts[i][0], path: parts[i + 1] });
+  // With -z a rename or copy is three fields (`R087`, old, new); every other
+  // status is two. `from` carries the old path so the diff can read it.
+  for (let i = 0; i + 1 < parts.length && parts[i]; ) {
+    const st = parts[i][0];
+    if ((st === 'R' || st === 'C') && i + 2 < parts.length) {
+      files.push({ status: st, path: parts[i + 2], from: parts[i + 1] });
+      i += 3;
+    } else {
+      files.push({ status: st, path: parts[i + 1] });
+      i += 2;
+    }
+  }
+  // Commits in range, measured against the base ref itself (not the merge
+  // base) so `behind` counts what the base gained since the fork.
+  const tip = headSha || 'HEAD';
+  let ahead = 0;
+  let behind = 0;
+  const lr = git(['rev-list', '--left-right', '--count', `${baseSha}...${tip}`], abs);
+  if (lr.code === 0) [behind, ahead] = lr.out.trim().split(/\s+/).map(Number);
+  const MAX_COMMITS = 200;
+  const commits = [];
+  const lg = git(
+    ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%h%x1f%an%x1f%ar%x1f%s', `${baseSha}..${tip}`],
+    abs,
+  );
+  if (lg.code === 0) {
+    for (const line of lg.out.split('\n')) {
+      if (!line) continue;
+      const [sha, short, author, when, subject] = line.split('\x1f');
+      commits.push({ sha, short, author, when, subject });
+    }
   }
   // Untracked files never show in a ref diff but ARE part of "my tree vs
   // base", so they are appended with the panel's usual U badge. With an
@@ -3058,6 +3121,10 @@ async function apiGitCompare(res, params) {
     head: params.get('head') ?? '',
     resolvedHead: headSha,
     files,
+    ahead,
+    behind,
+    commits,
+    commitsTruncated: ahead > commits.length,
   });
 }
 
@@ -3418,7 +3485,14 @@ async function apiGitDiff(res, params) {
     if (!to) return sendJson(res, 400, { error: 'unknown ref' });
   }
 
-  const d = rawDiff(abs, rel, staged, untracked, base, to);
+  // Old path of a rename; only meaningful against a pinned base.
+  let from;
+  if (params.get('from')) {
+    if (!base) return sendJson(res, 400, { error: 'from requires base' });
+    from = cleanRepoPath(params.get('from'));
+    if (!from) return sendJson(res, 400, { error: 'bad from path' });
+  }
+  const d = rawDiff(abs, rel, staged, untracked, base, to, from);
   if (d.code === -1) return sendJson(res, 500, { error: d.err });
   if (/^Binary files /m.test(d.out) || /^GIT binary patch/m.test(d.out)) {
     return sendJson(res, 200, { path: rel, staged, binary: true, hunks: [] });

@@ -68,7 +68,7 @@
     // `app.js @ v1.2` reads as extension `js @ v1.2` and gets no language.
     fileName?: string;
     // Present on kind === 'diff' tabs: which repo/file/side the tab shows.
-    git?: { repo: string; path: string; staged: boolean; untracked: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string };
+    git?: { repo: string; path: string; from?: string; staged: boolean; untracked: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string };
     // Present on kind === 'diff' tabs opened by a compare command: two
     // arbitrary inputs instead of a git side. Either column can be a path on
     // disk or text that lives in memory only — pasted content, or the buffer of
@@ -79,7 +79,8 @@
     // and the working copy it writes back.
     merge?: { repo: string; path: string };
     // Present on kind === 'graph' tabs: which repository's history to draw.
-    graph?: { repo: string };
+    // nonce re-creates an open graph so it re-reads its remembered commit.
+    graph?: { repo: string; nonce?: number };
     // Present on kind === 'search' tabs (search editor): the query only. The
     // results are re-run from it on every mount, never stored.
     search?: SearchOpts;
@@ -2029,7 +2030,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // A diff tab is keyed by repo+side+path so the staged and working-tree
   // views of the same file are two distinct tabs — exactly like VS Code's
   // "Index vs Working Tree" split.
-  function openDiff(repo: string, file: { path: string; staged: boolean; untracked?: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string }) {
+  function openDiff(repo: string, file: { path: string; from?: string; staged: boolean; untracked?: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string }) {
     // The incoming sha is part of the key: the same file compared into two
     // different commits is two different diffs, not one tab to reuse.
     const key = `gmd-diff:${repo}:${file.base ? `B:${file.base}${file.to ? `:${file.to}` : ''}` : file.staged ? 'S' : 'W'}:${file.path}`;
@@ -2049,7 +2050,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       content: '',
       savedContent: '',
       mtimeMs: 0,
-      git: { repo, path: file.path, staged: file.staged, untracked: !!file.untracked, base: file.base, baseLabel: file.baseLabel, to: file.to, toLabel: file.toLabel },
+      git: { repo, path: file.path, from: file.from, staged: file.staged, untracked: !!file.untracked, base: file.base, baseLabel: file.baseLabel, to: file.to, toLabel: file.toLabel },
     };
     const home = groups.includes(activeGroup) ? activeGroup : groups[0];
     const previewIdx = previewIdxIn(home, tab.kind);
@@ -2206,6 +2207,18 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       await openFile(d.path, { pinned: true });
     } catch (e) {
       window.alert(`Cannot open settings: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // The graph restores its selection from tab view state once, at creation,
+  // so a commit picked elsewhere is written there first and an already-open
+  // graph is re-created (nonce, keyed in the template) to pick it up.
+  function openCommit(repo: string, sha: string) {
+    patchTabView(`gmd-graph:${repo}`, { sha });
+    openGraph(repo);
+    for (const g of groups) {
+      const t = g.tabs.find((x) => x.path === `gmd-graph:${repo}`);
+      if (t?.graph) t.graph = { ...t.graph, nonce: (t.graph.nonce ?? 0) + 1 };
     }
   }
 
@@ -3337,7 +3350,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         <SearchPanel {folder} {rootInfo} onOpen={(p, line, col) => openFile(p, { pinned: false, line, col })} onOpenSide={(p, line, col) => openFileToSide(p, { line, col })} onOpenEditor={(o) => openSearchEditor(o)} />
       </div>
       <div class="side-view" class:hidden={sideView !== 'compare'}>
-        <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
+        <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} onOpenCommit={openCommit} />
       </div>
 
     </aside>
@@ -3519,7 +3532,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                   {:else if at.kind === 'diff' && at.cmp}
                     <DiffTab compare={at.cmp} onScratch={(text) => applyScratch(at, text)} viewKey={at.path} />
                   {:else if at.kind === 'diff' && at.git}
-                    <DiffTab repo={at.git.repo} path={at.git.path} staged={at.git.staged} untracked={at.git.untracked} base={at.git.base ?? ''} baseLabel={at.git.baseLabel ?? ''} to={at.git.to ?? ''} toLabel={at.git.toLabel ?? ''} viewKey={at.path} onOpenAtRef={openFileAtRef} onOpenFile={openRepoFile} />
+                    <DiffTab repo={at.git.repo} path={at.git.path} from={at.git.from ?? ''} staged={at.git.staged} untracked={at.git.untracked} base={at.git.base ?? ''} baseLabel={at.git.baseLabel ?? ''} to={at.git.to ?? ''} toLabel={at.git.toLabel ?? ''} viewKey={at.path} onOpenAtRef={openFileAtRef} onOpenFile={openRepoFile} />
                   {:else if at.kind === 'search' && at.search}
                     <SearchEditorTab
                       search={at.search}
@@ -3536,7 +3549,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                   {:else if at.kind === 'keybindings'}
                     <KeybindingsTab onOpenJson={() => void openSettingsJson('user')} />
                   {:else if at.kind === 'graph' && at.graph}
-                    <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
+                    {#key at.graph.nonce}
+                      <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
+                    {/key}
                   {:else if at.kind === 'merge' && at.merge}
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}

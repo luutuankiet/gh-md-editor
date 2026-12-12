@@ -1,18 +1,29 @@
 <script lang="ts">
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
+  import RefPicker, { type RefInfo } from './RefPicker.svelte';
 
-  let { visible = false, repo = '', onOpenDiff, onOpenFile, onOpenAtRef }: {
+  let { visible = false, repo = '', onOpenDiff, onOpenFile, onOpenAtRef, onOpenCommit }: {
     visible?: boolean;
     // The anchored repository, chosen once in the status bar and handed down.
     repo?: string;
-    onOpenDiff: (repo: string, file: { path: string; staged: boolean; untracked?: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string }) => void;
+    onOpenDiff: (repo: string, file: { path: string; from?: string; staged: boolean; untracked?: boolean; base?: string; baseLabel?: string; to?: string; toLabel?: string }) => void;
     onOpenFile?: (repo: string, rel: string) => void;
     onOpenAtRef?: (repo: string, rel: string, sha: string, label: string) => void;
+    onOpenCommit?: (repo: string, sha: string) => void;
   } = $props();
 
-  interface FileRow { path: string; status: string }
+  // `from` is set on a rename (R) or copy (C): the path on the base side.
+  interface FileRow { path: string; status: string; from?: string }
+  interface CommitRow { sha: string; short: string; author: string; when: string; subject: string }
 
   let refs = $state<string[]>([]);
+  let details = $state<RefInfo[]>([]);
+  let recentPicks = $state<string[]>([]);
+  let commits = $state<CommitRow[]>([]);
+  let ahead = $state(0);
+  let behind = $state(0);
+  let commitsTruncated = $state(false);
+  let commitsOpen = $state(true);
   let head = $state('');
   let base = $state('');
   // The incoming side. '' means the working tree — the historical behaviour,
@@ -20,7 +31,6 @@
   // pinned here both sides are commits, so every diff opened is read-only.
   let incoming = $state('');
   let resolvedHead = $state('');
-  let hashDraft = $state({ base: '', incoming: '' });
   // Merge-base by default — the PR view: only this branch's own work. Direct
   // compares the trees head-on, differences from BOTH sides included.
   let direct = $state(false);
@@ -34,6 +44,14 @@
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
   const baseKey = (r: string) => `ghmd.compareBase:${folder}:${r}`;
   const incomingKey = (r: string) => `ghmd.compareIncoming:${folder}:${r}`;
+  const recentKey = (r: string) => `ghmd.compareRecent:${folder}:${r}`;
+  // The last few refs picked on either side, newest first, per repository.
+  function remember(v: string) {
+    if (!v) return;
+    recentPicks = [v, ...recentPicks.filter((x) => x !== v)].slice(0, 5);
+    try { localStorage.setItem(recentKey(repo), JSON.stringify(recentPicks)); } catch { /* private mode */ }
+  }
+  const recent = $derived([...new Set([head, ...recentPicks].filter((x) => x && x !== 'HEAD'))]);
   // Anything shaped like an abbreviated object name is kept exactly as typed
   // and handed to the server — resolveRef there is the only thing that can
   // actually say whether it names a commit.
@@ -57,7 +75,9 @@
       const d = await r.json();
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; return; }
       refs = d.refs ?? [];
+      details = d.details ?? [];
       head = d.head ?? '';
+      try { recentPicks = JSON.parse(localStorage.getItem(recentKey(repo)) ?? '[]'); } catch { recentPicks = []; }
       let saved = '';
       let savedIn = '';
       try {
@@ -66,7 +86,11 @@
       } catch { /* private mode */ }
       // A remembered sha is never in `refs`; only a remembered BRANCH that has
       // since disappeared should be dropped.
-      base = saved && (refs.includes(saved) || isSha(saved)) ? saved : refs.find((x) => x !== head) ?? refs[0] ?? '';
+      // Otherwise the repo's mainline as the server sees it (origin's HEAD,
+      // then main/master, then upstream). Never "the other ref that moved
+      // last": that is a scratch branch as often as not.
+      const def = d.defaultBase && d.defaultBase !== head ? d.defaultBase : d.upstream && d.upstream !== head ? d.upstream : '';
+      base = saved && (refs.includes(saved) || isSha(saved)) ? saved : def || (refs.find((x) => x !== head) ?? refs[0] ?? '');
       incoming = savedIn && (refs.includes(savedIn) || isSha(savedIn)) ? savedIn : '';
       await refresh();
     } catch (e) {
@@ -81,8 +105,17 @@
       const qs = new URLSearchParams({ repo, base, ...(incoming ? { head: incoming } : {}), ...(direct ? { mode: 'direct' } : {}) });
       const r = await fetch(`/api/git/compare?${qs}`);
       const d = await r.json();
-      if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; files = []; }
-      else { error = ''; files = d.files ?? []; resolved = d.resolved ?? ''; resolvedHead = d.resolvedHead ?? ''; }
+      if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; files = []; commits = []; ahead = behind = 0; }
+      else {
+        error = '';
+        files = d.files ?? [];
+        resolved = d.resolved ?? '';
+        resolvedHead = d.resolvedHead ?? '';
+        commits = d.commits ?? [];
+        ahead = d.ahead ?? 0;
+        behind = d.behind ?? 0;
+        commitsTruncated = !!d.commitsTruncated;
+      }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -92,24 +125,16 @@
   function pickBase(b: string) {
     if (!b) return;
     base = b;
+    remember(b);
     try { localStorage.setItem(baseKey(repo), b); } catch { /* private mode */ }
     void refresh();
   }
 
   function pickIncoming(b: string) {
     incoming = b;
+    remember(b);
     try { localStorage.setItem(incomingKey(repo), b); } catch { /* private mode */ }
     void refresh();
-  }
-
-  // Enter in a hash box commits that value to its side. Nothing is validated
-  // here on purpose — an unknown ref comes back as a 400 with git's own words.
-  function commitHash(side: 'base' | 'incoming', e: KeyboardEvent) {
-    if (e.key !== 'Enter') return;
-    const v = (e.currentTarget as HTMLInputElement).value.trim();
-    if (!v) return;
-    if (side === 'base') pickBase(v); else pickIncoming(v);
-    hashDraft = { ...hashDraft, [side]: '' };
   }
 
   // Only meaningful when both sides are refs: the working tree cannot become a
@@ -133,12 +158,14 @@
   // and the sha, not the label, is what gets read.
   function openAt(f: FileRow, sha: string, label: string) {
     if (!sha) return;
-    onOpenAtRef?.(repo, f.path, sha, label);
+    // The base side of a rename still has the file under its old name.
+    onOpenAtRef?.(repo, sha === resolved && f.from ? f.from : f.path, sha, label);
   }
 
   function open(f: FileRow) {
     onOpenDiff(repo, {
       path: f.path,
+      ...(f.from ? { from: f.from } : {}),
       staged: false,
       untracked: f.status === 'U',
       base: resolved,
@@ -147,10 +174,6 @@
     });
   }
 
-  // A pinned sha is not in `refs`, so it needs its own option or the select
-  // would render blank and silently misreport what is being compared.
-  const baseOptions = $derived(base && !refs.includes(base) ? [base, ...refs] : refs);
-  const incomingOptions = $derived(incoming && !refs.includes(incoming) ? [incoming, ...refs] : refs);
 
   $effect(() => {
     void repo; // track: switching repos refetches refs + files
@@ -248,7 +271,7 @@
       class="filerow"
       role="button"
       tabindex="0"
-      title={f.path}
+      title={f.from ? `${f.from} -> ${f.path}` : f.path}
       style="padding-left: {6 + depth * 14}px"
       onclick={() => open(f)}
       onkeydown={(e) => { if (e.key === 'Enter') open(f); }}
@@ -258,7 +281,7 @@
       {/each}
       <span class="chevron"></span>
       <img class="ficon" alt="" aria-hidden="true" src={fileIconUrl(leafName(f.path))} />
-      <span class="fname">{leafName(f.path)}</span>
+      <span class="fname">{#if f.from}<span class="from">{f.from} &rarr; </span>{/if}{leafName(f.path)}</span>
       <span class="badge" style="color: {color(f.status)}">{f.status}</span>
       <span class="factions">
         {#if onOpenAtRef && f.status !== 'A' && f.status !== 'U'}
@@ -306,34 +329,11 @@
   </div>
   <div class="tcmp-top">
     <span class="sidelbl" title="Base — the side everything is compared against">base</span>
-    <select value={base} onchange={(e) => pickBase(e.currentTarget.value)} title="Base branch / tag / ref to compare against">
-      {#each baseOptions as rf (rf)}
-        <option value={rf}>{rf}</option>
-      {/each}
-    </select>
-    <input
-      class="hash"
-      placeholder="sha…"
-      title="Type a commit hash and press Enter to use it as the base"
-      value={hashDraft.base}
-      onkeydown={(e) => commitHash('base', e)}
-    />
+    <RefPicker value={base} refs={details} {recent} label="Base ref" title="Base branch, tag, ref or commit to compare against" onPick={pickBase} />
   </div>
   <div class="tcmp-top">
     <span class="sidelbl" title="Incoming — the side being compared">into</span>
-    <select value={incoming} onchange={(e) => pickIncoming(e.currentTarget.value)} title="Incoming side. Working tree includes uncommitted changes; pinning a ref makes both sides commits, so the diffs open read-only">
-      <option value="">working tree</option>
-      {#each incomingOptions as rf (rf)}
-        <option value={rf}>{rf}</option>
-      {/each}
-    </select>
-    <input
-      class="hash"
-      placeholder="sha…"
-      title="Type a commit hash and press Enter to use it as the incoming side"
-      value={hashDraft.incoming}
-      onkeydown={(e) => commitHash('incoming', e)}
-    />
+    <RefPicker value={incoming} refs={details} {recent} workingTree label="Incoming ref" title="Incoming side. Working tree includes uncommitted changes; pinning a ref makes both sides commits, so the diffs open read-only" onPick={pickIncoming} />
     <button type="button" class="icon-btn" title="Swap base and incoming" disabled={!incoming} onclick={swapSides}><i class="codicon codicon-arrow-swap" aria-hidden="true"></i></button>
   </div>
   <div class="tcmp-top">
@@ -346,6 +346,37 @@
   {/if}
   {#if error}<div class="tcmp-error">{error}</div>{/if}
   <div class="rows">
+    {#if repo && base && !error && (ahead || behind)}
+      <div
+        class="sect"
+        role="button"
+        tabindex="0"
+        title="Commits on {incoming || head} not on {base}, and how far {base} has moved since"
+        onclick={() => (commitsOpen = !commitsOpen)}
+        onkeydown={(e) => { if (e.key === 'Enter') commitsOpen = !commitsOpen; }}
+      >
+        <span class="chevron">{commitsOpen ? '▾' : '▸'}</span>
+        Commits <span class="dcount">{ahead} ahead, {behind} behind</span>
+      </div>
+      {#if commitsOpen}
+        {#each commits as c (c.sha)}
+          <div
+            class="filerow commitrow"
+            role="button"
+            tabindex="0"
+            title={`${c.sha}\n${c.author}, ${c.when}\n${c.subject}${onOpenCommit ? '\n\nOpen in the commit graph' : ''}`}
+            onclick={() => onOpenCommit?.(repo, c.sha)}
+            onkeydown={(e) => { if (e.key === 'Enter') onOpenCommit?.(repo, c.sha); }}
+          >
+            <span class="sha">{c.short}</span>
+            <span class="subj">{c.subject}</span>
+            <span class="meta">{c.author}, {c.when}</span>
+          </div>
+        {/each}
+        {#if commitsTruncated}<div class="more">first {commits.length} of {ahead} shown</div>{/if}
+      {/if}
+      <div class="sect static">Files <span class="dcount">{files.length}</span></div>
+    {/if}
     {#if loading && !files.length}
       <div class="empty">Loading…</div>
     {:else if !repo || !base}
@@ -375,27 +406,27 @@
     padding: 4px 8px 0;
     align-items: center;
   }
-  .tcmp-top select {
-    flex: 1 1 0;
-    min-width: 0;
-    background: #1e1e1e;
+  .sect {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px 2px;
     color: #c5c8c6;
-    border: 1px solid #404040;
-    border-radius: 4px;
-    font-size: 12px;
-    padding: 2px 4px;
-  }
-  .tcmp-top .hash {
-    flex: 0 1 66px;
-    min-width: 0;
-    background: #1e1e1e;
-    color: #c5c8c6;
-    border: 1px solid #404040;
-    border-radius: 4px;
     font-size: 11px;
-    padding: 2px 4px;
-    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    user-select: none;
   }
+  .sect.static { cursor: default; padding-left: 10px; }
+  .sect .dcount { text-transform: none; font-weight: 400; letter-spacing: 0; }
+  .commitrow { gap: 8px; font-size: 11.5px; }
+  .commitrow .sha { color: #79c0ff; font-family: ui-monospace, 'SF Mono', Menlo, monospace; flex: none; }
+  .commitrow .subj { flex: 0 1 auto; }
+  .commitrow .meta { color: #6e7681; flex: none; }
+  .more { padding: 2px 10px; color: #6e7681; font-size: 11px; }
+  .from { color: #949494; }
   .sidelbl {
     flex: 0 0 26px;
     color: #949494;

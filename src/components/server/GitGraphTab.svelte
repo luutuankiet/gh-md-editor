@@ -439,7 +439,7 @@
   // details header, and a two-step compare (mark one commit as the base, then
   // compare any other against it). The result is drawn in the details pane by
   // the same `/api/git/compare?mode=direct` call the Tree Compare sidebar uses.
-  let menu = $state<{ sha: string; x: number; y: number } | null>(null);
+  let menu = $state<{ sha: string; x: number; y: number; kb?: boolean } | null>(null);
   let marked = $state('');
   type Cmp = { base: string; head: string; files: FileChange[]; error: string; loading: boolean };
   let cmp = $state<Cmp | null>(null);
@@ -451,7 +451,28 @@
   function openMenuAt(sha: string, i: number) {
     const box = rowsEl?.getBoundingClientRect();
     if (!box || !rowsEl) return;
-    menu = { sha, x: box.left + 40, y: box.top + (i + 1) * ROW_H - rowsEl.scrollTop };
+    menu = { sha, x: box.left + 40, y: box.top + (i + 1) * ROW_H - rowsEl.scrollTop, kb: true };
+  }
+  // A menu opened from the keyboard takes focus, so the arrow keys walk its
+  // items and Enter runs one; without this Shift+F10 opens a menu only the
+  // mouse can use.
+  $effect(() => {
+    if (menu?.kb && menuEl) menuEl.querySelector<HTMLElement>('.mitem')?.focus();
+  });
+  function onMenuKey(e: KeyboardEvent) {
+    const items = [...(menuEl?.querySelectorAll<HTMLElement>('.mitem') ?? [])];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (e.key === 'ArrowDown') next = (at + 1) % items.length;
+    else if (e.key === 'ArrowUp') next = (at - 1 + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    else if (e.key === 'Tab') next = at;
+    if (next < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    items[next].focus();
   }
   $effect(() => {
     if (!menu) return;
@@ -460,7 +481,12 @@
       if (e.target instanceof Node && menuEl?.contains(e.target) && e.type !== 'keydown') return;
       // Escape closes the menu and nothing else; the list's own Escape would
       // otherwise close the details pane underneath on the same keypress.
-      if (e instanceof KeyboardEvent) e.stopPropagation();
+      if (e instanceof KeyboardEvent) {
+        e.stopPropagation();
+        // Focus was inside the menu, which is about to go: hand it back to
+        // the list so the arrow keys keep working.
+        if (menuEl?.contains(document.activeElement)) rowsEl?.focus();
+      }
       menu = null;
     };
     window.addEventListener('pointerdown', close, true);
@@ -879,7 +905,7 @@
 {/snippet}
 
 {#if menu}
-  <div class="gmenu" role="menu" bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px">
+  <div class="gmenu" role="menu" tabindex="-1" bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px" onkeydown={onMenuKey}>
     {@render actions(menu.sha, true)}
   </div>
 {/if}

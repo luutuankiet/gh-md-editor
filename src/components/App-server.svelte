@@ -2,6 +2,7 @@
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
   import { openExternal, externalHref, popupFeatures } from '../lib/open-external';
+  import { headingLineForAnchor } from '../lib/markdown';
   import { EditorView } from '@codemirror/view';
   import FileTree from './server/FileTree.svelte';
   import Breadcrumbs from './server/Breadcrumbs.svelte';
@@ -1618,14 +1619,20 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // be one. Either reveals it in the explorer instead of opening a tab. A
   // file= link with no line is checked against the tree listing first, which
   // answers only for a directory; one with a line is always a file.
-  async function openLinked(file: string, lineSpec: string | null, dir = false) {
+  // `anchor` is a heading anchor (`other.md#some-heading` from the preview):
+  // once the file is open, the tab jumps to that heading's line.
+  async function openLinked(file: string, lineSpec: string | null, dir = false, anchor: string | null = null) {
     const ws = folder.replace(/\/+$/, '');
     const rel = file.replace(/^\/+/, '').replace(/\/+$/, '');
     const path = !rel || rel === '.' ? ws : ws ? `${ws}/${rel}` : rel;
-    if (!dir && !lineSpec) dir = !path || await isDirectory(path);
+    if (!dir && !lineSpec && !anchor) dir = !path || await isDirectory(path);
     if (dir) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);
-    void openFile(path, { pinned: true, line, endLine });
+    await openFile(path, { pinned: true, line, endLine });
+    if (!anchor || line) return;
+    const t = groups.flatMap((g) => g.tabs).find((x) => x.path === path);
+    const at = t?.kind === 'md' ? headingLineForAnchor(t.content ?? '', anchor) : null;
+    if (at) void openFile(path, { pinned: true, line: at });
   }
   async function isDirectory(path: string): Promise<boolean> {
     try {
@@ -1673,8 +1680,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let linkFlashTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const onLink = (e: Event) => {
-      const d = (e as CustomEvent).detail as { file?: string; line?: string | null; dir?: boolean } | null;
-      if (d?.file) void openLinked(d.file, d.line ?? null, !!d.dir);
+      const d = (e as CustomEvent).detail as { file?: string; line?: string | null; dir?: boolean; anchor?: string | null } | null;
+      if (d?.file) void openLinked(d.file, d.line ?? null, !!d.dir, d.anchor ?? null);
     };
     window.addEventListener('gmd:open-link', onLink);
     return () => window.removeEventListener('gmd:open-link', onLink);
@@ -3555,7 +3562,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                   {:else if at.kind === 'merge' && at.merge}
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}
-                    <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} />
+                    <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} {folder} />
                   {:else if at.scratch}
                     {@const src = compiledSource(at.path) ?? ''}
                     <div class="compiled-tab">

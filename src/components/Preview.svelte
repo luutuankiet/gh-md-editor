@@ -7,6 +7,7 @@
   import { processMermaid } from '../lib/mermaid';
   import PreviewSearch from './PreviewSearch.svelte';
   import { processGitHubAssets, isGitHubAssetUrl } from '../lib/gh-asset-resolver';
+  import { expandDetailsAncestors } from '../lib/reveal';
   import type { EffectiveTheme, ThemeChoice } from '../lib/theme';
   import ThemeToggle from './ThemeToggle.svelte';
 
@@ -21,6 +22,7 @@
     onThemeToggle,
     onZoomIn,
     onZoomOut,
+    onLinkClick,
   }: {
     html: string;
     host?: HTMLElement | null;
@@ -32,6 +34,10 @@
     onThemeToggle?: () => void;
     onZoomIn?: () => void;
     onZoomOut?: () => void;
+    // A click on a link that is not a `#heading` anchor. Return true when the
+    // host handled it (opened a file in the IDE); the browser then never
+    // follows the href. Without it the link navigates as usual.
+    onLinkClick?: (href: string) => boolean;
   } = $props();
 
   let localHost: HTMLElement | null = $state(null);
@@ -68,9 +74,48 @@
     previewWordTicks = ticks;
   }
 
-  function handlePreviewClick() {
+  function handlePreviewClick(e: MouseEvent) {
     // Single click clears; a double-click fires click first, then re-applies.
     clearWordHighlights();
+    followLink(e);
+  }
+
+  // Links in the rendered markdown. `#heading` scrolls this pane to the
+  // heading (the preview is its own scroller, so the browser's own hash jump
+  // moves nothing). Anything else goes to the host first. An external link
+  // was already taken by the window capture listener in server mode, which
+  // marks the click defaultPrevented. Modified clicks keep their browser
+  // meaning.
+  function followLink(e: MouseEvent) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!a || !localHost?.contains(a) || a.hasAttribute('download')) return;
+    const href = a.getAttribute('href') ?? '';
+    if (href.startsWith('#')) {
+      e.preventDefault();
+      scrollToAnchor(href.slice(1));
+      return;
+    }
+    if (onLinkClick?.(href)) e.preventDefault();
+  }
+
+  function scrollToAnchor(raw: string) {
+    if (!localHost || !raw) return;
+    let id = raw;
+    try { id = decodeURIComponent(raw); } catch { /* keep it raw */ }
+    const esc = (v: string) => CSS.escape(v);
+    const el = localHost.querySelector<HTMLElement>(
+      `[id="${esc(id)}"], [id="${esc(id.toLowerCase())}"], [id="user-content-${esc(id)}"], a[name="${esc(id)}"]`,
+    );
+    if (!el) return;
+    expandDetailsAncestors(el, localHost);
+    // Centred, like an outline jump: at the top it would sit under the
+    // sticky heading stack.
+    el.scrollIntoView({ block: 'center' });
+    el.classList.remove('gmd-flash-highlight');
+    void el.offsetWidth;
+    el.classList.add('gmd-flash-highlight');
+    window.setTimeout(() => el.classList.remove('gmd-flash-highlight'), 1600);
   }
 
   function handlePreviewDblClick() {

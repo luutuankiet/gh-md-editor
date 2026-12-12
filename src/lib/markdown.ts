@@ -75,6 +75,33 @@ md.core.ruler.push('source_line_map', (state) => {
   }
 });
 
+// GitHub's anchor for a heading: lowercase, punctuation dropped, each space a
+// hyphen. `## Third: Part B!` becomes `third-part-b`. A repeated heading gets
+// `-1`, `-2` and so on, so `[x](#notes-1)` reaches the second "Notes".
+export function githubSlug(text: string): string {
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '').replace(/ /g, '-');
+}
+
+// Every heading carries its GitHub anchor as its id, which is what a
+// `[x](#heading)` link in the preview scrolls to.
+md.core.ruler.push('heading_ids', (state) => {
+  const seen = new Map<string, number>();
+  const toks = state.tokens;
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i];
+    if (tok.type !== 'heading_open' || tok.attrGet('id')) continue;
+    const inline = toks[i + 1];
+    const text = (inline?.children ?? [])
+      .filter((c) => c.type === 'text' || c.type === 'code_inline')
+      .map((c) => c.content)
+      .join('');
+    const base = githubSlug(text);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    tok.attrSet('id', n ? `${base}-${n}` : base);
+  }
+});
+
 // v0.7.5 / v0.2.4: render arbitrary XML-like tags (e.g. <active_task>, <vision>,
 // <decisions>) as literal text in the preview, NOT as HTML elements the browser
 // silently swallows. Two leak modes existed before this fix:
@@ -282,6 +309,20 @@ export function parseMarkdown(src: string): string {
     alertInsertions: a.insertions,
     tagInsertions: t.insertions,
   });
+}
+
+/** Source line (1-based) of the heading whose anchor is `slug`, or null. */
+export function headingLineForAnchor(src: string, slug: string): number | null {
+  const a = normalizeAlerts(src);
+  const t = normalizeStandaloneTags(a.normalized);
+  const toks = md.parse(t.normalized, { alertInsertions: a.insertions, tagInsertions: t.insertions });
+  const want = slug.toLowerCase();
+  for (const tok of toks) {
+    if (tok.type !== 'heading_open' || tok.attrGet('id') !== want) continue;
+    const line = Number(tok.attrGet('data-source-line'));
+    return Number.isFinite(line) ? line : null;
+  }
+  return null;
 }
 
 export { md };

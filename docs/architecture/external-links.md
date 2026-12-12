@@ -1,6 +1,6 @@
 ---
 title: External links (server mode)
-covers: how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, and how an incoming link to a folder reveals it in the explorer
+covers: how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
 verified: 2026-12-12
 ---
 
@@ -39,13 +39,30 @@ The terminal's `follow()` still opens a same-origin `?file=` link for this works
 - a plain click;
 - a Ctrl-click or Cmd-click, the gesture people use to mean "open this elsewhere", but only when the setting is `window`. With `tab` these keep the browser's own new-tab behaviour.
 
-It leaves alone: Shift-click and Alt-click, middle-click (that fires `auxclick`, never `click`), clicks a component already called `preventDefault()` on, anchors with `download`, non-http schemes, and same-origin links (in-app `?file=` links, heading anchors, relative `.md` links, ports forwarded on this origin).
+It leaves alone: Shift-click and Alt-click, middle-click (that fires `auxclick`, never `click`), clicks a component already called `preventDefault()` on, anchors with `download`, non-http schemes, and same-origin links (in-app `?file=` links, heading anchors, relative `.md` links, ports forwarded on this origin). Inside the markdown preview the same-origin ones are handled by the preview itself, below.
 
 The listener runs in the capture phase so a component that stops propagation cannot let a click fall through to a plain navigation. Before it existed, a bare anchor in the preview or a hover navigated the IDE tab itself away.
 
 ## Firefox may still show a tab
 
 Firefox's `browser.link.open_newwindow.restriction` decides what `window.open` with a features string does. At `0` every `window.open` becomes a tab whatever the page asks for; at `2` (the default) a call with features gets a window. If links open as tabs in Firefox with `openIn: window`, check that preference first.
+
+## Links inside the markdown preview
+
+The preview's document URL is the IDE page itself, so letting the browser follow a same-origin link in it reloads the whole IDE. `followLink()` in `src/components/Preview.svelte` takes a primary click with no modifier key before that can happen; Ctrl/Cmd/Shift/Alt-clicks keep their browser meaning.
+
+| link | what happens |
+|---|---|
+| `#some-heading` | the preview scrolls to that heading, centred and flashed; the URL does not change |
+| `other.md`, `sub/other.md`, `/docs/x.md` | opens as an editor tab. A relative path resolves against the markdown file, one starting with `/` against the workspace root, as on GitHub |
+| `other.md#heading` | opens the file, then jumps to that heading's line |
+| `?folder=<ws>&file=<path>` for this workspace | opens as an editor tab, same as an incoming link |
+| `?folder=` naming another workspace | `openExternal`, so the new window's boot hands it to any tab already on that workspace |
+| another origin | the window capture listener above, which runs first |
+
+- Every heading carries its GitHub anchor as its `id` (the `heading_ids` rule in `src/lib/markdown.ts`): lowercased, punctuation dropped, spaces to hyphens, a repeat gets `-1`, `-2`. `## Third: Part B!` is `#third-part-b`.
+- A preview scrolls inside its own pane, so the browser's own hash jump moves nothing; that is why the preview handles `#` links itself.
+- The file cases go through `previewLinkTarget()` in `src/lib/preview-links.ts`, then `MarkdownTab.svelte` dispatches `gmd:open-link` with the heading in `anchor`. `openLinked()` in `App-server.svelte` opens the file and finds the heading's line with `headingLineForAnchor()`.
 
 ## Incoming links to a folder
 

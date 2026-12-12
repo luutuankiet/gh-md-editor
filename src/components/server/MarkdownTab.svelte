@@ -14,12 +14,17 @@
   import { EditorView } from '@codemirror/view';
 
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
+  import { previewLinkTarget } from '../../lib/preview-links';
+  import { openExternal } from '../../lib/open-external';
 
   // Three-pane markdown cockpit hosted inside a tab of the server shell.
   // `value` is the tab's document content, owned by App-server.svelte.
-  let { value = $bindable(''), name = '', reveal = null, viewKey = '' }: {
+  let { value = $bindable(''), name = '', reveal = null, viewKey = '', folder = '' }: {
     value?: string;
     name?: string;
+    // The workspace this IDE tab shows; a preview link to a file inside it
+    // opens as an editor tab instead of navigating the browser tab.
+    folder?: string;
     // Which tab this cockpit is hosted in, for the state the tab remembers on
     // its behalf: word wrap, and the scroll position of both panes.
     viewKey?: string;
@@ -345,6 +350,20 @@
       }
     }
   }
+
+  // A link in the preview to a file of this workspace (a relative `other.md`,
+  // `other.md#heading`, or an IDE `?folder=&file=` link) opens it as a tab
+  // here, through the same path an incoming link takes. A `?file=` link for
+  // another workspace opens in a new window, whose boot hands it to any tab
+  // already showing that workspace. Following either href instead reloads
+  // the whole IDE.
+  function handlePreviewLink(href: string): boolean {
+    const t = previewLinkTarget(href, viewKey, folder);
+    if (!t) return false;
+    if (t.kind === 'other-workspace') { openExternal(t.url); return true; }
+    window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file: t.file, line: t.line, dir: t.dir, anchor: t.anchor } }));
+    return true;
+  }
 </script>
 
 <main class="shell">
@@ -387,6 +406,7 @@
         {html}
         bind:host={previewHost}
         onRevealRequest={handlePreviewReveal}
+        onLinkClick={handlePreviewLink}
         breadcrumb={previewBreadcrumb}
         onHeaderJump={handleOutlineJump}
         themeChoice={previewChoice}

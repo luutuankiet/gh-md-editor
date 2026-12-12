@@ -148,6 +148,41 @@ One call site is still unscoped: `src/components/server/MergeTab.svelte:510`
 renders `<CodeTab>` with `gitPath=""` and **no `folder`**, so its lookups fall back
 to `'.'`.
 
+## The git graph: search, paging, keyboard, compare
+
+*verified: 2026-12-12*
+
+The graph tab (`src/components/server/GitGraphTab.svelte`) reads one endpoint,
+`/api/git/log` (`apiGitLog()` in `server/index.mjs`).
+
+- **Search runs in git, not in the browser.** The box parses `message:`,
+  `author:` and `path:` (quoted values allowed; plain text is a message match,
+  and a lone hex word is also tried as a sha). The server passes each value as
+  one argv element (`--grep=<v>`, `--author=<v>`) or after `--` for a path, with
+  `--fixed-strings --regexp-ignore-case`, so `feat(` is literal and no value can
+  become a flag. Values over 500 characters, or a filter git rejects, give 400.
+  A `sha` param pins the matching commit on top of the first page (`shaMatch`).
+- **A path search keeps lanes; message and author searches draw a flat list.**
+  With a path the server adds `--parents`, so `%P` holds rewritten parents and
+  the lanes stay connected. Message and author matches have no rewriting, so
+  the client drops the lanes rather than draw edges to commits not in the list.
+- **Paging is offset-based.** Pages are 400 commits (`PAGE`); the client counts
+  what it fetched and sends it as `skip`, and `--topo-order --all` over the same
+  refs returns the same order, so pages join. Scrolling near the end, walking
+  off it with the keyboard, or the "Load 400 more" row fetches the next page,
+  and the lanes are recomputed over the whole list. A `loadToken` drops a
+  response that a newer search or refresh has replaced.
+- **Keyboard: the list is one tab stop.** Rows are `tabindex="-1"` and the
+  `.rows` listbox owns the keys: arrows, Page Up/Down, Home/End move the
+  selection; Enter opens details, and on an open commit the first file's diff;
+  `/` focuses search; `h` jumps to HEAD; Shift+F10 or the ContextMenu key opens
+  the row menu, which then takes focus and walks with the arrow keys. Escape
+  peels one layer: menu, then compare, then details.
+- **Compare is drawn in the graph's own details pane.** "Select for Compare"
+  marks a base (badge on the row, pill in the header); "Compare with Selected"
+  or "Compare with HEAD" calls `/api/git/compare?mode=direct` and shows the file
+  tree there, with a swap button. A file click opens a diff of base and head.
+
 ## The general rule
 
 The server owns normalisation. When a filesystem concept has more shapes than the

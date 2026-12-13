@@ -524,6 +524,25 @@ export const SETTINGS: SettingDef[] = [
     overrides: 'markdown.preview.fontSize',
     desc: 'Markdown › Preview: Font Size for this editor only. Wins over markdown.preview.fontSize and leaves VS Code alone.',
   },
+  {
+    key: 'gh-md-editor.markdown.pasteImage.folder',
+    cat: 'Gh-md-editor › Markdown',
+    title: 'Paste Image Folder',
+    type: 'string',
+    default: 'assets/${documentBaseName}',
+    desc: 'Where an image pasted or dropped into a markdown file is saved, relative to that file. ${documentBaseName} is the file name without .md, so notes/plan.md saves into notes/assets/plan/.',
+  },
+  {
+    key: 'gh-md-editor.markdown.pasteImage.width',
+    cat: 'Gh-md-editor › Markdown',
+    title: 'Paste Image Width',
+    type: 'number',
+    int: true,
+    min: 0,
+    max: 10000,
+    default: 0,
+    desc: 'Width in pixels given to a pasted or dropped image. 0 inserts plain ![image](path); any other value inserts <img src="path" alt="image" width="N">, which renders sized on GitHub and in VS Code.',
+  },
   // Git
   {
     key: 'git.blame.editorDecoration.enabled',

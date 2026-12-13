@@ -60,6 +60,19 @@ export function previewLinkTarget(href: string, tabPath: string, folder: string)
   // A path, as on GitHub: relative to the markdown file, or from the
   // workspace root when it starts with `/`.
   const base = href.startsWith('/') ? (ws || '') + '/' : '/' + tabPath.replace(/^\/+/, '');
+  const r = resolveHref(href, base);
+  if (!r) return null;
+  const { line, anchor } = splitHash(r.hash);
+  return { kind: 'file', file: relativeTo(ws, r.abs), line, dir: r.dir, anchor };
+}
+
+/**
+ * The path a relative or root-relative `href` names, resolved the way a
+ * browser resolves a link: against `base`, a `/`-rooted file or folder path
+ * (a trailing `/` marks a folder). `..` never climbs above `/`. Shared by
+ * preview links and preview images, so both read a path the same way.
+ */
+export function resolveHref(href: string, base: string): { abs: string; dir: boolean; hash: string } | null {
   let u: URL;
   try {
     u = new URL(href.startsWith('/') ? href.replace(/^\/+/, '') : href, 'http://gmd.invalid' + encodeURI(base).replace(/[?#]/g, encodeURIComponent));
@@ -68,6 +81,5 @@ export function previewLinkTarget(href: string, tabPath: string, folder: string)
   try { abs = decodeURIComponent(abs); } catch { /* keep it encoded */ }
   const dir = abs.length > 1 && abs.endsWith('/');
   abs = norm(abs) || '/';
-  const { line, anchor } = splitHash(u.hash);
-  return { kind: 'file', file: relativeTo(ws, abs), line, dir, anchor };
+  return { abs, dir, hash: u.hash };
 }

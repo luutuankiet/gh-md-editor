@@ -16,6 +16,9 @@
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
   import { previewLinkTarget } from '../../lib/preview-links';
   import { openExternal } from '../../lib/open-external';
+  import { rewritePreviewImages, locateImage, resizeImageText } from '../../lib/md-images';
+  import { imagePaste } from '../../lib/md-image-paste';
+  import { setting } from '../../lib/settings-schema.svelte';
 
   // Three-pane markdown cockpit hosted inside a tab of the server shell.
   // `value` is the tab's document content, owned by App-server.svelte.
@@ -63,7 +66,10 @@
   }
 
   let doc = $state(untrack(() => value));
-  let html = $state(untrack(() => parseMarkdown(doc)));
+  // Relative images load through the server's raw-file route; the original
+  // src stays on the tag as data-md-src for the size toolbar.
+  const render = (md: string) => rewritePreviewImages(parseMarkdown(md), viewKey, folder);
+  let html = $state(untrack(() => render(doc)));
   // Pane ratios are a workspace preference, not a per-file one: resize once and
   // every markdown file opened afterwards inherits the layout. Keyed by the
   // workspace anchor so separate folders keep separate layouts.
@@ -97,13 +103,25 @@
   // peek in code tabs only say why nothing happens here.
   let notice = $state('');
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showNotice(msg: string, ms = 3000) {
+    notice = msg;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { notice = ''; }, ms);
+  }
   function onPaneKey(e: KeyboardEvent) {
     if (e.key !== 'F12' || !e.shiftKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    notice = 'Find All References needs a language server for this file';
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice = ''; }, 3000);
+    showNotice('Find All References needs a language server for this file');
   }
+
+  // Paste or drop an image into the source pane: saved next to this file,
+  // then referenced where it landed.
+  const pasteImage = imagePaste({
+    docPath: () => viewKey,
+    folderSetting: () => setting<string>('gh-md-editor.markdown.pasteImage.folder'),
+    width: () => setting<number>('gh-md-editor.markdown.pasteImage.width'),
+    notice: (msg) => showNotice(msg, 5000),
+  });
   let previewHost: HTMLElement | null = $state(null);
   let showShortcuts = $state(false);
 
@@ -221,7 +239,7 @@
     }
     if (parseTimer) clearTimeout(parseTimer);
     parseTimer = setTimeout(() => {
-      html = parseMarkdown(current);
+      html = render(current);
     }, 80);
     return () => {
       if (parseTimer) clearTimeout(parseTimer);
@@ -326,6 +344,98 @@
     };
   });
 
+  // --- Image size toolbar ---
+  // Hovering a preview image offers S / M / L / Full. A click rewrites that
+  // image's source token in one edit, so one undo puts it back.
+  const SIZES: { label: string; width: number | null }[] = [
+    { label: 'S', width: 320 },
+    { label: 'M', width: 480 },
+    { label: 'L', width: 720 },
+    { label: 'Full', width: null },
+  ];
+  let sizeImg = $state<HTMLImageElement | null>(null);
+  let sizeAt = $state({ top: 0, left: 0 });
+  let sizeCurrent = $state<string | null>(null);
+  let sizeHideTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function imgSource(img: HTMLImageElement): string {
+    return img.dataset.mdSrc ?? img.dataset.ghOriginalSrc ?? img.getAttribute('src') ?? '';
+  }
+  function hideSizeBar(delay = 150) {
+    clearTimeout(sizeHideTimer);
+    sizeHideTimer = setTimeout(() => { sizeImg = null; }, delay);
+  }
+  function keepSizeBar() {
+    clearTimeout(sizeHideTimer);
+  }
+  $effect(() => {
+    const ph = previewHost;
+    if (!ph) return;
+    const over = (e: MouseEvent) => {
+      const img = (e.target as HTMLElement | null)?.closest?.('article.markdown-body img') as HTMLImageElement | null;
+      if (!img || !ph.contains(img)) return;
+      keepSizeBar();
+      const r = img.getBoundingClientRect();
+      if (r.width < 24 || r.height < 16) return;
+      const host = ph.getBoundingClientRect();
+      sizeAt = { top: Math.max(r.top, host.top) + 6, left: Math.min(r.right, host.right) - 6 };
+      sizeCurrent = img.getAttribute('width');
+      sizeImg = img;
+    };
+    const out = (e: MouseEvent) => {
+      if (!sizeImg) return;
+      const to = e.relatedTarget as Node | null;
+      if (to && (to === sizeImg || (to as HTMLElement).closest?.('.img-size-bar'))) return;
+      hideSizeBar();
+    };
+    const scroll = () => { if (sizeImg) hideSizeBar(0); };
+    ph.addEventListener('mouseover', over);
+    ph.addEventListener('mouseout', out);
+    ph.addEventListener('scroll', scroll, { passive: true });
+    return () => {
+      ph.removeEventListener('mouseover', over);
+      ph.removeEventListener('mouseout', out);
+      ph.removeEventListener('scroll', scroll);
+      clearTimeout(sizeHideTimer);
+    };
+  });
+
+  // Which source token the hovered image came from: the source line of the
+  // nearest block above it, and how many images with the same src sit between
+  // that block's start and this one. A raw <img> block has no line of its own,
+  // so the block above it anchors it instead.
+  function imageAnchor(img: HTMLImageElement, ph: HTMLElement): { line: number; nth: number } {
+    const src = imgSource(img);
+    let line = 1;
+    let nth = 0;
+    for (const el of ph.querySelectorAll<HTMLElement>('[data-source-line], img')) {
+      if (el === img) break;
+      if (el.tagName === 'IMG') {
+        if (imgSource(el as HTMLImageElement) === src) nth++;
+        continue;
+      }
+      const ln = Number(el.dataset.sourceLine);
+      if (Number.isFinite(ln) && ln > 0) { line = ln; nth = 0; }
+    }
+    return { line, nth };
+  }
+
+  function applySize(width: number | null) {
+    const img = sizeImg;
+    const ph = previewHost;
+    const ev = editorView;
+    if (!img || !ph || !ev) return;
+    const { line, nth } = imageAnchor(img, ph);
+    const text = ev.state.doc.toString();
+    const tok = locateImage(text, line, imgSource(img), nth);
+    if (!tok) { showNotice('Could not find this image in the source'); return; }
+    const original = text.slice(tok.from, tok.to);
+    const next = resizeImageText(tok, original, width);
+    sizeImg = null;
+    if (next === original) return;
+    ev.dispatch({ changes: { from: tok.from, to: tok.to, insert: next }, userEvent: 'input' });
+  }
+
   function handleEditorReveal(line: number) {
     if (previewHost) revealPreview(previewHost, line);
   }
@@ -398,6 +508,7 @@
         themeChoice={editorChoice}
         effectiveTheme={editorEffective}
         onThemeToggle={cycleEditor}
+        extraExtensions={[pasteImage]}
       />
     </div>
     <Splitter bind:pct={splitPct} />
@@ -432,6 +543,27 @@
 
 <ShortcutsDialog bind:open={showShortcuts} />
 
+{#if sizeImg}
+  <div
+    class="img-size-bar theme-{previewEffective}"
+    style="top: {sizeAt.top}px; left: {sizeAt.left}px;"
+    role="toolbar"
+    aria-label="Image size"
+    tabindex="-1"
+    onmouseenter={keepSizeBar}
+    onmouseleave={() => hideSizeBar()}
+  >
+    {#each SIZES as s (s.label)}
+      <button
+        type="button"
+        class:active={s.width === null ? sizeCurrent === null : sizeCurrent === String(s.width)}
+        title={s.width === null ? 'Full width: plain markdown image' : `Width ${s.width}px`}
+        onclick={() => applySize(s.width)}
+      >{s.label}{#if s.width !== null}<span class="px">{s.width}</span>{/if}</button>
+    {/each}
+  </div>
+{/if}
+
 {#if notice}
   <div class="notice">{notice}</div>
 {/if}
@@ -451,6 +583,44 @@
     z-index: 120;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
+  /* Image size toolbar: same glass look as the preview's own corner buttons. */
+  .img-size-bar {
+    position: fixed;
+    transform: translateX(-100%);
+    z-index: 110;
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid rgba(208, 215, 222, 0.7);
+    border-radius: 6px;
+    background: rgba(246, 248, 250, 0.92);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  }
+  .img-size-bar button {
+    height: 22px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: #1f2328;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .img-size-bar button:hover { background: rgba(208, 215, 222, 0.7); }
+  .img-size-bar button.active { background: rgba(9, 105, 218, 0.15); color: #0969da; }
+  .img-size-bar .px { opacity: 0.6; font-size: 11px; }
+  .img-size-bar.theme-dark {
+    background: rgba(22, 27, 34, 0.92);
+    border-color: rgba(48, 54, 61, 0.7);
+  }
+  .img-size-bar.theme-dark button { color: #c9d1d9; }
+  .img-size-bar.theme-dark button:hover { background: rgba(48, 54, 61, 0.8); }
+  .img-size-bar.theme-dark button.active { background: rgba(56, 139, 253, 0.2); color: #58a6ff; }
   .shell {
     display: flex;
     flex-direction: row;

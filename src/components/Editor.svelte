@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap } from '@codemirror/view';
-  import { EditorState, EditorSelection, Compartment } from '@codemirror/state';
+  import { EditorState, EditorSelection, Compartment, type Extension } from '@codemirror/state';
   import { history, historyKeymap, defaultKeymap, indentWithTab, selectParentSyntax } from '@codemirror/commands';
   import { indentOnInput, bracketMatching, syntaxTree } from '@codemirror/language';
   import { searchKeymap, search, getSearchQuery, searchPanelOpen } from '@codemirror/search';
@@ -38,6 +38,7 @@
     onZoomOut,
     viewKey = '',
     ruler = false,
+    extraExtensions = [],
   }: {
     value?: string;
     view?: EditorView | null;
@@ -56,6 +57,10 @@
     // tick rail. Server mode only: its CSS lives in server/web/scrollbars.css,
     // which the standalone and extension builds do not load.
     ruler?: boolean;
+    // Host-supplied CodeMirror extensions, read once when the editor is built.
+    // Listed first so their DOM handlers (paste, drop) run before the
+    // built-in ones. Empty everywhere except the server-mode markdown tab.
+    extraExtensions?: Extension[];
   } = $props();
 
   // Double-click word matches on the ruler, as in the code editor.
@@ -377,6 +382,7 @@
     const state = EditorState.create({
       doc: initialDoc,
       extensions: [
+        ...untrack(() => extraExtensions),
         history(),
         lineNumbers(),
         drawSelection(),

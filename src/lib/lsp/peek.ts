@@ -234,6 +234,7 @@ class Peek {
       parent: left,
       state: EditorState.create({ doc: '' }),
     });
+    this.followWrap();
     this.renderList();
     void this.select(st.sel, false);
   }
@@ -302,6 +303,28 @@ class Peek {
 
   private ls: { conn: Conn; uri: string } | null = null;
   private lspSlot = new Compartment();
+  private wrapSlot = new Compartment();
+  private wrapWatch: MutationObserver | null = null;
+  private wrapped = false;
+
+  private outerWraps(): boolean {
+    return this.outer.contentDOM.classList.contains('cm-lineWrapping');
+  }
+
+  // Word wrap is the tab's: Alt+Z, the palette command and the setting all
+  // reconfigure the outer editor, which shows as its content class. Reading
+  // that only when the peek opened left the peek stuck on whatever the tab had
+  // then, with no way to flip it.
+  private followWrap() {
+    this.wrapped = this.outerWraps();
+    this.wrapWatch = new MutationObserver(() => {
+      const on = this.outerWraps();
+      if (on === this.wrapped || !this.inner) return;
+      this.wrapped = on;
+      this.inner.dispatch({ effects: this.wrapSlot.reconfigure(on ? EditorView.lineWrapping : []) });
+    });
+    this.wrapWatch.observe(this.outer.contentDOM, { attributes: true, attributeFilter: ['class'] });
+  }
   private lspSeq = 0;
 
   // Hover, completion and the references lens for the file in the left pane,
@@ -556,8 +579,8 @@ class Peek {
       // .cm-line below it, these included, so this pane draws its own.
       prefsExtensions(langId),
       indentExtensions(langId, doc),
-      // Wrapped when the editor it hangs in is.
-      this.outer.contentDOM.classList.contains('cm-lineWrapping') ? EditorView.lineWrapping : [],
+      // Wrapped when the editor it hangs in is, and kept in step with it.
+      this.wrapSlot.of(this.outerWraps() ? EditorView.lineWrapping : []),
       this.spec.theme,
       editingTheme,
       innerTheme,
@@ -660,6 +683,8 @@ class Peek {
   destroy() {
     this.seq++;
     this.lspSeq++;
+    this.wrapWatch?.disconnect();
+    this.wrapWatch = null;
     this.inner?.destroy();
     this.inner = null;
   }

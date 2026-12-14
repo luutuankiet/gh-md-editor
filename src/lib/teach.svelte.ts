@@ -54,8 +54,11 @@ export function startEvents() {
 // Canvas confetti, no dependency: a burst of rectangles under gravity that
 // removes its own canvas when the last piece falls off screen.
 export function confetti() {
-  if (typeof document === 'undefined') return;
+  // A hidden tab never runs animation frames, so the burst would freeze on
+  // screen until the tab is shown; skip it there.
+  if (typeof document === 'undefined' || document.hidden) return;
   const canvas = document.createElement('canvas');
+  setTimeout(() => canvas.remove(), 6000);
   canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:10000';
   const dpr = window.devicePixelRatio || 1;
   canvas.width = window.innerWidth * dpr;

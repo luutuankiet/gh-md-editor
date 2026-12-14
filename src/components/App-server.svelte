@@ -2579,6 +2579,7 @@
     <button
       type="button"
       class="check-solution"
+      style:bottom={layout.showBottom ? `${layout.bottomH + 40}px` : undefined}
       title="Ask the grader to review this exercise"
       onclick={() => window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: activeExerciseDir, name: activeExerciseDir.split('/').pop() } }))}
     >Check solution</button>

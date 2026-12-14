@@ -5,7 +5,13 @@
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
   // Every session's xterm stays mounted (CSS-hidden) so switching costs
   // nothing and running output keeps streaming in the background.
-  let { visible = true }: { visible?: boolean } = $props();
+  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal' }: {
+    visible?: boolean;
+    // 'chat' keeps chat sessions out of the plain terminal list, and back.
+    ns?: string;
+    autoSpawn?: boolean;
+    label?: string;
+  } = $props();
 
   // Shells start in the workspace the session is anchored to, not the server's
   // launch directory — same anchor the explorer and git panel read.
@@ -99,7 +105,7 @@
   // first session in registry order is how a command lands in another repo.
   async function boot(autoSpawn = true) {
     try {
-      const { terminals } = await api('/api/terminals');
+      const { terminals } = await api(`/api/terminals${ns ? `?ns=${encodeURIComponent(ns)}` : ''}`);
       terms = terminals ?? [];
       const mine = terms.filter((t) => owns(t.cwd ?? ''));
       if (mine.length > 0) activeId = mine[0].id;
@@ -116,11 +122,17 @@
   let bootOnce: Promise<void> | null = null;
   const ensureBooted = (autoSpawn = true) => (bootOnce ??= boot(autoSpawn));
 
-  async function spawn(cwd?: string) {
+  async function spawn(cwd?: string, extra: { resume?: string; label?: string } = {}) {
     try {
       error = null;
       const target = cwd ?? folder;
-      const t = await api(`/api/terminals${target ? `?cwd=${encodeURIComponent(target)}` : ''}`, { method: 'POST' });
+      const q = new URLSearchParams();
+      if (target) q.set('cwd', target);
+      if (ns) q.set('ns', ns);
+      if (extra.resume) q.set('resume', extra.resume);
+      if (extra.label) q.set('label', extra.label);
+      const qs = q.toString();
+      const t = await api(`/api/terminals${qs ? `?${qs}` : ''}`, { method: 'POST' });
       terms = [...terms, t];
       activeId = t.id;
     } catch (e) {
@@ -155,7 +167,7 @@
   // for the life of the page so sessions survive a toggle, which meant every
   // workspace tab used to open a shell at load whether or not anyone asked.
   $effect(() => {
-    if (visible) ensureBooted();
+    if (visible) ensureBooted(autoSpawn);
   });
 
   // Ctrl/Cmd+Shift+` — new terminal, VS Code's binding. Dispatched by the app
@@ -163,18 +175,20 @@
   $effect(() => {
     // "Open new terminal here" rides the same event with a cwd detail.
     const onNew = async (e: Event) => {
-      const cwd = (e as CustomEvent).detail?.cwd;
+      const d = (e as CustomEvent).detail ?? {};
       await ensureBooted(false);
-      spawn(cwd);
+      spawn(d.cwd, { resume: d.resume, label: d.label });
     };
-    window.addEventListener('gmd:new-terminal', onNew);
-    return () => window.removeEventListener('gmd:new-terminal', onNew);
+    // A chat panel answers "start a chat" instead of "new terminal".
+    const evName = ns === 'chat' ? 'gmd:new-chat' : 'gmd:new-terminal';
+    window.addEventListener(evName, onNew);
+    return () => window.removeEventListener(evName, onNew);
   });
 </script>
 
 <div class="tpanel">
   <div class="tbar">
-    <span class="tbar-label">Terminal</span>
+    <span class="tbar-label">{label}</span>
     {#if terms.length > 0}
       <span class="tbar-sub">{terms.length} session{terms.length === 1 ? '' : 's'}</span>
     {/if}
@@ -203,8 +217,8 @@
       {/each}
       {#if terms.length === 0 && booted}
         <div class="tempty">
-          <span>{error ?? 'no terminal sessions'}</span>
-          <button type="button" onclick={() => spawn()}>New Terminal</button>
+          <span>{error ?? (ns === 'chat' ? 'no chat sessions' : 'no terminal sessions')}</span>
+          <button type="button" onclick={() => spawn()}>{ns === 'chat' ? 'New Chat' : 'New Terminal'}</button>
         </div>
       {/if}
     </div>

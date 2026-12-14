@@ -3329,7 +3329,7 @@ const SETTINGS_DEFAULTS = {
   'chat.command': 'claude',
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'exercises.enabled': false,
-  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--output-format', 'stream-json', '--verbose'],
+  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.graderPrompt': '',
 };
 

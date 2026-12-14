@@ -72,7 +72,7 @@
 
   // Which view the left sidebar shows. Both stay mounted (CSS-hidden) so the
   // explorer keeps its expanded folders and search keeps its results.
-  let sideView = $state<'explorer' | 'search' | 'compare'>('explorer');
+  let sideView = $state<'explorer' | 'search' | 'compare' | 'exercises'>('explorer');
 
   // Outline lives as a collapsible section at the bottom of the explorer, VS
   // Code style. Collapsed by default; the choice is remembered per workspace.
@@ -94,7 +94,7 @@
   let revealSeq = 0;
 
   // Which view the bottom panel shows; the terminal keeps running when hidden.
-  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp'>('terminal');
+  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'chat'>('terminal');
 
   // ---- Quick open: centred modal, Ctrl/Cmd+Shift+F files, Ctrl/Cmd+Shift+X commands ----
   let qoQuery = $state('');
@@ -861,6 +861,10 @@
   import { estimateTokens } from '../lib/token-estimate';
   import type { QoItem } from '../lib/quickopen';
   import TerminalPanel from './server/TerminalPanel.svelte';
+  import ExercisesPanel from './server/ExercisesPanel.svelte';
+  import GradeDialog from './server/GradeDialog.svelte';
+  import ChatPanel from './server/ChatPanel.svelte';
+  import { teach, loadSettings, startEvents, confetti, exerciseDirOf } from '../lib/teach.svelte';
   import SearchPanel from './server/SearchPanel.svelte';
   import PortsPanel from './server/PortsPanel.svelte';
   import LspPanel from './server/LspPanel.svelte';
@@ -1129,8 +1133,8 @@
       nextGroupId = Math.max(...restored.map((g) => g.id)) + 1;
       activeGroupId = restored.some((g) => g.id === snap.activeGroupId) ? snap.activeGroupId : restored[0].id;
     }
-    if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare') sideView = snap.sideView;
-    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp') bottomView = snap.bottomView;
+    if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare' || snap.sideView === 'exercises') sideView = snap.sideView;
+    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'chat') bottomView = snap.bottomView;
     sessionRestored = true;
   }
   void restoreSession();
@@ -1952,7 +1956,7 @@
 
   // Activity-bar click: switch view, or collapse the sidebar when the current
   // view is clicked again — VS Code's behaviour.
-  function pickSide(v: 'explorer' | 'search' | 'compare') {
+  function pickSide(v: 'explorer' | 'search' | 'compare' | 'exercises') {
     if (layout.showLeft && sideView === v) {
       layout.showLeft = false;
       return;
@@ -1964,6 +1968,34 @@
 
   // Explorer context menu → spawn a shell cd'd into that folder. Reveal the
   // panel first so the new tab is visible when it lands.
+  // Teaching features (opt-in via settings): load settings, open the events
+  // socket, and turn server-pushed effects into confetti or a short shake.
+  let shaking = $state(false);
+  $effect(() => {
+    void loadSettings();
+    startEvents();
+    const onEffect = (e: Event) => {
+      const kind = (e as CustomEvent).detail?.kind;
+      if (kind === 'confetti') confetti();
+      else if (kind === 'shake') {
+        shaking = false;
+        requestAnimationFrame(() => { shaking = true; setTimeout(() => { shaking = false; }, 600); });
+      }
+    };
+    // "Start a chat" from the grading dialog: reveal the Chat tab first, so
+    // the session lands somewhere visible.
+    const onChat = () => { layout.showBottom = true; bottomView = 'chat'; };
+    window.addEventListener('gmd:effect', onEffect);
+    window.addEventListener('gmd:new-chat', onChat);
+    return () => {
+      window.removeEventListener('gmd:effect', onEffect);
+      window.removeEventListener('gmd:new-chat', onChat);
+    };
+  });
+  const activeExerciseDir = $derived(
+    teach.settings['exercises.enabled'] && activeTab && !activeTab.path.includes(':') ? exerciseDirOf(activeTab.path) : null,
+  );
+
   function newTerminalAt(cwd: string) {
     layout.showBottom = true;
     bottomView = 'terminal';
@@ -2174,7 +2206,7 @@
     onpick={qoPickItem}
     oninput={() => void qoSearch()}
   />
-  <div class="body">
+  <div class="body" class:shake={shaking}>
     <nav class="activitybar">
       <button
         type="button"
@@ -2200,6 +2232,16 @@
       >
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 4.9a2 2 0 1 0-1.2 0v6.2a2 2 0 1 0 1.2 0zM4 13.8a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6zm0-9.9a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6zm8 7.2V6.9a2.4 2.4 0 0 0-2.4-2.4H8.3l1.3-1.3-.9-.9-2.8 2.8 2.8 2.8.9-.9-1.3-1.3h1.3c.7 0 1.2.5 1.2 1.2v4.2a2 2 0 1 0 1.2 0zm-.6 2.7a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6z"/></svg>
       </button>
+      {#if teach.settings['exercises.enabled']}
+        <button
+          type="button"
+          class:on={layout.showLeft && sideView === 'exercises'}
+          title="Exercises"
+          onclick={() => pickSide('exercises')}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2zm1.3 1.3v9.4h9.4V3.3zm1.9 4.6.9-.9 1.6 1.6 3.4-3.4.9.9-4.3 4.3z" /></svg>
+        </button>
+      {/if}
     </nav>
     <aside class="sidebar" class:hidden={!layout.showLeft} style="flex-basis: {layout.leftW}px">
       <!-- Both views stay mounted: remounting the explorer would collapse every
@@ -2329,6 +2371,11 @@
       <div class="side-view" class:hidden={sideView !== 'compare'}>
         <TreeComparePanel visible={layout.showLeft && sideView === 'compare'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
       </div>
+      {#if teach.settings['exercises.enabled']}
+        <div class="side-view" class:hidden={sideView !== 'exercises'}>
+          <ExercisesPanel {folder} visible={layout.showLeft && sideView === 'exercises'} onOpen={openFile} />
+        </div>
+      {/if}
 
     </aside>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -2473,6 +2520,9 @@
           <button type="button" class:on={bottomView === 'problems'} onclick={() => { bottomView = 'problems'; }}>Problems</button>
           <button type="button" class:on={bottomView === 'ports'} onclick={() => { bottomView = 'ports'; }}>Ports</button>
           <button type="button" class:on={bottomView === 'lsp'} onclick={() => { bottomView = 'lsp'; }}>Language Servers</button>
+          {#if teach.settings['chat.enabled']}
+            <button type="button" class:on={bottomView === 'chat'} onclick={() => { bottomView = 'chat'; }}>Chat</button>
+          {/if}
         </div>
         <!-- Both stay mounted: hiding the terminal must not kill the shell. -->
         <div class="panel-view" class:hidden={bottomView !== 'terminal'}>
@@ -2487,6 +2537,11 @@
         <div class="panel-view" class:hidden={bottomView !== 'lsp'}>
           <LspPanel visible={layout.showBottom && bottomView === 'lsp'} folder={folder} />
         </div>
+        {#if teach.settings['chat.enabled']}
+          <div class="panel-view" class:hidden={bottomView !== 'chat'}>
+            <ChatPanel visible={layout.showBottom && bottomView === 'chat'} />
+          </div>
+        {/if}
       </section>
     </main>
     <!-- Kept mounted when hidden: remounting would drop repo selection and
@@ -2519,6 +2574,15 @@
   />
 </div>
 
+  <GradeDialog />
+  {#if activeExerciseDir}
+    <button
+      type="button"
+      class="check-solution"
+      title="Ask the grader to review this exercise"
+      onclick={() => window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: activeExerciseDir, name: activeExerciseDir.split('/').pop() } }))}
+    >Check solution</button>
+  {/if}
 {#if saveAs}
   <SaveAsModal
     root={rootInfo}
@@ -2659,6 +2723,30 @@
     display: flex;
     flex-direction: row;
   }
+  /* "Almost there": a soft nudge, not an alarm. */
+  .body.shake { animation: gmd-shake 0.5s ease-in-out; }
+  @keyframes gmd-shake {
+    20% { transform: translateX(-6px); }
+    40% { transform: translateX(5px); }
+    60% { transform: translateX(-3px); }
+    80% { transform: translateX(2px); }
+  }
+  .check-solution {
+    position: fixed;
+    right: 24px;
+    bottom: 40px;
+    z-index: 50;
+    padding: 7px 16px;
+    border: 1px solid #2ea043;
+    border-radius: 18px;
+    background: #238636;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  }
+  .check-solution:hover { background: #2ea043; }
   .sidebar {
     flex: 0 0 auto;
     min-width: 0;

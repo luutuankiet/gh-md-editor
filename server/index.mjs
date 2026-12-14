@@ -1532,7 +1532,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/git/blame' && req.method === 'GET') return await apiGitBlame(res, url.searchParams);
     if (url.pathname === '/api/git/action' && req.method === 'POST') return await apiGitAction(req, res);
     if (url.pathname === '/api/terminals' && req.method === 'GET') {
-      return sendJson(res, 200, { terminals: [...sessions.values()].map(sessionInfo) });
+      // Chat terminals live in their own namespace so the Terminal tab never lists them.
+      const ns = url.searchParams.get('ns') ?? '';
+      return sendJson(res, 200, { terminals: [...sessions.values()].filter((s) => s.ns === ns).map(sessionInfo) });
     }
     if (url.pathname === '/api/terminals' && req.method === 'POST') {
       // "Open new terminal here": optional workspace-relative cwd.
@@ -1540,6 +1542,17 @@ const server = http.createServer(async (req, res) => {
       const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
       if (cwdRel && !cwdAbs) return sendJson(res, 400, { error: 'cwd escapes root' });
       try {
+        if (url.searchParams.get('ns') === 'chat') {
+          const settings = await effectiveSettings();
+          if (!settings['chat.enabled']) return sendJson(res, 403, { error: 'chat is off: set chat.enabled in settings' });
+          const resume = url.searchParams.get('resume') ?? '';
+          if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
+          const command = resume
+            ? String(settings['chat.resumeCommand']).replaceAll('{sessionId}', resume)
+            : String(settings['chat.command']);
+          const label = url.searchParams.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
+          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label })));
+        }
         return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
       } catch (e) {
         return sendJson(res, 500, { error: `failed to spawn shell: ${String(e?.message ?? e)}` });
@@ -1552,6 +1565,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/quickopen' && req.method === 'GET') return await apiQuickOpen(res, url.searchParams);
     if (url.pathname === '/api/open' && req.method === 'POST') return await apiOpen(req, res);
     if (url.pathname === '/api/term-paths' && req.method === 'GET') return await apiTermPaths(res, url.searchParams);
+    if (url.pathname === '/api/teach/settings' && req.method === 'GET') return sendJson(res, 200, await effectiveSettings());
+    if (url.pathname === '/api/teach/settings' && req.method === 'PATCH') return await apiSettingsPatch(req, res);
+    if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
+    if (url.pathname === '/api/exercises' && req.method === 'GET') return await apiExercises(res, url.searchParams);
+    if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
+    if (url.pathname === '/api/exercises/grade' && req.method === 'POST') return await apiExerciseGrade(req, res);
     if (url.pathname === '/api/entry' && req.method === 'DELETE') return await apiDeleteEntry(res, url.searchParams);
     if (url.pathname === '/api/entry' && req.method === 'POST') return await apiCreateEntry(req, res);
     if (url.pathname === '/api/entry' && req.method === 'PATCH') return await apiMoveEntry(req, res);
@@ -3955,7 +3974,7 @@ let termSeq = 0;
 // new terminal collide with the old tab of the same name.
 const termBoot = crypto.randomBytes(3).toString('hex');
 
-function createSession(cwd) {
+function createSession(cwd, opts = {}) {
   if (!pty) throw new Error(`terminal unavailable — node-pty is not installed (${ptyError})`);
   const shell = process.env.SHELL || '/bin/bash';
   // Assigned before the spawn, not after, because the shell needs it in its
@@ -3964,7 +3983,8 @@ function createSession(cwd) {
   const id = `t${termBoot}-${++termSeq}`;
   // Login shell so the user's rc/profile chain loads — same feel as the
   // VS Code integrated terminal.
-  const p = pty.spawn(shell, ['-l'], {
+  // A chat session runs its command in a login shell and ends with it.
+  const p = pty.spawn(shell, opts.command ? ['-lc', opts.command] : ['-l'], {
     name: 'xterm-256color',
     cols: 80,
     rows: 24,
@@ -3999,12 +4019,13 @@ function createSession(cwd) {
   const s = {
     id,
     // "Open new terminal here" labels the tab with the folder it starts in.
-    title: cwd && cwd !== ROOT ? `${path.basename(shell)} — ${path.basename(cwd)}` : path.basename(shell),
+    title: opts.title ? opts.title : cwd && cwd !== ROOT ? `${path.basename(shell)} — ${path.basename(cwd)}` : path.basename(shell),
     cwd: cwd ?? ROOT,
     pty: p,
     pid: p.pid,
     buf: '',
     sockets: new Set(),
+    ns: opts.ns ?? '',
   };
   p.onData((d) => {
     s.buf = (s.buf + d).slice(-SCROLLBACK);
@@ -4038,7 +4059,7 @@ function sessionInfo(s) {
   // to the served root, or absolute when the shell sits outside it.
   const abs = s.cwd ?? ROOT;
   const rel = abs === ROOT ? '' : path.relative(ROOT, abs);
-  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel };
+  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns };
 }
 
 // Kill the shell AND everything it started. Two passes, because one is not
@@ -4118,6 +4139,372 @@ wss.on('connection', (ws, req) => {
     s.sockets.delete(ws);
   });
 });
+
+// --- exercises, grading, chat and effects (all opt-in) -----------------------
+// Off unless the user turns them on in settings.json. The IDE stays neutral
+// about which AI harness grades or chats: the commands are settings, and
+// Claude Code only appears as their default values.
+//
+//   GET   /api/teach/settings              → effective settings (defaults merged)
+//   PATCH /api/teach/settings {key: value} → set keys in the user settings file
+// The user settings file is the same one the Settings tab edits, and it may
+// hold comments, so it is read as JSONC and written one key at a time.
+//   POST  /api/effect {kind}         → 'confetti' | 'shake' to every browser
+//   GET   /api/exercises?folder=     → topics, exercises and their state
+//   POST  /api/exercises/complete {path}  → append a manual-complete line
+//   POST  /api/exercises/grade {path}     → NDJSON stream: {t:'line'} … {t:'done'}
+//   WS    /api/events                → server pushes {t:'effect'}, {t:'exercises'}
+
+const SETTINGS_DEFAULTS = {
+  'chat.enabled': false,
+  'chat.command': 'claude',
+  'chat.resumeCommand': 'claude --resume {sessionId}',
+  'exercises.enabled': false,
+  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+  'exercises.graderPrompt': '',
+};
+
+const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
+1. Read .grade/task.md: it states the challenge and how to run the exercise.
+2. If .grade/check.py exists, run it (python3 .grade/check.py). Exit 0 means the facts pass. Treat it as evidence; you may overrule it if you give a reason.
+3. Read the student's ex.* file and run it as task.md says.
+4. Grade against the intent of the task, not exact wording. .grade/solution.* is a reference only.
+Be kind and brief. On a pass, congratulate and add one short tailored tip. On a miss, say "Almost there" and give exactly one hint, never the full answer, never the word "wrong".
+Do not edit any file.
+Your final line must be a single JSON object and nothing else:
+{"verdict":"pass","message":"<one or two sentences for the student>"}
+or
+{"verdict":"retry","message":"<one or two sentences with one hint>"}`;
+
+function settingsFile() {
+  return path.join(LSP_CONFIG_HOME, 'settings.json');
+}
+
+async function readUserSettings() {
+  try {
+    const v = parseJsonc(await fs.readFile(settingsFile(), 'utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+async function effectiveSettings() {
+  return { ...SETTINGS_DEFAULTS, ...(await readUserSettings()) };
+}
+
+async function apiSettingsPatch(req, res) {
+  let body;
+  try {
+    body = JSON.parse(String(await readBody(req)) || '{}');
+  } catch {
+    return sendJson(res, 400, { error: 'invalid JSON body' });
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: 'expected an object' });
+  for (const k of Object.keys(body)) {
+    if (!SETTING_KEY_RE.test(k) || UNSAFE_KEYS.has(k)) return sendJson(res, 400, { error: `not a settings key: ${k}` });
+  }
+  // null removes a key, so a setting can go back to its default.
+  const file = settingsFile();
+  const prev = settingsChains.get(file) ?? Promise.resolve();
+  const write = prev.catch(() => {}).then(async () => {
+    let text = '';
+    try { text = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    let out = text;
+    for (const [k, v] of Object.entries(body)) out = jsoncSetKey(out, k, v);
+    if (out === text) return;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, out, 'utf8');
+    await commitTemp(tmp, file);
+  });
+  settingsChains.set(file, write);
+  write.finally(() => { if (settingsChains.get(file) === write) settingsChains.delete(file); }).catch(() => {});
+  try { await write; } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
+  broadcastEvent({ t: 'settings' });
+  return sendJson(res, 200, await effectiveSettings());
+}
+
+// One socket per browser tab, whatever workspace it shows. Effects are meant
+// to be seen by everyone watching, so they go to all of them.
+const eventsWss = new WebSocketServer({ noServer: true });
+const eventSockets = new Set();
+eventsWss.on('connection', (ws) => {
+  ws.on('error', () => {});
+  eventSockets.add(ws);
+  ws.on('close', () => eventSockets.delete(ws));
+});
+
+function broadcastEvent(msg) {
+  const frame = JSON.stringify(msg);
+  let n = 0;
+  for (const ws of eventSockets) {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(frame);
+      n += 1;
+    }
+  }
+  return n;
+}
+
+async function apiEffect(req, res) {
+  let body;
+  try {
+    body = JSON.parse(String(await readBody(req)) || '{}');
+  } catch {
+    return sendJson(res, 400, { error: 'invalid JSON body' });
+  }
+  const kind = body.kind === 'shake' ? 'shake' : body.kind === 'confetti' ? 'confetti' : null;
+  if (!kind) return sendJson(res, 400, { error: "kind must be 'confetti' or 'shake'" });
+  return sendJson(res, 200, { ok: true, delivered: broadcastEvent({ t: 'effect', kind }) });
+}
+
+// --- exercise folders ---------------------------------------------------------
+// <anywhere>/teaching-exercises/<topic>/<NN-slug>/ with ex.* and .grade/.
+
+const EX_SKIP = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
+
+async function findExerciseRoots(dirAbs, depth, out) {
+  if (depth < 0 || out.length >= 20) return;
+  let ents;
+  try {
+    ents = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of ents) {
+    if (!e.isDirectory() || EX_SKIP.has(e.name)) continue;
+    const abs = path.join(dirAbs, e.name);
+    if (e.name === 'teaching-exercises') out.push(abs);
+    else if (!e.name.startsWith('.')) await findExerciseRoots(abs, depth - 1, out);
+  }
+}
+
+async function readAttempts(exAbs) {
+  let text = '';
+  try {
+    text = await fs.readFile(path.join(exAbs, '.grade', 'attempts.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  const rows = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { /* a torn line is skipped, not fatal */ }
+  }
+  return rows;
+}
+
+function exerciseState(attempts) {
+  if (attempts.length === 0) return 'new';
+  const done = attempts.some((a) => a.event === 'manual-complete' || a.verdict === 'pass');
+  return done ? 'done' : 'attempted';
+}
+
+async function describeExercise(exAbs) {
+  let ents;
+  try {
+    ents = await fs.readdir(exAbs, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const exFile = ents.find((e) => e.isFile() && /^ex\./.test(e.name))?.name ?? null;
+  const hasGrade = ents.some((e) => e.isDirectory() && e.name === '.grade');
+  if (!exFile && !hasGrade) return null;
+  const attempts = await readAttempts(exAbs);
+  const last = [...attempts].reverse().find((a) => a.event === 'graded') ?? null;
+  return {
+    name: path.basename(exAbs),
+    path: toClientPath(exAbs),
+    exFile: exFile ? toClientPath(path.join(exAbs, exFile)) : null,
+    state: exerciseState(attempts),
+    lastVerdict: last?.verdict ?? null,
+    lastMessage: last?.message ?? null,
+    lastSessionId: last?.session_id ?? null,
+  };
+}
+
+async function apiExercises(res, params) {
+  const folderRel = params.get('folder') || '.';
+  const base = resolveSafe(folderRel);
+  if (!base) return sendJson(res, 400, { error: 'folder escapes root' });
+  const roots = [];
+  if (path.basename(base) === 'teaching-exercises') roots.push(base);
+  else await findExerciseRoots(base, 5, roots);
+  const topics = [];
+  for (const root of roots) {
+    let topicEnts = [];
+    try { topicEnts = await fs.readdir(root, { withFileTypes: true }); } catch { continue; }
+    for (const t of topicEnts.filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      const topicAbs = path.join(root, t.name);
+      let exEnts = [];
+      try { exEnts = await fs.readdir(topicAbs, { withFileTypes: true }); } catch { continue; }
+      const exercises = [];
+      for (const e of exEnts.filter((x) => x.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+        const ex = await describeExercise(path.join(topicAbs, e.name));
+        if (ex) exercises.push(ex);
+      }
+      if (exercises.length === 0) continue;
+      const done = exercises.filter((x) => x.state === 'done').length;
+      topics.push({ name: t.name, path: toClientPath(topicAbs), root: toClientPath(root), done, total: exercises.length, exercises });
+    }
+  }
+  return sendJson(res, 200, { topics });
+}
+
+// The exercise folder a path belongs to: the directory right under a topic
+// under teaching-exercises/.
+function exerciseDirOf(abs) {
+  const parts = abs.split(path.sep);
+  const i = parts.lastIndexOf('teaching-exercises');
+  if (i === -1 || parts.length < i + 3) return null;
+  return parts.slice(0, i + 3).join(path.sep) || null;
+}
+
+async function appendAttempt(exAbs, row) {
+  await fs.mkdir(path.join(exAbs, '.grade'), { recursive: true });
+  await fs.appendFile(path.join(exAbs, '.grade', 'attempts.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...row }) + '\n');
+  broadcastEvent({ t: 'exercises' });
+}
+
+async function readExerciseBody(req, res) {
+  let body;
+  try {
+    body = JSON.parse(String(await readBody(req)) || '{}');
+  } catch {
+    sendJson(res, 400, { error: 'invalid JSON body' });
+    return null;
+  }
+  const abs = typeof body.path === 'string' ? resolveSafe(body.path) : null;
+  const exAbs = abs ? exerciseDirOf(abs) : null;
+  if (!exAbs) {
+    sendJson(res, 400, { error: 'not inside teaching-exercises/<topic>/<exercise>/' });
+    return null;
+  }
+  return exAbs;
+}
+
+async function apiExerciseComplete(req, res) {
+  const exAbs = await readExerciseBody(req, res);
+  if (!exAbs) return;
+  await appendAttempt(exAbs, { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
+  return sendJson(res, 200, { ok: true });
+}
+
+// Turn one stdout line of the grader into something a person can watch.
+// stream-json lines (Claude Code and look-alikes) become their text or the
+// tool being used; anything else is shown as it is.
+function graderDisplay(obj) {
+  if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+    const out = [];
+    for (const c of obj.message.content) {
+      if (c.type === 'text' && c.text) out.push(c.text);
+      else if (c.type === 'tool_use') {
+        const input = c.input ?? {};
+        const what = input.command ?? input.file_path ?? input.path ?? input.pattern ?? '';
+        out.push(`> ${c.name}${what ? ` ${String(what).slice(0, 160)}` : ''}`);
+      }
+    }
+    return out.join('\n');
+  }
+  if (obj.type === 'system' && obj.subtype === 'init') return '> grader started';
+  return '';
+}
+
+// The verdict is the last line of the final text that parses as JSON with a
+// verdict field. Scanned bottom-up so chatter before it does not matter.
+function parseVerdict(text) {
+  const lines = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean).reverse();
+  for (const l of lines) {
+    const m = l.match(/\{.*\}/);
+    if (!m) continue;
+    try {
+      const v = JSON.parse(m[0]);
+      if (v && (v.verdict === 'pass' || v.verdict === 'retry')) return v;
+    } catch { /* not the verdict line */ }
+  }
+  return null;
+}
+
+function graderArgv(cmd, prompt) {
+  const fill = (s) => String(s).replaceAll('{prompt}', prompt);
+  if (Array.isArray(cmd) && cmd.length > 0) return { file: fill(cmd[0]), args: cmd.slice(1).map(fill) };
+  // A string runs through the shell; the prompt goes in through $GMD_GRADER_PROMPT
+  // rather than being spliced into the command line, so quoting cannot break it.
+  return { file: process.env.SHELL || '/bin/sh', args: ['-lc', String(cmd).replaceAll('{prompt}', '"$GMD_GRADER_PROMPT"')] };
+}
+
+async function apiExerciseGrade(req, res) {
+  const exAbs = await readExerciseBody(req, res);
+  if (!exAbs) return;
+  const settings = await effectiveSettings();
+  let prompt = '';
+  try { prompt = await fs.readFile(path.join(exAbs, '.grade', 'prompt.md'), 'utf8'); } catch { /* fall through */ }
+  if (!prompt.trim()) prompt = String(settings['exercises.graderPrompt'] || '') || DEFAULT_GRADER_PROMPT;
+  const { file, args } = graderArgv(settings['exercises.graderCommand'], prompt);
+
+  res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
+  const emit = (o) => { try { res.write(JSON.stringify(o) + '\n'); } catch { /* client gone */ } };
+
+  let child;
+  try {
+    child = spawn(file, args, {
+      cwd: exAbs,
+      env: { ...process.env, GMD_EXERCISE_DIR: exAbs, GMD_GRADER_PROMPT: prompt },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (e) {
+    emit({ t: 'done', verdict: null, message: `could not start the grader: ${e?.message ?? e}` });
+    return res.end();
+  }
+  let sessionId = null;
+  let resultText = null;
+  let rawTail = '';
+  let pending = '';
+  const onLine = (line) => {
+    if (!line.trim()) return;
+    let obj = null;
+    try { obj = JSON.parse(line); } catch { /* plain text */ }
+    if (obj && typeof obj === 'object') {
+      if (typeof obj.session_id === 'string') sessionId = obj.session_id;
+      if (obj.type === 'result' && typeof obj.result === 'string') resultText = obj.result;
+      const shown = graderDisplay(obj);
+      if (shown) emit({ t: 'line', text: shown });
+      return;
+    }
+    rawTail = (rawTail + line + '\n').slice(-20000);
+    emit({ t: 'line', text: line });
+  };
+  child.stdout.on('data', (d) => {
+    pending += d.toString();
+    const parts = pending.split('\n');
+    pending = parts.pop() ?? '';
+    for (const p of parts) onLine(p);
+  });
+  child.stderr.on('data', (d) => emit({ t: 'line', text: d.toString().trimEnd(), err: true }));
+  // Closing the dialog aborts the fetch; the grader is not worth finishing then.
+  res.on('close', () => { if (child.exitCode === null) try { child.kill('SIGTERM'); } catch {} });
+  child.on('error', (e) => {
+    emit({ t: 'done', verdict: null, message: `could not start the grader: ${e?.message ?? e}` });
+    res.end();
+  });
+  child.on('close', async (code) => {
+    if (pending) onLine(pending);
+    const v = parseVerdict(resultText ?? rawTail);
+    if (!v) {
+      emit({ t: 'done', verdict: null, message: `The grader finished (exit ${code}) without a verdict line.`, session_id: sessionId });
+      return res.end();
+    }
+    const sid = typeof v.session_id === 'string' ? v.session_id : sessionId;
+    const message = String(v.message ?? '');
+    try {
+      await appendAttempt(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid });
+    } catch { /* still report the verdict */ }
+    broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake' });
+    emit({ t: 'done', verdict: v.verdict, message, session_id: sid });
+    res.end();
+  });
+}
 
 // --- language servers (opt-in) ----------------------------------------------
 // The browser speaks LSP to a server process running here, through a bridge
@@ -7040,6 +7427,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   const px = parseProxyPath(url.pathname);
   if (px && px.rest !== null) return proxyUpgrade(req, socket, head, px, url);
+  if (url.pathname === '/api/events') return eventsWss.handleUpgrade(req, socket, head, (ws) => eventsWss.emit('connection', ws, req));
   if (url.pathname === '/api/lsp') return lspWss.handleUpgrade(req, socket, head, (ws) => lspWss.emit('connection', ws, req));
   if (url.pathname !== '/api/pty') return socket.destroy();
   if (!pty) {

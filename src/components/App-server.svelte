@@ -3403,7 +3403,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       </div>
       {#if teach.settings['exercises.enabled']}
         <div class="side-view" class:hidden={sideView !== 'exercises'}>
-          <ExercisesPanel {folder} visible={layout.showLeft && sideView === 'exercises'} onOpen={openFile} />
+          <ExercisesPanel
+            {folder}
+            visible={layout.showLeft && sideView === 'exercises'}
+            activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
+            openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
+            onOpen={openFile}
+            onShow={() => { layout.showLeft = true; sideView = 'exercises'; }}
+          />
         </div>
       {/if}
 
@@ -3534,7 +3541,20 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled')}
               <!-- Synthetic tabs (untitled:, diff, compare, merge) key on ':'
                    and have no place on disk to walk into. -->
-              <Breadcrumbs path={at.path} {folder} onOpen={openFile} />
+              {@const exDir = teach.settings['exercises.enabled'] ? exerciseDirOf(at.path) : null}
+              {#if exDir}
+                <!-- Inside an exercise the path is scoped to it: topic › exercise › file. -->
+                <nav class="ex-crumb" aria-label="Exercise">
+                  <button type="button" title="Show exercises" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }}>{exDir.split('/').at(-2)}</button>
+                  <span class="ex-sep">›</span>
+                  <button type="button" title={exDir} onclick={() => { layout.showLeft = true; sideView = 'exercises'; }}>{exDir.split('/').at(-1)}</button>
+                  {#each at.path.slice(exDir.length + 1).split('/') as part, i (i)}
+                    <span class="ex-sep">›</span><span class="ex-file">{part}</span>
+                  {/each}
+                </nav>
+              {:else}
+                <Breadcrumbs path={at.path} {folder} onOpen={openFile} />
+              {/if}
             {/if}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
@@ -4384,4 +4404,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     line-height: 1;
   }
   .recent-act:hover { color: #c5c8c6; }
+  /* Exercise breadcrumb: topic › exercise › file, in place of the workspace path. */
+  .ex-crumb { display: flex; align-items: center; gap: 4px; padding: 2px 12px; font-size: 12px; color: #a0a0a0; white-space: nowrap; overflow-x: auto; }
+  .ex-crumb button { border: none; background: transparent; color: #a0a0a0; font-size: 12px; padding: 0 2px; cursor: pointer; }
+  .ex-crumb button:hover { color: #e0e0e0; text-decoration: underline; }
+  .ex-sep { color: #6a6a6a; }
+  .ex-file { color: #e0e0e0; }
 </style>

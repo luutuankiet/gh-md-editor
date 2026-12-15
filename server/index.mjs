@@ -4160,7 +4160,8 @@ const SETTINGS_DEFAULTS = {
   'chat.command': 'claude',
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'exercises.enabled': false,
-  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+  'exercises.model': 'claude-sonnet-5-5',
   'exercises.graderPrompt': '',
 };
 
@@ -4301,6 +4302,24 @@ function exerciseState(attempts) {
   return done ? 'done' : 'attempted';
 }
 
+// The file an exercise opens on: the README's `Entrypoint: <path>` line, else
+// ex.*, else the first visible file. A README path that escapes the folder or
+// does not exist is ignored.
+async function exerciseEntrypoint(exAbs, ents) {
+  try {
+    const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8');
+    const m = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme);
+    if (m) {
+      const abs = path.resolve(exAbs, m[1]);
+      if (abs.startsWith(exAbs + path.sep) && (await fs.stat(abs).catch(() => null))?.isFile()) return path.relative(exAbs, abs);
+    }
+  } catch { /* no README */ }
+  const ex = ents.find((e) => e.isFile() && /^ex\./.test(e.name));
+  if (ex) return ex.name;
+  const files = ents.filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort();
+  return files.find((n) => n !== 'README.md') ?? files[0] ?? null;
+}
+
 async function describeExercise(exAbs) {
   let ents;
   try {
@@ -4308,7 +4327,7 @@ async function describeExercise(exAbs) {
   } catch {
     return null;
   }
-  const exFile = ents.find((e) => e.isFile() && /^ex\./.test(e.name))?.name ?? null;
+  const exFile = await exerciseEntrypoint(exAbs, ents);
   const hasGrade = ents.some((e) => e.isDirectory() && e.name === '.grade');
   if (!exFile && !hasGrade) return null;
   const attempts = await readAttempts(exAbs);
@@ -4426,12 +4445,12 @@ function parseVerdict(text) {
   return null;
 }
 
-function graderArgv(cmd, prompt) {
-  const fill = (s) => String(s).replaceAll('{prompt}', prompt);
+function graderArgv(cmd, prompt, model) {
+  const fill = (s) => String(s).replaceAll('{prompt}', prompt).replaceAll('{model}', model);
   if (Array.isArray(cmd) && cmd.length > 0) return { file: fill(cmd[0]), args: cmd.slice(1).map(fill) };
   // A string runs through the shell; the prompt goes in through $GMD_GRADER_PROMPT
   // rather than being spliced into the command line, so quoting cannot break it.
-  return { file: process.env.SHELL || '/bin/sh', args: ['-lc', String(cmd).replaceAll('{prompt}', '"$GMD_GRADER_PROMPT"')] };
+  return { file: process.env.SHELL || '/bin/sh', args: ['-lc', String(cmd).replaceAll('{model}', model).replaceAll('{prompt}', '"$GMD_GRADER_PROMPT"')] };
 }
 
 async function apiExerciseGrade(req, res) {
@@ -4441,7 +4460,7 @@ async function apiExerciseGrade(req, res) {
   let prompt = '';
   try { prompt = await fs.readFile(path.join(exAbs, '.grade', 'prompt.md'), 'utf8'); } catch { /* fall through */ }
   if (!prompt.trim()) prompt = String(settings['exercises.graderPrompt'] || '') || DEFAULT_GRADER_PROMPT;
-  const { file, args } = graderArgv(settings['exercises.graderCommand'], prompt);
+  const { file, args } = graderArgv(settings['exercises.graderCommand'], prompt, String(settings['exercises.model'] || 'claude-sonnet-5-5'));
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
   const emit = (o) => { try { res.write(JSON.stringify(o) + '\n'); } catch { /* client gone */ } };
@@ -5405,6 +5424,8 @@ async function apiSettingsPut(req, res) {
   try {
     const r = await next;
     if (r.changed) lspSettingsFileSaved(file);
+    // The exercise engine keys are edited here too; tell open pages to re-read them.
+    if (r.changed && /^(exercises|chat)\./.test(key)) broadcastEvent({ t: 'settings' });
     return sendJson(res, 200, { ok: true, ...r, path: toClientPath(file) });
   } catch (e) {
     return sendJson(res, e.status ?? 500, { error: String(e?.message ?? e) });

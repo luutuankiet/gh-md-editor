@@ -649,6 +649,64 @@ export const SETTINGS: SettingDef[] = [
     desc: 'How many lines the terminal keeps above the screen. Applies to terminals opened after the change.',
     reopen: true,
   },
+  // Exercise engine: the server reads these from the User settings file
+  // (GET /api/teach/settings), so set them on the User tab.
+  {
+    key: 'exercises.enabled',
+    cat: 'Exercise engine',
+    title: 'Enabled',
+    type: 'boolean',
+    default: false,
+    desc: 'Show the Exercises side view for every teaching-exercises/<topic>/<exercise> folder in the workspace, with a Check solution button that runs the grader. Set it on the User tab.',
+  },
+  {
+    key: 'exercises.model',
+    cat: 'Exercise engine',
+    title: 'Model',
+    type: 'string',
+    default: 'claude-sonnet-5-5',
+    desc: 'The model the grader runs on. It replaces `{model}` in the grader command.',
+  },
+  {
+    key: 'exercises.graderCommand',
+    cat: 'Exercise engine',
+    title: 'Grader Command',
+    type: 'json',
+    default: ['claude', '-p', '{prompt}', '--model', '{model}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+    desc: 'The harness that grades an exercise, run in the exercise folder. An array runs without a shell; a string runs through your shell with the prompt in $GMD_GRADER_PROMPT. `{prompt}` and `{model}` are filled in. Its last output line must be a JSON verdict.',
+  },
+  {
+    key: 'exercises.graderPrompt',
+    cat: 'Exercise engine',
+    title: 'Grader Prompt',
+    type: 'string',
+    default: '',
+    desc: "The grading prompt when an exercise has no .grade/prompt.md. Empty uses the built-in prompt.",
+  },
+  {
+    key: 'chat.enabled',
+    cat: 'Exercise engine',
+    title: 'Chat Enabled',
+    type: 'boolean',
+    default: false,
+    desc: 'Show the Chat bottom tab, which runs the chat command in a terminal and can resume a saved session.',
+  },
+  {
+    key: 'chat.command',
+    cat: 'Exercise engine',
+    title: 'Chat Command',
+    type: 'string',
+    default: 'claude',
+    desc: 'The command a new chat runs.',
+  },
+  {
+    key: 'chat.resumeCommand',
+    cat: 'Exercise engine',
+    title: 'Chat Resume Command',
+    type: 'string',
+    default: 'claude --resume {sessionId}',
+    desc: 'The command that resumes a saved chat. `{sessionId}` is filled in.',
+  },
 ];
 
 // Writes one key to the user's settings file (~/.config/gh-md-editor/settings.json)

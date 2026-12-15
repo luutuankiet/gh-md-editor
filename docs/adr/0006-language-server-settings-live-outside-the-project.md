@@ -33,3 +33,10 @@ opens a file.
 Moving or renaming a project folder loses its settings, because the key is its
 absolute path. Setting `GH_MD_EDITOR_HOME` is the way to keep a test or sandbox
 run away from your real settings.
+
+## Addendum: start options
+
+Extra arguments, environment variables and settings per language server
+(`gh-md-editor.languageServers`) are read from the user's `settings.json` only,
+never from the project. See the start options in
+[Language servers](../architecture/language-servers.md).

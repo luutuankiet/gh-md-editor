@@ -23,6 +23,7 @@ done by a bridge in `server/index.mjs`.
 | `server/index.mjs` | `lspFromServer` ~5359, `lspFromBrowser` ~5423 | the two directions of the bridge |
 | `server/index.mjs` | `lspStart` ~5498, `lspStop` ~5634 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
 | `server/lsp-scripts.mjs` | `scriptScope`, `scriptEnvironment`, `scopeAllowed` | which Python files get a ty server of their own, and the uv environment for it; used by `lspScriptStart` and `lspScriptBuild` in `server/index.mjs` |
+| `server/lsp-custom.mjs` | `customServers`, `customView` | checks the user's start options; what the panel shows of them |
 | `server/index.mjs` | `lspWss.on('connection')` ~6403 | the WebSocket data plane and socket takeover |
 | `src/lib/lsp-control.svelte.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
 | `src/components/server/LspPanel.svelte` | | the bottom panel: every workspace's servers (`GET /api/lsp` without `?workspace=`), this workspace's first; Start, Restart, Stop for any of them |
@@ -76,7 +77,7 @@ swallowed: a server accepts only one `initialize`.
 all of them. `workspace/configuration` is answered from the server's effective settings tree,
 built in this order: the kind's defaults, values the bridge derives for the
 folder (ty's Python interpreter), the settings.json sections the kind
-lists, then the workspace's own store. A dotted section walks the tree; a
+lists, the user's start options for the kind, then the workspace's own store. A dotted section walks the tree; a
 missing key gets `null`. Saving a settings file through the editor re-sends the
 tree with `workspace/didChangeConfiguration`; an edit made outside the editor
 reaches the server on the next such save or a restart;
@@ -140,6 +141,34 @@ nothing is written beside the script). A file without a header, such as one unde
 **Spawn.** `lspStart` is the one place where a server's command line and
 environment are put together, just above its `spawn` call. Anything added per
 language belongs there.
+
+**Start options.** `gh-md-editor.languageServers` in the user's `settings.json`
+adds to one kind's start:
+
+```json
+"gh-md-editor.languageServers": {
+  "ty": {
+    "env": { "TY_LOG": "debug" },
+    "settings": { "ty.configuration": { "rules": { "import-not-found": "ignore" } } }
+  },
+  "terraform": { "args": ["-log-file=/tmp/terraform-ls.log"] }
+}
+```
+
+- The key is read with `readUserSettings()` only, so a project's
+  `.vscode/settings.json` cannot set it.
+- `args` go after the built-in ones. Flags that pick the transport (`--stdio`,
+  `--socket`, `--port` and the like) are dropped: the bridge talks over stdin and
+  stdout. A server may refuse arguments: `ty server` takes none.
+- `env` wins over the server's own environment and the Go toolchain picker. The
+  panel and the log show names, never values.
+- `settings` use their settings.json names and must start with one of the kind's
+  `sections`. `terraform` and `clangd` (`settingsAtInit`) take settings only in
+  `initializationOptions`, so theirs go there under any name.
+- A value that cannot be used is left out and named in the server's log and in
+  `customProblems` of `GET /api/lsp`; the server still starts.
+- `args` and `env` apply at the next start. The panel tags a server whose options
+  changed with "restart to apply options".
 
 ## The client (browser)
 

@@ -59,12 +59,18 @@ export const fetchExercise = (path: string, folder: string) =>
 export const reportOpened = (path: string, openFiles: string[]) => call('/api/exercises/opened', { path, openFiles });
 export const forgetExercise = (path: string) => call('/api/exercises/forget', { path });
 export const markExerciseComplete = (path: string) => call('/api/exercises/complete', { path });
+// The server takes at most 500 at a time.
+async function batches<T, R>(all: T[], send: (some: T[]) => Promise<R[]>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < all.length; i += 500) out.push(...await send(all.slice(i, i + 500)));
+  return out;
+}
+const preview = (body: DeleteTarget) => call<{ items: PreviewItem[] }>('/api/exercises/delete-preview', body).then((r) => r.items);
 export const previewDelete = (target: DeleteTarget) =>
-  call<{ items: PreviewItem[]; bytes: number }>('/api/exercises/delete-preview', target);
+  'paths' in target ? batches(target.paths, (paths) => preview({ paths })) : preview(target);
 export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
-  call<{ results: DeleteResult[]; freed: number }>('/api/exercises/delete', {
-    items: items.map(({ path, token }) => ({ path, token })), onlyDone,
-  });
+  batches(items.map(({ path, token }) => ({ path, token })), (some) =>
+    call<{ results: DeleteResult[] }>('/api/exercises/delete', { items: some, onlyDone }).then((r) => r.results));
 
 export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing' =>
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';

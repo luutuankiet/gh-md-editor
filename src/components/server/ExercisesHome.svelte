@@ -3,10 +3,15 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick } from 'svelte';
-  import { home, loadHome, groupOf, exerciseUrl, ago, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, loadHome, groupOf, exerciseUrl, ago, forgetExercise, markExerciseComplete, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
+  import ExerciseRowMenu from './ExerciseRowMenu.svelte';
 
-  let { folder, onOpenSettings }: {
+  let { folder, dirtyPaths, onDeleted, onOpenSettings }: {
     folder: string;
+    dirtyPaths: string[];
+    // This window confirmed the delete, so its unsaved tabs may go too.
+    onDeleted: (paths: string[]) => void;
     onOpenSettings: () => void;
   } = $props();
 
@@ -60,6 +65,40 @@
 
   const openHere = (item: HomeExercise) =>
     window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: item.path } }));
+
+  let asking = $state<DeleteRequest | null>(null);
+  let said = $state('');
+  const ask = (rows: HomeExercise[], onlyDone = false) => { said = ''; asking = { target: { paths: rows.map((r) => r.path) }, rows, onlyDone }; };
+  const askTopic = (i: HomeExercise) => {
+    said = '';
+    asking = { target: { topicPath: i.topicPath }, rows: home.items.filter((o) => o.topicPath === i.topicPath), onlyDone: false };
+  };
+
+  // Rows that go take the focus with them: it moves to the row that follows.
+  async function afterRemoval(gone: string[], message: string) {
+    const order = [...(root?.querySelectorAll<HTMLElement>('.row') ?? [])].map((r) => r.dataset.path!);
+    const next = order.slice(order.indexOf(gone[0])).find((p) => !gone.includes(p));
+    await loadHome(folder);
+    await tick();
+    said = message;
+    const row = next && root?.querySelector<HTMLElement>(`.row[data-path="${CSS.escape(next)}"] .acts :is(button, a)`);
+    (row || root?.querySelector<HTMLElement>('h1'))?.focus();
+  }
+  function closed(deleted: string[]) {
+    asking = null;
+    if (!deleted.length) return;
+    onDeleted(deleted);
+    void afterRemoval(deleted, `${deleted.length} exercise${deleted.length > 1 ? 's' : ''} deleted`);
+  }
+  async function act(work: Promise<unknown>, done: () => unknown) {
+    try { await work; await done(); } catch (e) { home.error = String((e as Error)?.message ?? e); }
+  }
+  const actions = (i: HomeExercise) => [
+    ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
+    ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => loadHome(folder)) }]),
+    { label: 'Delete…', danger: true, run: () => ask([i]) },
+    { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
+  ];
 </script>
 
 {#snippet open(i: HomeExercise, label: string, cls: string)}
@@ -113,13 +152,16 @@
       </div>
       {#if !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
     {/if}
-    <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''}</div>
+    <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''} {said}</div>
 
     {#each GROUPS as [key, title] (key)}
       {@const rows = shown.filter((i) => groupOf(i) === key)}
       {#if rows.length}
         <section data-group={key}>
-          <h2 tabindex="-1">{title} ({rows.length})</h2>
+          <div class="head">
+            <h2 tabindex="-1">{title} ({rows.length})</h2>
+            {#if key === 'done'}<button type="button" class="small" onclick={() => ask(rows, true)}>Delete all {rows.length} done…</button>{/if}
+          </div>
           <ul>
             {#each rows as i (i.path)}
               {@const t = topicDone.get(i.topicPath)}
@@ -129,7 +171,8 @@
                 <span class="where muted">{i.projectName}{i.inWorkspace ? ' (open now)' : ''}<br />{ago(i.lastActivity)}{#if i.chats.length}, {i.chats.length} chat{i.chats.length > 1 ? 's' : ''}{/if}</span>
                 <span class="acts">
                   {#if !i.missing}{@render open(i, 'Open', '')}{/if}
-                  <!-- row actions -->
+                  {#if i.missing}<button type="button" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
+                  {:else}<ExerciseRowMenu name={i.name} items={actions(i)} />{/if}
                 </span>
               </li>
             {/each}
@@ -139,6 +182,7 @@
     {/each}
   </main>
 </div>
+{#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
 
 <style>
   .home {
@@ -149,6 +193,7 @@
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   h1 { font-size: 20px; margin: 0; } h1:focus, h2:focus { outline: none; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 22px 0 4px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; margin: 22px 0 4px; } .head h2 { margin: 0; } .small { font-size: 12px; padding: 1px 8px; }
   p { margin: 8px 0; } ul { list-style: none; margin: 0; padding: 0; }
   .muted { color: var(--dim); } .big { font-size: 16px; }
   .card { border: 1px solid var(--warm); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }

@@ -2,9 +2,9 @@
   // Exercises activity view: every teaching-exercises/<topic>/<exercise>
   // under the workspace, with its state, and below it a file tree rooted at
   // the current exercise. Names are never cut: the list scrolls sideways.
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
-  import { fetchExercise } from '../../lib/exercises-home.svelte';
+  import { fetchExercise, reportOpened } from '../../lib/exercises-home.svelte';
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
@@ -40,20 +40,49 @@
   let current = $state<string | null>(lsGet<string | null>(CUR_KEY, null));
   $effect(() => { if (activeDir && activeDir !== untrack(() => current)) current = activeDir; });
   $effect(() => { lsSet(CUR_KEY, current); });
+
+  // The server remembers which files are open in an exercise, so any browser
+  // can pick it up. Only a change is sent: tabs restored by a reload are old
+  // news and must not replace what another browser left since. Nothing is sent
+  // while an exercise is opening, or half of its files would be stored.
+  let opening = $state(0);
+  let restored = $state(false);
+  const sent = new Map<string, string>();
+  const openIn = (dir: string) => JSON.stringify(openPaths.filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1)).slice(0, 20));
+  const openNow = $derived(activeDir ? openIn(activeDir) : '[]');
+  onMount(() => {
+    void ready.then(() => tick()).then(() => {
+      for (const p of openPaths) { const dir = exerciseDirOf(p); if (dir) sent.set(dir, openIn(dir)); }
+      restored = true;
+    });
+  });
   $effect(() => {
     const dir = activeDir;
-    if (!dir) return;
-    const mine = openPaths.filter((p) => p.startsWith(`${dir}/`));
-    if (mine.length) lsSet(openKey(dir), mine);
+    const files = openNow;
+    if (!dir || !restored || opening || files === '[]' || sent.get(dir) === files) return;
+    const timer = setTimeout(() => {
+      sent.set(dir, files);
+      reportOpened(dir, JSON.parse(files)).catch(() => { sent.delete(dir); });
+    }, 1000);
+    return () => clearTimeout(timer);
   });
 
   // Open an exercise: the files left open in it last time, then its entrypoint.
   // One at a time: the last file to finish loading becomes the active tab.
   async function openExercise(ex: Pick<Exercise, 'path' | 'exFile'>) {
     current = ex.path;
-    const saved = lsGet<string[]>(openKey(ex.path), []);
-    for (const p of saved) if (p !== ex.exFile) await onOpen(p, { pinned: true });
-    if (ex.exFile) await onOpen(ex.exFile, { pinned: true });
+    opening += 1;
+    sent.delete(ex.path);
+    try {
+      const item = await fetchExercise(ex.path, folder).catch(() => null);
+      // Older versions kept the list in this browser only. Use that copy once.
+      const saved = item?.openFiles.length ? item.openFiles.map((f) => `${ex.path}/${f}`) : lsGet<string[]>(openKey(ex.path), []);
+      for (const p of saved) if (p !== ex.exFile) await onOpen(p, { pinned: true });
+      if (ex.exFile) await onOpen(ex.exFile, { pinned: true });
+      if (item) try { localStorage.removeItem(openKey(ex.path)); } catch { /* private mode */ }
+    } finally {
+      opening -= 1;
+    }
   }
 
   type Exercise = {
@@ -115,7 +144,11 @@
     return () => window.removeEventListener('gmd:open-exercise', on);
   });
   $effect(() => {
-    const on = () => void refresh();
+    const on = (e: Event) => {
+      const deleted: string[] = (e as CustomEvent).detail?.deleted ?? [];
+      if (current && deleted.includes(current)) current = null;
+      void refresh();
+    };
     window.addEventListener('gmd:exercises', on);
     return () => window.removeEventListener('gmd:exercises', on);
   });

@@ -2227,6 +2227,18 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     g.activePath = EXERCISES_TAB;
     activeGroupId = g.id;
   }
+  // A deleted exercise takes its tabs with it. An unsaved one stays, unless
+  // this window is where the delete was confirmed.
+  function closeTabsUnder(dirs: string[], force: boolean) {
+    for (const g of [...groups]) for (const t of [...g.tabs]) {
+      if (dirs.some((d) => t.path.startsWith(`${d}/`)) && (force || !isDirty(t))) closeTab(g, t.path, true);
+    }
+  }
+  $effect(() => {
+    const on = (e: Event) => closeTabsUnder((e as CustomEvent).detail?.deleted ?? [], false);
+    window.addEventListener('gmd:exercises', on);
+    return () => window.removeEventListener('gmd:exercises', on);
+  });
   // ?view=exercises opens it, after the saved tabs are back so it joins them.
   let homeLinked = false;
   $effect(() => {
@@ -3660,7 +3672,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                     <KeybindingsTab onOpenJson={() => void openSettingsJson('user')} />
                   {:else if at.kind === 'exercises'}
                     {#if teach.settings['exercises.enabled']}
-                      <ExercisesHome {folder} onOpenSettings={() => openSettings('exercises.graderCommand')} />
+                      <ExercisesHome {folder} dirtyPaths={groups.flatMap((x) => x.tabs.filter(isDirty).map((t) => t.path))} onDeleted={(paths) => closeTabsUnder(paths, true)} onOpenSettings={() => openSettings('exercises.graderCommand')} />
                     {/if}
                   {:else if at.kind === 'graph' && at.graph}
                     {#key at.graph.nonce}

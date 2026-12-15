@@ -4160,7 +4160,7 @@ const SETTINGS_DEFAULTS = {
   'chat.command': 'claude',
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'exercises.enabled': false,
-  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+  'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.model': 'claude-sonnet-5-5',
   'exercises.graderPrompt': '',
 };

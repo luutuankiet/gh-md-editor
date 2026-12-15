@@ -672,7 +672,7 @@ export const SETTINGS: SettingDef[] = [
     cat: 'Exercise engine',
     title: 'Grader Command',
     type: 'json',
-    default: ['claude', '-p', '{prompt}', '--model', '{model}', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
+    default: ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
     desc: 'The harness that grades an exercise, run in the exercise folder. An array runs without a shell; a string runs through your shell with the prompt in $GMD_GRADER_PROMPT. `{prompt}` and `{model}` are filled in. Its last output line must be a JSON verdict.',
   },
   {

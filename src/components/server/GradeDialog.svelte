@@ -11,6 +11,14 @@
   let lines = $state<{ text: string; err?: boolean }[]>([]);
   let verdict = $state<'pass' | 'retry' | null>(null);
   let message = $state('');
+  // After a verdict the streamed log folds behind a toggle; only the message shows.
+  let showLog = $state(false);
+  // "Almost there" is the title already, so a message that opens with it drops it.
+  const shownMessage = $derived(verdict === 'retry' ? message.replace(/^\s*almost there\s*[!:.,;-]*\s*/i, '') : message);
+  function tryAgain() {
+    close();
+    requestAnimationFrame(() => (document.querySelector('.cm-editor .cm-content') as HTMLElement | null)?.focus());
+  }
   let sessionId = $state<string | null>(null);
   let logEl = $state<HTMLDivElement | null>(null);
   let ctrl: AbortController | null = null;
@@ -22,6 +30,7 @@
     phase = 'running';
     lines = [];
     verdict = null;
+    showLog = false;
     message = '';
     sessionId = null;
     try {
@@ -100,7 +109,7 @@
 {#if phase !== 'idle' && target}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="gback" onclick={(e) => { if (e.target === e.currentTarget && phase === 'done') close(); }}>
-    <div class="gdlg" role="dialog" aria-modal="true" aria-label="Check solution">
+    <div class="gdlg" class:retry={phase === 'done' && verdict === 'retry'} role="dialog" aria-modal="true" aria-label="Check solution">
       <div class="gex">{target.name}</div>
       {#if phase === 'running'}
         <h2>Just one moment please 🔍</h2>
@@ -109,13 +118,16 @@
         <h2>Your submission is <span class="ok">correct!</span></h2>
         <p class="gmsg">{message}</p>
       {:else if verdict === 'retry'}
-        <h2>Almost there</h2>
-        <p class="gmsg">{message}</p>
+        <h2 class="amber">Almost there!</h2>
+        <p class="gmsg">{shownMessage}</p>
       {:else}
         <h2>No verdict</h2>
         <p class="gmsg">{message || 'The grader finished without a verdict line. Check the log below.'}</p>
       {/if}
-      <div class="glog" class:small={phase === 'done'} bind:this={logEl}>
+      {#if phase === 'done' && verdict}
+        <button type="button" class="glogtoggle" onclick={() => (showLog = !showLog)}>{showLog ? 'Hide' : 'Show'} grader log</button>
+      {/if}
+      <div class="glog" class:small={phase === 'done'} class:hidden={phase === 'done' && verdict && !showLog} bind:this={logEl}>
         {#each lines as l, i (i)}
           <div class:err={l.err}>{l.text}</div>
         {/each}
@@ -127,7 +139,11 @@
             <button type="button" onclick={startChat}>Start a chat</button>
           {/if}
           <button type="button" onclick={() => void run()}>Recheck</button>
-          <button type="button" class="primary" onclick={close}>Continue</button>
+          {#if verdict === 'retry'}
+            <button type="button" class="primary amber" onclick={tryAgain}>Try again</button>
+          {:else}
+            <button type="button" class="primary" onclick={close}>Continue</button>
+          {/if}
         </div>
       {:else}
         <div class="gbtns"><button type="button" onclick={close}>Cancel</button></div>
@@ -168,4 +184,11 @@
   .gbtns button:hover { border-color: #6a6a6a; }
   .gbtns button.primary { background: #238636; border-color: #2ea043; color: #fff; }
   .gbtns button.primary:hover { background: #2ea043; }
+  /* Retry: amber title and a warm left accent; pass stays green. */
+  .gdlg.retry { border-color: #5a4520; border-left: 4px solid #f5a623; }
+  h2.amber { color: #f5a623; }
+  .gbtns button.primary.amber { background: #b7791f; border-color: #f5a623; }
+  .gbtns button.primary.amber:hover { background: #d08a22; }
+  .glogtoggle { align-self: flex-start; padding: 0; border: none; background: transparent; color: #8a8a8a; font-size: 12px; cursor: pointer; text-decoration: underline; }
+  .glog.hidden { display: none; }
 </style>

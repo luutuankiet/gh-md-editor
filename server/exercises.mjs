@@ -346,8 +346,9 @@ export function createExercises(deps) {
     try {
       await sweepLeftovers(path.dirname(real));
       const parked = await takeAway(checked, deps.hooks);
-      await stopChats((s) => s.cwd === real || s.cwd?.startsWith(real + path.sep));
       const ids = chatsOf(await readAttempts(parked)).map((c) => c.sessionId);
+      const inside = (dir) => dir === real || dir.startsWith(real + path.sep);
+      await stopChats((s) => inside(toAbs(s.cwd)) || ids.includes(s.resume));
       const freedChats = await pool(ids, 1, (id) => deleteOwnedChat(real, id).catch(() => null));
       const { bytes } = await measure(parked);
       await fs.rm(parked, { recursive: true, force: true });

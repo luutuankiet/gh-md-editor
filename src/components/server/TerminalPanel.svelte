@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import TerminalView from './TerminalView.svelte';
   import { labelSuffix } from '../../lib/keybindings.svelte';
 
@@ -6,7 +7,9 @@
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
   // Every session's xterm stays mounted (CSS-hidden) so switching costs
   // nothing and running output keeps streaming in the background.
-  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal' }: {
+  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', onchange }: {
+    // The set of sessions changed: one started, ended or was adopted.
+    onchange?: () => void;
     visible?: boolean;
     // 'chat' keeps chat sessions out of the plain terminal list, and back.
     ns?: string;
@@ -18,7 +21,7 @@
   // launch directory — same anchor the explorer and git panel read.
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
 
-  type Term = { id: string; title: string; pid: number; cwd?: string };
+  type Term = { id: string; title: string; pid: number; cwd?: string; resume?: string | null };
 
   let terms = $state<Term[]>([]);
   let activeId = $state<string | null>(null);
@@ -107,9 +110,10 @@
   // activate only a shell belonging to this workspace. A window with none of
   // its own opens one rather than borrowing a neighbour's — attaching to the
   // first session in registry order is how a command lands in another repo.
+  const listUrl = $derived(`/api/terminals${ns ? `?ns=${encodeURIComponent(ns)}` : ''}`);
   async function boot(autoSpawn = true) {
     try {
-      const { terminals } = await api(`/api/terminals${ns ? `?ns=${encodeURIComponent(ns)}` : ''}`);
+      const { terminals } = await api(listUrl);
       terms = terminals ?? [];
       const mine = terms.filter((t) => owns(t.cwd ?? ''));
       if (mine.length > 0) activeId = mine[0].id;
@@ -169,6 +173,11 @@
     activeId = pool[Math.min(idx, pool.length - 1)]?.id ?? null;
   }
 
+  // A deleted conversation: its killed shell would otherwise stay as a dead tab.
+  export function forget(resume: string) {
+    for (const t of terms.filter((x) => x.resume === resume)) drop(t.id);
+  }
+
   // Deferred until the panel is actually shown. The component stays mounted
   // for the life of the page so sessions survive a toggle, which meant every
   // workspace tab used to open a shell at load whether or not anyone asked.
@@ -180,14 +189,18 @@
   // the same server never showed up here. Coming back to the window (focus or
   // tab shown again) picks up new sessions; entries already here are kept, and
   // ones the server lost report that themselves through their own socket.
-  async function refreshList() {
-    if (!booted) return;
+  let opening: Promise<void> = Promise.resolve();
+  $effect(() => { void terms.length; if (booted) untrack(() => onchange?.()); });
+  // Returns what the server has running now.
+  async function refreshList(): Promise<Term[]> {
+    if (!booted) return [];
     try {
-      const { terminals } = await api('/api/terminals');
+      const { terminals } = await api(listUrl);
       const have = new Set(terms.map((t) => t.id));
       const added = ((terminals ?? []) as Term[]).filter((t) => !have.has(t.id));
       if (added.length) terms = [...terms, ...added];
-    } catch { /* offline: try again next time */ }
+      return terminals ?? [];
+    } catch { return []; /* offline: try again next time */ }
   }
   $effect(() => {
     const onVis = () => { if (document.visibilityState === 'visible') refreshList(); };
@@ -206,7 +219,13 @@
     const onNew = async (e: Event) => {
       const d = (e as CustomEvent).detail ?? {};
       await ensureBooted(false);
-      spawn(d.cwd, { resume: d.resume, label: d.label });
+      if (ns !== 'chat' || !(d.resume || d.terminalId)) return void spawn(d.cwd, { resume: d.resume, label: d.label });
+      // One at a time, so a double click cannot resume a conversation twice.
+      opening = opening.then(async () => {
+        const live = (await refreshList()).find((t) => t.id === d.terminalId || (d.resume && t.resume === d.resume));
+        if (live) activeId = live.id;
+        else await spawn(d.cwd, { resume: d.resume, label: d.label });
+      });
     };
     // A chat panel answers "start a chat" instead of "new terminal".
     const evName = ns === 'chat' ? 'gmd:new-chat' : 'gmd:new-terminal';
@@ -218,17 +237,22 @@
 <div class="tpanel">
   <div class="tbar">
     <span class="tbar-label">{label}</span>
-    {#if terms.length > 0}
+    {#if terms.length > 0 && ns !== 'chat'}
       <span class="tbar-sub">{terms.length} session{terms.length === 1 ? '' : 's'}</span>
     {/if}
+    {#if ns === 'chat' && terms.length > 1}
+      <select class="tbar-pick" aria-label="Open chat" bind:value={activeId}>
+        {#each terms as t, i (t.id)}<option value={t.id}>{i + 1}: {t.title}</option>{/each}
+      </select>
+    {/if}
     <span class="tbar-gap"></span>
-    <button type="button" class="tbar-btn" title={`New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
+    <button type="button" class="tbar-btn" title={ns === 'chat' ? 'New chat' : `New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2.75h1.5v4.5h4.5v1.5h-4.5v4.5h-1.5v-4.5h-4.5v-1.5h4.5z" /></svg>
     </button>
     <button
       type="button"
       class="tbar-btn"
-      title="Kill active terminal"
+      title={ns === 'chat' ? 'Stop this chat' : 'Kill active terminal'}
       disabled={!activeId}
       onclick={() => activeId && kill(activeId)}
     >
@@ -244,9 +268,9 @@
              is only the last command's status. Anything else (a nonzero status
              with no input before it, a signal, a dropped socket) keeps the tab,
              so the failure and the output around it stay readable. -->
-        <TerminalView id={t.id} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
+        <TerminalView id={t.id} takesFocus={ns !== 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
-      {#if terms.length === 0 && booted}
+      {#if booted && (terms.length === 0 || (ns === 'chat' && !activeId))}
         <div class="tempty">
           <span>{error ?? (ns === 'chat' ? 'no chat sessions' : 'no terminal sessions')}</span>
           <button type="button" onclick={() => spawn()}>{ns === 'chat' ? 'New Chat' : 'New Terminal'}</button>
@@ -254,7 +278,7 @@
       {/if}
     </div>
 
-    {#if terms.length > 1}
+    {#if terms.length > 1 && ns !== 'chat'}
       <div
         class="trail-grip"
         role="separator"
@@ -333,6 +357,7 @@
     font-size: 11px;
     color: #8a8a8a;
   }
+  .tbar-pick { min-width: 0; max-width: 220px; background: #272727; color: #c5c8c6; border: 1px solid #404040; border-radius: 5px; font-size: 11px; }
   .tbar-gap {
     flex: 1 1 auto;
   }

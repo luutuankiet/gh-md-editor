@@ -103,18 +103,6 @@ export function confetti() {
   requestAnimationFrame(step);
 }
 
-// Saved chat sessions, newest first, so a closed chat can be resumed later.
-export type SavedChat = { sessionId: string; exercise: string; ts: number };
-const CHATS_KEY = 'ghmd.chatSessions';
-export function savedChats(): SavedChat[] {
-  try { return JSON.parse(localStorage.getItem(CHATS_KEY) ?? '[]'); } catch { return []; }
-}
-export function saveChat(c: SavedChat) {
-  const list = [c, ...savedChats().filter((x) => x.sessionId !== c.sessionId)].slice(0, 50);
-  try { localStorage.setItem(CHATS_KEY, JSON.stringify(list)); } catch { /* private mode */ }
-  window.dispatchEvent(new CustomEvent('gmd:chats-changed'));
-}
-
 // What an exercise's folder listings show: the grader's private .grade/ folder
 // is hidden, and README.md (the concept and reading links) comes first.
 export function arrangeExercise<T extends { name: string }>(entries: T[]): T[] {

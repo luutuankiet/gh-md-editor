@@ -652,6 +652,15 @@ export const SETTINGS: SettingDef[] = [
     desc: 'How many lines the terminal keeps above the screen. Applies to terminals opened after the change.',
     reopen: true,
   },
+  {
+    key: 'gh-md-editor.languageServers',
+    cat: 'Gh-md-editor › Language Servers',
+    userOnly: true,
+    title: 'Start Options',
+    type: 'json',
+    default: {},
+    desc: 'User setting. Extra arguments, environment variables and settings per language server, e.g. {"ty": {"env": {"TY_LOG": "debug"}, "settings": {"ty.configuration": {"rules": {"import-not-found": "ignore"}}}}, "terraform": {"args": ["-log-file=/tmp/terraform-ls.log"]}}. `args` are added after the built-in ones. `settings` use the names they have in settings.json. Restart the server in the Language Servers panel to apply a change; a value that cannot be used is named there. Never read from a project.',
+  },
   // Exercise engine: the server reads these from the User settings file
   // (GET /api/teach/settings), so set them on the User tab.
   {

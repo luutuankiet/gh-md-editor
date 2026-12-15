@@ -19,6 +19,7 @@
     command: string;
     exitCode?: number | null;
     script?: { name: string; state: string; error: string | null };
+    custom?: { args: string[]; env: string[]; settings: boolean; active: boolean; changed: boolean } | null;
   };
 
   // Every workspace's servers. Each workspace still runs its own processes;
@@ -27,6 +28,8 @@
   // Servers stopped from this panel. The server forgets a stopped process, so
   // they are kept here (until the page reloads) to be started again.
   let stopped = $state<Entry[]>([]);
+  // Start options in the user's settings that could not be used.
+  let customProblems = $state<string[]>([]);
   let error = $state('');
   let busy = $state('');
   let kind = $state<LspKind>('tsgo');
@@ -52,12 +55,20 @@
     return out.sort((a, b) => Number(b.here) - Number(a.here) || a.workspace.localeCompare(b.workspace));
   });
 
+  const customTitle = (c: NonNullable<Entry['custom']>) => [
+    c.args.length ? `Extra arguments: ${c.args.join(' ')}` : '',
+    c.env.length ? `Extra environment: ${c.env.join(', ')}` : '',
+    c.settings ? 'Extra settings' : '',
+    c.changed ? 'The start options in your settings changed. Restart to use them.' : '',
+  ].filter(Boolean).join('\n');
+
   async function refresh() {
     try {
       const r = await fetch(lspListAllUrl(), { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       servers = d.servers ?? [];
+      customProblems = d.customProblems ?? [];
       setLspKinds(d.kinds);
     } catch { /* keep the last list */ }
   }
@@ -127,6 +138,7 @@
   {#if install}
     <div class="hint">{lspLabel(kind)} is not on PATH and is never downloaded. Install it with <code>{install}</code>, then Refresh.</div>
   {/if}
+  {#each customProblems as p (p)}<div class="hint problem">Settings: {p}</div>{/each}
   {#if dbt.present}
     <div class="ws dbt-row" title="dbt engine for this workspace (managed in the dbt panel)">
       <span class="ws-name">dbt{dbt.version ? ' ' + dbt.version : ''} (core engine)</span>
@@ -160,6 +172,7 @@
             <span class="c-via">{s.resolvedVia}</span>
             <span class="c-mem">{s.rssMB != null ? `${s.rssMB} MB` : '-'}</span>
             <span class="c-state st-{s.state}">{s.status ?? s.state}{s.state === 'exited' && s.exitCode != null ? ` (${s.exitCode})` : ''}{s.script?.error ? ', packages not installed' : ''}</span>
+            {#if s.custom && s.state !== 'stopped'}<span class="ws-tag" title={customTitle(s.custom)}>{s.custom.changed ? 'restart to apply options' : 'custom options'}</span>{/if}
             <span class="spacer"></span>
             {#if s.state === 'stopped'}
               <button type="button" disabled={busy === s.id} title="Start it again for workspace {wsName(s.workspace)}" onclick={() => void startAgain(s)}>Start</button>
@@ -272,6 +285,8 @@
   .row:not(.here):not(.head) { opacity: 0.8; }
   .st-starting { color: #e5c07b; }
   .st-exited { color: #f28b82; }
+  .hint.problem { color: #e5c07b; }
+  .row .ws-tag { white-space: nowrap; }
   .spacer { flex: 1 1 0; }
   .row button {
     border: 1px solid #404040;

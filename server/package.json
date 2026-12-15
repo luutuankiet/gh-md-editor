@@ -17,6 +17,7 @@
     "exercise-delete.mjs",
     "path-links.mjs",
     "lsp-scripts.mjs",
+    "lsp-custom.mjs",
     "dbt/env.mjs",
     "dbt/manager.mjs",
     "dbt/fusion.mjs",

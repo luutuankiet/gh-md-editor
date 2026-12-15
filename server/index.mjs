@@ -140,6 +140,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
+import { createExercises, exerciseDirOf } from './exercises.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist', 'web');
@@ -1540,7 +1541,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/terminals' && req.method === 'POST') {
       // "Open new terminal here": optional workspace-relative cwd.
       const cwdRel = url.searchParams.get('cwd');
-      const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
+      let cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
       if (cwdRel && !cwdAbs) return sendJson(res, 400, { error: 'cwd escapes root' });
       try {
         if (url.searchParams.get('ns') === 'chat') {
@@ -1548,11 +1549,12 @@ const server = http.createServer(async (req, res) => {
           if (!settings['chat.enabled']) return sendJson(res, 403, { error: offReason(settings, 'chat.enabled') });
           const resume = url.searchParams.get('resume') ?? '';
           if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
+          if (resume && !cwdAbs) cwdAbs = await exercises.folderOfSession(resume);
           const command = resume
             ? String(settings['chat.resumeCommand']).replaceAll('{sessionId}', resume)
             : String(settings['chat.command']);
           const label = url.searchParams.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
-          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label })));
+          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label, resume })));
         }
         return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
       } catch (e) {
@@ -1569,7 +1571,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/teach/settings' && req.method === 'GET') return sendJson(res, 200, await effectiveSettings());
     if (url.pathname === '/api/teach/settings' && req.method === 'PATCH') return await apiSettingsPatch(req, res);
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
-    if (url.pathname === '/api/exercises' && req.method === 'GET') return await apiExercises(res, url.searchParams);
+    if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
     if (url.pathname === '/api/exercises/grade' && req.method === 'POST') return await apiExerciseGrade(req, res);
     if (url.pathname === '/api/entry' && req.method === 'DELETE') return await apiDeleteEntry(res, url.searchParams);
@@ -4027,6 +4029,7 @@ function createSession(cwd, opts = {}) {
     buf: '',
     sockets: new Set(),
     ns: opts.ns ?? '',
+    resume: opts.resume || null,
   };
   p.onData((d) => {
     s.buf = (s.buf + d).slice(-SCROLLBACK);
@@ -4060,7 +4063,7 @@ function sessionInfo(s) {
   // to the served root, or absolute when the shell sits outside it.
   const abs = s.cwd ?? ROOT;
   const rel = abs === ROOT ? '' : path.relative(ROOT, abs);
-  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns };
+  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns, resume: s.resume };
 }
 
 // Kill the shell AND everything it started. Two passes, because one is not
@@ -4151,7 +4154,7 @@ wss.on('connection', (ws, req) => {
 // The user settings file is the same one the Settings tab edits, and it may
 // hold comments, so it is read as JSONC and written one key at a time.
 //   POST  /api/effect {kind}         → 'confetti' | 'shake' to every browser
-//   GET   /api/exercises?folder=     → topics, exercises and their state
+//   GET   /api/exercises…, /api/chats  → see exercises.mjs
 //   POST  /api/exercises/complete {path}  → append a manual-complete line
 //   POST  /api/exercises/grade {path}     → NDJSON stream: {t:'line'} … {t:'done'}
 //   WS    /api/events                → server pushes {t:'effect'}, {t:'exercises'}
@@ -4295,128 +4298,21 @@ async function apiEffect(req, res) {
 // --- exercise folders ---------------------------------------------------------
 // <anywhere>/teaching-exercises/<topic>/<NN-slug>/ with ex.* and .grade/.
 
-const EX_SKIP = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
+// Listing, records, chats and deletion live in exercises.mjs; grading is below.
 
-async function findExerciseRoots(dirAbs, depth, out) {
-  if (depth < 0 || out.length >= 20) return;
-  let ents;
-  try {
-    ents = await fs.readdir(dirAbs, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const e of ents) {
-    if (!e.isDirectory() || EX_SKIP.has(e.name)) continue;
-    const abs = path.join(dirAbs, e.name);
-    if (e.name === 'teaching-exercises') out.push(abs);
-    else if (!e.name.startsWith('.')) await findExerciseRoots(abs, depth - 1, out);
-  }
-}
-
-async function readAttempts(exAbs) {
-  let text = '';
-  try {
-    text = await fs.readFile(path.join(exAbs, '.grade', 'attempts.jsonl'), 'utf8');
-  } catch {
-    return [];
-  }
-  const rows = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try { rows.push(JSON.parse(line)); } catch { /* a torn line is skipped, not fatal */ }
-  }
-  return rows;
-}
-
-function exerciseState(attempts) {
-  if (attempts.length === 0) return 'new';
-  const done = attempts.some((a) => a.event === 'manual-complete' || a.verdict === 'pass');
-  return done ? 'done' : 'attempted';
-}
-
-// The file an exercise opens on: the README's `Entrypoint: <path>` line, else
-// ex.*, else the first visible file. A README path that escapes the folder or
-// does not exist is ignored.
-async function exerciseEntrypoint(exAbs, ents) {
-  try {
-    const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8');
-    const m = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme);
-    if (m) {
-      const abs = path.resolve(exAbs, m[1]);
-      if (abs.startsWith(exAbs + path.sep) && (await fs.stat(abs).catch(() => null))?.isFile()) return path.relative(exAbs, abs);
-    }
-  } catch { /* no README */ }
-  const ex = ents.find((e) => e.isFile() && /^ex\./.test(e.name));
-  if (ex) return ex.name;
-  const files = ents.filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort();
-  return files.find((n) => n !== 'README.md') ?? files[0] ?? null;
-}
-
-async function describeExercise(exAbs) {
-  let ents;
-  try {
-    ents = await fs.readdir(exAbs, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-  const exFile = await exerciseEntrypoint(exAbs, ents);
-  const hasGrade = ents.some((e) => e.isDirectory() && e.name === '.grade');
-  if (!exFile && !hasGrade) return null;
-  const attempts = await readAttempts(exAbs);
-  const last = [...attempts].reverse().find((a) => a.event === 'graded') ?? null;
-  return {
-    name: path.basename(exAbs),
-    path: toClientPath(exAbs),
-    exFile: exFile ? toClientPath(path.join(exAbs, exFile)) : null,
-    state: exerciseState(attempts),
-    lastVerdict: last?.verdict ?? null,
-    lastMessage: last?.message ?? null,
-    lastSessionId: last?.session_id ?? null,
-  };
-}
-
-async function apiExercises(res, params) {
-  const folderRel = params.get('folder') || '.';
-  const base = resolveSafe(folderRel);
-  if (!base) return sendJson(res, 400, { error: 'folder escapes root' });
-  const roots = [];
-  if (path.basename(base) === 'teaching-exercises') roots.push(base);
-  else await findExerciseRoots(base, 5, roots);
-  const topics = [];
-  for (const root of roots) {
-    let topicEnts = [];
-    try { topicEnts = await fs.readdir(root, { withFileTypes: true }); } catch { continue; }
-    for (const t of topicEnts.filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-      const topicAbs = path.join(root, t.name);
-      let exEnts = [];
-      try { exEnts = await fs.readdir(topicAbs, { withFileTypes: true }); } catch { continue; }
-      const exercises = [];
-      for (const e of exEnts.filter((x) => x.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-        const ex = await describeExercise(path.join(topicAbs, e.name));
-        if (ex) exercises.push(ex);
-      }
-      if (exercises.length === 0) continue;
-      const done = exercises.filter((x) => x.state === 'done').length;
-      topics.push({ name: t.name, path: toClientPath(topicAbs), root: toClientPath(root), done, total: exercises.length, exercises });
-    }
-  }
-  return sendJson(res, 200, { topics });
-}
-
-// The exercise folder a path belongs to: the directory right under a topic
-// under teaching-exercises/.
-function exerciseDirOf(abs) {
-  const parts = abs.split(path.sep);
-  const i = parts.lastIndexOf('teaching-exercises');
-  if (i === -1 || parts.length < i + 3) return null;
-  return parts.slice(0, i + 3).join(path.sep) || null;
-}
-
-async function appendAttempt(exAbs, row) {
-  await fs.mkdir(path.join(exAbs, '.grade'), { recursive: true });
-  await fs.appendFile(path.join(exAbs, '.grade', 'attempts.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...row }) + '\n');
-  broadcastEvent({ t: 'exercises' });
-}
+const exercises = createExercises({
+  root: ROOT,
+  configHome: () => LSP_CONFIG_HOME,
+  resolveSafe,
+  toClientPath,
+  sendJson,
+  readBody,
+  settings: effectiveSettings,
+  offReason,
+  broadcast: broadcastEvent,
+  chatTerminals: () => [...sessions.values()].filter((s) => s.ns === 'chat'),
+  killTerminal: killSession,
+});
 
 async function readExerciseBody(req, res) {
   let body;
@@ -4438,7 +4334,8 @@ async function readExerciseBody(req, res) {
 async function apiExerciseComplete(req, res) {
   const exAbs = await readExerciseBody(req, res);
   if (!exAbs) return;
-  await appendAttempt(exAbs, { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
+  if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
+  await exercises.append(exAbs, { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
   return sendJson(res, 200, { ok: true });
 }
 
@@ -4489,6 +4386,9 @@ async function apiExerciseGrade(req, res) {
   const exAbs = await readExerciseBody(req, res);
   if (!exAbs) return;
   const settings = await effectiveSettings();
+  const endGrade = await exercises.beginGrade(exAbs);
+  if (!endGrade) return sendJson(res, 409, { error: 'the exercise is gone or being deleted' });
+  res.on('close', endGrade);
   let prompt = '';
   try { prompt = await fs.readFile(path.join(exAbs, '.grade', 'prompt.md'), 'utf8'); } catch { /* fall through */ }
   if (!prompt.trim()) prompt = String(settings['exercises.graderPrompt'] || '') || DEFAULT_GRADER_PROMPT;
@@ -4549,7 +4449,7 @@ async function apiExerciseGrade(req, res) {
     const sid = typeof v.session_id === 'string' ? v.session_id : sessionId;
     const message = String(v.message ?? '');
     try {
-      await appendAttempt(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid });
+      await exercises.append(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid });
     } catch { /* still report the verdict */ }
     broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake' });
     emit({ t: 'done', verdict: v.verdict, message, session_id: sid });

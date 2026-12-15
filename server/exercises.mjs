@@ -1,0 +1,482 @@
+// Every exercise this server can reach: the list behind the home page, what
+// was opened when, their chats, and deleting them.
+//
+//   GET  /api/exercises?folder=&fresh=        → topics of one folder (sidebar)
+//   GET  /api/exercises/home?workspace=&fresh= → all exercises, newest first
+//   GET  /api/exercises/item?path=            → one exercise, no scan needed
+//   POST /api/exercises/opened          {path, openFiles?}
+//   POST /api/exercises/forget          {path}  → drop the record of a gone one
+//   POST /api/exercises/delete-preview  {paths} | {topicPath} | {allDone, workspace?}
+//   POST /api/exercises/delete          {items: [{path, token}], onlyDone?}
+//   GET  /api/chats?workspace=&fresh=         → every exercise's chats
+//   POST /api/chats/delete              {path, sessionId}
+//
+// index.mjs passes in what it owns; this file never imports it.
+import { promises as fs, realpathSync, constants } from 'node:fs';
+import path from 'node:path';
+import { EX_ROOT, createScanner, pool } from './exercise-scan.mjs';
+import { createRecords } from './exercise-records.mjs';
+import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
+import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
+
+const MAX_ITEMS = 500;
+const MAX_OPEN_FILES = 20;
+
+class HttpError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+const isDir = async (abs) => !!(await fs.stat(abs).catch(() => null))?.isDirectory();
+const later = (...times) => Math.max(0, ...times.filter((t) => Number.isFinite(t)));
+const subfolders = async (abs) => (await fs.readdir(abs, { withFileTypes: true }).catch(() => []))
+  .filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+
+// The exercise folder a path belongs to: the directory right under a topic
+// under teaching-exercises/.
+export function exerciseDirOf(abs) {
+  const parts = abs.split(path.sep);
+  const i = parts.lastIndexOf(EX_ROOT);
+  if (i === -1 || parts.length < i + 3) return null;
+  return parts.slice(0, i + 3).join(path.sep) || null;
+}
+
+// The folder holding tmp/, else the one holding teaching-exercises/.
+function projectOf(real) {
+  const holder = path.dirname(path.dirname(path.dirname(real)));
+  const tmp = path.dirname(holder);
+  return /^\d{8}$/.test(path.basename(holder)) && path.basename(tmp) === 'tmp' ? path.dirname(tmp) : holder;
+}
+
+async function readAttempts(exAbs) {
+  const text = await fs.readFile(path.join(exAbs, '.grade', 'attempts.jsonl'), 'utf8').catch(() => '');
+  const rows = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row && typeof row === 'object') rows.push(row);
+    } catch { /* a torn line is skipped, not fatal */ }
+  }
+  return rows;
+}
+
+function exerciseState(attempts) {
+  if (attempts.length === 0) return 'new';
+  return attempts.some((a) => a.event === 'manual-complete' || a.verdict === 'pass') ? 'done' : 'attempted';
+}
+
+// One entry per session id that was not deleted, newest first.
+function chatsOf(attempts) {
+  const gone = new Set(attempts.filter((a) => a.event === 'chat-deleted').map((a) => a.session_id));
+  const byId = new Map();
+  for (const a of attempts) {
+    if (typeof a.session_id !== 'string' || !a.session_id || gone.has(a.session_id)) continue;
+    byId.delete(a.session_id);
+    byId.set(a.session_id, { sessionId: a.session_id, ts: a.ts ?? null, verdict: a.verdict ?? null });
+  }
+  return [...byId.values()].reverse();
+}
+
+// The file an exercise opens on: the README's `Entrypoint: <path>` line, else
+// ex.*, else the first visible file. A README path that escapes the folder or
+// does not exist is ignored.
+async function exerciseEntrypoint(exAbs, ents) {
+  const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8').catch(() => '');
+  const m = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme);
+  if (m) {
+    const abs = path.resolve(exAbs, m[1]);
+    if (abs.startsWith(exAbs + path.sep) && (await fs.stat(abs).catch(() => null))?.isFile()) return path.relative(exAbs, abs);
+  }
+  const ex = ents.find((e) => e.isFile() && /^ex\./.test(e.name));
+  if (ex) return ex.name;
+  const files = ents.filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort();
+  return files.find((n) => n !== 'README.md') ?? files[0] ?? null;
+}
+
+async function readExercise(exAbs) {
+  const ents = await fs.readdir(exAbs, { withFileTypes: true }).catch(() => null);
+  if (!ents) return null;
+  const entry = await exerciseEntrypoint(exAbs, ents);
+  if (!entry && !ents.some((e) => e.isDirectory() && e.name === '.grade')) return null;
+  const attempts = await readAttempts(exAbs);
+  const chats = chatsOf(attempts);
+  const last = attempts.findLast((a) => a.event === 'graded') ?? null;
+  const lastId = last?.session_id ?? null;
+  return { entry, attempts, chats, last, lastSessionId: chats.some((c) => c.sessionId === lastId) ? lastId : null };
+}
+
+async function taskLine(exAbs) {
+  const text = await fs.readFile(path.join(exAbs, '.grade', 'task.md'), 'utf8').catch(() => '');
+  const line = text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#') && !/^(-{3,}|```)/.test(l));
+  return line ? line.slice(0, 200) : null;
+}
+
+// Whether the grading command exists. It is looked up, never run.
+async function graderStatus(cmd) {
+  const first = Array.isArray(cmd) ? String(cmd[0] ?? '') : String(cmd ?? '').trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) ?? '';
+  const places = first.includes('/') ? [first] : (process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d || '.', first));
+  for (const p of first ? places : []) {
+    const ok = await fs.access(p, constants.X_OK).then(() => fs.stat(p)).then((st) => st.isFile(), () => false);
+    if (ok) return { ok: true, command: first, reason: null };
+  }
+  return { ok: false, command: first, reason: first ? `${first} is not on this server's PATH (setting exercises.graderCommand)` : 'exercises.graderCommand is empty' };
+}
+
+export function createExercises(deps) {
+  const { root, configHome, resolveSafe, toClientPath, sendJson, readBody, settings, offReason, broadcast, chatTerminals, killTerminal } = deps;
+  const rootReal = realpathSync(root);
+  const scanner = createScanner(deps.limits);
+  const records = createRecords(() => path.join(configHome(), 'exercises'));
+  const grading = new Map(); // real path → running grades
+  const deleting = new Set();
+  let deletes = Promise.resolve();
+
+  // Client path → absolute, with a symlinked served folder already resolved;
+  // toClient is the way back.
+  const toAbs = (p) => {
+    const abs = resolveSafe(p);
+    if (abs === root) return rootReal;
+    return abs?.startsWith(root + path.sep) ? rootReal + abs.slice(root.length) : abs;
+  };
+  const toClient = (abs) => toClientPath(abs === rootReal ? root : abs.startsWith(rootReal + path.sep) ? root + abs.slice(rootReal.length) : abs);
+  const realOf = async (p) => {
+    const abs = toAbs(p);
+    if (!abs) throw new HttpError(400, 'path escapes root');
+    return await fs.realpath(abs).catch(() => abs);
+  };
+  const liveTerminal = (id) => chatTerminals().find((s) => s.resume === id) ?? null;
+  const checkPath = (p) => checkDeletable(p, { toAbs, exerciseDirOf, root: rootReal, isGrading: (real) => grading.has(real) });
+
+  async function exercisesIn(exRoot) {
+    const found = [];
+    for (const topic of await subfolders(exRoot)) {
+      for (const name of await subfolders(path.join(exRoot, topic))) found.push(path.join(exRoot, topic, name));
+    }
+    return found;
+  }
+
+  async function describe(real, rec, workspace) {
+    const ex = await readExercise(real);
+    if (!ex) return null;
+    const mtime = ex.entry ? (await fs.stat(path.join(real, ex.entry)).catch(() => null))?.mtimeMs : 0;
+    const activity = later(Date.parse(rec?.lastOpenedAt), Date.parse(ex.attempts.at(-1)?.ts), mtime);
+    const openFiles = await pool(rec?.openFiles ?? [], 4, async (f) => ((await fs.stat(path.join(real, f)).catch(() => null))?.isFile() ? f : null));
+    return {
+      ...place(real, workspace),
+      missing: false,
+      exFile: ex.entry ? toClient(path.join(real, ex.entry)) : null,
+      state: exerciseState(ex.attempts),
+      opened: !!rec,
+      lastActivity: activity ? new Date(activity).toISOString() : null,
+      task: await taskLine(real),
+      lastVerdict: ex.last?.verdict ?? null,
+      lastMessage: ex.last?.message ?? null,
+      lastSessionId: ex.lastSessionId,
+      openFiles: openFiles.filter(Boolean),
+      chats: ex.chats.map((c) => {
+        const live = liveTerminal(c.sessionId);
+        return { ...c, live: !!live, terminalId: live?.id ?? null };
+      }),
+    };
+  }
+
+  function place(real, workspace) {
+    const project = projectOf(real);
+    return {
+      path: toClient(real),
+      name: path.basename(real),
+      topic: path.basename(path.dirname(real)),
+      topicPath: toClient(path.dirname(real)),
+      project: toClient(project),
+      projectName: path.basename(project),
+      inWorkspace: real.startsWith(workspace + path.sep),
+    };
+  }
+
+  // Everything under the served folder and the open workspace, plus whatever
+  // was opened before anywhere else.
+  async function listAll(workspaceParam, fresh) {
+    const workspace = await realOf(workspaceParam || '.');
+    const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
+    const recs = await records.all();
+    const perRoot = await pool([...new Set(scans.flatMap((s) => s.roots))], 8, exercisesIn);
+    const reals = new Set([...perRoot.flat(), ...recs.keys()]);
+    const items = await pool([...reals], 8, async (real) => {
+      const rec = recs.get(real) ?? null;
+      const item = await describe(real, rec, workspace);
+      if (item || !rec) return item;
+      // The project is there and the exercise is not: deleted by hand. With
+      // the project gone too it may only be unmounted, so it stays listed.
+      if (await isDir(projectOf(real))) {
+        await records.remove(real);
+        return null;
+      }
+      return {
+        ...place(real, workspace), missing: true, exFile: null, state: null, opened: true, lastActivity: rec.lastOpenedAt ?? null,
+        task: null, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
+      };
+    });
+    const newestFirst = (a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? '') || a.path.localeCompare(b.path);
+    return { partial: scans.some((s) => s.partial), items: items.filter(Boolean).sort(newestFirst) };
+  }
+
+  async function apiTopics(params) {
+    const base = resolveSafe(params.get('folder') || '.');
+    if (!base) throw new HttpError(400, 'folder escapes root');
+    const { roots, partial } = await scanner.find(base, params.get('fresh') === '1');
+    const topics = [];
+    for (const exRoot of roots) {
+      for (const name of await subfolders(exRoot)) {
+        const topicAbs = path.join(exRoot, name);
+        const exercises = [];
+        for (const exName of await subfolders(topicAbs)) {
+          const exAbs = path.join(topicAbs, exName);
+          const ex = await readExercise(exAbs);
+          if (!ex) continue;
+          exercises.push({
+            name: exName,
+            path: toClientPath(exAbs),
+            exFile: ex.entry ? toClientPath(path.join(exAbs, ex.entry)) : null,
+            state: exerciseState(ex.attempts),
+            lastVerdict: ex.last?.verdict ?? null,
+            lastMessage: ex.last?.message ?? null,
+            lastSessionId: ex.lastSessionId,
+          });
+        }
+        if (exercises.length === 0) continue;
+        const done = exercises.filter((x) => x.state === 'done').length;
+        topics.push({ name, path: toClientPath(topicAbs), root: toClientPath(exRoot), done, total: exercises.length, exercises });
+      }
+    }
+    return { topics, partial };
+  }
+
+  async function apiHome(params) {
+    const [list, conf] = await Promise.all([listAll(params.get('workspace'), params.get('fresh') === '1'), settings()]);
+    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items };
+  }
+
+  async function exerciseAt(p) {
+    if (typeof p !== 'string' || !p) throw new HttpError(400, 'path is required');
+    const real = exerciseDirOf(await realOf(p));
+    if (!real) throw new HttpError(400, `not inside ${EX_ROOT}/<topic>/<exercise>/`);
+    if (!(await readExercise(real))) throw new HttpError(404, 'the exercise is gone');
+    return real;
+  }
+
+  async function apiItem(params) {
+    const real = await exerciseAt(params.get('path'));
+    return { item: await describe(real, (await records.all()).get(real) ?? null, await realOf(params.get('workspace') || '.')) };
+  }
+
+  async function apiOpened(body) {
+    const files = body.openFiles;
+    const bad = (f) => typeof f !== 'string' || !f || f.length > 1000 || path.isAbsolute(f) || f.split(/[\\/]/).includes('..');
+    if (files !== undefined && (!Array.isArray(files) || files.some(bad))) throw new HttpError(400, 'openFiles must be paths inside the exercise');
+    const real = await exerciseAt(body.path);
+    const saved = await records.save(real, files?.slice(0, MAX_OPEN_FILES), () => (deleting.has(real) ? false : isDir(real)));
+    if (saved === 'gone') throw new HttpError(404, 'the exercise is gone');
+    if (saved === 'newer') throw new HttpError(409, 'a newer version of the editor wrote this record');
+    if (saved === 'changed') broadcast({ t: 'exercises' });
+    return { ok: true };
+  }
+
+  async function apiForget(body) {
+    const abs = typeof body.path === 'string' ? toAbs(body.path) : null;
+    if (!abs || exerciseDirOf(abs) !== abs) throw new HttpError(400, 'not an exercise path');
+    if (await fs.lstat(abs).catch(() => null)) throw new HttpError(409, 'the exercise folder exists; delete it instead');
+    if (!(await records.all()).has(abs)) throw new HttpError(404, 'nothing is remembered about it');
+    await records.remove(abs);
+    broadcast({ t: 'exercises' });
+    return { ok: true };
+  }
+
+  async function pathsToPreview(body) {
+    if (Array.isArray(body.paths)) return body.paths;
+    if (typeof body.topicPath === 'string') {
+      if (body.topicPath.split(/[\\/]/).includes('..')) throw new HttpError(400, 'the path contains ".."');
+      const topic = toAbs(body.topicPath);
+      if (!topic || path.basename(path.dirname(topic)) !== EX_ROOT) throw new HttpError(400, 'topicPath is not a topic folder');
+      const all = (await subfolders(topic)).map((name) => path.join(topic, name));
+      return (await pool(all, 8, async (real) => ((await readExercise(real)) ? toClient(real) : null))).filter(Boolean);
+    }
+    if (body.allDone === true) {
+      const { items } = await listAll(body.workspace, true);
+      return items.filter((i) => i.state === 'done' && (!body.workspace || i.inWorkspace)).map((i) => i.path);
+    }
+    throw new HttpError(400, 'expected paths, topicPath or allDone');
+  }
+
+  async function apiPreview(body) {
+    const paths = await pathsToPreview(body);
+    if (paths.length > MAX_ITEMS) throw new HttpError(400, `at most ${MAX_ITEMS} exercises at a time`);
+    const items = await pool(paths, 4, async (p) => {
+      try {
+        const { real, token } = await checkPath(p);
+        const attempts = await readAttempts(real);
+        const ids = chatsOf(attempts);
+        const own = (await pool(ids, 4, (c) => ownedChatFile(real, c.sessionId))).filter(Boolean);
+        const size = await measure(real);
+        const chatBytes = own.reduce((n, c) => n + c.bytes, 0);
+        return { path: p, ok: true, reason: null, token, ...size, chats: own.length, chatsKept: ids.length - own.length, chatBytes, state: exerciseState(attempts) };
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        return { path: p, ok: false, reason: e.message, token: null, files: 0, bytes: 0, chats: 0, chatsKept: 0, chatBytes: 0, state: null };
+      }
+    });
+    return { items, bytes: items.reduce((n, i) => n + i.bytes + i.chatBytes, 0) };
+  }
+
+  // A chat that is still running would write its file again on the way out.
+  async function stopChats(match) {
+    const hit = chatTerminals().filter(match);
+    for (const s of hit) killTerminal(s.id);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && hit.some((s) => alive(s.pid)); i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  // The rename comes first: until it has proven to hold the previewed folder,
+  // nothing is removed, the chats included.
+  async function deleteOne({ path: p, token }, onlyDone) {
+    const checked = await checkPath(p);
+    const { real } = checked;
+    if (checked.token !== token) throw new Refusal('the folder is not the one that was previewed');
+    if (onlyDone && exerciseState(await readAttempts(real)) !== 'done') throw new Refusal('it is no longer done');
+    deleting.add(real);
+    try {
+      await sweepLeftovers(path.dirname(real));
+      const parked = await takeAway(checked, deps.hooks);
+      await stopChats((s) => s.cwd === real || s.cwd?.startsWith(real + path.sep));
+      const ids = chatsOf(await readAttempts(parked)).map((c) => c.sessionId);
+      const freedChats = await pool(ids, 1, (id) => deleteOwnedChat(real, id).catch(() => null));
+      const { bytes } = await measure(parked);
+      await fs.rm(parked, { recursive: true, force: true });
+      await records.remove(real);
+      const parents = await removeEmptyParents(real);
+      const own = freedChats.filter((b) => b !== null);
+      return {
+        path: p, ok: true, reason: null, freed: bytes + own.reduce((n, b) => n + b, 0),
+        chatsDeleted: own.length, chatsKept: ids.length - own.length, parentsRemoved: parents.map(toClient),
+      };
+    } finally {
+      deleting.delete(real);
+    }
+  }
+
+  async function apiDelete(body) {
+    const items = body.items;
+    const good = (i) => typeof i?.path === 'string' && typeof i?.token === 'string';
+    if (!Array.isArray(items) || items.length === 0 || !items.every(good)) throw new HttpError(400, 'items must be [{path, token}] from delete-preview');
+    if (items.length > MAX_ITEMS) throw new HttpError(400, `at most ${MAX_ITEMS} exercises at a time`);
+    const run = deletes.then(async () => {
+      const results = [];
+      for (const item of items) {
+        try {
+          results.push(await deleteOne(item, body.onlyDone === true));
+        } catch (e) {
+          results.push({ path: item.path, ok: false, reason: e.message, freed: 0, chatsDeleted: 0, chatsKept: 0, parentsRemoved: [] });
+        }
+      }
+      return results;
+    });
+    deletes = run.catch(() => {});
+    const results = await run;
+    const gone = results.filter((r) => r.ok).map((r) => r.path);
+    scanner.clear();
+    if (gone.length > 0) broadcast({ t: 'exercises', deleted: gone });
+    return { results, freed: results.reduce((n, r) => n + r.freed, 0) };
+  }
+
+  async function apiChats(params) {
+    const { items, partial } = await listAll(params.get('workspace'), params.get('fresh') === '1');
+    const chats = items.flatMap((i) => i.chats.map((c) => ({
+      ...c, cwd: i.path, exercise: i.name, topic: i.topic, project: i.project, projectName: i.projectName, inWorkspace: i.inWorkspace,
+    })));
+    chats.sort((a, b) => Number(b.inWorkspace) - Number(a.inWorkspace) || String(b.ts ?? '').localeCompare(String(a.ts ?? '')));
+    return { partial, chats };
+  }
+
+  async function apiChatDelete(body) {
+    if (typeof body.sessionId !== 'string') throw new HttpError(400, 'sessionId is required');
+    const { real } = await checkPath(body.path);
+    if (!chatsOf(await readAttempts(real)).some((c) => c.sessionId === body.sessionId)) throw new HttpError(404, 'this exercise has no such chat');
+    await stopChats((s) => s.resume === body.sessionId);
+    const freed = await deleteOwnedChat(real, body.sessionId);
+    await append(real, { event: 'chat-deleted', session_id: body.sessionId });
+    return { ok: true, fileDeleted: freed !== null, freed: freed ?? 0 };
+  }
+
+  // One appended line, so two writers cannot lose each other's attempt. Only
+  // .grade itself may be created: a verdict that arrives after the exercise
+  // was deleted must not bring its folder back.
+  async function append(exAbs, row) {
+    await fs.mkdir(path.join(exAbs, '.grade')).catch((e) => { if (e.code !== 'EEXIST') throw e; });
+    await fs.appendFile(path.join(exAbs, '.grade', 'attempts.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...row }) + '\n');
+    broadcast({ t: 'exercises' });
+  }
+
+  // Claude only finds a conversation from the folder it started in, so a
+  // resume that names no folder gets its exercise's.
+  async function folderOfSession(id) {
+    if (!(await settings())['exercises.enabled']) return null;
+    const { items } = await listAll('.', false);
+    const owner = items.find((i) => i.chats.some((c) => c.sessionId === id));
+    return owner ? toAbs(owner.path) : null;
+  }
+
+  // Marks a grading as running; → the function that ends it, or null while
+  // the exercise is being deleted.
+  async function beginGrade(exAbs) {
+    const real = await fs.realpath(exAbs).catch(() => null);
+    if (!real || deleting.has(real)) return null;
+    grading.set(real, (grading.get(real) ?? 0) + 1);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = grading.get(real) - 1;
+      if (left > 0) grading.set(real, left);
+      else grading.delete(real);
+    };
+  }
+
+  const EX = ['exercises.enabled'];
+  const CHAT = ['chat.enabled', 'exercises.enabled'];
+  const routes = {
+    'GET /api/exercises': [[], apiTopics],
+    'GET /api/exercises/home': [EX, apiHome],
+    'GET /api/exercises/item': [EX, apiItem],
+    'POST /api/exercises/opened': [EX, apiOpened],
+    'POST /api/exercises/forget': [EX, apiForget],
+    'POST /api/exercises/delete-preview': [EX, apiPreview],
+    'POST /api/exercises/delete': [EX, apiDelete],
+    'GET /api/chats': [CHAT, apiChats],
+    'POST /api/chats/delete': [CHAT, apiChatDelete],
+  };
+
+  async function jsonBody(req) {
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'content-type must be application/json');
+    let body = null;
+    try { body = JSON.parse(String(await readBody(req))); } catch { throw new HttpError(400, 'invalid JSON body'); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'expected an object');
+    return body;
+  }
+
+  // → true when the request was one of the routes above.
+  async function route(req, res, url) {
+    const hit = routes[`${req.method} ${url.pathname}`];
+    if (!hit) return false;
+    const [needs, handler] = hit;
+    try {
+      const conf = needs.length > 0 ? await settings() : {};
+      const off = needs.find((k) => !conf[k]);
+      if (off) throw new HttpError(403, offReason(conf, off));
+      sendJson(res, 200, await handler(req.method === 'GET' ? url.searchParams : await jsonBody(req)));
+    } catch (e) {
+      sendJson(res, e instanceof HttpError ? e.code : e instanceof Refusal ? 409 : 500, { error: String(e?.message ?? e) });
+    }
+    return true;
+  }
+
+  return { route, append, beginGrade, folderOfSession, listAll, scanner };
+}

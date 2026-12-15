@@ -22,7 +22,7 @@
     name: string;
     // 'media' is a read-only image or PDF preview. It holds no content: the
     // preview streams the bytes itself and follows the file's mtime.
-    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search' | 'settings' | 'keybindings';
+    kind: 'md' | 'code' | 'diff' | 'merge' | 'graph' | 'media' | 'search' | 'settings' | 'keybindings' | 'exercises';
     // `pinned` predates pinned tabs and means "not a preview": a permanent tab
     // the next single click will not recycle. It stays named so because the
     // session snapshot stores it under that key.
@@ -365,6 +365,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
     ...COMMANDS,
+    ...(teach.settings['exercises.enabled'] ? [{ id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() }] : []),
     ...LSP_KINDS.map((k) => {
       // A never-downloaded server missing from PATH: say how to install it
       // instead of asking for a folder it cannot start in.
@@ -1070,6 +1071,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import type { QoItem } from '../lib/quickopen';
   import TerminalPanel from './server/TerminalPanel.svelte';
   import ExercisesPanel from './server/ExercisesPanel.svelte';
+  import ExercisesHome from './server/ExercisesHome.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
@@ -1519,6 +1521,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           tab = { path: SETTINGS_TAB, name: 'Settings', kind: 'settings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
         } else if (st.kind === 'keybindings') {
           tab = { path: KEYBINDINGS_TAB, name: 'Keyboard Shortcuts', kind: 'keybindings', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
+        } else if (st.kind === 'exercises') {
+          tab = { path: EXERCISES_TAB, name: 'Exercises', kind: 'exercises', pinned: true, content: '', savedContent: '', mtimeMs: 0 };
         } else if (st.kind === 'search' && st.search) {
           tab = { path: st.path, name: st.name ?? st.path, kind: 'search', pinned: true, content: '', savedContent: '', mtimeMs: 0, search: st.search };
         } else if (st.kind === 'graph' && st.graph) {
@@ -2213,6 +2217,30 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     home.activePath = tab.path;
     activeGroupId = home.id;
   }
+
+  // Exercises home: one tab listing every exercise on this server.
+  const EXERCISES_TAB = 'gmd-exercises:';
+  function openExercisesHome() {
+    const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
+    const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);
+    if (!found) g.tabs.push({ path: EXERCISES_TAB, name: 'Exercises', kind: 'exercises', pinned: true, content: '', savedContent: '', mtimeMs: 0 });
+    g.activePath = EXERCISES_TAB;
+    activeGroupId = g.id;
+  }
+  // ?view=exercises opens it, after the saved tabs are back so it joins them.
+  let homeLinked = false;
+  $effect(() => {
+    if (homeLinked || !teach.settings['exercises.enabled']) return;
+    homeLinked = true;
+    registerCommands([{ id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: openExercisesHome }]);
+    void sessionReady.then(() => {
+      const q = new URLSearchParams(location.search);
+      if (q.get('view') !== 'exercises') return;
+      q.delete('view');
+      history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+      openExercisesHome();
+    });
+  });
 
   // The two settings.json files the Settings tab writes, opened as text. The
   // server names the path (creating `{}` if missing); the user file sits
@@ -3422,6 +3450,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}
+            onHome={openExercisesHome}
             onShow={() => { layout.showLeft = true; sideView = 'exercises'; }}
             treeProps={{ onReveal: () => { layout.showLeft = true; sideView = 'exercises'; }, rootInfo, onOpenWorkspace: openWorkspaceIn, onNewTerminal: newTerminalAt, onCompare: compareFiles, onFindInFolder: findInFolder }}
           />
@@ -3629,6 +3658,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                     <SettingsTab onOpenJson={(scope) => void openSettingsJson(scope)} onOpenKeybindings={openKeybindings} query={settingsQuery} />
                   {:else if at.kind === 'keybindings'}
                     <KeybindingsTab onOpenJson={() => void openSettingsJson('user')} />
+                  {:else if at.kind === 'exercises'}
+                    {#if teach.settings['exercises.enabled']}
+                      <ExercisesHome {folder} onOpenSettings={() => openSettings('exercises.graderCommand')} />
+                    {/if}
                   {:else if at.kind === 'graph' && at.graph}
                     {#key at.graph.nonce}
                       <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />

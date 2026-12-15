@@ -4,10 +4,11 @@
   // the current exercise. Names are never cut: the list scrolls sideways.
   import { onMount, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
+  import { fetchExercise } from '../../lib/exercises-home.svelte';
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
-  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShow, treeProps }: {
+  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShow, onHome, treeProps }: {
     folder: string;
     // Settles once the saved tabs are back.
     ready: Promise<void>;
@@ -18,6 +19,8 @@
     onOpen: (path: string, opts: { pinned: boolean }) => Promise<void>;
     // Bring this view to the front, for a ?exercise= link.
     onShow?: () => void;
+    // Open the home tab, which lists every workspace's exercises.
+    onHome?: () => void;
     // What the file tree's menu needs from the shell, same as the Explorer's.
     treeProps: Omit<ComponentProps<typeof FileTree>, 'folder' | 'nested' | 'activePath' | 'onOpen'>;
   } = $props();
@@ -46,7 +49,7 @@
 
   // Open an exercise: the files left open in it last time, then its entrypoint.
   // One at a time: the last file to finish loading becomes the active tab.
-  async function openExercise(ex: Exercise) {
+  async function openExercise(ex: Pick<Exercise, 'path' | 'exFile'>) {
     current = ex.path;
     const saved = lsGet<string[]>(openKey(ex.path), []);
     for (const p of saved) if (p !== ex.exFile) await onOpen(p, { pinned: true });
@@ -66,9 +69,9 @@
   let folded = $state<Record<string, boolean>>({});
   let menu = $state<{ x: number; y: number; ex: Exercise } | null>(null);
 
-  async function refresh() {
+  async function refresh(fresh = false) {
     try {
-      const res = await fetch(`/api/exercises?folder=${encodeURIComponent(folder || '.')}`);
+      const res = await fetch(`/api/exercises?folder=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}`);
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
       topics = body.topics ?? [];
@@ -88,12 +91,28 @@
     const want = new URLSearchParams(location.search).get('exercise')?.replace(/^\/+|\/+$/g, '');
     if (!want) return;
     // Restoring the saved tabs replaces every open tab, so open the link after it.
-    void Promise.all([refresh(), ready]).then(() => {
-      const ex = topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want}`));
+    const find = () => topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want}`));
+    void Promise.all([refresh(), ready]).then(async () => {
+      // A full path needs no scan. A short name the cached scan does not know
+      // may be newer than it, so look again once.
+      let ex: Pick<Exercise, 'path' | 'exFile'> | null | undefined = find();
+      if (!ex && exerciseDirOf(want)) ex = await fetchExercise(want, folder).catch(() => null);
+      if (!ex) { await refresh(true); ex = find(); }
       if (!ex) return;
       onShow?.();
       void openExercise(ex);
     });
+  });
+  // The home tab asks for an exercise to be opened in this window.
+  $effect(() => {
+    const on = async (e: Event) => {
+      const ex = await fetchExercise((e as CustomEvent).detail.path, folder).catch(() => null);
+      if (!ex) return void refresh(true);
+      onShow?.();
+      void openExercise(ex);
+    };
+    window.addEventListener('gmd:open-exercise', on);
+    return () => window.removeEventListener('gmd:open-exercise', on);
   });
   $effect(() => {
     const on = () => void refresh();
@@ -129,7 +148,8 @@
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>
-    <button type="button" class="xbar-btn" title="Refresh" onclick={() => void refresh()}>↻</button>
+    {#if onHome}<button type="button" class="xbar-btn" title="All exercises on this server" aria-label="Open exercises home" onclick={onHome}>⌂</button>{/if}
+    <button type="button" class="xbar-btn" title="Refresh" onclick={() => void refresh(true)}>↻</button>
   </div>
   <ul class="xlist">
     {#each topics as t (t.path)}

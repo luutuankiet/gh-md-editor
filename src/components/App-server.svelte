@@ -140,7 +140,25 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let revealSeq = 0;
 
   // Which view the bottom panel shows; the terminal keeps running when hidden.
-  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'dbt' | 'chat'>('terminal');
+  let bottomView = $state<'terminal' | 'problems' | 'ports' | 'lsp' | 'dbt'>('terminal');
+  // Which view the right panel shows. Chat only counts while it is turned on.
+  let rightView = $state<'scm' | 'chat'>('scm');
+  const rightShown = $derived(rightView === 'chat' && teach.settings['chat.enabled'] ? 'chat' : 'scm');
+  // Chat needs about 480 px to be readable: widen a narrower panel the first
+  // time only, so a width the user picks afterwards is kept.
+  function showChat() {
+    layout.showRight = true;
+    rightView = 'chat';
+    if (layout.chatWidened) return;
+    layout.chatWidened = true;
+    layout.rightW = Math.max(layout.rightW, Math.min(480, window.innerWidth * 0.6));
+  }
+  function onRightTabKey(e: KeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    if (rightShown === 'chat') rightView = 'scm'; else showChat();
+    document.getElementById(`right-tab-${rightView}`)?.focus();
+  }
 
   // ---- Quick open: centred modal, Ctrl/Cmd+Shift+F files, Ctrl/Cmd+Shift+X commands ----
   let qoQuery = $state('');
@@ -334,7 +352,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'workbench.action.closeActiveEditor', label: 'View: Close Editor', run: () => { if (activeGroup.activePath) closeTab(activeGroup, activeGroup.activePath); } },
     { id: 'editor.action.toggleWordWrap', label: 'View: Toggle Word Wrap', run: () => { if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath); } },
     { id: 'workbench.action.toggleSidebarVisibility', label: 'View: Toggle Explorer Sidebar', run: () => { layout.showLeft = !layout.showLeft; } },
-    { id: 'gmd.view.toggleSourceControl', label: 'View: Toggle Source Control Sidebar', run: () => { layout.showRight = !layout.showRight; } },
+    { id: 'gmd.view.toggleSourceControl', label: 'View: Toggle Source Control Sidebar', run: () => {
+      const front = layout.showRight && rightShown === 'scm';
+      rightView = 'scm';
+      layout.showRight = !front;
+    } },
+    ...(teach.settings['chat.enabled'] ? [{ id: 'gmd.view.showChat', label: 'View: Show Chat', run: showChat }] : []),
     { id: 'workbench.action.togglePanel', label: 'View: Toggle Bottom Panel', run: () => { layout.showBottom = !layout.showBottom; } },
     { id: 'workbench.action.terminal.focus', label: 'Terminal: Focus Terminal', run: () => {
       // A hidden panel focuses its shell on reveal (or spawns one if none
@@ -1214,6 +1237,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     showLeft: boolean;
     showRight: boolean;
     showBottom: boolean;
+    chatWidened?: boolean;
   }
   const LAYOUT_KEY = 'ghmd.layout';
   const layoutDefaults: LayoutState = { leftW: 260, rightW: 320, bottomH: 220, outlineH: 240, showLeft: true, showRight: false, showBottom: false };
@@ -1392,6 +1416,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       activeGroupId,
       sideView,
       bottomView,
+      rightView,
       groups: groups.map((g) => ({
         id: g.id,
         size: g.size,
@@ -1592,7 +1617,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       activeGroupId = restored.some((g) => g.id === snap.activeGroupId) ? snap.activeGroupId : restored[0].id;
     }
     if (snap.sideView === 'explorer' || snap.sideView === 'search' || snap.sideView === 'compare' || snap.sideView === 'exercises') sideView = snap.sideView;
-    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt' || snap.bottomView === 'chat') bottomView = snap.bottomView;
+    if (snap.bottomView === 'terminal' || snap.bottomView === 'problems' || snap.bottomView === 'ports' || snap.bottomView === 'lsp' || snap.bottomView === 'dbt') bottomView = snap.bottomView;
     // Before v0.87 Lineage, Preview and Macro chain were their own bottom tabs: restore them as the
     // dbt tab on that segment. The snapshot is not rewritten until something else changes, so it keeps
     // saying 'lineage' on every reload: seed the segment only when none is saved yet, or a segment the
@@ -1603,9 +1628,15 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       if (!saved) setDbtSeg(snap.bottomView);
       bottomView = 'dbt';
     }
+    if (snap.rightView === 'scm' || snap.rightView === 'chat') rightView = snap.rightView;
+    // Chat used to be a bottom tab: if it was on screen, show it on the right.
+    const movedChat = snap.bottomView === 'chat';
+    if (movedChat && layout.showBottom) showChat();
+    else if (movedChat) rightView = 'chat';
     // What came back counts as written: until this tab changes something, it
     // has nothing of its own to save over another tab's newer snapshot.
-    sessionWritten = JSON.stringify(sessionSnapshot());
+    // A moved chat does not, so the old layout is replaced and not moved again.
+    sessionWritten = movedChat ? '' : JSON.stringify(sessionSnapshot());
     sessionRestored = true;
   }
   // A deep link: ?folder=<ws>&file=<path in ws>[&line=N or &line=N-M] opens
@@ -3031,9 +3062,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         requestAnimationFrame(() => { shaking = true; setTimeout(() => { shaking = false; }, 600); });
       }
     };
-    // "Start a chat" from the grading dialog: reveal the Chat tab first, so
+    // "Start a chat" from the grading dialog: reveal Chat first, so
     // the session lands somewhere visible.
-    const onChat = () => { layout.showBottom = true; bottomView = 'chat'; };
+    const onChat = () => showChat();
     window.addEventListener('gmd:effect', onEffect);
     window.addEventListener('gmd:new-chat', onChat);
     return () => {
@@ -3214,7 +3245,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <button type="button" class:on={layout.showBottom} title={`Toggle panel${kbSuffix('workbench.action.togglePanel')}`} aria-pressed={layout.showBottom} onclick={() => { layout.showBottom = !layout.showBottom; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M2 9.5h12" stroke="currentColor" />{#if layout.showBottom}<rect x="2.75" y="10.5" width="10.5" height="2" fill="currentColor" />{/if}</svg>
       </button>
-      <button type="button" class:on={layout.showRight} title={`Toggle source control${kbSuffix('gmd.view.toggleSourceControl')}`} aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
+      <button type="button" class:on={layout.showRight} title={teach.settings['chat.enabled'] ? 'Toggle right panel' : `Toggle source control${kbSuffix('gmd.view.toggleSourceControl')}`} aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M10 3v10" stroke="currentColor" />{#if layout.showRight}<rect x="11" y="3.75" width="2.25" height="8.5" fill="currentColor" />{/if}</svg>
       </button>
     </div>
@@ -3670,9 +3701,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           <button type="button" class:on={bottomView === 'ports'} onclick={() => { bottomView = 'ports'; }}>Ports</button>
           <button type="button" class:on={bottomView === 'lsp'} onclick={() => { bottomView = 'lsp'; }}>Language Servers</button>
           {#if dbt.present}<button type="button" class:on={bottomView === 'dbt'} onclick={() => { bottomView = 'dbt'; }}>dbt</button>{/if}
-          {#if teach.settings['chat.enabled']}
-            <button type="button" class:on={bottomView === 'chat'} onclick={() => { bottomView = 'chat'; }}>Chat</button>
-          {/if}
         </div>
         <!-- Both stay mounted: hiding the terminal must not kill the shell. -->
         <div class="panel-view" class:hidden={bottomView !== 'terminal'}>
@@ -3692,11 +3720,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             {#await import('./server/dbt/DbtTab.svelte') then m}<m.default visible={layout.showBottom && bottomView === 'dbt'} />{/await}
           </div>
         {/if}
-        {#if teach.settings['chat.enabled']}
-          <div class="panel-view" class:hidden={bottomView !== 'chat'}>
-            <ChatPanel visible={layout.showBottom && bottomView === 'chat'} />
-          </div>
-        {/if}
       </section>
     </main>
     <!-- Kept mounted when hidden: remounting would drop repo selection and
@@ -3713,8 +3736,21 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       {/if}
     </div>
     <aside class="rightpanel" class:hidden={!layout.showRight} style="flex-basis: {layout.rightW}px">
-      <div class="panel-title">Source Control</div>
-      <SourceControlPanel visible={layout.showRight} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenMerge={openMerge} onOpenFile={openRepoFile} onOpenGraph={openGraph} />
+      {#if teach.settings['chat.enabled']}
+        <!-- svelte-ignore a11y_interactive_supports_focus -->
+        <div class="panel-tabs" role="tablist" aria-label="Right panel" onkeydown={onRightTabKey}>
+          <button type="button" role="tab" id="right-tab-scm" aria-selected={rightShown === 'scm'} tabindex={rightShown === 'scm' ? 0 : -1} class:on={rightShown === 'scm'} onclick={() => { rightView = 'scm'; }}>Source Control</button>
+          <button type="button" role="tab" id="right-tab-chat" aria-selected={rightShown === 'chat'} tabindex={rightShown === 'chat' ? 0 : -1} class:on={rightShown === 'chat'} onclick={showChat}>Chat</button>
+        </div>
+        <div class="panel-view" class:hidden={rightShown !== 'chat'}>
+          <ChatPanel visible={layout.showRight && rightShown === 'chat'} {folder} />
+        </div>
+      {:else}
+        <div class="panel-title">Source Control</div>
+      {/if}
+      <div class="panel-view" class:hidden={rightShown !== 'scm'}>
+      <SourceControlPanel visible={layout.showRight && rightShown === 'scm'} repo={gitBlocked ? '' : gitAnchor} onOpenDiff={openDiff} onOpenMerge={openMerge} onOpenFile={openRepoFile} onOpenGraph={openGraph} />
+      </div>
     </aside>
   </div>
   {#if toastState.list.length}
@@ -3739,6 +3775,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       type="button"
       class="check-solution"
       style:bottom={layout.showBottom ? `${layout.bottomH + 40}px` : undefined}
+      style:right={layout.showRight ? `${layout.rightW + 24}px` : undefined}
       title="Ask the grader to review this exercise"
       onclick={() => window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: activeExerciseDir, name: activeExerciseDir.split('/').pop() } }))}
     >Check solution</button>

@@ -107,9 +107,10 @@
   // activate only a shell belonging to this workspace. A window with none of
   // its own opens one rather than borrowing a neighbour's — attaching to the
   // first session in registry order is how a command lands in another repo.
+  const listUrl = $derived(`/api/terminals${ns ? `?ns=${encodeURIComponent(ns)}` : ''}`);
   async function boot(autoSpawn = true) {
     try {
-      const { terminals } = await api(`/api/terminals${ns ? `?ns=${encodeURIComponent(ns)}` : ''}`);
+      const { terminals } = await api(listUrl);
       terms = terminals ?? [];
       const mine = terms.filter((t) => owns(t.cwd ?? ''));
       if (mine.length > 0) activeId = mine[0].id;
@@ -183,7 +184,7 @@
   async function refreshList() {
     if (!booted) return;
     try {
-      const { terminals } = await api('/api/terminals');
+      const { terminals } = await api(listUrl);
       const have = new Set(terms.map((t) => t.id));
       const added = ((terminals ?? []) as Term[]).filter((t) => !have.has(t.id));
       if (added.length) terms = [...terms, ...added];
@@ -244,7 +245,7 @@
              is only the last command's status. Anything else (a nonzero status
              with no input before it, a signal, a dropped socket) keeps the tab,
              so the failure and the output around it stay readable. -->
-        <TerminalView id={t.id} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
+        <TerminalView id={t.id} takesFocus={ns !== 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
       {#if terms.length === 0 && booted}
         <div class="tempty">

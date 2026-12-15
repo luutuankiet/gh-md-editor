@@ -5,7 +5,7 @@
   // Chat tab: live chat sessions (terminals in the 'chat' namespace) on the
   // right, and on the left every grader session this browser has seen, so a
   // closed conversation can be resumed later.
-  let { visible = true }: { visible?: boolean } = $props();
+  let { visible = true, folder = '' }: { visible?: boolean; folder?: string } = $props();
 
   let saved = $state<SavedChat[]>(savedChats());
   $effect(() => {

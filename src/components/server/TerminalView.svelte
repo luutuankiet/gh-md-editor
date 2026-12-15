@@ -35,10 +35,13 @@
   let {
     id,
     visible = true,
+    takesFocus = true,
     onexit,
   }: {
     id: string;
     visible?: boolean;
+    // Answers "Focus Terminal"; off for chat, which can be on screen beside it.
+    takesFocus?: boolean;
     // `byUser` is true when the user sent input just before the exit (typing
     // `exit`, Ctrl+D), so the panel can tell a deliberate exit from a crash.
     onexit?: (code: number | null, signal: number, byUser: boolean) => void;
@@ -471,7 +474,7 @@
   // Cmd/Ctrl+5 when the panel is already showing: no visibility change fires
   // the effect above, so the shell that is on screen takes focus on request.
   $effect(() => {
-    const onFocus = () => { if (visible) term?.focus(); };
+    const onFocus = () => { if (visible && takesFocus) term?.focus(); };
     window.addEventListener('gmd:focus-terminal', onFocus);
     return () => window.removeEventListener('gmd:focus-terminal', onFocus);
   });

@@ -212,5 +212,5 @@
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @container (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr) auto; } .topic, .where { grid-column: 1; } .acts { grid-column: 2; grid-row: 1; } }
+  @container (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; } .topic, .where { grid-column: 1; } .acts { grid-column: 2; grid-row: 1; } }
 </style>

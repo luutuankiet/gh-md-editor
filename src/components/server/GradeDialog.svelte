@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { teach, saveChat } from '../../lib/teach.svelte';
+  import { teach } from '../../lib/teach.svelte';
 
   // Grading dialog. Opens on a `gmd:grade` window event, streams the grader's
   // output while it works, then shows the verdict: pass, or "almost there"
@@ -76,7 +76,6 @@
       verdict = m.verdict ?? null;
       message = m.message ?? '';
       sessionId = m.session_id ?? null;
-      if (sessionId && target) saveChat({ sessionId, exercise: target.name, ts: Date.now() });
     }
   }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import TerminalView from './TerminalView.svelte';
   import { labelSuffix } from '../../lib/keybindings.svelte';
 
@@ -6,7 +7,9 @@
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
   // Every session's xterm stays mounted (CSS-hidden) so switching costs
   // nothing and running output keeps streaming in the background.
-  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal' }: {
+  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', onchange }: {
+    // The set of sessions changed: one started, ended or was adopted.
+    onchange?: () => void;
     visible?: boolean;
     // 'chat' keeps chat sessions out of the plain terminal list, and back.
     ns?: string;
@@ -18,7 +21,7 @@
   // launch directory — same anchor the explorer and git panel read.
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
 
-  type Term = { id: string; title: string; pid: number; cwd?: string };
+  type Term = { id: string; title: string; pid: number; cwd?: string; resume?: string | null };
 
   let terms = $state<Term[]>([]);
   let activeId = $state<string | null>(null);
@@ -181,14 +184,18 @@
   // the same server never showed up here. Coming back to the window (focus or
   // tab shown again) picks up new sessions; entries already here are kept, and
   // ones the server lost report that themselves through their own socket.
-  async function refreshList() {
-    if (!booted) return;
+  let opening: Promise<void> = Promise.resolve();
+  $effect(() => { void terms.length; if (booted) untrack(() => onchange?.()); });
+  // Returns what the server has running now.
+  async function refreshList(): Promise<Term[]> {
+    if (!booted) return [];
     try {
       const { terminals } = await api(listUrl);
       const have = new Set(terms.map((t) => t.id));
       const added = ((terminals ?? []) as Term[]).filter((t) => !have.has(t.id));
       if (added.length) terms = [...terms, ...added];
-    } catch { /* offline: try again next time */ }
+      return terminals ?? [];
+    } catch { return []; /* offline: try again next time */ }
   }
   $effect(() => {
     const onVis = () => { if (document.visibilityState === 'visible') refreshList(); };
@@ -207,7 +214,13 @@
     const onNew = async (e: Event) => {
       const d = (e as CustomEvent).detail ?? {};
       await ensureBooted(false);
-      spawn(d.cwd, { resume: d.resume, label: d.label });
+      if (ns !== 'chat' || !(d.resume || d.terminalId)) return void spawn(d.cwd, { resume: d.resume, label: d.label });
+      // One at a time, so a double click cannot resume a conversation twice.
+      opening = opening.then(async () => {
+        const live = (await refreshList()).find((t) => t.id === d.terminalId || (d.resume && t.resume === d.resume));
+        if (live) activeId = live.id;
+        else await spawn(d.cwd, { resume: d.resume, label: d.label });
+      });
     };
     // A chat panel answers "start a chat" instead of "new terminal".
     const evName = ns === 'chat' ? 'gmd:new-chat' : 'gmd:new-terminal';
@@ -221,6 +234,11 @@
     <span class="tbar-label">{label}</span>
     {#if terms.length > 0}
       <span class="tbar-sub">{terms.length} session{terms.length === 1 ? '' : 's'}</span>
+    {/if}
+    {#if ns === 'chat' && terms.length > 1}
+      <select class="tbar-pick" aria-label="Open chat" bind:value={activeId}>
+        {#each terms as t, i (t.id)}<option value={t.id}>{i + 1}: {t.title}</option>{/each}
+      </select>
     {/if}
     <span class="tbar-gap"></span>
     <button type="button" class="tbar-btn" title={`New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
@@ -247,7 +265,7 @@
              so the failure and the output around it stay readable. -->
         <TerminalView id={t.id} takesFocus={ns !== 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
-      {#if terms.length === 0 && booted}
+      {#if booted && (terms.length === 0 || (ns === 'chat' && !activeId))}
         <div class="tempty">
           <span>{error ?? (ns === 'chat' ? 'no chat sessions' : 'no terminal sessions')}</span>
           <button type="button" onclick={() => spawn()}>{ns === 'chat' ? 'New Chat' : 'New Terminal'}</button>
@@ -255,7 +273,7 @@
       {/if}
     </div>
 
-    {#if terms.length > 1}
+    {#if terms.length > 1 && ns !== 'chat'}
       <div
         class="trail-grip"
         role="separator"
@@ -334,6 +352,7 @@
     font-size: 11px;
     color: #8a8a8a;
   }
+  .tbar-pick { min-width: 0; max-width: 220px; background: #272727; color: #c5c8c6; border: 1px solid #404040; border-radius: 5px; font-size: 11px; }
   .tbar-gap {
     flex: 1 1 auto;
   }

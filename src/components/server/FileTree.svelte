@@ -76,7 +76,15 @@
   // is implicit: the loud multi-select tint only shows once the user has
   // actually reached for Cmd or Shift.
   let selectionExplicit = $state(false);
-  let menu = $state<{ x: number; y: number; path: string; type: EntryType; paths: string[] } | null>(null);
+  // `anchor` is the row or breadcrumb segment the menu acts on: the menu is
+  // placed beside it, never over it, it carries the context-selected outline
+  // while the menu is open, and focus goes back to it on Escape. `kb` is a
+  // menu opened with Shift+F10 or the ContextMenu key, which focuses the
+  // first item; a right-click focuses the menu itself, as VS Code does.
+  let menu = $state<{
+    x: number; y: number; path: string; type: EntryType; paths: string[];
+    anchor: HTMLElement | null; kb: boolean;
+  } | null>(null);
   let menuEl = $state<HTMLDivElement | undefined>(undefined);
   let refreshing = $state(false);
   // Shift+click extends from the last row touched by a plain or Cmd/Ctrl click.
@@ -489,11 +497,13 @@
 
   // The same menu, opened for a path from outside the tree: a breadcrumb
   // segment. It acts on that one path, like right-clicking its row.
-  export function openMenuFor(path: string, type: EntryType, x: number, y: number) {
+  // A segment anchors the menu at its own left edge, just below it.
+  export function openMenuFor(path: string, type: EntryType, x: number, y: number, anchor: HTMLElement | null = null, kb = false) {
     selected = new Set([path]);
     selectionExplicit = false;
     anchorPath = path;
-    menu = { x, y, path, type, paths: [path] };
+    const left = anchor ? anchor.getBoundingClientRect().left : x;
+    menu = { x: left, y, path, type, paths: [path], anchor, kb };
   }
 
   // The menu sits on <body> so it still shows while the Explorer view is
@@ -698,6 +708,11 @@
     // for "Open workspace here". Right-clicking inside a multi-selection acts
     // on the whole selection; outside it, on the clicked row alone.
     e.preventDefault();
+    const row = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+    openRowMenu(node, row, e.clientX, e.clientY, false);
+  }
+
+  function openRowMenu(node: TreeNode, row: HTMLElement | null, x: number, y: number, kb: boolean) {
     if (!selected.has(node.path)) {
       // Right-clicking outside the selection moves the selection to that row.
       selected = new Set([node.path]);
@@ -705,7 +720,136 @@
       anchorPath = node.path;
     }
     const paths = selected.size > 1 ? [...selected] : [node.path];
-    menu = { x: e.clientX, y: e.clientY, path: node.path, type: node.type, paths };
+    // From the keyboard there is no pointer: the menu lines up with the name.
+    const nameLeft = row?.querySelector('.name')?.getBoundingClientRect().left;
+    menu = { x: kb && nameLeft != null ? nameLeft : x, y, path: node.path, type: node.type, paths, anchor: row, kb };
+  }
+
+  function closeMenu(restoreFocus: boolean) {
+    const a = menu?.anchor;
+    menu = null;
+    if (restoreFocus && a?.isConnected) a.focus();
+  }
+
+  // Shift+F10 and the ContextMenu key open the menu on the focused tree row or
+  // breadcrumb segment (any element carrying data-ctx-path). The browser also
+  // fires its own contextmenu event for those keys, at a guessed position; it
+  // is swallowed so the keyboard menu is not reopened at the wrong place.
+  let kbOpenedAt = 0;
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
+      const t = document.activeElement;
+      if (!(t instanceof HTMLElement)) return;
+      const row = treeEl?.contains(t) ? t.closest<HTMLElement>('.row[data-path]') : null;
+      const node = row?.dataset.path ? findNode(row.dataset.path) : null;
+      const seg = node ? null : t.closest<HTMLElement>('[data-ctx-path]');
+      if (!node && !seg) return;
+      e.preventDefault();
+      kbOpenedAt = performance.now();
+      if (node && row) {
+        const r = row.getBoundingClientRect();
+        openRowMenu(node, row, r.left, r.bottom, true);
+      } else if (seg?.dataset.ctxPath) {
+        onReveal?.();
+        const r = seg.getBoundingClientRect();
+        openMenuFor(seg.dataset.ctxPath, seg.dataset.ctxType === 'file' ? 'file' : 'dir', r.left, r.bottom, seg, true);
+      }
+    };
+    const onCtx = (e: MouseEvent) => {
+      if (performance.now() - kbOpenedAt > 600) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('contextmenu', onCtx, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('contextmenu', onCtx, true);
+    };
+  });
+
+  // VS Code's "context-selected" outline: the target keeps a visible frame
+  // while its menu is open, whether it is a tree row or a breadcrumb segment.
+  $effect(() => {
+    const a = menu?.anchor;
+    if (!a) return;
+    a.classList.add('gmd-ctx-target');
+    return () => a.classList.remove('gmd-ctx-target');
+  });
+
+  // Focus moves into the menu on open. When the menu closes because an item
+  // ran, the focused item is gone with it; focus then goes back to the target
+  // unless the action already put it somewhere (a rename input, a dialog).
+  let lastAnchor: HTMLElement | null = null;
+  $effect(() => {
+    const m = menu;
+    const el = menuEl;
+    if (!m || !el) return;
+    lastAnchor = m.anchor;
+    if (m.kb) firstItem(el)?.focus();
+    else el.focus();
+    return () => {
+      setTimeout(() => {
+        if (menu) return;
+        const active = document.activeElement;
+        if ((!active || active === document.body) && lastAnchor?.isConnected) lastAnchor.focus();
+      }, 0);
+    };
+  });
+
+  function enabledItems(el: HTMLElement) {
+    return [...el.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
+  }
+  function firstItem(el: HTMLElement) {
+    return enabledItems(el)[0];
+  }
+
+  // The WAI-ARIA menu keys. Disabled items are skipped; Enter and Space are
+  // the buttons' own activation; Escape and Tab close and hand focus back to
+  // the target. A letter jumps to the next item starting with it.
+  function onMenuKey(e: KeyboardEvent) {
+    if (!menuEl) return;
+    const items = enabledItems(menuEl);
+    const n = items.length;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % n;
+    else if (e.key === 'ArrowUp') next = at < 0 ? n - 1 : (at - 1 + n) % n;
+    else if (e.key === 'Home' || e.key === 'PageUp') next = 0;
+    else if (e.key === 'End' || e.key === 'PageDown') next = n - 1;
+    else if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+      return;
+    } else if ((e.key === 'Enter' || e.key === ' ') && at < 0) {
+      e.preventDefault();
+      return;
+    } else if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const ch = e.key.toLowerCase();
+      for (let i = 1; i <= n; i++) {
+        const cand = items[(at + i + n) % n];
+        if (cand.textContent?.trim().toLowerCase().startsWith(ch)) { next = items.indexOf(cand); break; }
+      }
+    }
+    if (next < 0 || !n) return;
+    e.preventDefault();
+    e.stopPropagation();
+    items[next].focus();
+  }
+
+  // One highlight at a time: the highlight IS focus, and the pointer moves
+  // focus to the item under it, so mouse and keyboard can never disagree.
+  // Leaving the items (a separator, the padding, a disabled item) clears it.
+  function onMenuPointer(e: PointerEvent) {
+    if (!menuEl) return;
+    const item = e.target instanceof Element ? e.target.closest<HTMLElement>('[role="menuitem"]') : null;
+    if (item && item.getAttribute('aria-disabled') !== 'true') {
+      if (document.activeElement !== item) item.focus();
+    } else if (document.activeElement !== menuEl) {
+      menuEl.focus();
+    }
   }
 
   // Click outside closes the menu, and so does Escape. Listeners registered
@@ -719,12 +863,19 @@
       if (menuEl && e.target instanceof Node && menuEl.contains(e.target)) return;
       menu = null;
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') menu = null; };
+    // Focus normally sits in the menu, whose own handler takes Escape; this
+    // covers focus having been moved elsewhere while the menu stayed open.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeMenu(true); };
+    // The menu is placed against its target; once the page reflows it would
+    // point at the wrong thing, so it closes, as VS Code's does.
+    const onResize = () => { menu = null; };
     window.addEventListener('click', close);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
     };
   });
 
@@ -741,26 +892,41 @@
     // as the menu's natural height.
     el.style.maxHeight = '';
     el.style.overflowY = '';
-    const gap = 8;
+    // Same for width: laid out at the pointer near the right edge, the menu
+    // shrinks to the space left there, and the flip would use that width.
+    el.style.left = '0px';
+    const edge = 8;
+    const gap = 2;
     const h = el.offsetHeight;
     const w = el.offsetWidth;
-    const below = window.innerHeight - m.y - gap;
-    const above = m.y - gap;
-    let top = m.y;
-    if (h > below) {
-      if (h <= above) {
-        top = m.y - h;
-      } else if (below >= above) {
-        el.style.maxHeight = `${Math.max(below, 80)}px`;
-        el.style.overflowY = 'auto';
-      } else {
-        top = gap;
-        el.style.maxHeight = `${Math.max(above, 80)}px`;
-        el.style.overflowY = 'auto';
-      }
+    // The band the menu must not cover: the target's own box, so the row or
+    // segment being acted on stays readable. Without a target, the pointer.
+    const r = m.anchor?.isConnected ? m.anchor.getBoundingClientRect() : null;
+    const bandTop = r ? r.top : m.y;
+    const bandBottom = r ? r.bottom : m.y;
+    const below = window.innerHeight - bandBottom - gap - edge;
+    const above = bandTop - gap - edge;
+    let top: number;
+    if (h <= below) {
+      top = bandBottom + gap;
+    } else if (h <= above) {
+      top = bandTop - gap - h;
+    } else if (below >= above) {
+      el.style.maxHeight = `${Math.max(below, 80)}px`;
+      el.style.overflowY = 'auto';
+      top = bandBottom + gap;
+    } else {
+      const capped = Math.max(above, 80);
+      el.style.maxHeight = `${capped}px`;
+      el.style.overflowY = 'auto';
+      top = bandTop - gap - capped;
     }
-    el.style.top = `${Math.max(gap, top)}px`;
-    el.style.left = `${Math.max(gap, Math.min(m.x, window.innerWidth - w - gap))}px`;
+    // Near the right edge the menu flips to the left of the anchor point, as
+    // VS Code's does, and is only clamped when it fits neither way.
+    let left = m.x;
+    if (left + w > window.innerWidth - edge) left = m.x - w >= edge ? m.x - w : window.innerWidth - w - edge;
+    el.style.top = `${Math.max(edge, top)}px`;
+    el.style.left = `${Math.max(edge, left)}px`;
   });
 
   // Three destinations, matching the recent-workspaces menu: this tab, a new
@@ -1458,54 +1624,66 @@
 </div>
 
 {#if menu}
-  <div class="ctx-menu" use:portal bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px" role="menu">
+  <div
+    class="ctx-menu"
+    use:portal
+    bind:this={menuEl}
+    style="left: {menu.x}px; top: {menu.y}px"
+    role="menu"
+    tabindex="-1"
+    aria-label={menu.paths.length > 1 ? `${menu.paths.length} items` : baseOf(menu.path) || menu.path}
+    onkeydown={onMenuKey}
+    onpointermove={onMenuPointer}
+    onpointerleave={() => { if (menuEl && document.activeElement !== menuEl) menuEl.focus(); }}
+  >
     {#if menu.type === 'dir' && menu.paths.length === 1}
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path)}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path)}>
         Open workspace here
       </button>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path, 'tab')}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path, 'tab')}>
         Open workspace in new tab
       </button>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path, 'window')}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path, 'window')}>
         Open workspace in new window
       </button>
     {/if}
     {#if menu.paths.length === 1}
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => void startCreate('file')}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => void startCreate('file')}>
         New file…
       </button>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => void startCreate('dir')}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => void startCreate('dir')}>
         New folder…
       </button>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && startRename(menu.path)}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && startRename(menu.path)}>
         Rename…
       </button>
     {/if}
     {#if onFindInFolder && menu.type === 'dir' && menu.paths.length === 1}
-      <div class="ctx-sep"></div>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => { if (menu) onFindInFolder?.(`./${stripFolder(menu.path)}`); menu = null; }}>
+      <div class="ctx-sep" role="separator"></div>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => { if (menu) onFindInFolder?.(`./${stripFolder(menu.path)}`); menu = null; }}>
         Find in Folder…
       </button>
     {/if}
-    <div class="ctx-sep"></div>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && setClip(menu.paths, 'cut')}>
+    <div class="ctx-sep" role="separator"></div>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && setClip(menu.paths, 'cut')}>
       Cut{#if menu.paths.length > 1}&nbsp;({menu.paths.length}){/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && setClip(menu.paths, 'copy')}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && setClip(menu.paths, 'copy')}>
       Copy{#if menu.paths.length > 1}&nbsp;({menu.paths.length}){/if}
     </button>
     <button
       type="button"
       role="menuitem"
+      tabindex="-1"
       class="ctx-item"
-      disabled={!clip}
-      onclick={() => menu && paste(menu.type === 'dir' ? menu.path : parentOf(menu.path) || folder)}
+      aria-disabled={clip ? undefined : 'true'}
+      onclick={() => clip && menu && paste(menu.type === 'dir' ? menu.path : parentOf(menu.path) || folder)}
     >
       Paste{#if clip}&nbsp;({clip.paths.length}){/if}
     </button>
     {#if onCompare && menu.paths.length === 1 && menu.type !== 'dir'}
-      <div class="ctx-sep"></div>
-      <button type="button" role="menuitem" class="ctx-item" onclick={() => { if (menu) compareLeft = menu.path; menu = null; }}>
+      <div class="ctx-sep" role="separator"></div>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => { if (menu) compareLeft = menu.path; menu = null; }}>
         Select for Compare
       </button>
       {#if compareLeft && compareLeft !== menu.path}
@@ -1520,7 +1698,7 @@
         </button>
       {/if}
     {:else if onCompare && menu.paths.length === 2 && menu.paths.every(comparable)}
-      <div class="ctx-sep"></div>
+      <div class="ctx-sep" role="separator"></div>
       <button
         type="button"
         role="menuitem"
@@ -1530,27 +1708,27 @@
         Compare Selected
       </button>
     {/if}
-    <div class="ctx-sep"></div>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyAsContext(menu.paths)}>
+    <div class="ctx-sep" role="separator"></div>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && copyAsContext(menu.paths)}>
       Copy as context{#if menu.paths.length > 1}&nbsp;({menu.paths.length}){/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyFullPath(menu.paths)}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && copyFullPath(menu.paths)}>
       Copy full path{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyRelPath(menu.paths)}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && copyRelPath(menu.paths)}>
       Copy relative path{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && copyLink(menu.paths, menu.type === 'dir')}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && copyLink(menu.paths, menu.type === 'dir')}>
       Copy link{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && download(menu.paths)}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && download(menu.paths)}>
       Download{#if menu.paths.length > 1}&nbsp;({menu.paths.length}&nbsp;as zip){:else if menu.type === 'dir'}&nbsp;as zip{/if}
     </button>
-    <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && terminalHere(menu)}>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && terminalHere(menu)}>
       Open new terminal here
     </button>
-    <div class="ctx-sep"></div>
-    <button type="button" role="menuitem" class="ctx-item danger" onclick={() => menu && void deleteEntries(menu.paths)}>
+    <div class="ctx-sep" role="separator"></div>
+    <button type="button" role="menuitem" tabindex="-1" class="ctx-item danger" onclick={() => menu && void deleteEntries(menu.paths)}>
       Delete{#if menu.paths.length > 1}&nbsp;({menu.paths.length}){/if}
     </button>
   </div>
@@ -1662,7 +1840,6 @@
     margin: 4px 6px;
     background: rgba(127, 127, 127, 0.28);
   }
-  .ctx-item.danger { color: #f47067; }
   .tree {
     flex: 1;
     min-height: 0;
@@ -1757,12 +1934,17 @@
   .ctx-menu {
     position: fixed;
     z-index: 100;
+    /* Colours are set here, not inherited: the menu lives on <body>, so it
+       would otherwise take whatever the page's own text colour is. Every
+       text pair meets WCAG AA 4.5:1, disabled and danger included. */
     background: #272727;
-    border: 1px solid #404040;
+    color: #e0e0e0;
+    border: 1px solid #545454;
     border-radius: 6px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
     padding: 4px;
     min-width: 180px;
+    outline: none;
   }
   .ctx-item {
     display: block;
@@ -1777,9 +1959,19 @@
     border-radius: 4px;
     cursor: pointer;
   }
-  .ctx-item:hover { background: #444444; }
-  .ctx-item:disabled { color: #6e7681; cursor: default; }
-  .ctx-item:disabled:hover { background: transparent; }
+  /* The highlight is focus and nothing else: the pointer moves focus, so
+     there is never a hover highlight and a keyboard highlight at once. The
+     ring shows only for keyboard focus, as in VS Code. */
+  .ctx-item:focus { background: #454545; color: #ffffff; outline: none; }
+  .ctx-item:focus-visible { outline: 1px solid #3794ff; outline-offset: -1px; }
+  .ctx-item[aria-disabled='true'] { color: #9a9a9a; cursor: default; }
+  .ctx-item.danger { color: #ff7b72; }
+  .ctx-item.danger:focus { color: #ffa198; }
+  /* Put on the target row or breadcrumb segment while its menu is open. */
+  :global(.gmd-ctx-target) {
+    outline: 1px solid #3794ff !important;
+    outline-offset: -1px;
+  }
   /* Reads as a status, not a button, until hovered — the cut is already the
      loud signal down in the tree. */
   .clip-pill {

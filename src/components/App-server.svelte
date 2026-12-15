@@ -114,10 +114,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // explorer keeps its expanded folders and search keeps its results.
   let sideView = $state<'explorer' | 'search' | 'compare' | 'exercises'>('explorer');
   // A breadcrumb segment's right-click opens the Explorer's own menu for it.
-  let fileTree = $state<{ openMenuFor: (path: string, type: 'dir' | 'file', x: number, y: number) => void } | undefined>();
+  let fileTree = $state<{ openMenuFor: (path: string, type: 'dir' | 'file', x: number, y: number, anchor?: HTMLElement | null) => void } | undefined>();
   function crumbMenu(e: MouseEvent, path: string, type: 'dir' | 'file') {
     e.preventDefault();
-    fileTree?.openMenuFor(path, type, Math.min(e.clientX, window.innerWidth - 220), e.clientY);
+    fileTree?.openMenuFor(path, type, e.clientX, e.clientY, e.currentTarget instanceof HTMLElement ? e.currentTarget : null);
   }
 
   // Outline lives as a collapsible section at the bottom of the explorer, VS
@@ -3551,9 +3551,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
               {#if exDir}
                 <!-- Inside an exercise the path is scoped to it: topic › exercise › file. -->
                 <nav class="ex-crumb" aria-label="Exercise">
-                  <button type="button" title="Show exercises" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir.split('/').slice(0, -1).join('/'), 'dir')}>{exDir.split('/').at(-2)}</button>
+                  <button type="button" title="Show exercises" data-ctx-path={exDir.split('/').slice(0, -1).join('/')} data-ctx-type="dir" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir.split('/').slice(0, -1).join('/'), 'dir')}>{exDir.split('/').at(-2)}</button>
                   <span class="ex-sep">›</span>
-                  <button type="button" title={exDir} onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir, 'dir')}>{exDir.split('/').at(-1)}</button>
+                  <button type="button" title={exDir} data-ctx-path={exDir} data-ctx-type="dir" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir, 'dir')}>{exDir.split('/').at(-1)}</button>
                   {#each at.path.slice(exDir.length + 1).split('/') as part, i (i)}
                     <span class="ex-sep">›</span><!-- svelte-ignore a11y_no_static_element_interactions --><span class="ex-file" oncontextmenu={(e) => crumbMenu(e, [exDir, ...at.path.slice(exDir.length + 1).split('/').slice(0, i + 1)].join('/'), at.path.slice(exDir.length + 1).split('/').length === i + 1 ? 'file' : 'dir')}>{part}</span>
                   {/each}

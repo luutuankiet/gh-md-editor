@@ -164,6 +164,8 @@
         class="crumb"
         class:on={at?.index === i}
         title={joinPath(folder, parts.slice(0, i + 1).join('/'))}
+        data-ctx-path={onMenu ? joinPath(folder, parts.slice(0, i + 1).join("/")) : undefined}
+        data-ctx-type={onMenu ? (i === parts.length - 1 ? "file" : "dir") : undefined}
         onclick={(e) => void toggle(e, i)}
         oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); at = null; onMenu(e, joinPath(folder, parts.slice(0, i + 1).join('/')), i === parts.length - 1 ? 'file' : 'dir'); }}
       >

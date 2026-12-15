@@ -651,6 +651,7 @@ async function apiFilePut(req, res) {
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
     lspSettingsFileSaved(abs);
+    if (abs === settingsFile()) broadcastEvent({ t: 'settings' });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message ?? e) });
   }
@@ -1544,7 +1545,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (url.searchParams.get('ns') === 'chat') {
           const settings = await effectiveSettings();
-          if (!settings['chat.enabled']) return sendJson(res, 403, { error: 'chat is off: set chat.enabled in settings' });
+          if (!settings['chat.enabled']) return sendJson(res, 403, { error: offReason(settings, 'chat.enabled') });
           const resume = url.searchParams.get('resume') ?? '';
           if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
           const command = resume
@@ -4181,17 +4182,48 @@ function settingsFile() {
   return path.join(LSP_CONFIG_HOME, 'settings.json');
 }
 
+// A file that does not parse turns every key back to its default, which used
+// to look like "chat is off" with nothing pointing at the typo; the reason now
+// travels with the settings as `_error`, and the chat refusal quotes it.
 async function readUserSettings() {
+  let text;
   try {
-    const v = parseJsonc(await fs.readFile(settingsFile(), 'utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-  } catch {
-    return {};
+    text = await fs.readFile(settingsFile(), 'utf8');
+  } catch (e) {
+    return e.code === 'ENOENT' ? {} : { _error: `${toClientPath(settingsFile())}: ${e.message}` };
+  }
+  try {
+    const v = parseJsonc(text);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : { _error: `${toClientPath(settingsFile())} is not a JSON object` };
+  } catch (e) {
+    return { _error: `${toClientPath(settingsFile())} does not parse: ${e.message}` };
   }
 }
 
 async function effectiveSettings() {
   return { ...SETTINGS_DEFAULTS, ...(await readUserSettings()) };
+}
+
+// Why a teaching feature is off, for the refusal message.
+function offReason(settings, key) {
+  return settings._error ? `${key} is off because ${settings._error}` : `${key} is off: set it to true in ${toClientPath(settingsFile())}`;
+}
+
+// Open pages re-read the teaching settings whenever the user file changes,
+// whoever wrote it: the IDE editor, the Settings tab or a shell. The folder
+// is watched, not the file, because a save replaces the file by rename.
+let settingsWatchTimer = null;
+function watchUserSettings() {
+  try {
+    fsWatch(LSP_CONFIG_HOME, (_ev, name) => {
+      if (name && name !== 'settings.json') return;
+      clearTimeout(settingsWatchTimer);
+      settingsWatchTimer = setTimeout(() => broadcastEvent({ t: 'settings' }), 150);
+    }).on('error', () => {});
+  } catch {
+    // No config folder yet: the first Settings tab write creates it and
+    // broadcasts on its own.
+  }
 }
 
 async function apiSettingsPatch(req, res) {
@@ -7744,6 +7776,7 @@ setTimeout(() => {
   setInterval(prune, 24 * 3600 * 1000).unref();
 }, 5000).unref();
 
+watchUserSettings();
 server.listen(port, host, () => {
   console.log(`gh-md-editor server mode`);
   console.log(`  root: ${ROOT}`);

@@ -71,6 +71,8 @@
     };
   });
 
+  // Exercise and chat keys live only in the User file, whichever tab is open.
+  const scopeFor = (key: string): Scope => (SETTINGS.find((d) => d.key === key)?.userOnly ? 'user' : scope);
   const layerOf = (s: Scope | 'vscode') => data?.layers.filter((l) => l.scope === s) ?? [];
   const has = (s: Scope | 'vscode', key: string) => layerOf(s).some((l) => key in l.values);
   const valueIn = (s: Scope, key: string): unknown => layerOf(s)[0]?.values[key];
@@ -84,7 +86,7 @@
   // User tab sees VS Code's value, the Workspace tab sees User's too.
   function below(key: string, d: SettingDef): unknown {
     let v = inheritedFromVsCode(key);
-    if (scope === 'workspace' && has('user', key)) v = valueIn('user', key);
+    if (scopeFor(key) === 'workspace' && has('user', key)) v = valueIn('user', key);
     return v === undefined ? d.default : v;
   }
   const scopeFile = (s: Scope) => (s === 'user' ? data?.files.user : data?.files.workspace) ?? '';
@@ -93,10 +95,10 @@
   // wrong type in this tab's file.
   function problems(d: SettingDef): string[] {
     if (!data) return [];
-    const mine = layerOf(scope)[0]?.file;
+    const mine = layerOf(scopeFor(d.key))[0]?.file;
     const vsc = new Set(layerOf('vscode').map((l) => l.file));
     const out = data.errors.filter((e) => e.key === d.key && (e.file === mine || vsc.has(e.file))).map((e) => (vsc.has(e.file) ? `${e.error} (in ${e.file})` : e.error));
-    const v = valueIn(scope, d.key);
+    const v = valueIn(scopeFor(d.key), d.key);
     const bad = d.type !== 'number' || !out.length ? settingError(d, v) : null;
     if (bad) out.push(`This file holds ${JSON.stringify(v)}, which ${bad}; it is ignored.`);
     return out;
@@ -108,12 +110,12 @@
     const modOnly = q.includes('@modified');
     q = q.replace('@modified', '').trim();
     return SETTINGS.filter((d) => {
-      if (modOnly && !has(scope, d.key)) return false;
+      if (modOnly && !has(scopeFor(d.key), d.key)) return false;
       if (!q) return true;
       return `${d.cat}: ${d.title} ${d.key} ${d.desc} ${(d.options ?? []).join(' ')}`.toLowerCase().includes(q);
     });
   });
-  let modifiedCount = $derived(SETTINGS.filter((d) => has(scope, d.key)).length);
+  let modifiedCount = $derived(SETTINGS.filter((d) => has(scopeFor(d.key), d.key)).length);
 
   function jump(cat: string) {
     body?.querySelector(`[data-cat="${CSS.escape(cat)}"]`)?.scrollIntoView({ block: 'start' });
@@ -125,7 +127,7 @@
       const r = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace: currentWorkspace(), scope, key, value }),
+        body: JSON.stringify({ workspace: currentWorkspace(), scope: scopeFor(key), key, value }),
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) { fieldError = { ...fieldError, [key]: b.error ?? `HTTP ${r.status}` }; return; }
@@ -147,8 +149,8 @@
   function commit(d: SettingDef, v: unknown) {
     const bad = settingError(d, v);
     if (bad) { fieldError = { ...fieldError, [d.key]: `Value ${bad}.` }; return; }
-    if (JSON.stringify(valueIn(scope, d.key)) === JSON.stringify(v)) return;
-    const inherited = scope === 'workspace' && has('user', d.key) ? valueIn('user', d.key) : inheritedFromVsCode(d.key);
+    if (JSON.stringify(valueIn(scopeFor(d.key), d.key)) === JSON.stringify(v)) return;
+    const inherited = scopeFor(d.key) === 'workspace' && has('user', d.key) ? valueIn('user', d.key) : inheritedFromVsCode(d.key);
     if (inherited === undefined && JSON.stringify(v) === JSON.stringify(d.default)) return void write(d.key, null);
     void write(d.key, v);
   }
@@ -179,7 +181,7 @@
     const p = pattern.trim();
     const l = lang.trim();
     if (!p || !l) { fieldError = { ...fieldError, [key]: 'Both a pattern and a language are needed.' }; return; }
-    const cur = { ...asMap(valueIn(scope, key)) };
+    const cur = { ...asMap(valueIn(scopeFor(key), key)) };
     const next: Record<string, string> = {};
     // Keep the row's place when it is edited, append when it is new.
     let placed = false;
@@ -192,7 +194,7 @@
   }
 
   function removeRow(key: string, pattern: string) {
-    const { [pattern]: _gone, ...rest } = asMap(valueIn(scope, key));
+    const { [pattern]: _gone, ...rest } = asMap(valueIn(scopeFor(key), key));
     void write(key, rest);
   }
 
@@ -238,11 +240,11 @@
         <div class="err">{scopeFile(scope)}: {layerOf(scope)[0]?.error}. Fix it in the JSON file; edits here are refused until it parses.</div>
       {/if}
       {#each shown as d, i (d.key)}
-        {@const set = has(scope, d.key)}
+        {@const set = has(scopeFor(d.key), d.key)}
         {@const other = scope === 'user' ? 'workspace' : 'user'}
         {@const inh = inheritedFromVsCode(d.key)}
         {@const probs = [...problems(d), ...(fieldError[d.key] ? [fieldError[d.key]] : [])]}
-        {@const v = valueIn(scope, d.key)}
+        {@const v = valueIn(scopeFor(d.key), d.key)}
         {@const eff = v !== undefined && !settingError(d, v) ? v : below(d.key, d)}
         {#if i === 0 || top(shown[i - 1]) !== top(d)}
           <h2 class="cat-h" data-cat={top(d)}>{top(d)}</h2>
@@ -250,7 +252,7 @@
         <section class="item" class:modified={set}>
           <div class="title">
             <span class="cat">{d.cat}: </span><b>{d.title}</b>
-            {#if has(other, d.key)}
+            {#if !d.userOnly && has(other, d.key)}
               <span class="hint">{scope === 'user' ? '(Modified in Workspace)' : '(Also modified in User)'}</span>
             {/if}
             {#if inh !== undefined}
@@ -260,7 +262,7 @@
               <button type="button" class="link" disabled={busy} onclick={() => void write(d.key, null)} title="Remove this key from the file">Reset</button>
             {/if}
           </div>
-          <div class="key">{d.key}{#if d.perLanguage}<span class="tag" title={'Can also be set inside a language block such as "[python]": { ... } in settings.json'}>per language</span>{/if}{#if d.reopen}<span class="tag" title="Views already open keep the old value">applies to new views</span>{/if}</div>
+          <div class="key">{d.key}{#if d.perLanguage}<span class="tag" title={'Can also be set inside a language block such as "[python]": { ... } in settings.json'}>per language</span>{/if}{#if d.userOnly}<span class="tag" title="Always saved to your User settings file, whichever tab is open; a workspace .vscode/settings.json never sets it">user setting</span>{/if}{#if d.reopen}<span class="tag" title="Views already open keep the old value">applies to new views</span>{/if}</div>
 
           {#if d.type === 'boolean'}
             <label class="check">
@@ -315,7 +317,7 @@
           {:else if d.type === 'json'}
             <div class="ctl">
               <code class="mono val">{v === undefined ? `${show(eff)} (not set here)` : show(v)}</code>
-              <button type="button" class="link" onclick={() => onOpenJson(scope)}>Edit in settings.json</button>
+              <button type="button" class="link" onclick={() => onOpenJson(scopeFor(d.key))}>Edit in settings.json</button>
             </div>
           {:else if d.type === 'map'}
             {@const rows = Object.entries(asMap(v))}

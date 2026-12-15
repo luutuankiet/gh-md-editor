@@ -33,6 +33,9 @@ export interface SettingDef {
   // settings.json shared with VS Code can size this editor without touching
   // VS Code. Reading the VS Code key with `setting()` already applies it.
   overrides?: string;
+  // Saved to the User file from either tab; the server never reads it from a
+  // workspace .vscode/settings.json.
+  userOnly?: boolean;
 }
 
 export const SETTINGS: SettingDef[] = [
@@ -654,58 +657,65 @@ export const SETTINGS: SettingDef[] = [
   {
     key: 'exercises.enabled',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Enabled',
     type: 'boolean',
     default: false,
-    desc: 'Show the Exercises side view for every teaching-exercises/<topic>/<exercise> folder in the workspace, with a Check solution button that runs the grader. Set it on the User tab.',
+    desc: 'User setting. Show the Exercises side view for every teaching-exercises/<topic>/<exercise> folder in the workspace, with a Check solution button that runs the grader.',
   },
   {
     key: 'exercises.model',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Model',
     type: 'string',
     default: 'claude-sonnet-5-5',
-    desc: 'The model the grader runs on. It replaces `{model}` in the grader command.',
+    desc: 'User setting. The model the grader runs on. It replaces `{model}` in the grader command.',
   },
   {
     key: 'exercises.graderCommand',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Grader Command',
     type: 'json',
     default: ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
-    desc: 'The harness that grades an exercise, run in the exercise folder. An array runs without a shell; a string runs through your shell with the prompt in $GMD_GRADER_PROMPT. `{prompt}` and `{model}` are filled in. Its last output line must be a JSON verdict.',
+    desc: 'User setting. The harness that grades an exercise, run in the exercise folder. An array runs without a shell; a string runs through your shell with the prompt in $GMD_GRADER_PROMPT. `{prompt}` and `{model}` are filled in. Its last output line must be a JSON verdict.',
   },
   {
     key: 'exercises.graderPrompt',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Grader Prompt',
     type: 'string',
     default: '',
-    desc: "The grading prompt when an exercise has no .grade/prompt.md. Empty uses the built-in prompt.",
+    desc: "User setting. The grading prompt when an exercise has no .grade/prompt.md. Empty uses the built-in prompt.",
   },
   {
     key: 'chat.enabled',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Chat Enabled',
     type: 'boolean',
     default: false,
-    desc: 'Show the Chat bottom tab, which runs the chat command in a terminal and can resume a saved session.',
+    desc: 'User setting. Show the Chat bottom tab, which runs the chat command in a terminal and can resume a saved session.',
   },
   {
     key: 'chat.command',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Chat Command',
     type: 'string',
     default: 'claude',
-    desc: 'The command a new chat runs.',
+    desc: 'User setting. The command a new chat runs.',
   },
   {
     key: 'chat.resumeCommand',
     cat: 'Exercise engine',
+    userOnly: true,
     title: 'Chat Resume Command',
     type: 'string',
     default: 'claude --resume {sessionId}',
-    desc: 'The command that resumes a saved chat. `{sessionId}` is filled in.',
+    desc: 'User setting. The command that resumes a saved chat. `{sessionId}` is filled in.',
   },
 ];
 

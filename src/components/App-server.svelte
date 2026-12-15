@@ -1522,7 +1522,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   async function restoreSessionInner() {
     let snap: any = null;
     try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { /* corrupt — fresh start */ }
-    if (!snap?.groups?.length) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
+    if (!Array.isArray(snap?.groups)) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
     const restored: Group[] = [];
     for (const g of snap.groups) {
       const grp: Group = { id: g.id, size: g.size ?? 1, tabs: [], activePath: null };

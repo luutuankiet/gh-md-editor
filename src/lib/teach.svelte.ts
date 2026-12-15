@@ -37,10 +37,10 @@ export function startEvents() {
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
     ws.onopen = () => { delay = 1000; };
     ws.onmessage = (ev) => {
-      let msg: { t?: string; kind?: string };
+      let msg: { t?: string; kind?: string; deleted?: string[] };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind } }));
-      else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises'));
+      else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'settings') void loadSettings();
     };
     ws.onclose = () => {

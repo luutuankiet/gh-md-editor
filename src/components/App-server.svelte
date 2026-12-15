@@ -1047,10 +1047,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     const onOpenRequest = (e: Event) => {
       const d = (e as CustomEvent).detail as
-        { kind?: string; path?: string; reuse?: boolean; line?: number; word?: string; col?: [number, number] } | null;
+        { kind?: string; path?: string; reuse?: boolean; line?: number; endLine?: number; word?: string; col?: [number, number] } | null;
       if (!d?.path) return;
       if (d.kind === 'folder') openWorkspaceIn(d.path, d.reuse ? 'same' : 'tab');
-      else void openFile(d.path, { pinned: true, line: d.line, word: d.word, col: d.col });
+      else void openFile(d.path, { pinned: true, line: d.line, endLine: d.endLine, word: d.word, col: d.col });
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
     // An unsaved buffer holding text a panel produced (dbt Preview's "Open in editor").

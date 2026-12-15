@@ -139,6 +139,7 @@ import dns from 'node:dns';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
+import { resolveWrittenPaths } from './path-links.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1566,6 +1567,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/quickopen' && req.method === 'GET') return await apiQuickOpen(res, url.searchParams);
     if (url.pathname === '/api/open' && req.method === 'POST') return await apiOpen(req, res);
     if (url.pathname === '/api/term-paths' && req.method === 'GET') return await apiTermPaths(res, url.searchParams);
+    if (url.pathname === '/api/resolve-paths' && req.method === 'POST') {
+      const body = await readBody(req).then((b) => JSON.parse(b.toString('utf8'))).catch(() => null);
+      return sendJson(res, 200, await resolveWrittenPaths(body, { root: ROOT, resolveSafe, toClientPath }));
+    }
     if (url.pathname === '/api/teach/settings' && req.method === 'GET') return sendJson(res, 200, await effectiveSettings());
     if (url.pathname === '/api/teach/settings' && req.method === 'PATCH') return await apiSettingsPatch(req, res);
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);

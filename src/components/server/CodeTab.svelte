@@ -65,6 +65,7 @@
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
   import { peekInline, showPeek, closePeek, hitsFromLocs } from '../../lib/lsp/peek';
+  import { pathLinks } from '../../lib/cm-path-links';
   import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
   import { rebindableKeymap, matches as matchesKey, label as kbLabel, labelSuffix as kbLabelSuffix } from '../../lib/keybindings.svelte';
 
@@ -1625,6 +1626,8 @@
             boxShadow: 'inset 2px 0 0 rgba(229, 133, 32, 0.7)',
           },
         }),
+        // Ahead of the mousedown below: a link outranks go to definition.
+        pathLinks({ file: () => gitPath, workspace: () => folder }),
         // The word-wrap key (Alt/Opt+Z by default) is matched on event.code:
         // Firefox on macOS delivers `Ω` as event.key for Alt+Z, so a keymap
         // entry alone never fires.

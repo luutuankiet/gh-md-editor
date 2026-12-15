@@ -27,6 +27,7 @@
     status?: 'starting' | 'waiting' | 'indexing' | 'ready' | 'stopping' | 'crashed' | 'stopped';
     state: string;
     progress?: { title: string; message: string; percentage: number | null } | null;
+    script?: { name: string; state: string; error: string | null };
     exitCode?: number | null;
   };
 
@@ -190,11 +191,12 @@
   <button
     type="button"
     class="seg lsp st-{status}"
-    title={error || `${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}${current.pid ? ` (pid ${current.pid})` : ''}`}
+    title={error || current.script?.error || `${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}${current.pid ? ` (pid ${current.pid})` : ''}`}
     onclick={() => (menuOpen = !menuOpen)}
   >
     <span class="dot" aria-hidden="true"></span>
     <span>{current.label ?? current.kind}: {status}{progressText ? ` · ${progressText}` : ''}</span>
+    {#if current.script?.error}<span class="warn">packages not installed</span>{/if}
     {#if missingTools.length}<span class="warn">no {missingTools.map((t) => t.bin).join(', ')}</span>{/if}
     {#if error}<span class="err">!</span>{/if}
   </button>
@@ -237,6 +239,9 @@
       <button type="button" role="menuitem" title="Stop it and do not start it again for this workspace" onclick={() => void act(() => stopLanguageServer(c.id, true))}>Stop</button>
     {/if}
     <button type="button" role="menuitem" onclick={() => void openLog(c)}>Show Log</button>
+    {#if c.script?.error}
+      <div class="lm-note">{c.script.error}. Restart to try again.</div>
+    {/if}
     {#each missingTools as t (t.bin)}
       <div class="lm-note">{t.bin} is not on PATH: no {t.gives}. Install it ({t.install}) and restart.</div>
     {/each}

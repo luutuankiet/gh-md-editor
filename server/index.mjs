@@ -140,6 +140,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
+import { scriptScope, scriptRoots, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -652,6 +653,7 @@ async function apiFilePut(req, res) {
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
     lspSettingsFileSaved(abs);
+    void lspScriptFileSaved(abs).catch((e) => console.error(`script environment: ${e.message}`));
     if (abs === settingsFile()) broadcastEvent({ t: 'settings' });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message ?? e) });
@@ -4169,6 +4171,9 @@ const SETTINGS_DEFAULTS = {
   'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.model': 'claude-sonnet-5-5',
   'exercises.graderPrompt': '',
+  // exercises | all | off. Building an environment can run a package's build
+  // code, so this is read from the user file only, never from a workspace.
+  'python.scriptEnvironments': 'exercises',
 };
 
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
@@ -4658,11 +4663,13 @@ const LSP_KINDS = {
     download: { via: 'uvx', bin: 'uvx', args: ['ty@1.3.0', 'server'], package: 'ty@1.3.0' },
     sections: ['ty'],
     defaults: {},
-    derive({ shared }) {
-      const interpreter = shared?.python?.interpreter;
-      return typeof interpreter === 'string' && interpreter
-        ? { ty: { configuration: { environment: { python: interpreter } } } }
-        : {};
+    derive({ shared, script }) {
+      const interpreter = script?.python ?? shared?.python?.interpreter;
+      const environment = {
+        ...(typeof interpreter === 'string' && interpreter ? { python: interpreter } : {}),
+        ...(script ? { root: scriptRoots(script.scope.folder) } : {}),
+      };
+      return Object.keys(environment).length ? { ty: { configuration: { environment } } } : {};
     },
   },
   yaml: {
@@ -5823,14 +5830,16 @@ async function lspLoadSettings(wsAbs) {
 
 // defaults, then what the bridge derives for this folder, then settings.json,
 // then the per-workspace store.
-function lspEffectiveSettings(kind, settings, folderAbs, ignored) {
+function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null) {
   const spec = LSP_KINDS[kind];
   const ignoredRel = ignored.map((d) => path.relative(folderAbs, d).split(path.sep).join('/'));
-  const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel }) : {};
+  const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel, script }) : {};
   const files = {};
   for (const sec of spec.sections ?? []) if (settings.files && Object.hasOwn(settings.files, sec)) files[sec] = settings.files[sec];
   const base = lspMergeFile(lspMergePatch(spec.defaults ?? {}, derived), files, derived);
-  return lspMergePatch(base, settings.servers?.[kind] ?? {});
+  const merged = lspMergePatch(base, settings.servers?.[kind] ?? {});
+  // A script's own environment beats what the workspace set for its project.
+  return script ? lspMergePatch(merged, derived) : merged;
 }
 
 // workspace/configuration: a dotted section walks the tree; no section is the
@@ -5996,7 +6005,7 @@ function lspStatus(s) {
   if (s.state === 'stopping') return 'stopping';
   if (s.state === 'starting' || (s.initSent && !s.initResult)) return 'starting';
   if (!s.initResult) return 'waiting';
-  if (s.progress.size) return 'indexing';
+  if (s.progress.size || s.script?.state === 'building') return 'indexing';
   return 'ready';
 }
 
@@ -6016,7 +6025,9 @@ function lspEntry(s) {
     rssMB: s.rssMB ?? null,
     state: s.state,
     status: lspStatus(s),
-    progress: last ? { title: last.title ?? '', message: last.message ?? '', percentage: last.percentage ?? null } : null,
+    progress: last ? { title: last.title ?? '', message: last.message ?? '', percentage: last.percentage ?? null }
+      : s.script?.state === 'building' ? { title: `installing packages for ${s.script.name}`, message: '', percentage: null } : null,
+    ...(s.script ? { script: { name: s.script.name, state: s.script.state, error: s.script.error } } : {}),
     resolvedVia: s.via,
     command: s.command,
     startedAt: s.startedAt,
@@ -6338,6 +6349,7 @@ function lspFromServer(s, msg) {
     }
     if (empty) s.diagCache.delete(uri);
     else s.diagCache.set(uri, msg);
+    msg = lspHeldBack(s, msg);
   }
   lspSendBrowser(s, msg);
 }
@@ -6375,7 +6387,7 @@ function lspFromBrowser(s, sock, msg) {
     sock.swallowInitialized = false;
     // A reattaching editor (page reload) gets every file's last diagnostics,
     // open or not, so the explorer and Problems panel come back populated.
-    for (const cached of s.diagCache.values()) lspSendBrowser(s, cached);
+    for (const cached of s.diagCache.values()) lspSendBrowser(s, lspHeldBack(s, cached));
     return;
   }
   // A closing editor must not take the shared server down with it.
@@ -6395,7 +6407,11 @@ function lspFromBrowser(s, sock, msg) {
   }
   if (msg.id !== undefined && m) s.browserPending.set(msg.id, m);
   lspSendServer(s, msg);
-  if (m === 'textDocument/didOpen' && uri && s.diagCache.has(uri)) lspSendBrowser(s, s.diagCache.get(uri));
+  if (m === 'textDocument/didOpen' && uri && s.diagCache.has(uri)) lspSendBrowser(s, lspHeldBack(s, s.diagCache.get(uri)));
+  if (s.script && uri) {
+    s.script.usedAt = Date.now();
+    if (m === 'textDocument/didOpen' || m === 'textDocument/didClose') lspArmIdle(s);
+  }
   if (m === 'initialized' && LSP_KINDS[s.kind].pushOnInit) lspPushSettings(s, 'after initialized');
   if (m === 'initialized') void LSP_KINDS[s.kind].onSettings?.(s);
   if ((m === 'textDocument/didOpen' || m === 'textDocument/didChange') && uri) lspSchedulePull(s, uri);
@@ -6433,19 +6449,22 @@ function lspIdleMs(s) {
 function lspArmIdle(s) {
   clearTimeout(s.idleTimer);
   s.idleTimer = null;
-  if (s.socket || s.stopRequested || s.state === 'exited' || s.state === 'stopping') return;
+  // An open page keeps a socket to every server, so a script's server counts
+  // as unused once none of its files is open.
+  const inUse = () => s.socket && !(s.script && !s.openDocs().size);
+  if (inUse() || s.stopRequested || s.state === 'exited' || s.state === 'stopping') return;
   const ms = lspIdleMs(s);
   if (!ms) return;
   s.idleTimer = setTimeout(() => {
     s.idleTimer = null;
-    if (s.socket || s.stopRequested) return;
-    lspLog(s, 'bridge', `no editor attached for ${Math.round(ms / 1000)} s, stopping (autostart brings it back)`);
+    if (inUse() || s.stopRequested) return;
+    lspLog(s, 'bridge', `${s.socket ? 'no file open' : 'no editor attached'} for ${Math.round(ms / 1000)} s, stopping (autostart brings it back)`);
     void lspStop(s);
   }, ms);
   s.idleTimer.unref?.();
 }
 
-async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
+async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = null) {
   const spec = LSP_KINDS[kind];
   let resolved = await lspResolveLocal(spec, folderAbs);
   if (!resolved) {
@@ -6462,9 +6481,11 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     if (!runner) return { error: `${spec.download.bin} is not on PATH; cannot run: ${command}` };
     resolved = { cmd: runner, args: spec.download.args, via: spec.download.via };
   }
-  const ignored = await lspIgnoredDirs(folderAbs);
+  // Exercises usually sit in a gitignored folder, which would hide all of it.
+  const ignored = scope ? [] : await lspIgnoredDirs(folderAbs);
   const stored = await lspLoadSettings(workspaceAbs);
-  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored);
+  const script = scope ? await lspScriptState(scope) : null;
+  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script);
   // A toolchain chosen in the picker (gopls: the go binary) reaches the
   // server as environment, not settings.
   const extraEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
@@ -6479,6 +6500,9 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
       await fs.utimes(dir, now, now);
     } catch {}
   }
+  // The one place a server's command line and environment are put together.
+  // Extra arguments go after resolved.args, extra variables over extraEnv.
+  //
   // Its own process group, so npx/uvx and whatever they start die together;
   // on Linux also a parent-death signal, so it dies with this process even
   // when this process is SIGKILLed.
@@ -6509,6 +6533,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
     settings,
     // shared.schemas feeds what the JSON server is sent besides settings.
     sharedSettings: stored.shared,
+    // Set on a server that serves one exercise or script; see lspScriptStart.
+    script,
     initSent: false,
     initResult: null,
     pullDiagnostics: false,
@@ -6585,6 +6611,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs) {
   // Recorded so a later start can sweep it if this process is hard-killed.
   lspRecord(s.id, child.pid, kind);
   lspArmIdle(s);
+  if (script) void lspScriptBuild(s);
   return { server: s };
 }
 
@@ -6691,7 +6718,13 @@ async function apiLspList(res, params) {
   const live = all.filter((s) => s.state !== 'exited' && s.pid);
   const rss = live.length ? await lspRssTree(live.map((s) => s.pid)) : new Map();
   for (const s of all) s.rssMB = s.state === 'exited' ? null : Math.round((rss.get(s.pid) ?? 0) / 102.4) / 10;
-  return sendJson(res, 200, { servers: all.map(lspEntry), kinds: lspKindsPublic() });
+  const settings = await effectiveSettings();
+  return sendJson(res, 200, {
+    servers: all.map(lspEntry),
+    kinds: lspKindsPublic(),
+    // Which Python files the editor should ask a server of their own for.
+    scripts: { mode: settings['python.scriptEnvironments'], exercises: settings['exercises.enabled'] === true },
+  });
 }
 
 async function lspReadJson(req, res) {
@@ -6715,7 +6748,7 @@ const lspStarting = new Map(); // `${kind}\0${folderAbs}\0${workspaceAbs}` -> ls
 
 // Starts or reuses one server. Resolves to {server} | {needsDownload, command}
 // | {error, code}.
-async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs) {
+async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs, scope = null) {
   for (const s of lspServers.values()) {
     // Each workspace runs its own: settings, interpreter and autostart are per
     // workspace, so a server from another one would answer with its view.
@@ -6730,7 +6763,7 @@ async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs) {
   const key = `${kind}\0${folderAbs}\0${workspaceAbs}`;
   let pending = lspStarting.get(key);
   if (!pending) {
-    pending = lspStart(kind, folderAbs, allowDownload, workspaceAbs);
+    pending = lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope);
     lspStarting.set(key, pending);
     pending.finally(() => lspStarting.delete(key)).catch(() => {});
   }
@@ -6738,6 +6771,123 @@ async function lspEnsure(kind, folderAbs, allowDownload, workspaceAbs) {
     return await pending;
   } catch (e) {
     return { error: `failed to start ${kind}: ${String(e?.message ?? e)}` };
+  }
+}
+
+// --- Python scripts with an environment of their own ---------------------------
+// A file in an exercise folder, or a script with a PEP 723 header when the user
+// asked for those, gets its own ty server: rooted at its folder, with the
+// environment uv builds for it. So imports resolve the same whichever workspace
+// is open. The policy and the uv calls live in lsp-scripts.mjs.
+
+// How long a start waits for uv. A built environment answers well within it,
+// so the server starts right; a first build goes on in the background.
+const LSP_SCRIPT_WAIT_MS = 1500;
+// workspace + folder of script servers the user stopped: opening a file must
+// not bring them back, only starting one by hand does.
+const lspScriptStopped = new Set();
+const lspScriptKey = (workspaceAbs, folderAbs) => `${workspaceAbs}\0${folderAbs}`;
+
+async function lspScriptEntrypoint(exAbs) {
+  const ents = await fs.readdir(exAbs, { withFileTypes: true }).catch(() => []);
+  const entry = await exerciseEntrypoint(exAbs, ents);
+  return entry && /\.py$/i.test(entry) ? entry : null;
+}
+
+// The scope of a file that gets a server of its own, else null.
+async function lspScriptScope(fileAbs) {
+  if (!/\.pyi?$/i.test(fileAbs)) return null;
+  const settings = await effectiveSettings();
+  if (settings['python.scriptEnvironments'] === 'off') return null;
+  const scope = await scriptScope(fileAbs, lspScriptEntrypoint);
+  return scopeAllowed(scope, settings) ? scope : null;
+}
+
+async function lspScriptState(scope) {
+  const script = { scope, name: scope.script ? path.basename(scope.script) : '', state: 'none', python: null, error: null, usedAt: Date.now() };
+  if (!scope.metadata) return script;
+  script.state = 'building';
+  const built = scriptEnvironment(scope, findOnPath('uv'));
+  const quick = await Promise.race([built, new Promise((r) => setTimeout(r, LSP_SCRIPT_WAIT_MS, null))]);
+  return quick ? Object.assign(script, lspScriptResult(quick)) : script;
+}
+
+function lspScriptResult(built) {
+  return { python: built.python ?? null, error: built.error ?? null, state: built.python ? 'ready' : 'failed' };
+}
+
+// Follows the environment to its end and hands the result to the server.
+async function lspScriptBuild(s) {
+  const { scope, python } = s.script;
+  if (!scope.metadata) return;
+  const built = lspScriptResult(await scriptEnvironment(scope, findOnPath('uv')));
+  // A newer header took over, or the server is gone or was told to go.
+  if (s.script.scope !== scope || s.stopRequested || s.state === 'exited') return;
+  Object.assign(s.script, built);
+  lspLog(s, 'bridge', built.error ?? `using the environment uv built for ${s.script.name}`);
+  // ty reads the environment once, at start, and ignores a later settings push,
+  // so it is replaced. The editor attaches to the new one by itself.
+  if (built.python && built.python !== python) {
+    void lspStop(s);
+    const r = await lspEnsure(s.kind, s.folderAbs, s.allowDownload, s.workspaceAbs, scope);
+    if (r.server) lspLog(r.server, 'bridge', `replaces ${s.id}, which started before the packages were installed`);
+    return;
+  }
+  // No environment: what was held back is all there is to say.
+  if (built.error) for (const msg of s.diagCache.values()) lspSendBrowser(s, msg);
+}
+
+function lspHeldBack(s, msg) {
+  if (s.script?.state !== 'building') return msg;
+  return { ...msg, params: { ...msg.params, diagnostics: withoutImportErrors(msg.params?.diagnostics ?? []) } };
+}
+
+// Language servers are opt-in. Having turned ty on once, in this workspace or
+// any other, is the opt-in for exercises too: they belong to no workspace.
+async function lspScriptConsent(workspaceAbs) {
+  const ty = (settings) => settings.autoStart?.find((a) => a?.kind === 'ty');
+  const own = ty(await lspReadSettings(workspaceAbs));
+  if (own) return own;
+  const dir = path.join(LSP_CONFIG_HOME, 'workspaces');
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const other = ty(JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')));
+      if (other) return other;
+    } catch { /* not readable: no opt-in there */ }
+  }
+  return null;
+}
+
+async function lspScriptStart(scope, workspaceAbs, allowDownload) {
+  const r = await lspEnsure('ty', scope.folder, allowDownload, workspaceAbs, scope);
+  if (!r.server) return r;
+  if (r.server.script) r.server.script.usedAt = Date.now();
+  const live = [...lspServers.values()].filter((s) => s.script && s.state !== 'exited' && s.state !== 'stopping');
+  for (const s of scriptServersToStop(live, r.server)) {
+    lspLog(s, 'bridge', 'stopped to make room for another script; opening its file starts it again');
+    void lspStop(s);
+  }
+  return r;
+}
+
+// A saved file may have changed a script's header, or the settings may no
+// longer allow script servers.
+async function lspScriptFileSaved(abs) {
+  const isSettings = abs === settingsFile();
+  if (!isSettings && !/\.py$/i.test(abs)) return;
+  for (const s of lspServers.values()) {
+    if (!s.script || s.state === 'exited' || s.state === 'stopping') continue;
+    if (isSettings) {
+      if (!scopeAllowed(s.script.scope, await effectiveSettings())) void lspStop(s);
+      continue;
+    }
+    if (!abs.startsWith(s.folderAbs + path.sep)) continue;
+    const scope = await scriptScope(abs, lspScriptEntrypoint);
+    if (!scope || scope.folder !== s.folderAbs || scope.metadata === s.script.scope.metadata) continue;
+    // uv updates the environment in place, so the old path says nothing.
+    Object.assign(s.script, { scope, name: scope.script ? path.basename(scope.script) : '', python: null, error: null, state: scope.metadata ? 'building' : 'none' });
+    void lspScriptBuild(s);
   }
 }
 
@@ -6773,7 +6923,11 @@ async function apiLspStart(req, res) {
   const workspaceAbs = lspWorkspaceAbs(body.workspace);
   if (!workspaceAbs) return sendJson(res, 400, { error: `workspace is outside the served root: ${body.workspace}` });
   const before = new Set(lspServers.keys());
-  const r = await lspEnsure(kind, folderAbs, !!body.allowDownload, workspaceAbs);
+  // Starting ty on an exercise folder starts that exercise's own server.
+  const isExercise = kind === 'ty' && exerciseDirOf(folderAbs) === folderAbs;
+  const scope = isExercise ? await lspScriptScope(path.join(folderAbs, 'ex.py')) : null;
+  if (scope) lspScriptStopped.delete(lspScriptKey(workspaceAbs, folderAbs));
+  const r = scope ? await lspScriptStart(scope, workspaceAbs, !!body.allowDownload) : await lspEnsure(kind, folderAbs, !!body.allowDownload, workspaceAbs);
   // Cancelled while starting: stop only what this request started, never a
   // server that was already running and merely shared.
   if (signal.aborted) {
@@ -6786,7 +6940,8 @@ async function apiLspStart(req, res) {
   // API call never turns into a server that starts on its own later.
   if (typeof body.workspace === 'string') {
     try {
-      await lspRemember(workspaceAbs, kind, folderAbs, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx');
+      // One entry for all exercises, not one per exercise ever opened.
+      await lspRemember(workspaceAbs, kind, scope ? path.dirname(path.dirname(folderAbs)) : folderAbs, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx');
     } catch (e) {
       lspLog(r.server, 'bridge', `could not remember this server for the workspace: ${e.message}`);
     }
@@ -6811,6 +6966,7 @@ function requestSignal(req, res) {
 async function apiLspStop(res, params) {
   const s = lspServers.get(params.get('id') ?? '');
   if (!s) return sendJson(res, 404, { error: 'no such language server' });
+  if (s.script) lspScriptStopped.add(lspScriptKey(s.workspaceAbs, s.folderAbs));
   await lspStop(s);
   if (params.get('forget') === '1') {
     try { await lspForget(s.workspaceAbs, s.kind, s.folderAbs); } catch {}
@@ -6869,6 +7025,7 @@ async function apiLspCachesDelete(res, params) {
 
 async function apiLspStopAll(res) {
   const all = [...lspServers.values()].filter((s) => s.state !== 'exited');
+  for (const s of all) if (s.script) lspScriptStopped.add(lspScriptKey(s.workspaceAbs, s.folderAbs));
   await Promise.all(all.map((s) => lspStop(s)));
   return sendJson(res, 200, { stopped: all.length });
 }
@@ -6879,8 +7036,9 @@ async function apiLspRestart(req, res) {
   const s = lspServers.get(String(body.id ?? ''));
   if (!s) return sendJson(res, 404, { error: 'no such language server' });
   await lspStop(s);
+  if (s.script) forgetFailedBuild(s.script.scope);
   // It ran before, so whatever it ran with (a download included) is agreed to.
-  const r = await lspEnsure(s.kind, s.folderAbs, s.allowDownload || s.via === 'npx' || s.via === 'uvx', s.workspaceAbs);
+  const r = await lspEnsure(s.kind, s.folderAbs, s.allowDownload || s.via === 'npx' || s.via === 'uvx', s.workspaceAbs, s.script?.scope);
   if (r.needsDownload) return sendJson(res, 409, { needsDownload: true, command: r.command });
   if (r.error) return sendJson(res, 500, { error: r.error });
   lspLog(r.server, 'bridge', `restarted (replaces ${s.id})`);
@@ -6898,8 +7056,20 @@ async function apiLspAutostart(req, res) {
   const settings = await lspReadSettings(workspaceAbs);
   const started = [];
   const errors = [];
+  const scope = await lspScriptScope(fileAbs);
+  if (scope) {
+    const key = lspScriptKey(workspaceAbs, scope.folder);
+    const consent = lspScriptStopped.has(key) ? null : await lspScriptConsent(workspaceAbs);
+    if (consent) {
+      const r = await lspScriptStart(scope, workspaceAbs, !!consent.allowDownload);
+      if (r.server) started.push(lspEntry(r.server));
+      else errors.push({ kind: 'ty', error: r.error ?? `needs download: ${r.command}` });
+    }
+  }
   for (const a of settings.autoStart) {
     if (!Object.hasOwn(LSP_KINDS, a.kind)) continue;
+    // The file has its own server, or just lost it to the user's stop.
+    if (scope && a.kind === 'ty') continue;
     const spec = LSP_KINDS[a.kind];
     if (!lspLanguageIdFor(spec, fileAbs)) continue;
     if (fileAbs !== a.folder && !fileAbs.startsWith(a.folder + path.sep)) continue;
@@ -6926,10 +7096,11 @@ async function apiLspOffer(res, rel, ws) {
   // from, not the served root, so it never reaches into sibling projects.
   const wsAbs = lspWorkspaceAbs(ws);
   const home = wsAbs && (fileAbs === wsAbs || fileAbs.startsWith(wsAbs + path.sep)) ? wsAbs : ROOT;
+  const scope = await lspScriptScope(fileAbs);
   const offers = [];
   for (const [kind, spec] of Object.entries(LSP_KINDS)) {
     if (spec.explicitOnly || !lspLanguageIdFor(spec, fileAbs)) continue;
-    let folderAbs = home;
+    let folderAbs = kind === 'ty' && scope?.exercise ? scope.folder : home;
     if (spec.marker) {
       folderAbs = null;
       for (let dir = path.dirname(fileAbs); dir === ROOT || dir.startsWith(ROOT + path.sep); dir = path.dirname(dir)) {
@@ -6966,7 +7137,7 @@ async function lspSettingsView(workspaceAbs) {
   const settings = await lspLoadSettings(workspaceAbs);
   const effective = {};
   for (const kind of Object.keys(LSP_KINDS)) {
-    const live = [...lspServers.values()].find((s) => s.kind === kind && s.workspaceAbs === workspaceAbs && s.state !== 'exited');
+    const live = [...lspServers.values()].find((s) => s.kind === kind && !s.script && s.workspaceAbs === workspaceAbs && s.state !== 'exited');
     effective[kind] = live ? live.settings : lspEffectiveSettings(kind, settings, workspaceAbs, []);
   }
   return {
@@ -7062,7 +7233,7 @@ async function lspApplySettings(workspaceAbs) {
   const settings = await lspLoadSettings(workspaceAbs);
   for (const s of lspServers.values()) {
     if (s.workspaceAbs !== workspaceAbs || s.state === 'exited' || s.state === 'stopping') continue;
-    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored);
+    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored, s.script);
     s.sharedSettings = settings.shared;
     lspPushSettings(s, 'settings changed');
   }

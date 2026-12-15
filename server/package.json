@@ -11,6 +11,7 @@
     "daemon.mjs",
     "lsp-lifecycle.mjs",
     "path-links.mjs",
+    "lsp-scripts.mjs",
     "dbt/env.mjs",
     "dbt/manager.mjs",
     "dbt/fusion.mjs",

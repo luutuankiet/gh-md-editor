@@ -1634,7 +1634,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   async function openLinked(file: string, lineSpec: string | null, dir = false, anchor: string | null = null) {
     const ws = folder.replace(/\/+$/, '');
     const rel = file.replace(/^\/+/, '').replace(/\/+$/, '');
-    const path = !rel || rel === '.' ? ws : ws ? `${ws}/${rel}` : rel;
+    // `..` is resolved here: a path like `a/../b/x.py` would pass for a file in `a`.
+    const path = `${ws}/${rel}`.split('/').reduce<string[]>((out, p) => {
+      if (p === '..') out.pop();
+      else if (p && p !== '.') out.push(p);
+      return out;
+    }, []).join('/');
     if (!dir && !lineSpec && !anchor) dir = !path || await isDirectory(path);
     if (dir) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);

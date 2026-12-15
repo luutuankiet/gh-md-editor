@@ -143,7 +143,7 @@ import { resolveWrittenPaths } from './path-links.mjs';
 import { scriptScope, scriptRoots, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
-import { createExercises, exerciseDirOf } from './exercises.mjs';
+import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist', 'web');

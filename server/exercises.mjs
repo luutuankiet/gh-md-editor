@@ -80,7 +80,7 @@ function chatsOf(attempts) {
 // The file an exercise opens on: the README's `Entrypoint: <path>` line, else
 // ex.*, else the first visible file. A README path that escapes the folder or
 // does not exist is ignored.
-async function exerciseEntrypoint(exAbs, ents) {
+export async function exerciseEntrypoint(exAbs, ents) {
   const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8').catch(() => '');
   const m = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme);
   if (m) {

@@ -21,7 +21,7 @@ import { lspCompletion } from './completion';
 import { answerServerRequest, lspFeatures } from './features';
 import { dropServer } from './diag-store.svelte';
 import { tabText } from './doc-share';
-import { autostartFor, lspLanguageFor, lspListUrl, setLspKinds } from '../lsp-control.svelte';
+import { autostartFor, lspLanguageFor, lspListUrl, mayHaveOwnServer, ownServerFor, setLspKinds, setScriptMode } from '../lsp-control.svelte';
 
 // Not exported by the package; recovered from the method that returns it.
 type WorkspaceFileUpdate = ReturnType<Workspace['syncFiles']>[number];
@@ -33,6 +33,8 @@ export interface ServerEntry {
   folder: string;
   rootUri: string;
   state: 'starting' | 'running' | 'exited';
+  // Set on a server that serves one exercise or script only.
+  script?: { name: string; state: 'none' | 'building' | 'ready' | 'failed'; error: string | null };
 }
 
 export interface Conn {
@@ -410,9 +412,10 @@ export function refreshServers(): Promise<void> {
     try {
       const r = await fetch(lspListUrl());
       if (r.ok) {
-        const d = (await r.json()) as { servers?: ServerEntry[]; kinds?: unknown };
+        const d = (await r.json()) as { servers?: ServerEntry[]; kinds?: unknown; scripts?: unknown };
         list = d.servers ?? [];
         setLspKinds(d.kinds);
+        setScriptMode(d.scripts);
       }
     } catch { /* no bridge on this server: behave as if none run */ }
     const live = list.filter((s) => s.state !== 'exited');
@@ -468,9 +471,14 @@ export function connFor(path: string): Conn | null {
  */
 export async function lspFor(path: string): Promise<{ conn: Conn; uri: string; extension: Extension } | null> {
   if (!path) return null;
+  // The mode comes with the first server list.
+  if (inflight && /\.pyi?$/i.test(path)) await inflight;
   const conn = connFor(path);
   const id = languageIdFor(path);
   if (!id) return null;
+  // A server of its own is on the way: the workspace's would report its imports
+  // as missing. `gmd:lsp-changed` brings the editor back here.
+  if (!conn?.entry.script && mayHaveOwnServer(path) && await ownServerFor(path)) return null;
   // Nothing serves it yet: start what this workspace remembered for it. The
   // `gmd:lsp-changed` that follows makes the editor ask again.
   if (!conn) {

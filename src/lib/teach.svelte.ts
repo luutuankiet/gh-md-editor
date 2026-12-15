@@ -115,6 +115,23 @@ export function saveChat(c: SavedChat) {
   window.dispatchEvent(new CustomEvent('gmd:chats-changed'));
 }
 
+// What an exercise's folder listings show: the grader's private .grade/ folder
+// is hidden, and README.md (the concept and reading links) comes first.
+export function arrangeExercise<T extends { name: string }>(entries: T[]): T[] {
+  return entries
+    .filter((e) => e.name !== '.grade')
+    .sort((a, b) => Number(b.name === 'README.md') - Number(a.name === 'README.md'));
+}
+
+// Where an exercise's breadcrumb starts: up to two folders above its topic are
+// shown, never past the workspace. Returns the folder just above the first one.
+export function exerciseCrumbBase(exDir: string, folder: string): string {
+  const topic = exDir.split('/').slice(0, -1);
+  const base = topic.slice(0, Math.max(0, topic.length - 3)).join('/');
+  const inside = !folder || exDir.startsWith(`${folder}/`);
+  return inside && base.length < folder.length ? folder : base;
+}
+
 export const exerciseDirOf = (p: string): string | null => {
   const m = /^(.*?(?:^|\/)teaching-exercises\/[^/]+\/[^/]+)(?:\/|$)/.exec(p);
   return m ? m[1] : null;

@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-11
+verified: 2026-12-15
 ---
 
 # Language servers (LSP bridge and client)
@@ -22,6 +22,7 @@ done by a bridge in `server/index.mjs`.
 | `server/index.mjs` | `lspSchedulePull` ~5327 | pull-to-push diagnostics, TypeScript 7 only |
 | `server/index.mjs` | `lspFromServer` ~5359, `lspFromBrowser` ~5423 | the two directions of the bridge |
 | `server/index.mjs` | `lspStart` ~5498, `lspStop` ~5634 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
+| `server/lsp-scripts.mjs` | `scriptScope`, `scriptEnvironment`, `scopeAllowed` | which Python files get a ty server of their own, and the uv environment for it; used by `lspScriptStart` and `lspScriptBuild` in `server/index.mjs` |
 | `server/index.mjs` | `lspWss.on('connection')` ~6403 | the WebSocket data plane and socket takeover |
 | `src/lib/lsp-control.svelte.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
 | `src/components/server/LspPanel.svelte` | | the bottom panel: every workspace's servers (`GET /api/lsp` without `?workspace=`), this workspace's first; Start, Restart, Stop for any of them |
@@ -107,6 +108,38 @@ nothing is filtered.
 with code **4000**; the bridge first sends `didClose` for every document the old
 socket had open, so the new one starts clean. The server process never notices.
 A server that exits closes its socket with 4001.
+
+**Python files with a server of their own.** A file in
+`teaching-exercises/<topic>/<exercise>/` gets a ty server rooted at that exercise,
+whichever workspace is open. ty does not check files outside its root, and gives a
+script with a `# /// script` header (PEP 723) no first-party roots, so the bridge
+sends both as absolute paths: `environment.root` (the folder and its `snapshot/`)
+and `environment.python` (the environment uv builds for the header, in uv's cache;
+nothing is written beside the script). A file without a header, such as one under
+`snapshot/`, borrows the header of the exercise's script.
+
+- The build never blocks the editor. A start waits at most `LSP_SCRIPT_WAIT_MS`
+  for it; after that the server runs without packages, its status reads
+  "installing packages for ...", and missing-import reports are held back. ty reads
+  its environment only at start and ignores a later settings push, so the server
+  is replaced when the build ends. Saving a changed header builds again.
+- No uv, no network or a failed build: local imports still resolve, the missing
+  packages are reported, and the status bar says "packages not installed" with
+  the reason. Restart tries again at once.
+- `python.scriptEnvironments` is `exercises` (default), `all` (every script with a
+  header) or `off`. Building can run a package's code, so it is read from the
+  user's `settings.json` only, never from the workspace. Exercises also need
+  `exercises.enabled`.
+- Servers stay opt-in: one starts by itself only if ty was turned on before, in
+  any workspace. One the user stopped stays off until started by hand, or until
+  the IDE's server restarts.
+- At most `SCRIPT_SERVERS_MAX` (3) run at once; the one unused longest makes room,
+  those with no open file first. The idle timer counts from its last open file,
+  not from the socket, because an open page keeps a socket to every server.
+
+**Spawn.** `lspStart` is the one place where a server's command line and
+environment are put together, just above its `spawn` call. Anything added per
+language belongs there.
 
 ## The client (browser)
 

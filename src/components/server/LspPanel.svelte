@@ -18,6 +18,7 @@
     resolvedVia: string;
     command: string;
     exitCode?: number | null;
+    script?: { name: string; state: string; error: string | null };
   };
 
   // Every workspace's servers. Each workspace still runs its own processes;
@@ -152,13 +153,13 @@
           {#if g.here}<span class="ws-tag">this workspace</span>{/if}
         </div>
         {#each g.rows as s (s.id)}
-          <div class="row" class:here={g.here} title={s.command}>
+          <div class="row" class:here={g.here} title={s.script?.error ?? s.command}>
             <span class="c-folder">{s.folder || '(root)'}</span>
             <span class="c-lang">{s.language}</span>
             <span class="c-kind">{lspLabel(s.kind)}</span>
             <span class="c-via">{s.resolvedVia}</span>
             <span class="c-mem">{s.rssMB != null ? `${s.rssMB} MB` : '-'}</span>
-            <span class="c-state st-{s.state}">{s.status ?? s.state}{s.state === 'exited' && s.exitCode != null ? ` (${s.exitCode})` : ''}</span>
+            <span class="c-state st-{s.state}">{s.status ?? s.state}{s.state === 'exited' && s.exitCode != null ? ` (${s.exitCode})` : ''}{s.script?.error ? ', packages not installed' : ''}</span>
             <span class="spacer"></span>
             {#if s.state === 'stopped'}
               <button type="button" disabled={busy === s.id} title="Start it again for workspace {wsName(s.workspace)}" onclick={() => void startAgain(s)}>Start</button>

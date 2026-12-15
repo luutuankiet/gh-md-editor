@@ -253,6 +253,46 @@ export async function autostartFor(path: string): Promise<boolean> {
   }
 }
 
+// Python files that get a server of their own whatever else is running: those
+// in exercise folders, or any script when the user's settings say so. The
+// bridge decides; this only keeps ordinary files from asking.
+let scriptMode: { mode: string; exercises: boolean } = { mode: 'off', exercises: false };
+export function setScriptMode(v: unknown) {
+  if (v && typeof v === 'object') scriptMode = v as typeof scriptMode;
+}
+export function mayHaveOwnServer(path: string): boolean {
+  if (!/\.pyi?$/i.test(path)) return false;
+  if (scriptMode.mode === 'all') return true;
+  return scriptMode.mode === 'exercises' && scriptMode.exercises && /(^|\/)teaching-exercises\/[^/]+\/[^/]+\//.test(path);
+}
+
+// The server may be stopped while the page is open (idle, or to make room), so
+// a path asks again, but not more often than this.
+const ASK_AGAIN_MS = 30_000;
+const scriptAsked = new Map<string, { at: number; answer: Promise<boolean> }>();
+/** Asks for `path`'s own server; true when one runs or just started. */
+export function ownServerFor(path: string): Promise<boolean> {
+  const last = scriptAsked.get(path);
+  if (last && Date.now() - last.at < ASK_AGAIN_MS) return last.answer;
+  const answer = (async () => {
+    try {
+      const r = await fetch('/api/lsp/autostart', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspace: currentWorkspace(), path }),
+      });
+      const d = (await r.json().catch(() => ({}))) as { started?: { script?: unknown }[] };
+      if (!r.ok || !d.started?.length) return false;
+      changed();
+      return d.started.some((s) => s.script);
+    } catch {
+      return false;
+    }
+  })();
+  scriptAsked.set(path, { at: Date.now(), answer });
+  return answer;
+}
+
 export interface LspOffer {
   kind: LspKind;
   label: string;

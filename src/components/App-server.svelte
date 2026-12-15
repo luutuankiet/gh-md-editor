@@ -1047,10 +1047,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     const onOpenRequest = (e: Event) => {
       const d = (e as CustomEvent).detail as
-        { kind?: string; path?: string; reuse?: boolean; line?: number; word?: string; col?: [number, number] } | null;
+        { kind?: string; path?: string; reuse?: boolean; line?: number; endLine?: number; word?: string; col?: [number, number] } | null;
       if (!d?.path) return;
       if (d.kind === 'folder') openWorkspaceIn(d.path, d.reuse ? 'same' : 'tab');
-      else void openFile(d.path, { pinned: true, line: d.line, word: d.word, col: d.col });
+      else void openFile(d.path, { pinned: true, line: d.line, endLine: d.endLine, word: d.word, col: d.col });
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
     // An unsaved buffer holding text a panel produced (dbt Preview's "Open in editor").
@@ -1072,7 +1072,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import ExercisesPanel from './server/ExercisesPanel.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
-  import { teach, loadSettings, startEvents, confetti, exerciseDirOf } from '../lib/teach.svelte';
+  import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
   import LargeFileView from './server/LargeFileView.svelte';
@@ -1634,7 +1634,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   async function openLinked(file: string, lineSpec: string | null, dir = false, anchor: string | null = null) {
     const ws = folder.replace(/\/+$/, '');
     const rel = file.replace(/^\/+/, '').replace(/\/+$/, '');
-    const path = !rel || rel === '.' ? ws : ws ? `${ws}/${rel}` : rel;
+    // `..` is resolved here: a path like `a/../b/x.py` would pass for a file in `a`.
+    const path = `${ws}/${rel}`.split('/').reduce<string[]>((out, p) => {
+      if (p === '..') out.pop();
+      else if (p && p !== '.') out.push(p);
+      return out;
+    }, []).join('/');
     if (!dir && !lineSpec && !anchor) dir = !path || await isDirectory(path);
     if (dir) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);
@@ -1681,7 +1686,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
     void openLinked(file, lineSpec, isDir);
   }
-  void restoreSession().then(openFromUrl);
+  const sessionReady = restoreSession();
+  void sessionReady.then(openFromUrl);
 
   // Links opened in another tab of this browser for this same workspace are
   // handed here (src/lib/link-handoff.ts). The browser will not let this tab
@@ -3410,12 +3416,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       {#if teach.settings['exercises.enabled']}
         <div class="side-view" class:hidden={sideView !== 'exercises'}>
           <ExercisesPanel
+            ready={sessionReady}
             {folder}
             visible={layout.showLeft && sideView === 'exercises'}
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}
             onShow={() => { layout.showLeft = true; sideView = 'exercises'; }}
+            treeProps={{ onReveal: () => { layout.showLeft = true; sideView = 'exercises'; }, rootInfo, onOpenWorkspace: openWorkspaceIn, onNewTerminal: newTerminalAt, onCompare: compareFiles, onFindInFolder: findInFolder }}
           />
         </div>
       {/if}
@@ -3549,15 +3557,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                    and have no place on disk to walk into. -->
               {@const exDir = teach.settings['exercises.enabled'] ? exerciseDirOf(at.path) : null}
               {#if exDir}
-                <!-- Inside an exercise the path is scoped to it: topic › exercise › file. -->
-                <nav class="ex-crumb" aria-label="Exercise">
-                  <button type="button" title="Show exercises" data-ctx-path={exDir.split('/').slice(0, -1).join('/')} data-ctx-type="dir" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir.split('/').slice(0, -1).join('/'), 'dir')}>{exDir.split('/').at(-2)}</button>
-                  <span class="ex-sep">›</span>
-                  <button type="button" title={exDir} data-ctx-path={exDir} data-ctx-type="dir" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir, 'dir')}>{exDir.split('/').at(-1)}</button>
-                  {#each at.path.slice(exDir.length + 1).split('/') as part, i (i)}
-                    <span class="ex-sep">›</span><!-- svelte-ignore a11y_no_static_element_interactions --><span class="ex-file" oncontextmenu={(e) => crumbMenu(e, [exDir, ...at.path.slice(exDir.length + 1).split('/').slice(0, i + 1)].join('/'), at.path.slice(exDir.length + 1).split('/').length === i + 1 ? 'file' : 'dir')}>{part}</span>
-                  {/each}
-                </nav>
+                <!-- Inside an exercise the path starts near its topic folder. -->
+                <Breadcrumbs path={at.path} {folder} base={exerciseCrumbBase(exDir, folder)} arrange={arrangeExercise} onOpen={openFile} onMenu={crumbMenu} />
               {:else}
                 <Breadcrumbs path={at.path} {folder} onOpen={openFile} onMenu={crumbMenu} />
               {/if}
@@ -4410,10 +4411,4 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     line-height: 1;
   }
   .recent-act:hover { color: #c5c8c6; }
-  /* Exercise breadcrumb: topic › exercise › file, in place of the workspace path. */
-  .ex-crumb { display: flex; align-items: center; gap: 4px; padding: 2px 12px; font-size: 12px; color: #a0a0a0; white-space: nowrap; overflow-x: auto; }
-  .ex-crumb button { border: none; background: transparent; color: #a0a0a0; font-size: 12px; padding: 0 2px; cursor: pointer; }
-  .ex-crumb button:hover { color: #e0e0e0; text-decoration: underline; }
-  .ex-sep { color: #6a6a6a; }
-  .ex-file { color: #e0e0e0; }
 </style>

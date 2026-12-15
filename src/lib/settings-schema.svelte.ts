@@ -664,6 +664,16 @@ export const SETTINGS: SettingDef[] = [
     desc: 'User setting. Show the Exercises side view for every teaching-exercises/<topic>/<exercise> folder in the workspace, with a Check solution button that runs the grader.',
   },
   {
+    key: 'python.scriptEnvironments',
+    cat: 'Exercise engine',
+    userOnly: true,
+    title: 'Python script environments',
+    type: 'enum',
+    default: 'exercises',
+    options: ['exercises', 'all', 'off'],
+    desc: 'User setting. Which Python files get a language server of their own, with the packages their `# /// script` header lists, installed by uv into its cache. `exercises`: files in exercise folders. `all`: every script with such a header too; installing a package can run its build code, so pick this only if you trust the scripts you open. `off`: none.',
+  },
+  {
     key: 'exercises.model',
     cat: 'Exercise engine',
     userOnly: true,

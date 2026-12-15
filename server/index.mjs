@@ -4839,6 +4839,7 @@ const LSP_KINDS = {
     lookup: ['path'],
     install: 'brew install hashicorp/tap/terraform-ls, or the release zip from releases.hashicorp.com/terraform-ls',
     sections: ['terraform'],
+    // terraform-ls has no didChangeConfiguration handler (its docs/SETTINGS.md).
     settingsAtInit: true,
     defaults: {},
   },

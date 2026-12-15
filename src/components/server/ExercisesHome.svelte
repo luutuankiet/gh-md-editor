@@ -35,7 +35,19 @@
   ].filter(Boolean).join(', '));
   // The server sends newest activity first.
   const resume = $derived(home.items.find((i) => groupOf(i) === 'progress'));
-  const shown = $derived(home.items);
+  // With only a few rows the tools are noise, and a filter left on would hide rows with no way back.
+  const tools = $derived(home.items.length > 8);
+  const mixed = $derived(home.items.some((i) => i.inWorkspace) && home.items.some((i) => !i.inWorkspace));
+  const shown = $derived.by(() => {
+    if (!tools) return home.items;
+    const words = home.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = home.items.filter((i) => {
+      const text = `${i.name} ${i.topic} ${i.projectName} ${i.project} ${i.task ?? ''}`.toLowerCase();
+      return (home.show === 'all' || groupOf(i) === home.show) && (!home.hereOnly || !mixed || i.inWorkspace) && words.every((w) => text.includes(w));
+    });
+    return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
+  });
+  const clear = () => { home.query = ''; home.show = 'all'; home.hereOnly = false; };
   const GROUPS = [['progress', 'In progress'], ['new', 'Not started'], ['done', 'Done'], ['missing', 'Not available']] as const;
   const topicDone = $derived.by(() => {
     const m = new Map<string, [number, number]>();
@@ -92,7 +104,16 @@
       </section>
     {/if}
 
-    <!-- tools -->
+    {#if tools}
+      <div class="bar">
+        <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
+        <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
+        <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
+        {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
+      </div>
+      {#if !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
+    {/if}
+    <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''}</div>
 
     {#each GROUPS as [key, title] (key)}
       {@const rows = shown.filter((i) => groupOf(i) === key)}
@@ -122,7 +143,7 @@
 <style>
   .home {
     --bg: #1e1e1e; --fg: #d0d0d0; --dim: #a0a0a0; --line: #383838; --ctl: #2a2c2e; --edge: #555; --hover: #272a2c; --accent: #58a6ff; --warm: #e58520; --bad: #f48771;
-    height: 100%; overflow: auto; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.5; color-scheme: dark; container-type: inline-size;
+    position: relative; height: 100%; overflow: auto; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.5; color-scheme: dark; container-type: inline-size;
   }
   @media (prefers-color-scheme: light) {
     .home { --bg: #fff; --fg: #24292f; --dim: #59636e; --line: #d8dee4; --ctl: #f6f8fa; --edge: #b5bcc4; --hover: #f3f5f7; --accent: #0969da; --warm: #bc6100; --bad: #b42318; color-scheme: light; }
@@ -134,6 +155,9 @@
   p { margin: 8px 0; } ul { list-style: none; margin: 0; padding: 0; }
   .muted { color: var(--dim); } .big { font-size: 16px; }
   .card { border: 1px solid var(--warm); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; } .bar label { display: flex; gap: 5px; align-items: center; }
+  .bar input[type=search] { flex: 1 1 200px; min-width: 0; } .bar input[type=search], .bar select { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .notice { border: 1px solid var(--line); border-left: 3px solid var(--warm); border-radius: 4px; padding: 8px 10px; } .notice.bad { border-left-color: var(--bad); }
   .empty { text-align: center; padding: 48px 0; color: var(--dim); }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 170px auto; gap: 12px; align-items: center; padding: 7px 6px 7px 9px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }

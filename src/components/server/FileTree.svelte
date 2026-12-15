@@ -26,8 +26,17 @@
     loadError?: string;
   }
 
-  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder, onReveal }: {
+  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder, onReveal, nested = null }: {
     folder: string;
+    // A second tree rooted below the workspace (an exercise's files). It keeps
+    // its own open folders, leaves the shell-wide events to the main tree, and
+    // still copies paths and links relative to the workspace.
+    nested?: {
+      title: string;
+      workspace: string;
+      visible: boolean;
+      arrange: <T extends { name: string }>(entries: T[]) => T[];
+    } | null;
     rootInfo?: { root: string; sep: string } | null;
     activePath?: string;
     onOpen: (path: string, opts: { pinned: boolean }) => void;
@@ -131,7 +140,7 @@
       throw new Error(msg);
     }
     const data = await res.json() as { entries: { name: string; type: EntryType; ignored?: boolean }[] };
-    return data.entries.map((e) => ({
+    return (nested ? nested.arrange(data.entries) : data.entries).map((e) => ({
       name: e.name,
       type: e.type,
       ignored: e.ignored,
@@ -147,7 +156,7 @@
   // fully collapsed, and saving that first would erase the list it is about to
   // read. A folder that no longer exists is skipped and drops out on the next
   // write.
-  const expandedKey = (f: string) => `ghmd.explorer:${f}`;
+  const expandedKey = (f: string) => `${nested ? 'ghmd.exercise.tree' : 'ghmd.explorer'}:${f}`;
   const MAX_SAVED_EXPANDED = 300;
   let expandedRestored = $state(false);
 
@@ -201,6 +210,12 @@
   // reason in folder-relative segments, so strip it in one place.
   function stripFolder(p: string): string {
     return folder && p.startsWith(`${folder}/`) ? p.slice(folder.length + 1) : p;
+  }
+
+  // The same against the open workspace, for paths that leave this tree.
+  function stripWorkspace(p: string): string {
+    const ws = nested ? nested.workspace : folder;
+    return ws && p.startsWith(`${ws}/`) ? p.slice(ws.length + 1) : p;
   }
 
   // A depth-i guide line is lit when the active file lives underneath the
@@ -271,6 +286,7 @@
     flashTimer = setTimeout(() => { flashRow = ''; }, 1600);
   }
   $effect(() => {
+    if (nested) return;
     const on = (e: Event) => {
       const p = (e as CustomEvent).detail?.path;
       if (typeof p === 'string' && p) void revealAndFocus(p);
@@ -349,6 +365,11 @@
   }
 
   $effect(() => {
+    // A nested tree out of sight costs no requests; it catches up when shown.
+    if (nested) {
+      if (!nested.visible) return;
+      untrack(() => { if (expandedRestored) void sync(); });
+    }
     const on = () => { void sync(); };
     window.addEventListener('gmd:sync-explorer', on);
     return () => window.removeEventListener('gmd:sync-explorer', on);
@@ -513,8 +534,36 @@
     return { destroy: () => node.remove() };
   }
 
+  // A name is typed in the tree that shows the path. The breadcrumb's menu
+  // belongs to the main tree, so a menu opened on an exercise's breadcrumb
+  // offers the edit to the nested tree first and stays put if it is taken.
+  // Edits started on the main tree's own rows stay in the main tree.
+  type EditRequest = { mode: 'rename'; path: string } | { mode: 'create'; parent: string; type: EntryType };
+  function takenByNested(anchor: HTMLElement | null | undefined, detail: EditRequest): boolean {
+    if (nested || anchor?.dataset.ctxStay === undefined) return false;
+    return !window.dispatchEvent(new CustomEvent('gmd:tree-edit', { detail, cancelable: true }));
+  }
+  $effect(() => {
+    if (!nested) return;
+    const on = (e: Event) => {
+      const req = (e as CustomEvent<EditRequest>).detail;
+      // The exercise folder itself is not a row here, so only the main tree can rename it.
+      const mine = req.mode === 'rename'
+        ? req.path.startsWith(`${folder}/`)
+        : req.parent === folder || req.parent.startsWith(`${folder}/`);
+      if (!mine) return;
+      e.preventDefault();
+      if (req.mode === 'rename') void startRename(req.path);
+      else void createIn(req.parent, req.type);
+    };
+    window.addEventListener('gmd:tree-edit', on);
+    return () => window.removeEventListener('gmd:tree-edit', on);
+  });
+
   async function startRename(path: string) {
+    const from = menu?.anchor;
     menu = null;
+    if (takenByNested(from, { mode: 'rename', path })) return;
     onReveal?.();
     const parent = parentOf(path);
     if (parent && parent !== folder) await expandPath(parent);
@@ -527,6 +576,11 @@
     menu = null;
     if (!target) return;
     const parent = target.type === 'dir' ? target.path : parentOf(target.path);
+    if (takenByNested(target.anchor, { mode: 'create', parent, type })) return;
+    await createIn(parent, type);
+  }
+
+  async function createIn(parent: string, type: EntryType) {
     // The draft row has to be somewhere visible, so the tree shows and the
     // parent opens first.
     onReveal?.();
@@ -743,7 +797,7 @@
       if (!(t instanceof HTMLElement)) return;
       const row = treeEl?.contains(t) ? t.closest<HTMLElement>('.row[data-path]') : null;
       const node = row?.dataset.path ? findNode(row.dataset.path) : null;
-      const seg = node ? null : t.closest<HTMLElement>('[data-ctx-path]');
+      const seg = node || nested ? null : t.closest<HTMLElement>('[data-ctx-path]');
       if (!node && !seg) return;
       e.preventDefault();
       kbOpenedAt = performance.now();
@@ -751,7 +805,7 @@
         const r = row.getBoundingClientRect();
         openRowMenu(node, row, r.left, r.bottom, true);
       } else if (seg?.dataset.ctxPath) {
-        onReveal?.();
+        if (seg.dataset.ctxStay === undefined) onReveal?.();
         const r = seg.getBoundingClientRect();
         openMenuFor(seg.dataset.ctxPath, seg.dataset.ctxType === 'file' ? 'file' : 'dir', r.left, r.bottom, seg, true);
       }
@@ -782,6 +836,16 @@
   // ran, the focused item is gone with it; focus then goes back to the target
   // unless the action already put it somewhere (a rename input, a dialog).
   let lastAnchor: HTMLElement | null = null;
+  // Two trees can be on the page; opening a menu in one closes the other's.
+  const menuOwner = {};
+  $effect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent).detail !== menuOwner) menu = null; };
+    window.addEventListener('gmd:tree-menu', on);
+    return () => window.removeEventListener('gmd:tree-menu', on);
+  });
+  $effect(() => {
+    if (menu) window.dispatchEvent(new CustomEvent('gmd:tree-menu', { detail: menuOwner }));
+  });
   $effect(() => {
     const m = menu;
     const el = menuEl;
@@ -1017,13 +1081,14 @@
   // Relative to the open workspace, as VS Code's Copy Relative Path is.
   async function copyRelPath(paths: string[]) {
     menu = null;
-    await toClipboard(paths.map(stripFolder).join('\n'));
+    await toClipboard(paths.map(stripWorkspace).join('\n'));
     showToast(paths.length === 1 ? 'Copied relative path.' : `Copied ${paths.length} relative paths.`);
   }
 
   // Built in src/lib/copy-link.ts, shared with the editor's Copy lines as link.
   function ideLink(p: string, dir: boolean): string {
-    return dir ? buildIdeLink(folder, p, { dir: true }) : buildIdeLink(folder, stripFolder(p));
+    const ws = nested ? nested.workspace : folder;
+    return dir ? buildIdeLink(ws, p, { dir: true }) : buildIdeLink(ws, stripWorkspace(p));
   }
 
   async function copyLink(paths: string[], dir: boolean) {
@@ -1565,7 +1630,7 @@
 
 <div class="explorer">
   <div class="ehead">
-    <span class="etitle">Explorer</span>
+    <span class="etitle" title={nested ? folder : undefined}>{nested ? nested.title : 'Explorer'}</span>
     {#if clip}
       <button type="button" class="clip-pill" title="Escape also cancels" onclick={() => (clip = null)}>
         {clip.mode === 'cut' ? 'cut' : 'copied'} {clip.paths.length} <i class="codicon codicon-close ci-inline" aria-hidden="true"></i>
@@ -1660,7 +1725,7 @@
     {/if}
     {#if onFindInFolder && menu.type === 'dir' && menu.paths.length === 1}
       <div class="ctx-sep" role="separator"></div>
-      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => { if (menu) onFindInFolder?.(`./${stripFolder(menu.path)}`); menu = null; }}>
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => { if (menu) onFindInFolder?.(`./${stripWorkspace(menu.path)}`); menu = null; }}>
         Find in Folder…
       </button>
     {/if}

@@ -3,9 +3,13 @@
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { fuzzyMatch, highlightSegments } from '../../lib/quickopen';
 
-  let { path, folder = '', onOpen, onMenu }: {
+  let { path, folder = '', base, arrange, onOpen, onMenu }: {
     path: string;
     folder?: string;
+    // Where the visible segments start, when that is not the workspace.
+    base?: string;
+    // Filters or reorders a listing before it is shown.
+    arrange?: <T extends { name: string }>(entries: T[]) => T[];
     onOpen: (path: string, opts: { pinned: boolean }) => void;
     // Right-click on a segment: the Explorer's menu for that folder or file.
     onMenu?: (e: MouseEvent, path: string, type: 'dir' | 'file') => void;
@@ -20,7 +24,8 @@
   // Segments are shown relative to the anchored workspace, the same way the
   // tab strip shows its subtext, but every path handed to the API or to
   // onOpen is rebuilt with the anchor prefix.
-  const rel = $derived(folder && path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path);
+  const start = $derived(base ?? folder);
+  const rel = $derived(start && path.startsWith(`${start}/`) ? path.slice(start.length + 1) : path);
   const parts = $derived(rel.split('/').filter(Boolean));
 
   // The popover: which crumb it hangs off, where it sits, what it lists.
@@ -41,7 +46,7 @@
   }
 
   function crumbParent(i: number): string {
-    return joinPath(folder, parts.slice(0, i).join('/'));
+    return joinPath(start, parts.slice(0, i).join('/'));
   }
 
   const shown = $derived(term ? entries.filter((e) => fuzzyMatch(e.name, term)) : entries);
@@ -57,7 +62,8 @@
       const res = await fetch(`/api/tree?path=${encodeURIComponent(target || '.')}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-      entries = (data.entries ?? []) as Entry[];
+      const got = (data.entries ?? []) as Entry[];
+      entries = arrange ? arrange(got) : got;
     } catch (e) {
       entries = [];
       error = String((e as Error)?.message ?? e);
@@ -107,7 +113,9 @@
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
+      const crumb = barEl?.querySelectorAll<HTMLElement>('.crumb')[at?.index ?? -1];
       at = null;
+      crumb?.focus();
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -163,11 +171,14 @@
         type="button"
         class="crumb"
         class:on={at?.index === i}
-        title={joinPath(folder, parts.slice(0, i + 1).join('/'))}
-        data-ctx-path={onMenu ? joinPath(folder, parts.slice(0, i + 1).join("/")) : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={at?.index === i}
+        title={joinPath(start, parts.slice(0, i + 1).join('/'))}
+        data-ctx-path={onMenu ? joinPath(start, parts.slice(0, i + 1).join("/")) : undefined}
         data-ctx-type={onMenu ? (i === parts.length - 1 ? "file" : "dir") : undefined}
+        data-ctx-stay={base === undefined ? undefined : ''}
         onclick={(e) => void toggle(e, i)}
-        oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); at = null; onMenu(e, joinPath(folder, parts.slice(0, i + 1).join('/')), i === parts.length - 1 ? 'file' : 'dir'); }}
+        oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); at = null; onMenu(e, joinPath(start, parts.slice(0, i + 1).join('/')), i === parts.length - 1 ? 'file' : 'dir'); }}
       >
         <img
           class="ci"
@@ -258,7 +269,13 @@
     font: inherit;
     cursor: pointer;
     white-space: nowrap;
+    /* Too narrow for the whole path: folders give way first, down to their
+       icon, so the file name stays in view. The ratio is huge because losing
+       even a fraction of a pixel puts an ellipsis on the name. */
+    flex: 0 1000000 auto;
+    min-width: 22px;
   }
+  .crumb:last-child { flex-shrink: 1; }
   .crumb:hover { color: #c5c8c6; background: rgba(255, 255, 255, 0.06); }
   .crumb.on { color: #c5c8c6; background: rgba(255, 255, 255, 0.1); }
   .ci { width: 13px; height: 13px; flex: 0 0 auto; }

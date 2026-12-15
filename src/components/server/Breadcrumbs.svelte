@@ -3,10 +3,12 @@
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { fuzzyMatch, highlightSegments } from '../../lib/quickopen';
 
-  let { path, folder = '', onOpen }: {
+  let { path, folder = '', onOpen, onMenu }: {
     path: string;
     folder?: string;
     onOpen: (path: string, opts: { pinned: boolean }) => void;
+    // Right-click on a segment: the Explorer's menu for that folder or file.
+    onMenu?: (e: MouseEvent, path: string, type: 'dir' | 'file') => void;
   } = $props();
 
   type EntryType = 'dir' | 'file' | 'link';
@@ -163,6 +165,7 @@
         class:on={at?.index === i}
         title={joinPath(folder, parts.slice(0, i + 1).join('/'))}
         onclick={(e) => void toggle(e, i)}
+        oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); at = null; onMenu(e, joinPath(folder, parts.slice(0, i + 1).join('/')), i === parts.length - 1 ? 'file' : 'dir'); }}
       >
         <img
           class="ci"

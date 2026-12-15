@@ -113,6 +113,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // Which view the left sidebar shows. Both stay mounted (CSS-hidden) so the
   // explorer keeps its expanded folders and search keeps its results.
   let sideView = $state<'explorer' | 'search' | 'compare' | 'exercises'>('explorer');
+  // A breadcrumb segment's right-click opens the Explorer's own menu for it.
+  let fileTree = $state<{ openMenuFor: (path: string, type: 'dir' | 'file', x: number, y: number) => void } | undefined>();
+  function crumbMenu(e: MouseEvent, path: string, type: 'dir' | 'file') {
+    e.preventDefault();
+    fileTree?.openMenuFor(path, type, Math.min(e.clientX, window.innerWidth - 220), e.clientY);
+  }
 
   // Outline lives as a collapsible section at the bottom of the explorer, VS
   // Code style. Collapsed by default; the choice is remembered per workspace.
@@ -3329,7 +3335,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           {/if}
         </div>
         <div class="stack-item grow">
-          <FileTree {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} onCompare={compareFiles} onFindInFolder={findInFolder} />
+          <FileTree bind:this={fileTree} onReveal={() => { layout.showLeft = true; sideView = 'explorer'; }} {folder} {rootInfo} activePath={activeGroup.activePath ?? ''} onOpen={openFile} onOpenWorkspace={openWorkspaceIn} onNewTerminal={newTerminalAt} onCompare={compareFiles} onFindInFolder={findInFolder} />
         </div>
         <!-- Outline: collapsed by default, expands into a draggable lower pane. -->
         {#if outlineOpen}
@@ -3545,15 +3551,15 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
               {#if exDir}
                 <!-- Inside an exercise the path is scoped to it: topic › exercise › file. -->
                 <nav class="ex-crumb" aria-label="Exercise">
-                  <button type="button" title="Show exercises" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }}>{exDir.split('/').at(-2)}</button>
+                  <button type="button" title="Show exercises" onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir.split('/').slice(0, -1).join('/'), 'dir')}>{exDir.split('/').at(-2)}</button>
                   <span class="ex-sep">›</span>
-                  <button type="button" title={exDir} onclick={() => { layout.showLeft = true; sideView = 'exercises'; }}>{exDir.split('/').at(-1)}</button>
+                  <button type="button" title={exDir} onclick={() => { layout.showLeft = true; sideView = 'exercises'; }} oncontextmenu={(e) => crumbMenu(e, exDir, 'dir')}>{exDir.split('/').at(-1)}</button>
                   {#each at.path.slice(exDir.length + 1).split('/') as part, i (i)}
-                    <span class="ex-sep">›</span><span class="ex-file">{part}</span>
+                    <span class="ex-sep">›</span><!-- svelte-ignore a11y_no_static_element_interactions --><span class="ex-file" oncontextmenu={(e) => crumbMenu(e, [exDir, ...at.path.slice(exDir.length + 1).split('/').slice(0, i + 1)].join('/'), at.path.slice(exDir.length + 1).split('/').length === i + 1 ? 'file' : 'dir')}>{part}</span>
                   {/each}
                 </nav>
               {:else}
-                <Breadcrumbs path={at.path} {folder} onOpen={openFile} />
+                <Breadcrumbs path={at.path} {folder} onOpen={openFile} onMenu={crumbMenu} />
               {/if}
             {/if}
             <!-- svelte-ignore a11y_no_static_element_interactions -->

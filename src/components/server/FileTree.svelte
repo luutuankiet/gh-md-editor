@@ -26,7 +26,7 @@
     loadError?: string;
   }
 
-  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder }: {
+  let { folder, rootInfo = null, activePath = '', onOpen, onOpenWorkspace, onNewTerminal, onCompare, onFindInFolder, onReveal }: {
     folder: string;
     rootInfo?: { root: string; sep: string } | null;
     activePath?: string;
@@ -37,6 +37,9 @@
     onCompare?: (left: string, right: string) => void;
     // Sidebar search scoped to a folder; gets ./<folder-relative path>.
     onFindInFolder?: (include: string) => void;
+    // Shows this tree when a menu opened from elsewhere (the breadcrumb) needs
+    // an inline row: Rename and New file edit in place.
+    onReveal?: () => void;
   } = $props();
 
   // Select for Compare / Compare with Selected, as in VS Code's explorer. The
@@ -484,9 +487,28 @@
     else onOpen(node.path, { pinned: true });
   }
 
-  function startRename(path: string) {
+  // The same menu, opened for a path from outside the tree: a breadcrumb
+  // segment. It acts on that one path, like right-clicking its row.
+  export function openMenuFor(path: string, type: EntryType, x: number, y: number) {
+    selected = new Set([path]);
+    selectionExplicit = false;
+    anchorPath = path;
+    menu = { x, y, path, type, paths: [path] };
+  }
+
+  // The menu sits on <body> so it still shows while the Explorer view is
+  // hidden behind another side view.
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
+  async function startRename(path: string) {
     menu = null;
-    editing = { mode: 'rename', path, parent: parentOf(path), name: baseOf(path) };
+    onReveal?.();
+    const parent = parentOf(path);
+    if (parent && parent !== folder) await expandPath(parent);
+    editing = { mode: 'rename', path, parent, name: baseOf(path) };
   }
 
   // Right-clicking a folder creates inside it; a file creates beside it.
@@ -495,7 +517,9 @@
     menu = null;
     if (!target) return;
     const parent = target.type === 'dir' ? target.path : parentOf(target.path);
-    // The draft row has to be somewhere visible, so the parent opens first.
+    // The draft row has to be somewhere visible, so the tree shows and the
+    // parent opens first.
+    onReveal?.();
     if (parent && parent !== folder) await expandPath(parent);
     editing = { mode: 'create', parent, type, name: '' };
   }
@@ -1434,7 +1458,7 @@
 </div>
 
 {#if menu}
-  <div class="ctx-menu" bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px" role="menu">
+  <div class="ctx-menu" use:portal bind:this={menuEl} style="left: {menu.x}px; top: {menu.y}px" role="menu">
     {#if menu.type === 'dir' && menu.paths.length === 1}
       <button type="button" role="menuitem" class="ctx-item" onclick={() => menu && pickWorkspace(menu.path)}>
         Open workspace here

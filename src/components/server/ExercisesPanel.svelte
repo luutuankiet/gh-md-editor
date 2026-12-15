@@ -7,13 +7,15 @@
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
-  let { folder, visible = true, activePath = null, openPaths = [], onOpen, onShow, treeProps }: {
+  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShow, treeProps }: {
     folder: string;
+    // Settles once the saved tabs are back.
+    ready: Promise<void>;
     visible?: boolean;
     // The focused tab and every open tab, to follow and remember the exercise.
     activePath?: string | null;
     openPaths?: string[];
-    onOpen: (path: string, opts: { pinned: boolean }) => void;
+    onOpen: (path: string, opts: { pinned: boolean }) => Promise<void>;
     // Bring this view to the front, for a ?exercise= link.
     onShow?: () => void;
     // What the file tree's menu needs from the shell, same as the Explorer's.
@@ -43,11 +45,12 @@
   });
 
   // Open an exercise: the files left open in it last time, then its entrypoint.
-  function openExercise(ex: Exercise) {
+  // One at a time: the last file to finish loading becomes the active tab.
+  async function openExercise(ex: Exercise) {
     current = ex.path;
     const saved = lsGet<string[]>(openKey(ex.path), []);
-    for (const p of saved) if (p !== ex.exFile) onOpen(p, { pinned: true });
-    if (ex.exFile) onOpen(ex.exFile, { pinned: true });
+    for (const p of saved) if (p !== ex.exFile) await onOpen(p, { pinned: true });
+    if (ex.exFile) await onOpen(ex.exFile, { pinned: true });
   }
 
   type Exercise = {
@@ -84,11 +87,12 @@
   onMount(() => {
     const want = new URLSearchParams(location.search).get('exercise')?.replace(/^\/+|\/+$/g, '');
     if (!want) return;
-    void refresh().then(() => {
+    // Restoring the saved tabs replaces every open tab, so open the link after it.
+    void Promise.all([refresh(), ready]).then(() => {
       const ex = topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want}`));
       if (!ex) return;
       onShow?.();
-      openExercise(ex);
+      void openExercise(ex);
     });
   });
   $effect(() => {

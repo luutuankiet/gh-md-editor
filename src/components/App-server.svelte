@@ -1686,7 +1686,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
     void openLinked(file, lineSpec, isDir);
   }
-  void restoreSession().then(openFromUrl);
+  const sessionReady = restoreSession();
+  void sessionReady.then(openFromUrl);
 
   // Links opened in another tab of this browser for this same workspace are
   // handed here (src/lib/link-handoff.ts). The browser will not let this tab
@@ -3415,6 +3416,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       {#if teach.settings['exercises.enabled']}
         <div class="side-view" class:hidden={sideView !== 'exercises'}>
           <ExercisesPanel
+            ready={sessionReady}
             {folder}
             visible={layout.showLeft && sideView === 'exercises'}
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}

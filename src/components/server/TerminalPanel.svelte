@@ -173,6 +173,11 @@
     activeId = pool[Math.min(idx, pool.length - 1)]?.id ?? null;
   }
 
+  // A deleted conversation: its killed shell would otherwise stay as a dead tab.
+  export function forget(resume: string) {
+    for (const t of terms.filter((x) => x.resume === resume)) drop(t.id);
+  }
+
   // Deferred until the panel is actually shown. The component stays mounted
   // for the life of the page so sessions survive a toggle, which meant every
   // workspace tab used to open a shell at load whether or not anyone asked.
@@ -232,7 +237,7 @@
 <div class="tpanel">
   <div class="tbar">
     <span class="tbar-label">{label}</span>
-    {#if terms.length > 0}
+    {#if terms.length > 0 && ns !== 'chat'}
       <span class="tbar-sub">{terms.length} session{terms.length === 1 ? '' : 's'}</span>
     {/if}
     {#if ns === 'chat' && terms.length > 1}
@@ -241,13 +246,13 @@
       </select>
     {/if}
     <span class="tbar-gap"></span>
-    <button type="button" class="tbar-btn" title={`New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
+    <button type="button" class="tbar-btn" title={ns === 'chat' ? 'New chat' : `New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2.75h1.5v4.5h4.5v1.5h-4.5v4.5h-1.5v-4.5h-4.5v-1.5h4.5z" /></svg>
     </button>
     <button
       type="button"
       class="tbar-btn"
-      title="Kill active terminal"
+      title={ns === 'chat' ? 'Stop this chat' : 'Kill active terminal'}
       disabled={!activeId}
       onclick={() => activeId && kill(activeId)}
     >

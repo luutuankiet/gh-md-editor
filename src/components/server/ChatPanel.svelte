@@ -15,6 +15,7 @@
   let open = $state(true);
   let error = $state('');
   let loading = $state(false);
+  let panel: ReturnType<typeof TerminalPanel> | undefined = $state();
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listed = $derived(teach.settings['exercises.enabled']);
@@ -54,6 +55,7 @@
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: c.cwd, sessionId: c.sessionId }),
     }).catch(() => null);
     const body = await res?.json().catch(() => null);
+    if (res?.ok) panel?.forget(c.sessionId);
     await load();
     if (!res?.ok) error = body?.error ?? 'The chat could not be deleted.';
     else if (!body.fileDeleted) error = 'Removed from the list. No chat file of this exercise was found to delete.';
@@ -82,7 +84,7 @@
     {/if}
     {#if error}<div class="cnote" role="status">{error}</div>{/if}
   {/if}
-  <TerminalPanel {visible} ns="chat" autoSpawn={false} label="Chat" onchange={soon} />
+  <TerminalPanel bind:this={panel} {visible} ns="chat" autoSpawn={false} label="Chat" onchange={soon} />
 </div>
 
 <style>

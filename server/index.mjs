@@ -141,6 +141,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
 import { scriptScope, scriptRoots, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
+import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf } from './exercises.mjs';
 
@@ -4517,6 +4518,8 @@ async function apiExerciseGrade(req, res) {
 //   initOptions(settings)  initializationOptions merged into initialize
 //   onSettings(s)  runs after initialized and after every settings push, for
 //                what a server takes besides settings (JSON schema associations)
+//   settingsAtInit  the server reads initializationOptions only, so the
+//                user's `settings` for it go there, under any name
 //   install      how to install a server that is never downloaded; shown in
 //                the start menus and in the start error
 //   marker       a file (go.mod) that must exist in the file's folder or above
@@ -4784,6 +4787,7 @@ const LSP_KINDS = {
     // The clangd wheel on PyPI is a single static binary (about 25 MB).
     download: { via: 'uvx', bin: 'uvx', args: ['--from', 'clangd==22.1.1', 'clangd'], package: 'clangd==22.1.1' },
     sections: [],
+    settingsAtInit: true,
     defaults: {},
   },
   jdtls: {
@@ -4835,6 +4839,7 @@ const LSP_KINDS = {
     lookup: ['path'],
     install: 'brew install hashicorp/tap/terraform-ls, or the release zip from releases.hashicorp.com/terraform-ls',
     sections: ['terraform'],
+    settingsAtInit: true,
     defaults: {},
   },
   perl: {
@@ -5724,19 +5729,20 @@ function lspMergeFile(target, patch, derived) {
 
 // The stored settings plus the settings.json tree, for lspEffectiveSettings.
 async function lspLoadSettings(wsAbs) {
-  const [stored, files] = await Promise.all([lspReadSettings(wsAbs), lspFileSettings(wsAbs)]);
-  return { ...stored, files };
+  const [stored, files, user] = await Promise.all([lspReadSettings(wsAbs), lspFileSettings(wsAbs), readUserSettings()]);
+  return { ...stored, files, custom: customServers(user, LSP_KINDS, lspMergeFile) };
 }
 
 // defaults, then what the bridge derives for this folder, then settings.json,
-// then the per-workspace store.
+// then the user's own settings for this server, then the per-workspace store.
 function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null) {
   const spec = LSP_KINDS[kind];
   const ignoredRel = ignored.map((d) => path.relative(folderAbs, d).split(path.sep).join('/'));
   const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel, script }) : {};
   const files = {};
   for (const sec of spec.sections ?? []) if (settings.files && Object.hasOwn(settings.files, sec)) files[sec] = settings.files[sec];
-  const base = lspMergeFile(lspMergePatch(spec.defaults ?? {}, derived), files, derived);
+  const fromFiles = lspMergeFile(lspMergePatch(spec.defaults ?? {}, derived), files, derived);
+  const base = spec.settingsAtInit ? fromFiles : lspMergeFile(fromFiles, settings.custom?.servers[kind]?.settings, derived);
   const merged = lspMergePatch(base, settings.servers?.[kind] ?? {});
   // A script's own environment beats what the workspace set for its project.
   return script ? lspMergePatch(merged, derived) : merged;
@@ -6279,6 +6285,7 @@ function lspFromBrowser(s, sock, msg) {
     if (!params.rootUri) params.rootUri = s.rootUri;
     const spec = LSP_KINDS[s.kind];
     if (spec.initOptions) params.initializationOptions = lspMergePatch(params.initializationOptions ?? {}, spec.initOptions(s.settings));
+    if (spec.settingsAtInit && s.custom) params.initializationOptions = lspMergePatch(params.initializationOptions ?? {}, s.custom.settings);
     s.browserPending.set(msg.id, m);
     s.initSent = true;
     return lspSendServer(s, { ...msg, params });
@@ -6388,7 +6395,11 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
   const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script);
   // A toolchain chosen in the picker (gopls: the go binary) reaches the
   // server as environment, not settings.
-  const extraEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
+  const pickedEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
+  // The user's own arguments and variables; only their settings file is read.
+  const custom = stored.custom.servers[kind] ?? null;
+  const extraEnv = { ...pickedEnv, ...custom?.env };
+  const args = [...resolved.args, ...(custom?.args ?? [])];
   // jdtls's index: note whose it is and mark it used, so the pruner can tell
   // a dir whose project is gone and order the rest by last use.
   if (spec.dataDirFor) {
@@ -6401,17 +6412,17 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     } catch {}
   }
   // The one place a server's command line and environment are put together.
-  // Extra arguments go after resolved.args, extra variables over extraEnv.
+  // The user's arguments follow the built-in ones, which carry the transport.
   //
   // Its own process group, so npx/uvx and whatever they start die together;
   // on Linux also a parent-death signal, so it dies with this process even
   // when this process is SIGKILLed.
-  const launch = pdeathsigWrap(resolved.cmd, resolved.args);
+  const launch = pdeathsigWrap(resolved.cmd, args);
   const child = spawn(launch.cmd, launch.args, {
     cwd: folderAbs,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
-    ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+    env: { ...process.env, ...extraEnv },
   });
   const s = {
     id: `lsp${++lspSeq}`,
@@ -6426,7 +6437,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     allowDownload: !!allowDownload,
     // Basename only: the entry goes to the browser, and a resolved binary's
     // full path would expose the host's home directory layout.
-    command: lspCommandLine(path.basename(resolved.cmd), resolved.args),
+    command: lspCommandLine(path.basename(resolved.cmd), args),
+    custom,
     startedAt: new Date().toISOString(),
     state: 'starting',
     ignored,
@@ -6459,7 +6471,9 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     openDocs() { return this.socket?.docs ?? new Set(); },
   };
   lspLog(s, 'bridge', `start ${s.command} (via ${s.via}) in ${path.basename(folderAbs) || folderAbs}`);
-  if (extraEnv?.GOROOT) lspLog(s, 'bridge', `go toolchain: GOROOT=${extraEnv.GOROOT}`);
+  if (custom && Object.keys(custom.env).length) lspLog(s, 'bridge', `extra environment: ${Object.keys(custom.env).join(', ')}`);
+  for (const p of stored.custom.problems) lspLog(s, 'config', p);
+  if (extraEnv.GOROOT) lspLog(s, 'bridge', `go toolchain: GOROOT=${extraEnv.GOROOT}`);
   child.on('spawn', () => { if (s.state === 'starting') s.state = 'running'; });
   child.on('error', (e) => {
     const m = String(e?.message ?? e);
@@ -6617,10 +6631,12 @@ async function apiLspList(res, params) {
   const all = [...lspServers.values()].filter((s) => s.state !== 'stopping' && (!ws || s.workspaceAbs === ws));
   const live = all.filter((s) => s.state !== 'exited' && s.pid);
   const rss = live.length ? await lspRssTree(live.map((s) => s.pid)) : new Map();
+  const custom = customServers(await readUserSettings(), LSP_KINDS, lspMergeFile);
   for (const s of all) s.rssMB = s.state === 'exited' ? null : Math.round((rss.get(s.pid) ?? 0) / 102.4) / 10;
   const settings = await effectiveSettings();
   return sendJson(res, 200, {
-    servers: all.map(lspEntry),
+    servers: all.map((s) => ({ ...lspEntry(s), custom: customView(s.custom, custom.servers[s.kind]) })),
+    customProblems: custom.problems,
     kinds: lspKindsPublic(),
     // Which Python files the editor should ask a server of their own for.
     scripts: { mode: settings['python.scriptEnvironments'], exercises: settings['exercises.enabled'] === true },

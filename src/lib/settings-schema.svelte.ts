@@ -58,7 +58,7 @@ export const SETTINGS: SettingDef[] = [
       'A separate browser window, sized like this one. Browsers give it an address bar and no tab strip.',
       "A new tab, the browser's default.",
     ],
-    desc: 'Where external links open: terminal links, preview and hover links, and the mermaid.live button. With `window`, a plain click and a Ctrl- or Cmd-click on a link both open a window; with `tab`, a Ctrl- or Cmd-click keeps the usual browser new-tab behaviour. Shift- and Alt-clicks always keep their browser meaning.',
+    desc: 'Where a plain click on an external link opens it: preview and hover links, and the mermaid.live button. A click that says where to go wins over this setting: Cmd-click (Ctrl-click off the Mac) always opens a new tab and Shift-click a new window, in terminals and editors too.',
   },
   {
     key: 'editor.scrollbar.verticalScrollbarSize',

@@ -9,6 +9,7 @@
 // turns every window.open into a tab whatever we ask for.
 
 import { setting } from './settings-schema.svelte';
+import type { LinkHow } from './link-gestures';
 
 // A popup window about the size of the IDE window, so the link does not open
 // as a postage stamp. Also used for "Open workspace in new window".
@@ -18,7 +19,9 @@ export function popupFeatures(): string {
   return `popup,width=${Math.round(w)},height=${Math.round(h)}`;
 }
 
-export function openExternal(url: string): void {
+// `how` is where the click itself asked to go (Cmd-click, Shift-click); without
+// one the gh-md-editor.links.openIn setting decides.
+export function openExternal(url: string, how?: LinkHow): void {
   // The VS Code webview blocks window.open; webview/main.ts exposes the bridge
   // so the extension host opens the URL with vscode.env.openExternal.
   const vsApi = (globalThis as any).__vscodeApi;
@@ -26,23 +29,19 @@ export function openExternal(url: string): void {
     vsApi.postMessage({ type: 'openExternal', url });
     return;
   }
-  const how = setting<string>('gh-md-editor.links.openIn');
-  window.open(url, '_blank', how === 'tab' ? 'noopener' : `noopener,${popupFeatures()}`);
+  const where = how ?? setting<string>('gh-md-editor.links.openIn');
+  window.open(url, '_blank', where === 'tab' ? 'noopener' : `noopener,${popupFeatures()}`);
 }
 
 // Whether a click on this anchor should leave through openExternal: a primary
-// click on an http(s) link to another origin, plain or with Ctrl/Cmd held (the
-// gesture people use to say "open this elsewhere", which the browser would turn
-// into a tab). With `gh-md-editor.links.openIn: "tab"` the Ctrl/Cmd-click is
-// left to the browser's own new-tab behaviour; the plain click still goes
-// through openExternal so the IDE tab never navigates away. Shift-click and
-// Alt-click keep their browser meaning, middle-click fires auxclick (never
-// click), and same-origin links (in-app ?file= links, ports forwarded on this
-// origin) stay with the app.
+// click with no modifier on an http(s) link to another origin, so the IDE tab
+// never navigates away. A modified click (Cmd/Ctrl for a tab, Shift for a
+// window) is the browser's own and none of them leaves the page, middle-click
+// fires auxclick (never click), and same-origin links (in-app ?file= links,
+// ports forwarded on this origin) stay with the app.
 export function externalHref(e: MouseEvent): string | null {
   if (e.defaultPrevented || e.button !== 0) return null;
-  if (e.shiftKey || e.altKey) return null;
-  if ((e.ctrlKey || e.metaKey) && setting<string>('gh-md-editor.links.openIn') === 'tab') return null;
+  if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return null;
   const a = (e.target as Element | null)?.closest?.('a[href]');
   if (!(a instanceof HTMLAnchorElement) || a.hasAttribute('download')) return null;
   let u: URL;

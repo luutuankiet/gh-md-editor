@@ -1,17 +1,38 @@
 ---
 title: External links (server mode)
-covers: how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
-verified: 2026-12-12
+covers: how every external URL leaves the IDE through one function, what Cmd-click, Shift-click and right click do on every kind of link, which clicks the global click listener takes over, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
+verified: 2026-12-16
 ---
 
 # External links (server mode)
 
-Every external URL leaves the IDE through `openExternal(url)` in `src/lib/open-external.ts`. By default it opens a separate browser window sized like the IDE window, so following a link never replaces the IDE tab and never buries it among new tabs.
+A plain click on an external URL leaves the IDE through `openExternal(url)` in `src/lib/open-external.ts`. By default it opens a separate browser window sized like the IDE window, so following a link never replaces the IDE tab and never buries it among new tabs.
+
+## What each click does
+
+Cmd is Ctrl off the Mac.
+
+| link | plain click | Cmd-click | Shift-click |
+|---|---|---|---|
+| external, in the preview, a hover or a panel | per `links.openIn` | browser tab | browser window |
+| workspace file or heading, in the preview | inside the IDE | IDE in a browser tab, at that file | the same in a window |
+| URL in a terminal, the chat or a code tab | nothing | browser tab | window |
+| file path in a terminal, the chat or a code tab | nothing | editor tab in this IDE | IDE in a window, at that file |
+
+- **Real anchors** get all of this from the browser. The IDE only has to stay out of the way and make `href` true.
+- **Drawn links** (xterm, CodeMirror) have no anchor. `src/lib/link-gestures.ts` reads the click (`linkGesture`) and builds the address (`ideFileUrl`). In both, Shift-click with text already selected extends the selection instead.
+- An address built for a new page carries `newtab=1`; without it the link handoff would give the file back to the tab it came from.
+
+## Right click
+
+A right click on a link shows the browser's own menu. Shift+right-click shows it anywhere, over the IDE's menus too: a capture-phase `contextmenu` listener in `src/components/App-server.svelte` keeps the event from the IDE's handlers. It skips terminals, where xterm's handler is what makes Copy and Paste work in the browser's menu.
+
+For a drawn link, `offerLinkMenu()` puts a transparent real anchor over the page on the mouse press, because the browser builds its menu from the element under the pointer when `contextmenu` fires. It is removed right after.
 
 ## The one exit: `openExternal`
 
 - Inside the VS Code webview, `window.open` is blocked, so it posts `{ type: 'openExternal', url }` to the bridge `globalThis.__vscodeApi` and the extension host opens the URL.
-- Otherwise it calls `window.open(url, '_blank', features)`:
+- Otherwise it calls `window.open(url, '_blank', features)`. The caller can pass `tab` or `window` when the click said which; otherwise the setting decides:
 
 | `gh-md-editor.links.openIn` | features string |
 |---|---|
@@ -26,30 +47,30 @@ A page cannot ask for an ordinary browser window. `popup` gives a separate OS wi
 
 | caller | file |
 |---|---|
-| terminal link Cmd-click (macOS) or Ctrl-click, plain URLs and OSC 8 hyperlinks | `src/components/server/TerminalView.svelte`, `follow()` |
+| terminal and chat links, plain URLs and OSC 8 hyperlinks | `src/components/server/TerminalView.svelte`, `follow()` |
+| links in a code tab | `src/lib/cm-path-links.ts` |
 | mermaid "Open in mermaid.live" button | `src/lib/mermaid.ts` |
 | any external `<a>` anywhere in the page: preview, hovers, Outline GitHub icon, panels | the capture-phase window `click` listener in `src/components/App-server.svelte`, deciding through `externalHref(e)` |
 
-The terminal's `follow()` still opens a same-origin `?file=` link for this workspace inside the editor (the `gmd:open-link` event) before it reaches `openExternal`.
+On Cmd-click the terminal's `follow()` still opens a same-origin `?file=` link for this workspace inside the editor (the `gmd:open-link` event) before it reaches `openExternal`.
 
 ## Which anchor clicks the listener takes
 
-`externalHref(e)` returns a URL only for a primary-button `click` on an `http:` or `https:` anchor whose origin differs from the IDE's. It takes:
+`externalHref(e)` returns a URL only for a primary-button `click` with no modifier key on an `http:` or `https:` anchor whose origin differs from the IDE's.
 
-- a plain click;
-- a Ctrl-click or Cmd-click, the gesture people use to mean "open this elsewhere", but only when the setting is `window`. With `tab` these keep the browser's own new-tab behaviour.
-
-It leaves alone: Shift-click and Alt-click, middle-click (that fires `auxclick`, never `click`), clicks a component already called `preventDefault()` on, anchors with `download`, non-http schemes, and same-origin links (in-app `?file=` links, heading anchors, relative `.md` links, ports forwarded on this origin). Inside the markdown preview the same-origin ones are handled by the preview itself, below.
+It leaves alone: Cmd-, Ctrl-, Shift- and Alt-clicks, middle-click (that fires `auxclick`, never `click`), clicks a component already called `preventDefault()` on, anchors with `download`, non-http schemes, and same-origin links (in-app `?file=` links, heading anchors, relative `.md` links, ports forwarded on this origin). Inside the markdown preview the same-origin ones are handled by the preview itself, below.
 
 The listener runs in the capture phase so a component that stops propagation cannot let a click fall through to a plain navigation. Before it existed, a bare anchor in the preview or a hover navigated the IDE tab itself away.
 
 ## Firefox may still show a tab
 
-Firefox's `browser.link.open_newwindow.restriction` decides what `window.open` with a features string does. At `0` every `window.open` becomes a tab whatever the page asks for; at `2` (the default) a call with features gets a window. If links open as tabs in Firefox with `openIn: window`, check that preference first.
+Two Firefox preferences decide what `window.open` with a features string does: `browser.link.open_newwindow` (where diverted windows go, `3` means a tab) and `browser.link.open_newwindow.restriction` (which calls are diverted). With restriction `2` (the default) a call with features gets a window; with `0` it can be diverted to a tab. The restriction alone does not settle it: a Firefox 145 reading `0` there still opened separate windows. If links open as tabs in Firefox with `openIn: window`, check both preferences first.
 
 ## Links inside the markdown preview
 
 The preview's document URL is the IDE page itself, so letting the browser follow a same-origin link in it reloads the whole IDE. `followLink()` in `src/components/Preview.svelte` takes a primary click with no modifier key before that can happen; Ctrl/Cmd/Shift/Alt-clicks keep their browser meaning.
+
+The browser would resolve `other.md` against the IDE page, so `giveAddress()` replaces the anchor's `href` with the file's real IDE address when the pointer or focus reaches it, and keeps the written one in `data-gmd-href`. A re-render restores the written `href`. Read `data-gmd-href` first if you need what the author wrote.
 
 | link | what happens |
 |---|---|

@@ -23,6 +23,7 @@
     onZoomIn,
     onZoomOut,
     onLinkClick,
+    linkAddress,
   }: {
     html: string;
     host?: HTMLElement | null;
@@ -38,6 +39,9 @@
     // host handled it (opened a file in the IDE); the browser then never
     // follows the href. Without it the link navigates as usual.
     onLinkClick?: (href: string) => boolean;
+    // The address a link really leads to, when the href as written would
+    // take the browser somewhere else; null to leave it alone.
+    linkAddress?: (href: string) => string | null;
   } = $props();
 
   let localHost: HTMLElement | null = $state(null);
@@ -85,18 +89,34 @@
   // moves nothing). Anything else goes to the host first. An external link
   // was already taken by the window capture listener in server mode, which
   // marks the click defaultPrevented. Modified clicks keep their browser
-  // meaning.
+  // meaning, on the address giveAddress() set.
   function followLink(e: MouseEvent) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
     if (!a || !localHost?.contains(a) || a.hasAttribute('download')) return;
-    const href = a.getAttribute('href') ?? '';
+    const href = a.dataset.gmdHref ?? a.getAttribute('href') ?? '';
     if (href.startsWith('#')) {
       e.preventDefault();
       scrollToAnchor(href.slice(1));
       return;
     }
     if (onLinkClick?.(href)) e.preventDefault();
+  }
+
+  // `other.md` or `#heading`, followed by the browser, resolves against the
+  // IDE page and leads nowhere useful. Cmd-click, Shift-click, middle-click and
+  // the browser's link menu all read the anchor's href, so it is replaced with
+  // the real address once the pointer or focus reaches the link. A re-render
+  // puts the written href back and drops the attribute with it.
+  function giveAddress(e: Event) {
+    if (!linkAddress) return;
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!a || a.dataset.gmdHref !== undefined || a.hasAttribute('download')) return;
+    const href = a.getAttribute('href') ?? '';
+    const url = linkAddress(href);
+    if (!url) return;
+    a.dataset.gmdHref = href;
+    a.setAttribute('href', url);
   }
 
   function scrollToAnchor(raw: string) {
@@ -407,6 +427,9 @@
       bind:this={localHost}
       oncontextmenu={handleContextMenu}
       onclick={handlePreviewClick}
+      onpointerover={giveAddress}
+      onpointerdown={giveAddress}
+      onfocusin={giveAddress}
       ondblclick={handlePreviewDblClick}
     ></article>
   </div>

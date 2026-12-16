@@ -1,8 +1,9 @@
 // Links inside a code tab: a file path written in a comment, a string or a
 // docstring is underlined once the server says the file exists, and
 // Cmd/Ctrl-click opens it (at the line for `a.py:10`, with the lines selected
-// for `a.py:10-11`). Web addresses in the same places open in the browser.
-// A plain click still places the cursor.
+// for `a.py:10-11`). Web addresses in the same places open in a browser tab.
+// Shift-click opens either in a new window, and a right click gets the
+// browser's link menu. A plain click still places the cursor.
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import { StateEffect } from '@codemirror/state';
@@ -10,6 +11,7 @@ import type { EditorState, Extension, Range } from '@codemirror/state';
 import { language, syntaxTree } from '@codemirror/language';
 import { findPaths } from './term-links';
 import { openExternal } from './open-external';
+import { MOD_NAME, ideFileUrl, isMenuPress, linkGesture, offerLinkMenu } from './link-gestures';
 
 type Source = {
   /** The file in the tab, as the server names it; '' when it has none. */
@@ -98,8 +100,7 @@ function hitsIn(view: EditorView): Hit[] {
 }
 
 const redraw = StateEffect.define<null>();
-const IS_MAC = /Mac|iP(hone|ad)/.test(navigator.platform);
-const hint = `${IS_MAC ? 'Cmd' : 'Ctrl'}+click to open`;
+const hint = `${MOD_NAME}+click to open, Shift+click for a new window`;
 
 export function pathLinks(source: Source): Extension {
   const plugin = ViewPlugin.fromClass(class {
@@ -164,7 +165,11 @@ export function pathLinks(source: Source): Extension {
     }
 
     open(event: MouseEvent): boolean {
-      if (event.button !== 0 || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return false;
+      const how = linkGesture(event);
+      const menu = isMenuPress(event);
+      if (!how && !menu) return false;
+      // With text selected, Shift-click is the editor's own: it extends it.
+      if (how === 'window' && !this.view.state.selection.main.empty) return false;
       // Asked of the element, not only the position: a click in the blank
       // space after a line maps to its last character.
       if (!(event.target as Element | null)?.closest?.('.cm-pathLink')) return false;
@@ -174,8 +179,10 @@ export function pathLinks(source: Source): Extension {
       this.decorations.between(pos, pos, (_from, _to, d) => { spec = d.spec; return false; });
       if (!spec) return false;
       const { hit, target } = spec as { hit: Hit; target: string };
+      const page = () => hit.url ?? ideFileUrl(source.workspace(), target, hit);
+      if (menu) { offerLinkMenu(page()); return true; }
       event.preventDefault();
-      if (hit.url) openExternal(hit.url);
+      if (hit.url || how === 'window') openExternal(page(), how!);
       else window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: target, line: hit.line, endLine: hit.endLine } }));
       return true;
     }

@@ -23,7 +23,7 @@ function splitHash(hash: string): { line: string | null; anchor: string | null }
 }
 
 // `abs` relative to the workspace root `ws`, with `..` for a path outside it.
-function relativeTo(ws: string, abs: string): string {
+export function relativeTo(ws: string, abs: string): string {
   if (!ws) return abs.replace(/^\/+/, '');
   if (abs === ws) return '.';
   if (abs.startsWith(ws + '/')) return abs.slice(ws.length + 1);

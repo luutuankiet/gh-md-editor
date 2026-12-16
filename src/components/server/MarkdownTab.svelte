@@ -16,6 +16,7 @@
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
   import { previewLinkTarget } from '../../lib/preview-links';
   import { openExternal } from '../../lib/open-external';
+  import { ideFileUrl, workspaceFileUrl } from '../../lib/link-gestures';
   import { rewritePreviewImages, locateImage, resizeImageText } from '../../lib/md-images';
   import { imagePaste } from '../../lib/md-image-paste';
   import { setting } from '../../lib/settings-schema.svelte';
@@ -474,6 +475,13 @@
     window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file: t.file, line: t.line, dir: t.dir, anchor: t.anchor } }));
     return true;
   }
+  // The same links as addresses, for a click that asks for a tab or a window.
+  function previewLinkAddress(href: string): string | null {
+    if (href.startsWith('#')) return href.length > 1 ? ideFileUrl(folder, viewKey) + href : null;
+    const t = previewLinkTarget(href, viewKey, folder);
+    if (!t) return null;
+    return t.kind === 'other-workspace' ? t.url : workspaceFileUrl(folder, t.file, t);
+  }
 </script>
 
 <main class="shell">
@@ -518,6 +526,7 @@
         bind:host={previewHost}
         onRevealRequest={handlePreviewReveal}
         onLinkClick={handlePreviewLink}
+        linkAddress={previewLinkAddress}
         breadcrumb={previewBreadcrumb}
         onHeaderJump={handleOutlineJump}
         themeChoice={previewChoice}

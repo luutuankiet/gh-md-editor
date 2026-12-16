@@ -2,6 +2,7 @@
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
   import { openExternal, externalHref, popupFeatures } from '../lib/open-external';
+  import { IS_MAC, setServedRoot } from '../lib/link-gestures';
   import { headingLineForAnchor } from '../lib/markdown';
   import { EditorView } from '@codemirror/view';
   import FileTree from './server/FileTree.svelte';
@@ -900,8 +901,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     item.run();
   }
 
-  // External links leave in a window (or a tab, per gh-md-editor.links.openIn)
-  // instead of the browser's default. Capture phase so a component that stops
+  // A plain click on an external link leaves in a window (or a tab, per
+  // gh-md-editor.links.openIn); Cmd-, Ctrl- and Shift-clicks are the browser's. Capture phase so a component that stops
   // the click cannot let it fall through to a plain navigation; no component
   // handles cross-origin anchors itself, and same-origin ones (in-app ?file=
   // links, heading anchors, relative .md links) are never touched. Without
@@ -915,6 +916,22 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     };
     window.addEventListener('click', on, true);
     return () => window.removeEventListener('click', on, true);
+  });
+
+  // The way out to the browser's own context menu: always on a link, and
+  // anywhere with Shift held, whatever menu the IDE has there. Only the IDE's
+  // handlers are skipped, so the browser carries on. A terminal is left out: it
+  // shows the browser's menu already, and xterm's handler is what puts Copy and
+  // Paste in it. Shift+F10 is the keyboard's menu key, not a Shift-click.
+  $effect(() => {
+    const on = (e: MouseEvent) => {
+      const el = e.target as Element | null;
+      if (el?.closest?.('.xterm, [data-link-menu]')) return;
+      const mouse = e.button === 2 || (IS_MAC && e.ctrlKey);
+      if (mouse && (e.shiftKey || el?.closest?.('a[href]'))) e.stopImmediatePropagation();
+    };
+    window.addEventListener('contextmenu', on, true);
+    return () => window.removeEventListener('contextmenu', on, true);
   });
 
   function workspaceUrl(path: string) {
@@ -1395,12 +1412,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     return () => clearTimeout(timer);
   });
 
-  $effect(() => {
-    fetch('/api/root')
-      .then((r) => r.json())
-      .then((d) => { rootInfo = d; })
-      .catch(() => { /* title bar stays folder-only */ });
-  });
+  const rootReady = fetch('/api/root')
+    .then((r) => r.json())
+    .then((d) => { rootInfo = d; setServedRoot(String(d.root ?? ''), d.sep ?? '/'); })
+    .catch(() => { /* title bar stays folder-only */ });
 
   // ---- Session persistence: reopen the same tabs/splits/panels after a
   // browser close or crash. Snapshot lives in localStorage (debounced, plus a
@@ -1667,14 +1682,17 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // `anchor` is a heading anchor (`other.md#some-heading` from the preview):
   // once the file is open, the tab jumps to that heading's line.
   async function openLinked(file: string, lineSpec: string | null, dir = false, anchor: string | null = null) {
-    const ws = folder.replace(/\/+$/, '');
+    await rootReady;
+    // Absolute while it is worked out, so `..` can leave the served root.
+    const ws = (rootInfo?.sep === '/' ? toAbsPath(folder) : folder).replace(/\/+$/, '');
     const rel = file.replace(/^\/+/, '').replace(/\/+$/, '');
     // `..` is resolved here: a path like `a/../b/x.py` would pass for a file in `a`.
-    const path = `${ws}/${rel}`.split('/').reduce<string[]>((out, p) => {
+    const joined = `${ws}/${rel}`.split('/').reduce<string[]>((out, p) => {
       if (p === '..') out.pop();
       else if (p && p !== '.') out.push(p);
       return out;
     }, []).join('/');
+    const path = ws.startsWith('/') ? toWorkspacePath(`/${joined}`) : joined;
     if (!dir && !lineSpec && !anchor) dir = !path || await isDirectory(path);
     if (dir) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);
@@ -1718,8 +1736,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     q.delete('line');
     q.delete('newtab');
     const qs = q.toString();
-    history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : '') + (fromHash ? '' : location.hash));
-    void openLinked(file, lineSpec, isDir);
+    history.replaceState(history.state, '', location.pathname + (qs ? `?${qs}` : ''));
+    let anchor = fromHash ? '' : hash;
+    try { anchor = decodeURIComponent(anchor); } catch { /* keep it raw */ }
+    void openLinked(file, lineSpec, isDir, anchor || null);
   }
   const sessionReady = restoreSession();
   void sessionReady.then(openFromUrl);
@@ -3381,7 +3401,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                       class="recent-row"
                       class:current={w === toAbsPath(folder)}
                       title={w}
-                      onclick={(e) => openWorkspaceIn(toWorkspacePath(w), e.metaKey || e.ctrlKey ? 'tab' : 'same')}
+                      onclick={(e) => openWorkspaceIn(toWorkspacePath(w), e.metaKey || e.ctrlKey ? 'tab' : e.shiftKey ? 'window' : 'same')}
                       onauxclick={(e) => { if (e.button === 1) { e.preventDefault(); openWorkspaceIn(toWorkspacePath(w), 'tab'); } }}
                       oncontextmenu={(e) => { e.preventDefault(); rwMenu = { x: e.clientX, y: e.clientY, path: w }; }}
                     >

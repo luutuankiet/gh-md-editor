@@ -9,6 +9,7 @@
   import { setting } from '../../lib/settings-schema.svelte';
   import { findPaths } from '../../lib/term-links';
   import { openExternal } from '../../lib/open-external';
+  import { IS_MAC, MOD_NAME, ideFileUrl, isMenuPress, linkGesture, offerLinkMenu } from '../../lib/link-gestures';
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
@@ -179,22 +180,58 @@
     t.loadAddon(sa);
     sa.onDidChangeResults((r) => { findResult = { index: r.resultIndex, count: r.resultCount }; });
     search = sa;
-    // A URL opens on Cmd-click (mac) or Ctrl-click (elsewhere) only, as in VS
-    // Code: a plain click has to stay free for selecting text and focusing the
-    // shell. The title on the host is the "Follow link" hint while hovering.
+    // Links follow the browser's gestures: Cmd-click (Ctrl-click off the Mac)
+    // opens a tab, Shift-click a window, a right click the browser's own link
+    // menu. A plain click has to stay free for selecting text and focusing the
+    // shell. The title on the host is the hint while hovering.
     // Unicode 11 has to be activated after loading: the addon only registers
     // the tables, and leaving v6 active is what makes emoji and CJK drift a
     // column inside TUIs.
-    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-    const linkHint = `Follow link (${mac ? 'cmd' : 'ctrl'} + click)`;
-    // A link to a file in the workspace this tab shows opens right here; any
+    const mac = IS_MAC;
+    const linkHint = `${MOD_NAME}+click to open, Shift+click for a new window`;
+    const workspace = () => new URLSearchParams(location.search).get('folder') ?? '';
+    // The address of the link under the pointer, for the right-click menu.
+    let hovered: string | null = null;
+    const hover = (url: string, hint: string) => { hovered = url; root?.setAttribute('title', hint); };
+    const leave = () => { hovered = null; root?.removeAttribute('title'); };
+    // Shift is also how a selection is extended, or started inside a program
+    // that has taken the mouse. Shift-click follows a link only when nothing
+    // was selected and the pointer did not drag.
+    let press = { x: 0, y: 0, selected: false };
+    const gesture = (ev: MouseEvent) => {
+      const how = linkGesture(ev);
+      if (how !== 'window') return how;
+      if (press.selected || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > 4) return null;
+      t.clearSelection();
+      return how;
+    };
+    const onPress = (ev: MouseEvent) => {
+      press = { x: ev.clientX, y: ev.clientY, selected: t.hasSelection() };
+      if (!hovered || !isMenuPress(ev)) return;
+      // Kept from xterm, which would pass the press to a program using the mouse.
+      ev.stopPropagation();
+      offerLinkMenu(hovered);
+    };
+    root.addEventListener('mousedown', onPress, true);
+    // A link into this IDE, kept from handing itself back to this same tab.
+    const pageUrl = (uri: string) => {
+      try {
+        const u = new URL(uri, location.href);
+        if (u.origin !== location.origin || !(u.searchParams.has('file') || u.searchParams.has('dir'))) return uri;
+        u.searchParams.set('newtab', '1');
+        return u.href;
+      } catch { return uri; }
+    };
+    // Cmd-click on a file in the workspace this tab shows opens an editor tab; any
     // other link gets a new tab (which hands itself to a matching tab if one
     // exists, see src/lib/link-handoff.ts).
     const follow = (ev: MouseEvent, uri: string) => {
-      if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
+      const how = gesture(ev);
+      if (!how) return;
+      if (how === 'window') { openExternal(pageUrl(uri), how); return; }
       try {
         const u = new URL(uri, location.href);
-        const here = new URLSearchParams(location.search).get('folder') ?? '';
+        const here = workspace();
         const dir = !u.searchParams.has('file') && u.searchParams.get('dir') !== null;
         const file = u.searchParams.get('file') ?? u.searchParams.get('dir');
         const norm = (f: string) => f.replace(/\/+$/, '');
@@ -205,28 +242,29 @@
           return;
         }
       } catch { /* not a URL: let the browser have it */ }
-      openExternal(uri);
+      openExternal(uri, how);
     };
     // OSC 8 hyperlinks (the ones a CLI prints with hidden targets) take the
     // same path rather than xterm's default confirm-and-open.
     t.options.linkHandler = {
       activate: (ev, text) => follow(ev, text),
-      hover: () => { root?.setAttribute('title', linkHint); },
-      leave: () => { root?.removeAttribute('title'); },
+      hover: (_ev, text) => hover(pageUrl(text), linkHint),
+      leave,
     };
     t.loadAddon(new WebLinksAddon(
       (ev, uri) => follow(ev, uri),
       {
-        hover: () => { root?.setAttribute('title', linkHint); },
-        leave: () => { root?.removeAttribute('title'); },
+        hover: (_ev, uri) => hover(pageUrl(uri), linkHint),
+        leave,
       },
     ));
     // File paths in the output (dbt's models/x.sql, tsc's src/a.ts(12,5),
-    // /abs/path:3:7) open as editor tabs on Cmd/Ctrl-click, as in VS Code.
+    // /abs/path:3:7) open as editor tabs on Cmd/Ctrl-click, as in VS Code,
+    // and in a new IDE window on Shift-click.
     // Only paths the server finds on disk get a link: it resolves relative ones
     // against the shell's current directory. Answers are cached briefly, since
     // a hover asks about every path on the line and the shell may cd away.
-    const fileHint = `Open file in editor (${mac ? 'cmd' : 'ctrl'} + click)`;
+    const fileHint = `${MOD_NAME}+click to open in the editor, Shift+click for a new window`;
     const pathCache = new Map<string, { at: number; v: Promise<string | null> }>();
     const resolvePaths = (paths: string[]) => {
       const now = Date.now();
@@ -267,12 +305,14 @@
               text: text.slice(h.start, h.end),
               decorations: { underline: true, pointerCursor: true },
               activate: (ev: MouseEvent) => {
-                if (ev.button !== 0 || !(mac ? ev.metaKey : ev.ctrlKey)) return;
+                const how = gesture(ev);
+                if (!how) return;
+                if (how === 'window') { openExternal(ideFileUrl(workspace(), target, h), how); return; }
                 const col: [number, number] | undefined = h.col ? [h.col - 1, h.col - 1] : undefined;
                 window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: target, line: h.line, col } }));
               },
-              hover: () => { root?.setAttribute('title', fileHint); },
-              leave: () => { root?.removeAttribute('title'); },
+              hover: () => hover(ideFileUrl(workspace(), target, h), fileHint),
+              leave,
             }];
           });
           done(links.length ? links : undefined);
@@ -453,6 +493,7 @@
       disposed = true;
       clearTimeout(retryTimer);
       ro.disconnect();
+      root?.removeEventListener('mousedown', onPress, true);
       ws?.close();
       t.dispose();
       term = null;

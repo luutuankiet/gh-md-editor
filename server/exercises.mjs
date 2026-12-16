@@ -444,7 +444,7 @@ export function createExercises(deps) {
   const EX = ['exercises.enabled'];
   const CHAT = ['chat.enabled', 'exercises.enabled'];
   const routes = {
-    'GET /api/exercises': [[], apiTopics],
+    'GET /api/exercises': [EX, apiTopics],
     'GET /api/exercises/home': [EX, apiHome],
     'GET /api/exercises/item': [EX, apiItem],
     'POST /api/exercises/opened': [EX, apiOpened],

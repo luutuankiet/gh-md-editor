@@ -4326,6 +4326,17 @@ const exercises = createExercises({
 });
 
 async function readExerciseBody(req, res) {
+  // Grading starts a program, so it must not answer while the feature is off,
+  // nor to a form another web page can post without a preflight.
+  const settings = await effectiveSettings();
+  if (!settings['exercises.enabled']) {
+    sendJson(res, 403, { error: offReason(settings, 'exercises.enabled') });
+    return null;
+  }
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+    sendJson(res, 415, { error: 'content-type must be application/json' });
+    return null;
+  }
   let body;
   try {
     body = JSON.parse(String(await readBody(req)) || '{}');

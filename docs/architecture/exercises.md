@@ -63,11 +63,11 @@ run. The file is watched, and a change sends `{t:'settings'}` to every page. Whe
 does not parse, every key falls back to its default, and the refusal quotes the
 parse error.
 
-The server checks the gate per route, in the `routes` table. The Sessions list
-(`/api/chats`) needs both keys; a plain new chat needs only `chat.enabled`. Three
-routes are **not** gated on the server: `GET /api/exercises` (the sidebar list),
-`POST /api/exercises/grade` and `POST /api/exercises/complete`. Only the page hides
-them, so do not assume a 403 protects them.
+The server checks the gate per route: in the `routes` table, and in
+`readExerciseBody` for `POST /api/exercises/grade` and `/complete`. The Sessions
+list (`/api/chats`) needs both keys; a plain new chat needs only `chat.enabled`.
+Every POST also insists on a JSON content type, so another web page cannot start a
+grading with a plain form.
 
 ## Finding exercises
 

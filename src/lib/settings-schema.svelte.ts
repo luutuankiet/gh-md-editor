@@ -716,7 +716,7 @@ export const SETTINGS: SettingDef[] = [
     title: 'Chat Enabled',
     type: 'boolean',
     default: false,
-    desc: 'User setting. Show the Chat bottom tab, which runs the chat command in a terminal and can resume a saved session.',
+    desc: 'User setting. Show Chat in the right panel beside Source Control, which runs the chat command in a terminal and can resume a saved session.',
   },
   {
     key: 'chat.command',

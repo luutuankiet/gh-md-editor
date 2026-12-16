@@ -33,7 +33,7 @@ Never search `src/` unglobbed.
 - Query the manifest with `jq`. Never read it, never grep it.
 
 The same reflex applies to the other large files in this repository:
-`server/index.mjs` is ~3,719 lines and should be reached by grepping a handler name
+`server/index.mjs` is close to 8,000 lines and should be reached by grepping a handler name
 and reading the range around it, never read whole.
 
 ## How to verify

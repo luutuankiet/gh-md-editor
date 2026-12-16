@@ -1,16 +1,18 @@
 ---
 title: The server HTTP surface
 covers: where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified
-verified: 2026-12-07
+verified: 2026-12-16
 ---
 
 # The server HTTP surface
 
-`server/index.mjs` is **3,719 lines**, roughly 150 KB, and holds around sixty
-`apiXxx` handlers — the entire HTTP surface of the server IDE. It is published to
+`server/index.mjs` is **close to 8,000 lines**, roughly 360 KB, and holds around sixty
+`apiXxx` handlers: nearly the whole HTTP surface of the server IDE. The exercise and
+chat list routes are in `server/exercises.mjs`, see
+[Exercises, grading and chat](exercises.md). It is published to
 npm **unbundled**, so what you edit is literally what users execute.
 
-**Never read this file whole.** At roughly 37,000 tokens it is the single most
+**Never read this file whole.** At roughly 90,000 tokens it is the single most
 expensive read in the repository. Grep the handler name instead and read the
 range around it.
 
@@ -22,11 +24,11 @@ page.
 
 | symbol | line | what it is |
 |---|---|---|
-| `resolveSafe` | 211 | the path jail every handler funnels through |
-| `apiTree` | 303 | the explorer tree |
-| `apiBrowse` | 352 | directory listing for the workspace browser |
-| `commitTemp` | 459 | the atomic-save write path |
-| `apiDownload` | 671 | zip export, walks a subtree |
+| `resolveSafe` | 217 | the path jail every handler funnels through |
+| `apiTree` | 314 | the explorer tree |
+| `apiBrowse` | 395 | directory listing for the workspace browser |
+| `commitTemp` | 597 | the atomic-save write path |
+| `apiDownload` | 813 | zip export, walks a subtree |
 
 ## `resolveSafe` is a lexical jail, not a real one
 

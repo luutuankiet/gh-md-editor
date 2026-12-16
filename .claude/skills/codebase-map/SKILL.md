@@ -23,12 +23,13 @@ something is implemented.
 |---|---|---|
 | [Branch compare panel (server mode)](../../../docs/architecture/branch-compare.md) | how the compare sidebar picks its default base, the filterable ref pickers, the commits-in-range list and how a commit opens in the graph tab, and how renames travel from the file list to the diff tab | 2026-12-12 |
 | [dbt support (server mode)](../../../docs/architecture/dbt.md) | what the opt-in dbt features do and how to turn them on, which dbt versions work, the two engines (dbt-core python bridge and Fusion), where each feature lives in the code, its HTTP routes, and the measured speed | 2026-12-09 |
+| [Exercises, grading and chat (server mode)](../../../docs/architecture/exercises.md) | which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break | 2026-12-16 |
 | [External links (server mode)](../../../docs/architecture/external-links.md) | how every external URL leaves the IDE through one function, which clicks the global click listener takes over and which it leaves to the browser, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview | 2026-12-12 |
 | [Keyboard shortcuts (server mode)](../../../docs/architecture/keybindings.md) | the gh-md-editor.keybindings setting and its entry shape, the cross-OS mod key and the mac field, how entries from several settings files add up, the when-clause subset, where the resolver lives and who reads it, live rebinding of editor keys, the Keyboard Shortcuts tab, and which keys stay fixed and why | 2026-12-12 |
 | [Language servers (LSP bridge and client)](../../../docs/architecture/language-servers.md) | where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches | 2026-12-15 |
 | [Markdown images (server mode)](../../../docs/architecture/markdown-images.md) | how a pasted or dropped image is named, uploaded and referenced, how relative images load in the preview, and how the hover size toolbar finds and rewrites the source token | 2026-12-13 |
 | [Release and delivery](../../../docs/architecture/release-and-delivery.md) | which manifest publishes what, what a v* tag triggers, and how a running server upgrades itself | 2026-08-20 |
-| [The server HTTP surface](../../../docs/architecture/server-http-surface.md) | where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified | 2026-12-07 |
+| [The server HTTP surface](../../../docs/architecture/server-http-surface.md) | where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified | 2026-12-16 |
 | [Source-line mapping and reveal-counterpart](../../../docs/architecture/source-line-mapping.md) | how a preview element knows which markdown line produced it, and why the panes do not scroll together | 2026-08-20 |
 | [Tab lifecycle and per-tab view state](../../../docs/architecture/tab-lifecycle-and-view-state.md) | why state kept in a tab component disappears when you switch tabs, and where to put it instead | 2026-11-07 |
 | [Two shells, one source tree](../../../docs/architecture/two-shells-one-repo.md) | which components belong to the browser editor, which to the server IDE, and why a change in src/lib touches both | 2026-08-20 |
@@ -49,7 +50,7 @@ it in the page and re-date it — that is a one-line edit and it is how the map
 stays worth having.
 
 Line ranges are given at all because the files that matter most here are big:
-`server/index.mjs` is 3,719 lines and holds the entire HTTP surface, and `src/components/App-server.svelte` and `src/components/server/CodeTab.svelte` are each around 100 KB. "It's in `server/index.mjs`" is not an answer. Grep the handler or symbol
+`server/index.mjs` is close to 8,000 lines and holds nearly the whole HTTP surface, `src/components/App-server.svelte` is around 210 KB and `src/components/server/CodeTab.svelte` around 110 KB. "It's in `server/index.mjs`" is not an answer. Grep the handler or symbol
 name first, then read the range around it — never read those three whole.
 
 ## What this map does not tell you

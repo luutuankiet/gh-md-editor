@@ -1,0 +1,180 @@
+---
+title: Exercises, grading and chat (server mode)
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
+verified: 2026-12-16
+---
+
+# Exercises, grading and chat (server mode)
+
+An exercise is a folder `<anywhere>/teaching-exercises/<topic>/<exercise>/`. The
+editor lists these folders, opens them, runs an AI grader on request, and lets the
+user continue the grader's conversation as a chat. Everything is **opt-in** and
+there is no database: the truth is the exercise folder itself, plus one small
+record per exercise for what was open.
+
+| in the exercise folder | who writes it | what it is for |
+|---|---|---|
+| `README.md` | the author | a line `Entrypoint: <path>` names the file to open; without it `ex.*`, then the first visible file |
+| `.grade/task.md` | the author | the challenge; its first plain line is the description on the home tab |
+| `.grade/prompt.md` | the author, optional | the grading prompt for this exercise only |
+| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `chat-deleted` |
+
+The state is computed from the attempts on every read and never stored: no lines
+is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted`.
+
+## Where it lives
+
+| file | symbol | what it is |
+|---|---|---|
+| `server/exercise-scan.mjs` | `createScanner`, `EX_SKIP`, `LIMITS` | the bounded folder walk and its cache |
+| `server/exercise-records.mjs` | `createRecords` | last opened time and open files, one JSON file per exercise |
+| `server/exercise-chats.mjs` | `ownedChatFile`, `deleteOwnedChat` | proves a Claude Code conversation belongs to an exercise, and deletes it |
+| `server/exercise-delete.mjs` | `checkDeletable`, `takeAway`, `measure` | the one gate to deletion, the token, the rename |
+| `server/exercises.mjs` | `createExercises`, `routes`, `listAll`, `describe`, `deleteOne` | joins the four files above and answers the routes; endpoint list at the top of the file |
+| `server/index.mjs` | `SETTINGS_DEFAULTS`, `effectiveSettings`, `offReason` | the settings and the reason a feature is off |
+| `server/index.mjs` | `apiExerciseGrade`, `apiExerciseComplete`, `graderArgv`, `parseVerdict` | grading and "mark complete" |
+| `server/index.mjs` | `/api/terminals` with `ns=chat`, `broadcastEvent` | chat terminals; the `/api/events` socket |
+| `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
+| `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `exerciseUrl` | the home tab's state and its calls to the server |
+| `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
+| `src/components/server/ExercisesHome.svelte` | | the home tab |
+| `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
+| `src/components/server/GradeDialog.svelte` | `run`, `startChat` | the Check solution dialog |
+| `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below |
+| `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
+| `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |
+
+`server/exercises.mjs` never imports `server/index.mjs`; it is handed what it needs
+as `deps`. Every `server/*.mjs` file must also be listed under `files` in
+`server/package.json`, or the published package does not start.
+
+## Settings that gate it
+
+| key | default | effect |
+|---|---|---|
+| `exercises.enabled` | `false` | the sidebar view, the home tab, Check solution, and the Sessions list |
+| `chat.enabled` | `false` | the Chat view and starting a chat terminal |
+| `exercises.graderCommand`, `exercises.model`, `exercises.graderPrompt` | Claude Code, see `SETTINGS_DEFAULTS` | what grades, and the prompt when the exercise has none |
+| `chat.command`, `chat.resumeCommand` | `claude`, `claude --resume {sessionId}` | what a new and a resumed chat run |
+
+They are read **only from the user's** `settings.json`, never from a workspace:
+several of them are commands, and opening a repository must not choose a command to
+run. The file is watched, and a change sends `{t:'settings'}` to every page. When it
+does not parse, every key falls back to its default, and the refusal quotes the
+parse error.
+
+The server checks the gate per route, in the `routes` table. The Sessions list
+(`/api/chats`) needs both keys; a plain new chat needs only `chat.enabled`. Three
+routes are **not** gated on the server: `GET /api/exercises` (the sidebar list),
+`POST /api/exercises/grade` and `POST /api/exercises/complete`. Only the page hides
+them, so do not assume a 403 protects them.
+
+## Finding exercises
+
+`createScanner().find(start, fresh)` walks down from a folder, level by level. It
+stops at 10 levels, 20,000 folder reads or 2 seconds, and says `partial: true` when
+the read or time limit cut it short. It skips `EX_SKIP` and hidden folders and never
+follows a symlink. Inside a `tmp/` only `tmp/YYYYMMDD/teaching-exercises` counts,
+because `tmp/` is full of scratch copies.
+
+The result is cached for 60 seconds per start folder. **Only the places are cached,
+never what is in them**, so a verdict or a new exercise in a known place is never
+stale. A warm call also looks again at the start folder, its `tmp/`, and every
+`tmp/` the walk saw. What a warm cache can miss is a brand-new place elsewhere; the
+Refresh buttons send `fresh=1` for that, and `/api/exercises/item` reads one
+exercise with no scan.
+
+The sidebar lists one folder. The home tab and the Sessions list use `listAll`: the
+served folder, the open workspace, and every exercise with a record, wherever it is.
+
+## Records and resume
+
+A record is `~/.config/gh-md-editor/exercises/<hash of the real path>.json` (or
+under `$GH_MD_EDITOR_HOME/config/`) with
+`lastOpenedAt` and `openFiles` (at most 20, relative to the exercise). Each file is
+replaced whole by a rename, so two servers cannot tear one; the last writer wins. A
+record with a higher `version` is never overwritten.
+
+`src/components/server/ExercisesPanel.svelte` does the reporting. One second after
+the open files of the active exercise change it sends the list; opening an exercise
+opens the stored files first and the entrypoint last, so the entrypoint is active.
+It sends nothing while tabs are being restored or an exercise is opening, because a
+half-opened list would replace the good one.
+
+When the exercise folder is gone but its project is still there, `listAll` drops the
+record. When the project is gone too, the row stays as "Not available" with a Forget
+action, because a disk may only be unmounted.
+
+## Grading
+
+`gmd:grade` opens the dialog, which posts to `/api/exercises/grade` and reads a
+stream of JSON lines. The server runs the grader in the exercise folder, with the
+prompt from `.grade/prompt.md`, else the setting, else `DEFAULT_GRADER_PROMPT`. The
+command is a setting, so any harness works as long as the last JSON line of its
+answer has `verdict` set to `pass` or `retry`. An array runs without a shell; a string
+runs through the login shell, with the prompt passed in `GMD_GRADER_PROMPT` so that
+quoting cannot break it.
+
+A verdict appends a `graded` line with the grader's session id and sends confetti or
+a shake to **every** open page. No verdict line means nothing is recorded. Closing
+the dialog ends the request, and that stops the grader.
+
+## Chat
+
+Chat is a view of the **right panel**, beside Source Control. It is not in the bottom
+panel; a saved layout from when it was is moved over on load. `showChat` widens a
+narrow panel to about 480 px once only, so a width the user picks later is kept.
+
+- **Sessions list.** Built from session ids in the attempts files, open workspace
+  first, then newest. So it shows conversations that began as a grading; a chat
+  started with New Chat appears only among the running chats.
+- **Running chats.** Terminals in the namespace `chat`, which keeps them out of the
+  Terminal tab and the reverse. The server holds them; the page only attaches.
+- **Opening one.** `gmd:new-chat` carries `terminalId`, `resume`, `cwd` and `label`.
+  `src/components/server/TerminalPanel.svelte` asks the server what is running
+  first and shows that terminal instead of resuming the conversation twice.
+- **The folder matters.** Claude Code only finds a conversation from the folder it
+  began in, so a resume runs in the exercise folder. With no `cwd` the server looks up
+  the owner with `folderOfSession`.
+
+## Deleting
+
+The page asks for a preview, shows what goes and what stays, then sends back each
+path with the token from the preview. For each exercise `deleteOne`:
+
+1. runs `checkDeletable` again and compares the token;
+2. renames the folder to `.deleting-<uuid>` beside it, and checks it is still the
+   folder that was previewed; a swapped one is put back;
+3. stops the chats running in it, and waits up to 2 seconds for them to end;
+4. deletes the conversations it can prove are its own, then the folder and the record;
+5. removes the topic, `teaching-exercises` and dated folders, only if empty.
+
+A crash after step 2 leaves a `.deleting-*` folder. The next delete in that topic
+removes it once it is 10 minutes old. Deletes run one at a time. Afterwards every
+page gets `{t:'exercises', deleted}` and closes the tabs of those files. Unsaved tabs
+stay open, except in the window where the user confirmed.
+
+## Rules a change must not break
+
+| rule | why |
+|---|---|
+| Every delete goes through `checkDeletable`. It refuses anything that is not a verified exercise: wrong depth, no `.grade/` with a known file in it, a path with `..` or a symlink, a folder with its own `.git`, or one that holds the served or home folder | this is a recursive delete of a path that came from a browser; a folder that only has the right name may be real work |
+| Delete needs the preview's token, which names the real path and the identity of the folder and its `.grade/` | the user agreed to delete what they saw, not whatever is at that path now |
+| The rename comes before anything is removed, chats included | until it has proven to hold the right folder, every step can still be undone |
+| A refused item does not stop the others, and is reported with its reason | a batch must say exactly what stayed |
+| "Delete all done" sends `onlyDone`, and the server checks the state again | an exercise can change between the list and the click |
+| A conversation is deleted only when `ownedChatFile` proves it: a UUID, a regular file in the folder Claude Code uses for this exercise, and a first recorded `cwd` equal to the exercise | `.grade/attempts.jsonl` is plain text; a pasted id must never delete a real work session |
+| Running chats are stopped before their file is deleted | a live one writes the file again on its way out |
+| Grading and deleting exclude each other, through `beginGrade` and the `deleting` set | the grader works in that folder |
+| `append` may create `.grade/` and nothing above it, and a record is saved only if the folder still exists | a late verdict or a second browser must not bring back a deleted exercise |
+| Attempts are appended, never rewritten; deleting a chat appends `chat-deleted` | two writers cannot lose each other's line, and the history of verdicts stays |
+| The scan stays bounded, on demand, and without a watcher or timer | the served folder can be a whole home directory |
+| `.grade/` stays hidden in the exercise's file list, through `arrangeExercise` | it can hold the reference solution |
+| The client's `exerciseDirOf` and the server's must agree | one decides what the page offers, the other what the server accepts |
+
+## Known limits
+
+- Only Claude Code conversations can be deleted. A chat from another harness can be
+  listed and resumed through the settings, and is counted as kept.
+- A folder with a visible file but no `.grade/` is listed as `new`, and cannot be
+  deleted from the editor.

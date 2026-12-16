@@ -425,6 +425,17 @@ export function createExercises(deps) {
     return owner ? toAbs(owner.path) : null;
   }
 
+  // The exercise a chat folder belongs to: its real path, and the same folder
+  // written under the served root. Null unless it is an existing exercise that
+  // is really inside the served folder, symlinks resolved.
+  async function exerciseForChat(folder) {
+    const abs = toAbs(folder);
+    const real = abs && exerciseDirOf(await fs.realpath(abs).catch(() => ''));
+    if (!real || (real !== rootReal && !real.startsWith(rootReal + path.sep))) return null;
+    if (path.basename(real).startsWith('.') || !(await readExercise(real))) return null;
+    return { real, cwd: resolveSafe(toClient(real)) };
+  }
+
   // Marks a grading as running; → the function that ends it, or null while
   // the exercise is being deleted.
   async function beginGrade(exAbs) {
@@ -479,5 +490,5 @@ export function createExercises(deps) {
     return true;
   }
 
-  return { route, append, beginGrade, folderOfSession, listAll, scanner };
+  return { route, append, beginGrade, folderOfSession, exerciseForChat, listAll, scanner };
 }

@@ -7,7 +7,9 @@
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
   // Every session's xterm stays mounted (CSS-hidden) so switching costs
   // nothing and running output keeps streaming in the background.
-  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', onchange }: {
+  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', newIn = null, onchange }: {
+    // Where the New button starts a session, when that is not the workspace.
+    newIn?: { cwd: string; name: string } | null;
     // The set of sessions changed: one started, ended or was adopted.
     onchange?: () => void;
     visible?: boolean;
@@ -150,6 +152,8 @@
     }
   }
 
+  const spawnNew = () => (newIn ? spawn(newIn.cwd, { label: `chat: ${newIn.name}` }) : spawn());
+
   async function kill(id: string) {
     try {
       await api(`/api/terminals?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -246,7 +250,7 @@
       </select>
     {/if}
     <span class="tbar-gap"></span>
-    <button type="button" class="tbar-btn" title={ns === 'chat' ? 'New chat' : `New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={() => spawn()}>
+    <button type="button" class="tbar-btn" title={ns === 'chat' ? `New chat${newIn ? ` about ${newIn.name}` : ''}` : `New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={spawnNew}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2.75h1.5v4.5h4.5v1.5h-4.5v4.5h-1.5v-4.5h-4.5v-1.5h4.5z" /></svg>
     </button>
     <button
@@ -273,7 +277,7 @@
       {#if booted && (terms.length === 0 || (ns === 'chat' && !activeId))}
         <div class="tempty">
           <span>{error ?? (ns === 'chat' ? 'no chat sessions' : 'no terminal sessions')}</span>
-          <button type="button" onclick={() => spawn()}>{ns === 'chat' ? 'New Chat' : 'New Terminal'}</button>
+          <button type="button" onclick={spawnNew}>{ns === 'chat' ? 'New Chat' : 'New Terminal'}</button>
         </div>
       {/if}
     </div>

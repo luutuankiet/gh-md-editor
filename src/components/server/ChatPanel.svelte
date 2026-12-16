@@ -5,7 +5,11 @@
 
   // Chat view of the right panel: every exercise chat the server knows above,
   // the running chats (terminals in the 'chat' namespace) below.
-  let { visible = true, folder = '' }: { visible?: boolean; folder?: string } = $props();
+  // `exercise` is the exercise folder of the active file, if it is in one.
+  let { visible = true, folder = '', exercise = null }: { visible?: boolean; folder?: string; exercise?: string | null } = $props();
+  // With pair programming on, New Chat is about the open exercise, not the workspace.
+  const newIn = $derived(exercise && teach.settings['chat.pairProgramming'] === true
+    ? { cwd: exercise, name: exercise.split('/').pop() ?? exercise } : null);
 
   type Chat = {
     sessionId: string; ts: string; verdict: string | null; live: boolean; terminalId: string | null;
@@ -84,7 +88,7 @@
     {/if}
     {#if error}<div class="cnote" role="status">{error}</div>{/if}
   {/if}
-  <TerminalPanel bind:this={panel} {visible} ns="chat" autoSpawn={false} label="Chat" onchange={soon} />
+  <TerminalPanel bind:this={panel} {visible} ns="chat" autoSpawn={false} label="Chat" {newIn} onchange={soon} />
 </div>
 
 <style>

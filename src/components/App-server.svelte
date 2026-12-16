@@ -3808,7 +3808,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           <button type="button" role="tab" id="right-tab-chat" aria-selected={rightShown === 'chat'} tabindex={rightShown === 'chat' ? 0 : -1} class:on={rightShown === 'chat'} onclick={showChat}>Chat</button>
         </div>
         <div class="panel-view" class:hidden={rightShown !== 'chat'}>
-          <ChatPanel visible={layout.showRight && rightShown === 'chat'} {folder} />
+          <ChatPanel visible={layout.showRight && rightShown === 'chat'} {folder} exercise={activeExerciseDir} />
         </div>
       {:else}
         <div class="panel-title">Source Control</div>

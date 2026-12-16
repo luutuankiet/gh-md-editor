@@ -736,6 +736,15 @@ export const SETTINGS: SettingDef[] = [
     default: 'claude --resume {sessionId}',
     desc: 'User setting. The command that resumes a saved chat. `{sessionId}` is filled in.',
   },
+  {
+    key: 'chat.pairProgramming',
+    cat: 'Exercise engine',
+    userOnly: true,
+    title: 'Continue chat starts pair programming',
+    type: 'boolean',
+    default: false,
+    desc: 'User setting. When you continue a grading as a chat, or start a chat while an exercise file is open, the chat runs in the exercise folder and is told to follow your changes there, so it can tutor you as you edit. The folder is passed in the environment variable `PAIR_PROGRAMMING_WATCH`, so this needs a chat tool, or a hook in it, that reads that variable; other tools ignore it. Grading never gets it. Applies to the next chat you open, not to one already running.',
+  },
 ];
 
 // Writes one key to the user's settings file (~/.config/gh-md-editor/settings.json)

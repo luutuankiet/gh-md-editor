@@ -14,6 +14,11 @@ import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSION } from './daemon.mjs';
 
+// Only a chat about an exercise may carry this, and it is set per chat below.
+// Every child copies this process's environment, and a server started from such
+// a chat, or by an upgrade, inherits a stale one. Dropped before anything spawns.
+delete process.env.PAIR_PROGRAMMING_WATCH;
+
 // `up` / `down` / `list-servers` never touch the server itself, and node-pty
 // just below is a native addon. Dispatch before paying for it. Safe this
 // early because ESM evaluates every import in the file before any statement
@@ -1557,8 +1562,13 @@ const server = http.createServer(async (req, res) => {
           const command = resume
             ? String(settings['chat.resumeCommand']).replaceAll('{sessionId}', resume)
             : String(settings['chat.command']);
+          // The client only names a folder; whether it is an exercise is decided here.
+          const pair = settings['chat.pairProgramming'] === true && settings['exercises.enabled']
+            ? await exercises.exerciseForChat(cwdAbs ?? ROOT) : null;
+          if (pair) cwdAbs = pair.cwd;
+          const env = pair ? { PAIR_PROGRAMMING_WATCH: pair.real } : undefined;
           const label = url.searchParams.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
-          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label, resume })));
+          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label, resume, env })));
         }
         return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
       } catch (e) {
@@ -4025,6 +4035,7 @@ function createSession(cwd, opts = {}) {
       // docs/traps/GIT_ASKS_FOR_A_PASSWORD_IN_THE_TERMINAL_BUT_NOT_IN_TERMINAL_APP.md
       COLORTERM: process.env.COLORTERM || 'truecolor',
       ...(auth ? { GMD_TOKEN: auth } : {}),
+      ...opts.env,
     },
   });
   const s = {
@@ -4171,6 +4182,7 @@ const SETTINGS_DEFAULTS = {
   'chat.enabled': false,
   'chat.command': 'claude',
   'chat.resumeCommand': 'claude --resume {sessionId}',
+  'chat.pairProgramming': false,
   'exercises.enabled': false,
   'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.model': 'claude-sonnet-5-5',

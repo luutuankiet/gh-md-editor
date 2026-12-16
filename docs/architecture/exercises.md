@@ -56,6 +56,7 @@ as `deps`. Every `server/*.mjs` file must also be listed under `files` in
 | `chat.enabled` | `false` | the Chat view and starting a chat terminal |
 | `exercises.graderCommand`, `exercises.model`, `exercises.graderPrompt` | Claude Code, see `SETTINGS_DEFAULTS` | what grades, and the prompt when the exercise has none |
 | `chat.command`, `chat.resumeCommand` | `claude`, `claude --resume {sessionId}` | what a new and a resumed chat run |
+| `chat.pairProgramming` | `false` | a chat about an exercise gets `PAIR_PROGRAMMING_WATCH`, see [Pair programming](#pair-programming) |
 
 They are read **only from the user's** `settings.json`, never from a workspace:
 several of them are commands, and opening a repository must not choose a command to
@@ -137,6 +138,27 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
   began in, so a resume runs in the exercise folder. With no `cwd` the server looks up
   the owner with `folderOfSession`.
 
+### Pair programming
+
+With `chat.pairProgramming` on (and `exercises.enabled`), a chat about an exercise
+starts in the exercise folder with `PAIR_PROGRAMMING_WATCH=<absolute real path of the
+exercise>`. That variable is the whole contract: the command line is unchanged, and
+the chat tool, or a hook in it, must read the variable and follow the folder.
+
+| how the chat is opened | with the setting on |
+|---|---|
+| Start a chat, after a grading | gets the variable |
+| a row in the Sessions list that is not running | gets the variable |
+| a row that is already running | shown as it is; a running process cannot be given a variable, so stop the chat and open it again |
+| New Chat while the active file is in an exercise, or the workspace is one | gets the variable; the chat starts in the exercise, not in the workspace |
+| any other New Chat | an ordinary chat |
+
+The Exercises sidebar and the home tab have no chat action of their own.
+`exerciseForChat` in `server/exercises.mjs` decides: the client sends only a folder,
+and the server resolves symlinks and insists on an existing exercise inside the served
+folder. An exercise elsewhere on the machine still opens a chat, without the variable.
+The setting is read for each new chat, so a change needs no restart.
+
 ## Deleting
 
 The page asks for a preview, shows what goes and what stays, then sends back each
@@ -168,6 +190,7 @@ stay open, except in the window where the user confirmed.
 | Grading and deleting exclude each other, through `beginGrade` and the `deleting` set | the grader works in that folder |
 | `append` may create `.grade/` and nothing above it, and a record is saved only if the folder still exists | a late verdict or a second browser must not bring back a deleted exercise |
 | Attempts are appended, never rewritten; deleting a chat appends `chat-deleted` | two writers cannot lose each other's line, and the history of verdicts stays |
+| `server/index.mjs` deletes `PAIR_PROGRAMMING_WATCH` from its own environment before it starts anything, and only a chat about an exercise sets it again | every child copies the server's environment, and an upgrade hands the old one on; a grader or a terminal that inherits it would start pair programming |
 | The scan stays bounded, on demand, and without a watcher or timer | the served folder can be a whole home directory |
 | `.grade/` stays hidden in the exercise's file list, through `arrangeExercise` | it can hold the reference solution |
 | The client's `exerciseDirOf` and the server's must agree | one decides what the page offers, the other what the server accepts |

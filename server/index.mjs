@@ -140,7 +140,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
-import { scriptScope, scriptRoots, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
+import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
@@ -4583,7 +4583,16 @@ const LSP_KINDS = {
         ...(typeof interpreter === 'string' && interpreter ? { python: interpreter } : {}),
         ...(script ? { root: scriptRoots(script.scope.folder) } : {}),
       };
-      return Object.keys(environment).length ? { ty: { configuration: { environment } } } : {};
+      // ty takes the nearest parent pyproject.toml as its project and skips what
+      // git ignores there, which is where exercises live, so references missed
+      // the exercise's own files. `include`, an absolute pattern, keeps the
+      // project's other folders out. Not for a lone script: its folder can be a
+      // whole home.
+      const src = script?.scope.exercise
+        ? { src: { 'respect-ignore-files': false, include: [folderPattern(script.scope.folder)] } }
+        : {};
+      const configuration = { ...(Object.keys(environment).length ? { environment } : {}), ...src };
+      return Object.keys(configuration).length ? { ty: { configuration } } : {};
     },
   },
   yaml: {

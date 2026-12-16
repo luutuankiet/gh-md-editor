@@ -369,11 +369,13 @@ class Peek {
   private async refsAt(v: EditorView, pos: number) {
     const ls = this.ls;
     if (!ls) return;
-    const locs = await lspReferences(ls.conn, ls.uri, v, pos).catch(() => [] as LspLoc[]);
-    const hits = (await hitsFromLocs(locs)).sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
-    if (!hits.length) return;
     const w = v.state.wordAt(pos);
-    this.move({ ...this.spec, kind: 'refs', name: w ? v.state.sliceDoc(w.from, w.to) : this.spec.name, hits, truncated: false, def: undefined });
+    const defP = definitionInGrace(lspDefinition(ls.conn, ls.uri, v, pos).then((d) => d[0] ?? null));
+    const locs = await lspReferences(ls.conn, ls.uri, v, pos).catch(() => [] as LspLoc[]);
+    const def = await defP();
+    const hits = await hitsFromLocs(withDefinition(locs, def));
+    if (!hits.length) return;
+    this.move({ ...this.spec, kind: 'refs', name: w ? v.state.sliceDoc(w.from, w.to) : this.spec.name, hits, truncated: false, def: def ?? undefined });
   }
 
   // F4 / Shift+F4: the next or previous location, wrapping, as VS Code's
@@ -904,6 +906,24 @@ export function closePeek(view: EditorView): boolean {
 export function showPeek(view: EditorView, pos: number, spec: Omit<PeekSpec, 'at'>) {
   const at = view.state.doc.lineAt(Math.min(pos, view.state.doc.length)).to;
   view.dispatch({ effects: setPeek.of({ ...spec, at }) });
+}
+
+// A definition asked for beside a references search: call the result once the
+// references are in. It then gets a short grace, not its full timeout, and a
+// failure counts as no definition.
+export function definitionInGrace(asked: Promise<LspLoc | null>): () => Promise<LspLoc | null> {
+  const def = asked.catch(() => null);
+  return () => Promise.race([def, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+}
+
+// References with the definition among them, sorted by path, then line. A
+// server may leave the declaration out of its references even when asked for it
+// (ty does for a file it does not index). One on the same line counts as
+// present: servers differ on the column a declaration starts at.
+export function withDefinition(locs: LspLoc[], def: LspLoc | null): LspLoc[] {
+  const missing = def && !locs.some((l) => l.path === def.path && l.line === def.line);
+  return (missing ? [...locs, def] : [...locs])
+    .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
 }
 
 /** Server locations as peek rows, each line read from an open editor or disk. */

@@ -64,7 +64,7 @@
   import { referencesLens } from '../../lib/lsp/lens';
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
-  import { peekInline, showPeek, closePeek, hitsFromLocs } from '../../lib/lsp/peek';
+  import { peekInline, showPeek, closePeek, hitsFromLocs, withDefinition, definitionInGrace } from '../../lib/lsp/peek';
   import { pathLinks } from '../../lib/cm-path-links';
   import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
   import { rebindableKeymap, matches as matchesKey, label as kbLabel, labelSuffix as kbLabelSuffix } from '../../lib/keybindings.svelte';
@@ -692,8 +692,10 @@
 
   // `load` asks the language server for the locations; `pos` is where the
   // peek hangs. The peek opens even for a single hit. `def`, asked alongside,
-  // finds the definition the peek opens on; it never fails the peek, and once
-  // the references are in it gets a short grace rather than its full timeout.
+  // finds the definition the peek opens on, added as a row when the references
+  // lack it; it never fails the peek, and once the references are in it gets a
+  // short grace rather than its full timeout. The lens passes none, so its
+  // peek shows exactly the rows it counted.
   async function openPeek(
     name: string, pos: number, load: () => Promise<LspLoc[]>, on?: EditorView,
     def?: () => Promise<LspLoc | null>,
@@ -701,14 +703,13 @@
     const vw = on ?? view;
     if (!gitPath || !vw) return;
     const seq = ++peekSeq;
-    const defP = def ? def().catch(() => null) : Promise.resolve(null);
+    const defP = definitionInGrace(def ? def() : Promise.resolve(null));
     try {
-      const hits = (await hitsFromLocs(await load()))
-        .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
+      const locs = await load();
+      const d = await defP();
+      const hits = await hitsFromLocs(withDefinition(locs, d));
       if (seq !== peekSeq || view !== vw) return;
       if (!hits.length) { showNotice('No references found'); return; }
-      const d = await Promise.race([defP, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
-      if (seq !== peekSeq || view !== vw) return;
       showPeek(vw, pos, {
         kind: 'refs', name, hits, here: gitPath,
         def: d ? { path: d.path, line: d.line, col: d.col } : undefined,
@@ -889,7 +890,7 @@
   // file after the click, wrapping to the first. With none here but some in
   // other files, the References peek opens instead. False when the server has
   // nothing, so the caller lands on the definition as before.
-  async function nextReference(vw: EditorView, pos: number, w: { from: number; to: number }, word: string): Promise<boolean> {
+  async function nextReference(vw: EditorView, pos: number, w: { from: number; to: number }, word: string, def: LspLoc): Promise<boolean> {
     const ls = lsp;
     if (!ls) return false;
     let locs: LspLoc[];
@@ -909,8 +910,8 @@
       landOn(vw, here.find((r) => r.from > w.to) ?? here[0]);
       return true;
     }
-    if (locs.length > 1) {
-      void openPeek(word, pos, async () => locs);
+    if (withDefinition(locs, def).length > 1) {
+      void openPeek(word, pos, async () => locs, undefined, async () => def);
       return true;
     }
     return false;
@@ -975,7 +976,7 @@
             const to = hit.endLine === hit.line ? Math.min(ln.from + hit.endCol, ln.to) : from;
             // Already on the definition: go on to the symbol's next use in
             // this file instead, VS Code's alternativeDefinitionCommand.
-            if (from <= w.to && w.from <= Math.max(from, to) && await nextReference(vw, pos, w, word)) return;
+            if (from <= w.to && w.from <= Math.max(from, to) && await nextReference(vw, pos, w, word, hit)) return;
             landOn(vw, { from, to });
           } else {
             window.dispatchEvent(new CustomEvent('gmd:open-request', {

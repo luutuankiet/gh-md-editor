@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-15
+verified: 2026-12-16
 ---
 
 # Language servers (LSP bridge and client)
@@ -22,7 +22,7 @@ done by a bridge in `server/index.mjs`.
 | `server/index.mjs` | `lspSchedulePull` ~5327 | pull-to-push diagnostics, TypeScript 7 only |
 | `server/index.mjs` | `lspFromServer` ~5359, `lspFromBrowser` ~5423 | the two directions of the bridge |
 | `server/index.mjs` | `lspStart` ~5498, `lspStop` ~5634 | spawn, and shutdown → exit → SIGTERM → SIGKILL |
-| `server/lsp-scripts.mjs` | `scriptScope`, `scriptEnvironment`, `scopeAllowed` | which Python files get a ty server of their own, and the uv environment for it; used by `lspScriptStart` and `lspScriptBuild` in `server/index.mjs` |
+| `server/lsp-scripts.mjs` | `scriptScope`, `scriptEnvironment`, `scopeAllowed`, `folderPattern` | which Python files get a ty server of their own, and the uv environment for it; used by `lspScriptStart` and `lspScriptBuild` in `server/index.mjs` |
 | `server/lsp-custom.mjs` | `customServers`, `customView` | checks the user's start options; what the panel shows of them |
 | `server/index.mjs` | `lspWss.on('connection')` ~6403 | the WebSocket data plane and socket takeover |
 | `src/lib/lsp-control.svelte.ts` | `startLanguageServer` | the POST, the download confirm, the `gmd:lsp-changed` event |
@@ -119,6 +119,24 @@ and `environment.python` (the environment uv builds for the header, in uv's cach
 nothing is written beside the script). A file without a header, such as one under
 `snapshot/`, borrows the header of the exercise's script.
 
+- Exercises also get two `src` settings. ty takes the nearest parent
+  `pyproject.toml` as its project and skips what git ignores there, and exercises
+  live in an ignored `tmp/`. Definition and hover still worked, but references
+  missed the exercise's own files, the class definition among them.
+  `respect-ignore-files: false` brings the files in; `include`, the exercise
+  folder as an absolute pattern, keeps the project's other folders out. Both
+  replace the user's own values; the user's `rules` and `src.exclude` are still sent.
+  A lone script does not get them: its folder can be a whole home.
+- `folderPattern` escapes the folder for `include`. ty rejects a pattern with a
+  bare space, `(` or `@` in it, then fails to load the project; an unescaped `*`
+  would match a sibling exercise.
+- Not covered: ty adds the lists of a parent's `[tool.ty.src]` to the ones sent
+  here. A parent `include` lets that folder back into references, and a parent
+  `exclude` that covers the exercise hides its files again; a `!` pattern in a
+  sent `exclude` does not undo it. A `ty.toml` in the exercise folder does, because
+  ty then takes the exercise as its project. Its `[[overrides]]` work with the
+  settings above. A `pyproject.toml` there works only with a `[tool.ty]` table
+  when the parent has one.
 - The build never blocks the editor. A start waits at most `LSP_SCRIPT_WAIT_MS`
   for it; after that the server runs without packages, its status reads
   "installing packages for ...", and missing-import reports are held back. ty reads
@@ -189,7 +207,9 @@ server goes away, since that state lives outside the compartment.
 **Fallbacks.** Go-to-definition and Peek ask the server first; an error, a
 timeout or an empty answer falls through to the older heuristics (same file,
 then the imported module, then `/api/defs`). Find References does the same with
-`/api/refs`, which is ripgrep. Only the editor-initiated requests in
+`/api/refs`, which is ripgrep. A peek of references
+always includes the definition: `withDefinition` in `peek.ts` adds it when the
+server's list lacks it, and `definitionInGrace` limits the wait for it. Only the editor-initiated requests in
 `actions.ts` fall back; hover and completion simply show nothing.
 
 **Error Lens** draws the most severe diagnostic of each line after its end over a

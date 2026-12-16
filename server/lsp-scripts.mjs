@@ -53,6 +53,15 @@ export function scriptRoots(folder) {
   return existsSync(snapshot) ? [folder, snapshot] : [folder];
 }
 
+// The folder as a ty `src.include` pattern that matches only itself. ty rejects
+// a pattern holding a bare space, `(`, `@` and others, and then fails to load
+// the project. It has no escape for a backslash in a name: `?` is any one
+// character.
+export function folderPattern(folder) {
+  return folder.split(path.sep).join('/')
+    .replace(/[^\p{L}\p{N}/._-]/gu, (c) => (c === '\\' ? '?' : `\\${c}`));
+}
+
 function runUv(uv, args) {
   return new Promise((resolve) => {
     const child = spawn(uv, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: UV_TIMEOUT_MS });

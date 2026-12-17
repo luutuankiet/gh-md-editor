@@ -325,6 +325,19 @@ const hoverCard = EditorView.baseTheme({
     fontSize: '13px',
     fontWeight: '600',
   },
+  // The card beside the completion list. Without a limit a long definition
+  // runs off the bottom of the window, where it cannot be scrolled to.
+  '.cm-tooltip .cm-lsp-completion-documentation': {
+    maxHeight: 'min(420px, 50vh)',
+    margin: '0 -9px',
+    padding: '0 9px',
+    overflow: 'auto',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+  },
+  '.cm-tooltip .cm-lsp-completion-documentation p, .cm-tooltip .cm-lsp-completion-documentation pre': { margin: '6px 0' },
+  '.cm-lsp-completion-documentation pre': { whiteSpace: 'pre', overflowX: 'auto', overflowWrap: 'normal' },
+  '.cm-lsp-completion-documentation ul, .cm-lsp-completion-documentation ol': { paddingLeft: '22px' },
 });
 
 // --- connections -------------------------------------------------------------

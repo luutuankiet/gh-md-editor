@@ -4895,7 +4895,7 @@ const LSP_KINDS = {
     sections: ['perlnavigator'],
     defaults: {},
   },
-  // Hover only, from a dictionary of every LookML parameter. See
+  // Hover and completion, from a dictionary of every LookML parameter. See
   // docs/architecture/language-servers.md for how the dictionary is made.
   lookml: {
     label: 'LookML',
@@ -4905,8 +4905,10 @@ const LSP_KINDS = {
     filenames: {},
     globs: {},
     bundled: 'lookml/server.mjs',
-    sections: [],
-    defaults: {},
+    sections: ['lookml'],
+    // Off: only the dictionary in this package is used and nothing is downloaded.
+    defaults: { lookml: { dictionary: { autoUpdate: true } } },
+    initOptions: (settings) => ({ dictionary: { autoUpdate: settings.lookml?.dictionary?.autoUpdate !== false } }),
   },
 };
 

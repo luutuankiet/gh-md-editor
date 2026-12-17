@@ -145,7 +145,10 @@
       "names": {
         "explore_source": "param-model-test#explore_source",
         "assert": "param-model-test#assert"
-      }
+      },
+      "drop": [
+        "test"
+      ]
     },
     "case": {
       "names": {
@@ -261,15 +264,18 @@
     },
     "explore": {
       "names": {
-        "unless": "written:conditionally_filter.unless",
         "final": "lookml-refinements#using_final_yes_to_prevent_further_refinements=final",
         "sql_preamble": "written:explore.sql_preamble",
         "access_filter_fields": "param-explore@access_filter_fields"
-      }
+      },
+      "drop": [
+        "include"
+      ]
     },
     "view": {
       "names": {
-        "final": "lookml-refinements#using_final_yes_to_prevent_further_refinements=final"
+        "final": "lookml-refinements#using_final_yes_to_prevent_further_refinements=final",
+        "autogenerate_primary_keys": "param-explore-autogenerate-primary-keys"
       }
     },
     "derived_table": {
@@ -486,7 +492,8 @@
     },
     "dashboard/tabs": {
       "names": {
-        "tab_name": "param-lookml-dashboard#tab_name"
+        "name": "written:dashboard/tabs.name",
+        "label": "written:dashboard/tabs.label"
       }
     },
     "dashboard/rows": {
@@ -531,7 +538,8 @@
     "dashboard/elements": {
       "names": {
         "group": "param-lookml-dashboard#group",
-        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties",
+        "tab_name": "param-lookml-dashboard#tab_name"
       }
     },
     "calendar_definition": {
@@ -597,7 +605,9 @@
     },
     "dashboard/elements:looker_scatter": {
       "names": {
-        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties",
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
       }
     },
     "dashboard/elements/quadrant_properties": {
@@ -714,6 +724,112 @@
       "drop": [
         "quadrant_properties"
       ]
+    },
+    "dashboard/elements:button": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name"
+      }
+    },
+    "dashboard/elements:looker_area": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_bar": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_boxplot": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_column": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_donut_multiples": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_funnel": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_google_map": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_grid": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_line": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_map": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_pie": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_single_record": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_timeline": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:looker_waterfall": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:single_value": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:table": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name",
+        "fields": "param-lookml-dashboard-boxplot-chart#fields"
+      }
+    },
+    "dashboard/elements:text": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name"
+      }
     }
   },
   "values": {
@@ -1182,6 +1298,14 @@
       "definition": "For custom groups: the condition that dimension values must meet to get the `label` next to it, for example `Oregon,Idaho,Washington`.",
       "accepts": "A condition for values",
       "url": "param-lookml-dashboard-table-chart#args_for_custom_groups"
+    },
+    "written:dashboard/tabs.name": {
+      "definition": "The name of the tab. An element goes on this tab when its `tab_name` is the same name.",
+      "url": "param-lookml-dashboard#tabs"
+    },
+    "written:dashboard/tabs.label": {
+      "definition": "The label of the tab, as it appears on the dashboard.",
+      "url": "param-lookml-dashboard#tabs"
     }
   },
   "definitions": {

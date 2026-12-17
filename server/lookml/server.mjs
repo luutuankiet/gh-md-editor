@@ -1,10 +1,10 @@
-// The bundled LookML language server: LSP over stdio, hover only, no
+// The bundled LookML language server: LSP over stdio, hover and completion, no
 // dependencies. Started by the IDE server like any other language server, see
 // `bundled` at LSP_KINDS in ../index.mjs. Only protocol goes to stdout; the
 // log goes to stderr, which the IDE shows as the server's log.
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { fileKind, hoverAt, scan } from './lookml.mjs';
+import { openDictionary } from './dictionary.mjs';
+import { completeAt, describeItem, fileKind, hoverAt, scan } from './lookml.mjs';
 
 // The environment variable lets a test use its own small dictionary.
 const DATA_FILE = process.env.LOOKML_PARAMETERS_FILE || fileURLToPath(new URL('./parameters.json', import.meta.url));
@@ -13,20 +13,8 @@ const ERR = { parse: -32700, invalidRequest: -32600, methodNotFound: -32601, int
 
 const log = (text) => process.stderr.write(`${text}\n`);
 
-function loadDictionary() {
-  try {
-    const data = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
-    log(`lookml: ${Object.keys(data.entries).length} dictionary entries`);
-    return data;
-  } catch (e) {
-    log(e.code === 'ENOENT'
-      ? 'lookml: no data file (parameters.json is missing), hovers stay empty'
-      : `lookml: the data file cannot be read, hovers stay empty: ${e.code ?? e.message}`);
-    return { scopes: {}, entries: {} };
-  }
-}
-
-const dictionary = loadDictionary();
+// Filled at initialize, and replaced when a newer copy arrives.
+let dictionary = { scopes: {}, entries: {} };
 
 // --- documents -------------------------------------------------------------------
 
@@ -46,15 +34,39 @@ function lineStarts(text) {
   return starts;
 }
 
-function hover({ textDocument, position }) {
+// {doc, start, offset} of a position, or null when it is not in the file.
+function locate({ textDocument, position }) {
   const doc = docs.get(textDocument?.uri);
   if (!doc) return null;
   doc.lines ??= lineStarts(doc.text);
-  doc.hits ??= scan(doc.text, doc.kind);
   const start = doc.lines[position?.line];
   if (start === undefined || !(position.character >= 0)) return null;
   const offset = start + position.character;
   if (offset > doc.text.length || offset >= (doc.lines[position.line + 1] ?? Infinity)) return null;
+  return { doc, start, offset };
+}
+
+function completion(params) {
+  const at = locate(params);
+  const found = at && completeAt(dictionary, at.doc.text, at.offset, at.doc.kind);
+  if (!found) return null;
+  const { line } = params.position;
+  const range = { start: { line, character: found.from - at.start }, end: { line, character: found.to - at.start } };
+  return { isIncomplete: false, items: found.items.map(({ newText, ...item }) => ({ ...item, textEdit: { range, newText } })) };
+}
+
+// The definitions are large, so the list goes out without them and the editor
+// asks for the one it shows.
+function resolveItem(item) {
+  const markdown = describeItem(dictionary, item.data);
+  return markdown ? { ...item, documentation: { kind: 'markdown', value: markdown } } : item;
+}
+
+function hover({ textDocument, position }) {
+  const at = locate({ textDocument, position });
+  if (!at) return null;
+  const { doc, start, offset } = at;
+  doc.hits ??= scan(doc.text, doc.kind);
   const found = hoverAt(dictionary, doc.hits, offset, doc.kind);
   if (!found) return null;
   // A name never spans lines, so both ends are on the line asked about.
@@ -80,13 +92,20 @@ function send(msg) {
 const fail = (id, code, message) => send({ id, error: { code, message } });
 
 const requests = {
-  initialize() {
+  initialize(params) {
+    dictionary = openDictionary({
+      bundledFile: DATA_FILE,
+      log,
+      onUpdate: (data) => { dictionary = data; },
+      autoUpdate: !process.env.LOOKML_PARAMETERS_FILE && params?.initializationOptions?.dictionary?.autoUpdate !== false,
+    });
     initialized = true;
     return {
       capabilities: {
         positionEncoding: 'utf-16',
         textDocumentSync: { openClose: true, change: SYNC_FULL },
         hoverProvider: true,
+        completionProvider: { resolveProvider: true },
       },
       serverInfo: { name: 'lookml' },
     };
@@ -96,6 +115,8 @@ const requests = {
     return null;
   },
   'textDocument/hover': hover,
+  'textDocument/completion': completion,
+  'completionItem/resolve': resolveItem,
 };
 
 const notifications = {

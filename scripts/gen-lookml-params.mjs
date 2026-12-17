@@ -3,9 +3,11 @@
 // Reads Google's public Looker reference (the Markdown form of each page) and merges
 // scripts/lookml-params-extra.json, which says where sub-parameters documented inside a parent page live and
 // holds the few entries written by hand.
-// Usage: node scripts/gen-lookml-params.mjs [cacheDir]
+// Usage: node scripts/gen-lookml-params.mjs [cacheDir] [--out file] [--report file]
 //   needs network; pages are fetched one at a time with a pause. With cacheDir, pages already saved there as
 //   <page>.md are reused, so a re-run after a parser change sends no requests.
+//   --out writes somewhere else than server/lookml/parameters.json; --report saves the printed report as JSON.
+// .github/workflows/lookml-data.yml runs this every week and publishes the result for installed editors.
 //
 // A reference to a piece of the docs, used in the extra file and as the entry id:
 //   "param-field-link"                 the whole page
@@ -14,16 +16,22 @@
 //   "param-field-action@form_url"      the bullet or table row that defines the name on that page
 import { writeFileSync, readFileSync, existsSync, mkdirSync, statSync, renameSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { SHAPE } from '../server/lookml/dictionary.mjs';
 
 const BASE = 'https://docs.cloud.google.com/looker/docs/reference/';
-const OUT = new URL('../server/lookml/parameters.json', import.meta.url);
+const { values: OPTIONS, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, report: { type: 'string' } } });
+const OUT = OPTIONS.out ? pathToFileURL(path.resolve(OPTIONS.out)) : new URL('../server/lookml/parameters.json', import.meta.url);
 const EXTRA = JSON.parse(readFileSync(new URL('./lookml-params-extra.json', import.meta.url), 'utf8'));
-const CACHE = process.argv[2] || '';
+const CACHE = positionals[0] || '';
 const SEEDS = ['lookml-quick-reference', 'param-lookml-dashboard', 'param-lookml-dashboard-element', 'param-lookml-dashboard-type'];
 const DEF_MAX = 3200, USAGE_LINES = 24, VALUE_MAX = 400;
 // Two guide pages outside the reference folder document parameters the reference only links to.
 const GUIDES = ['period-over-period', 'lookml-refinements'];
 const urlOf = (page) => (GUIDES.includes(page) ? new URL('../', BASE).href : BASE) + page;
+// Overview pages and headings that look like a missing parameter in the report and are none.
+const NOT_PARAMETERS = new RegExp('^(param-(field|join|model|view|project-manifest|lookml-dashboard-element|lookml-dashboard-type|view-timezone-values)$|param-field-parameter#parameters_of_type_|param-model-map-layer@identifier$|param-lookml-dashboard-[a-z-]+@advanced_viz_config$)');
 const FIELD_SCOPES = ['dimension', 'dimension_group', 'measure', 'filter', 'parameter'];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,12 +43,33 @@ async function getPage(page) {
     oldest = Math.min(oldest, statSync(file).mtimeMs);
     return readFileSync(file, 'utf8');
   }
-  if (fetched++) await sleep(1500);
-  const r = await fetch(urlOf(page) + '.md.txt', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; docs-indexer)' } });
-  if (!r.ok) throw new Error(page + ' ' + r.status);
-  const text = await r.text();
+  const text = await download(page);
   if (file) { mkdirSync(CACHE, { recursive: true }); writeFileSync(file, text); }
   return text;
+}
+
+class PageGone extends Error {}
+
+/**
+ * Only a 404 or 410 means the page is gone. Anything else is tried again and then stops the run: going on without
+ * the page would quietly drop its parameters.
+ */
+async function download(page) {
+  let problem;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (fetched++) await sleep(1500 + attempt * 10_000);
+    try {
+      const r = await fetch(urlOf(page) + '.md.txt', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; docs-indexer)' }, signal: AbortSignal.timeout(30_000) });
+      if (r.status === 404 || r.status === 410) throw new PageGone(page + ' ' + r.status);
+      const text = r.ok ? await r.text() : '';
+      if (text.trim() && r.headers.get('content-type')?.startsWith('text/markdown')) return text;
+      problem = r.ok ? 'is not a docs page' : r.status;
+    } catch (e) {
+      if (e instanceof PageGone) throw e;
+      problem = e.cause?.code ?? e.message;
+    }
+  }
+  throw new Error(page + ' could not be fetched: ' + problem);
 }
 
 // ---- Markdown clean-up ----
@@ -50,7 +79,8 @@ const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
 /** Prose only: escapes, HTML, images and link targets. Code spans keep their text untouched. */
 function cleanProse(s) {
   s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
-  s = s.replace(/\\`/g, '`');
+  // A lone backslash as code reads as an escaped code mark, so it goes; the docs name it in words as well.
+  s = s.replace(/ ?`\\`/g, '').replace(/\\`/g, '`');
   const parts = s.split(/(`[^`]*`)/);
   return parts.map((part, i) => i % 2
     ? part.replace(/\\([_*|<>[\]{}])/g, '$1').replace(/<\/?var>/g, '')
@@ -59,6 +89,8 @@ function cleanProse(s) {
   ).join('')
     // Some anchors hold brackets, which would end the link early in the hover renderer.
     .replace(/\]\(((?:[^()\s]|\([^()]*\))+)[^)]*\)/g, (m, url) => '](' + absolute(url).replace(/\(/g, '%28').replace(/\)/g, '%29') + ')')
+    // The editor accepts https links only.
+    .replace(/\]\(http:/g, '](https:').replace(/\[([^\]]*)\]\((?!https:)[^)]*\)/g, '$1')
     .replace(/[ \t]+/g, ' ')
     // A hover has no other sections, so these point at the docs or go.
     .replace(/\) sections? (?:on|of|in) this page/g, ') section of the Looker docs')
@@ -78,6 +110,8 @@ const absolute = (url) => new URL(url, BASE).href.replace(/\.md\.txt(?=#|$)/, ''
 
 /** A page as blocks: heading, code, list, table, quote or paragraph, text already cleaned. */
 function parseBlocks(text) {
+  // A sample whose fence the docs escaped by mistake: it ends at its closing brace.
+  text = text.replace(/^\\`\\`\\`\w*\n([^]*?\n\})[ \t]*$/gm, (m, body) => '\n```\n' + body.replace(/<br ?\/?>/g, '').trim() + '\n```\n').replace(/^\\`\\`\\`.*$/gm, '');
   const lines = text.replace(/\r/g, '').split('\n');
   const out = [];
   let i = 0;
@@ -104,7 +138,7 @@ function parseBlocks(text) {
       const rows = [];
       for (; i < lines.length && lines[i].startsWith('|'); i++) rows.push(lines[i]);
       const cells = rows.filter((r) => !/^\|[-:| ]+\|?$/.test(r))
-        .map((r) => r.replace(/^\|/, '').replace(/\|\s*$/, '').split(/(?<!\\)\|/));
+        .map((r) => r.replace(/^\|/, '').replace(/\|\s*$/, '').split(r.split('`').length % 2 ? /(?<!\\)\|(?=(?:[^`]*`[^`]*`)*[^`]*$)/ : /(?<!\\)\|/));
       out.push({ kind: 'table', raw: rows.join('\n'), rows: cells.map((r) => r.map(cleanProse)) });
     } else if (line.startsWith('>')) {
       const body = [];
@@ -257,7 +291,7 @@ async function crawl() {
     const page = queue.shift();
     if (pages.has(page)) continue;
     let text;
-    try { text = await getPage(page); } catch (e) { report.notFetched.push(String(e.message)); pages.set(page, null); continue; }
+    try { text = await getPage(page); } catch (e) { if (!(e instanceof PageGone)) throw e; report.notFetched.push(String(e.message)); pages.set(page, null); continue; }
     pages.set(page, { page, blocks: withAnchors(parseBlocks(text)), text });
     for (const m of text.matchAll(/\/looker\/docs\/reference\/((?:param|lookml)-[a-z0-9-]+)/g)) queue.push(m[1]);
   }
@@ -364,7 +398,7 @@ function finish(e) {
 
 // ---- Entries ----
 
-const report = { notFetched: [], unresolved: [], noParent: [] };
+const report = { notFetched: [], unresolved: [], noParent: [], unplaced: [] };
 const entries = {}, scopes = {};
 
 /** The entry for a reference, built once. "page@name@section" reads the name from one section only. */
@@ -519,8 +553,30 @@ scopes['*'] = any;
 // Entries nothing points at are dropped, and both maps are written in a stable order.
 const used = new Set(Object.values(scopes).flatMap((s) => Object.values(s)));
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+// What the docs define and the dictionary lacks: it needs a line in the extra file. Reported, never fatal.
+const known = new Set([...Object.keys(any), ...Object.values(entries).flatMap((e) => [e.name, ...Object.keys(e.values)])]);
+const behind = new Set([...used].map((id) => entries[id].url.split('#')[0].split('/').pop()));
+for (const [page, p] of pages) {
+  const isDashboard = /^param-lookml-dashboard-/.test(page);
+  if (isDashboard ? !EXTRA.dashboardElementTypes[page] && !behind.has(page) : /^param-/.test(page) && !behind.has(page)) report.unplaced.push(page);
+  for (const b of p.blocks) {
+    const name = b.kind === 'heading' && b.level > 1 && /^`([a-z][a-z0-9_]+)`/.exec(b.text)?.[1];
+    if (name && !known.has(name)) report.unplaced.push(page + '#' + b.anchor);
+    if (b.kind === 'table') for (const r of b.rows.slice(1)) {
+      const row = /^\[?`([a-z][a-z0-9_]+)`/.exec(r[0] || '')?.[1];
+      if (row && !known.has(row)) report.unplaced.push(page + '@' + row);
+    }
+    if (b.kind === 'code' && !isDashboard) for (const [, key] of b.text.matchAll(/^\s+([a-z][a-z_]+): *(?:["{[]|[\w+-]+(?: \{|$))/gm))
+      if (!known.has(key)) report.unplaced.push(page + '@' + key);
+  }
+}
+report.unplaced = [...new Set(report.unplaced)].filter((ref) => !NOT_PARAMETERS.test(ref)).sort();
+
 const result = {
   source: {
+    // `shape` is the version of this file's structure, `built` tells which of two copies is newer.
+    shape: SHAPE, built: new Date().toISOString(),
     title: 'Looker reference documentation, Google Cloud', url: BASE + 'lookml-quick-reference',
     licence: 'CC BY 4.0', licenceUrl: 'https://creativecommons.org/licenses/by/4.0/', retrieved: new Date(oldest).toISOString().slice(0, 10),
     changes: 'Text was shortened and reformatted, tables were turned into lists, and some entries were rewritten by hand. Code samples are under the Apache 2.0 License.',
@@ -533,5 +589,7 @@ mkdirSync(new URL('.', OUT), { recursive: true });
 const partial = new URL(OUT + '.partial');
 writeFileSync(partial, JSON.stringify(result) + '\n');
 renameSync(partial, OUT);
-console.log(JSON.stringify({ pages: pages.size, fetched, entries: used.size, bytes: statSync(OUT).size, ...report }, null, 1));
+const printed = JSON.stringify({ pages: pages.size, fetched, entries: used.size, bytes: statSync(OUT).size, ...report }, null, 1);
+if (OPTIONS.report) writeFileSync(OPTIONS.report, printed + '\n');
+console.log(printed);
 console.log(Object.entries(scopes).filter(([s]) => !s.includes(':')).map(([s, v]) => s + ' ' + Object.keys(v).length).join(', '));

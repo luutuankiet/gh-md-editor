@@ -1,0 +1,75 @@
+# Rebuilds the LookML dictionary from the public Looker docs every week and puts it on the branch `lookml-data`,
+# where installed editors download it. Nothing here touches main. The job summary lists what the docs define and
+# the dictionary lacks. The job that reads web pages has no write access; the one that can write reads no web page.
+name: lookml-data
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: lookml-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Read the Looker docs
+        run: node scripts/gen-lookml-params.mjs --out build-lookml/parameters.json --report build-lookml/report.json
+      - name: Get the published copy
+        run: |
+          found=0
+          git ls-remote --exit-code origin refs/heads/lookml-data >/dev/null || found=$?
+          if [ "$found" = 0 ]; then
+            git fetch --quiet --depth 1 origin refs/heads/lookml-data
+            git show FETCH_HEAD:v1/parameters.json > build-lookml/previous.json
+          elif [ "$found" != 2 ]; then
+            exit "$found"
+          fi
+      - name: Check the new copy
+        id: check
+        run: >-
+          node scripts/check-lookml-params.mjs build-lookml/parameters.json
+          --bundled server/lookml/parameters.json --previous build-lookml/previous.json --report build-lookml/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lookml-dictionary
+          path: build-lookml/parameters.json
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lookml-dictionary
+          path: build-lookml
+      - name: Push to the data branch
+        env:
+          DATA_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-lookml-data.sh build-lookml/parameters.json "https://github.com/${GITHUB_REPOSITORY}.git"

@@ -20,6 +20,7 @@
     "lsp-custom.mjs",
     "lookml/server.mjs",
     "lookml/lookml.mjs",
+    "lookml/dictionary.mjs",
     "lookml/parameters.json",
     "dbt/env.mjs",
     "dbt/manager.mjs",

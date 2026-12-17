@@ -133,7 +133,7 @@ try {
 } catch { /* no prebuilt for this platform — fall back below */ }
 if (!rgBin && onPath('rg')) rgBin = 'rg';
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { accessSync, existsSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -4530,6 +4530,10 @@ async function apiExerciseGrade(req, res) {
 //   lookup       where the local command is looked for, in order:
 //                'node_modules' (<folder>/node_modules/.bin) and 'path'
 //   download     what runs when nothing is local, only after the user agrees
+//   bundled      a server that ships in this package: its file, relative to
+//                this one, run with the node that runs the IDE. Replaces bin,
+//                args, lookup and download, so it is always available. The
+//                file must be listed under `files` in package.json
 //   sections     the settings sections the server reads, for the settings UI
 //   defaults     settings tree merged under the user's own
 //   derive(ctx)  settings computed per start: ctx = {shared, folderAbs,
@@ -4891,6 +4895,19 @@ const LSP_KINDS = {
     sections: ['perlnavigator'],
     defaults: {},
   },
+  // Hover only, from a dictionary of every LookML parameter. See
+  // docs/architecture/language-servers.md for how the dictionary is made.
+  lookml: {
+    label: 'LookML',
+    language: 'lookml',
+    languages: ['lookml'],
+    extensions: { lkml: 'lookml', lookml: 'lookml' },
+    filenames: {},
+    globs: {},
+    bundled: 'lookml/server.mjs',
+    sections: [],
+    defaults: {},
+  },
 };
 
 // --- JSON and YAML schemas -----------------------------------------------------
@@ -5090,7 +5107,7 @@ function lspKindsPublic() {
       sections: k.sections,
       download: k.download ? { via: k.download.via, command: lspCommandLine(k.download.bin, k.download.args) } : null,
       // PATH only; a project's node_modules copy is found at start.
-      onPath: !!findOnPath(k.bin),
+      onPath: !!(k.bundled || findOnPath(k.bin)),
       install: k.install ?? null,
       explicitOnly: !!k.explicitOnly,
       marker: k.marker ?? null,
@@ -5847,6 +5864,10 @@ function binMajorVersion(bin) {
 // The spec's lookup order (default <folder>/node_modules/.bin, then PATH).
 // null when nothing qualifies.
 async function lspResolveLocal(spec, folderAbs) {
+  if (spec.bundled) {
+    const file = path.join(__dirname, spec.bundled);
+    return existsSync(file) ? { cmd: process.execPath, args: [file], via: 'bundled' } : null;
+  }
   const candidates = [];
   for (const where of spec.lookup ?? ['node_modules', 'path']) {
     if (where === 'node_modules') {
@@ -6408,6 +6429,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
   const spec = LSP_KINDS[kind];
   let resolved = await lspResolveLocal(spec, folderAbs);
   if (!resolved) {
+    if (spec.bundled) return { error: `${spec.bundled} is missing from this install of gh-md-editor; reinstall it` };
     if (!spec.download) {
       return {
         error: spec.install
@@ -6469,8 +6491,9 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     via: resolved.via,
     allowDownload: !!allowDownload,
     // Basename only: the entry goes to the browser, and a resolved binary's
-    // full path would expose the host's home directory layout.
-    command: lspCommandLine(path.basename(resolved.cmd), args),
+    // full path would expose the host's home directory layout. A bundled
+    // server's file is shown relative to this package for the same reason.
+    command: lspCommandLine(path.basename(resolved.cmd), spec.bundled ? [spec.bundled, ...args.slice(1)] : args),
     custom,
     startedAt: new Date().toISOString(),
     state: 'starting',

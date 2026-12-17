@@ -1,0 +1,1234 @@
+{
+  "dashboardElementTypes": {
+    "param-lookml-dashboard-area-chart": [
+      "looker_area"
+    ],
+    "param-lookml-dashboard-bar-chart": [
+      "looker_bar"
+    ],
+    "param-lookml-dashboard-boxplot-chart": [
+      "looker_boxplot"
+    ],
+    "param-lookml-dashboard-button": [
+      "button"
+    ],
+    "param-lookml-dashboard-choropleth-map": [
+      "looker_geo_choropleth"
+    ],
+    "param-lookml-dashboard-column-chart": [
+      "looker_column"
+    ],
+    "param-lookml-dashboard-coordinate-map": [
+      "looker_geo_coordinates"
+    ],
+    "param-lookml-dashboard-donut-multiples-chart": [
+      "looker_donut_multiples"
+    ],
+    "param-lookml-dashboard-funnel-chart": [
+      "looker_funnel"
+    ],
+    "param-lookml-dashboard-google-maps": [
+      "looker_google_map"
+    ],
+    "param-lookml-dashboard-line-chart": [
+      "looker_line"
+    ],
+    "param-lookml-dashboard-map": [
+      "looker_map"
+    ],
+    "param-lookml-dashboard-pie-chart": [
+      "looker_pie"
+    ],
+    "param-lookml-dashboard-scatter-chart": [
+      "looker_scatter"
+    ],
+    "param-lookml-dashboard-single-record-chart": [
+      "looker_single_record"
+    ],
+    "param-lookml-dashboard-single-value-chart": [
+      "single_value"
+    ],
+    "param-lookml-dashboard-table-chart-legacy": [
+      "table"
+    ],
+    "param-lookml-dashboard-table-chart": [
+      "looker_grid"
+    ],
+    "param-lookml-dashboard-text-tile": [
+      "text"
+    ],
+    "param-lookml-dashboard-timeline-chart": [
+      "looker_timeline"
+    ],
+    "param-lookml-dashboard-waterfall-chart": [
+      "looker_waterfall"
+    ]
+  },
+  "scopes": {
+    "datagroup": {
+      "names": {
+        "max_cache_age": "param-model-datagroup#max_cache_age",
+        "sql_trigger": "param-model-datagroup#sql_trigger",
+        "interval_trigger": "param-model-datagroup#interval_trigger",
+        "label": "param-model-datagroup@label",
+        "description": "param-model-datagroup@description"
+      }
+    },
+    "link": {
+      "names": {
+        "label": "param-field-link@label",
+        "url": "param-field-link@url",
+        "icon_url": "param-field-link@icon_url"
+      }
+    },
+    "action": {
+      "names": {
+        "label": "param-field-action@label",
+        "url": "param-field-action@url",
+        "icon_url": "param-field-action@icon_url",
+        "form_url": "param-field-action@form_url",
+        "param": "param-field-action@param",
+        "form_param": "param-field-action@form_param",
+        "user_attribute_param": "param-field-action@user_attribute_param"
+      }
+    },
+    "query": {
+      "names": {
+        "label": "param-explore-query@label",
+        "description": "param-explore-query@description",
+        "dimensions": "param-explore-query@dimensions",
+        "measures": "param-explore-query@measures",
+        "filters": "param-explore-query@filters",
+        "limit": "param-explore-query@limit",
+        "sorts": "param-explore-query@sorts",
+        "pivots": "param-explore-query@pivots",
+        "timezone": "param-explore-query@timezone"
+      }
+    },
+    "aggregate_table": {
+      "names": {
+        "query": "param-explore-aggregate-table#query",
+        "materialization": "param-explore-aggregate-table#materialization"
+      }
+    },
+    "materialization": {
+      "names": {
+        "datagroup_trigger": "param-explore-aggregate-table#datagroup_trigger",
+        "sql_trigger_value": "param-explore-aggregate-table#sql_trigger_value",
+        "persist_for": "param-explore-aggregate-table#persist_for",
+        "cluster_keys": "param-explore-aggregate-table#cluster_keys",
+        "distribution": "param-explore-aggregate-table#distribution",
+        "distribution_style": "param-explore-aggregate-table#distribution_style",
+        "indexes": "param-explore-aggregate-table#indexes",
+        "partition_keys": "param-explore-aggregate-table#partition_keys",
+        "publish_as_db_view": "param-explore-aggregate-table#publish_as_db_view",
+        "sortkeys": "param-explore-aggregate-table#sortkeys",
+        "increment_key": "param-explore-aggregate-table#increment_key",
+        "increment_offset": "param-explore-aggregate-table#increment_offset"
+      }
+    },
+    "explore_source": {
+      "names": {
+        "column": "param-view-explore-source@column",
+        "derived_column": "param-view-explore-source@derived_column",
+        "bind_filters": "param-view-explore-source@bind_filters",
+        "bind_all_filters": "param-view-explore-source@bind_all_filters",
+        "dev_filters": "param-view-explore-source@dev_filters",
+        "expression_custom_filter": "param-view-explore-source@expression_custom_filter",
+        "filters": "param-view-explore-source@filters",
+        "limit": "param-view-explore-source@limit",
+        "sorts": "param-view-explore-source@sorts",
+        "timezone": "param-view-explore-source@timezone"
+      }
+    },
+    "test": {
+      "names": {
+        "explore_source": "param-model-test#explore_source",
+        "assert": "param-model-test#assert"
+      }
+    },
+    "case": {
+      "names": {
+        "when": "param-field-case@when",
+        "else": "param-field-case@else"
+      }
+    },
+    "when": {
+      "names": {
+        "sql": "param-field-case@sql",
+        "label": "param-field-case@label"
+      }
+    },
+    "map_layer": {
+      "names": {
+        "file": "param-model-map-layer@file",
+        "url": "param-model-map-layer@url",
+        "format": "param-model-map-layer@format",
+        "label": "param-model-map-layer@label",
+        "feature_key": "param-model-map-layer@feature_key",
+        "projection": "param-model-map-layer@projection",
+        "property_key": "param-model-map-layer@property_key",
+        "property_label_key": "param-model-map-layer@property_label_key",
+        "extents_json_url": "param-model-map-layer@extents_json_url",
+        "min_zoom_level": "param-model-map-layer@min_zoom_level",
+        "max_zoom_level": "param-model-map-layer@max_zoom_level"
+      }
+    },
+    "constant": {
+      "names": {
+        "export": "param-manifest-constant#export",
+        "value": "written:constant.value"
+      }
+    },
+    "remote_dependency": {
+      "names": {
+        "url": "param-manifest-remote-dependency#url",
+        "ref": "param-manifest-remote-dependency#ref",
+        "override_constant": "param-manifest-remote-dependency#override_constant"
+      }
+    },
+    "application": {
+      "names": {
+        "label": "param-manifest-application#label",
+        "url": "param-manifest-application#url",
+        "file": "param-manifest-application#file",
+        "sri_hash": "param-manifest-application#sri_hash",
+        "mount_points": "param-manifest-application#mount_points",
+        "entitlements": "param-manifest-application#entitlements"
+      }
+    },
+    "mount_points": {
+      "names": {
+        "dashboard_vis": "param-manifest-application@dashboard_vis",
+        "dashboard_tile": "param-manifest-application@dashboard_tile",
+        "standalone": "param-manifest-application@standalone"
+      }
+    },
+    "entitlements": {
+      "names": {
+        "local_storage": "param-manifest-application@local_storage",
+        "navigation": "param-manifest-application@navigation",
+        "new_window": "param-manifest-application@new_window",
+        "new_window_external_urls": "param-manifest-application@new_window_external_urls",
+        "use_form_submit": "param-manifest-application@use_form_submit",
+        "use_embeds": "param-manifest-application@use_embeds",
+        "use_downloads": "param-manifest-application@use_downloads",
+        "use_iframes": "param-manifest-application@use_iframes",
+        "use_clipboard": "param-manifest-application@use_clipboard",
+        "core_api_methods": "param-manifest-application@core_api_methods",
+        "external_api_urls": "param-manifest-application@external_api_urls",
+        "oauth2_urls": "param-manifest-application@oauth2_urls",
+        "global_user_attributes": "param-manifest-application@global_user_attributes",
+        "scoped_user_attributes": "param-manifest-application@scoped_user_attributes"
+      }
+    },
+    "visualization": {
+      "names": {
+        "id": "param-manifest-visualization@id",
+        "label": "param-manifest-visualization@label",
+        "url": "param-manifest-visualization@url",
+        "sri_hash": "param-manifest-visualization@sri_hash",
+        "dependencies": "param-manifest-visualization@dependencies",
+        "file": "param-manifest-visualization@file"
+      }
+    },
+    "agent": {
+      "names": {
+        "advanced_analytics": "param-agent#advanced_analytics",
+        "description": "param-agent#description",
+        "instructions": "param-agent#instructions",
+        "is_dashboard_agent": "param-agent#is_dashboard_agent",
+        "show_debuginfo": "param-agent#show_debuginfo",
+        "show_thinking": "param-agent#show_thinking"
+      }
+    },
+    "derived_analytic_model": {
+      "names": {
+        "sql": "param-view-derived-analytic-model#sql",
+        "sql_create": "param-view-derived-analytic-model#sql_create",
+        "create_process": "param-view-derived-analytic-model#create_process",
+        "publish_as_db_analytic_model": "param-view-derived-analytic-model#publish_as_db_analytic_model",
+        "model_source": "param-view-derived-analytic-model#model_source"
+      }
+    },
+    "model": {
+      "names": {
+        "include": "param-model-include",
+        "test": "param-model-test",
+        "scoping": "param-model-scoping=scoping",
+        "template": "param-model-template=template"
+      }
+    },
+    "explore": {
+      "names": {
+        "unless": "written:conditionally_filter.unless",
+        "final": "lookml-refinements#using_final_yes_to_prevent_further_refinements=final",
+        "sql_preamble": "written:explore.sql_preamble",
+        "access_filter_fields": "param-explore@access_filter_fields"
+      }
+    },
+    "view": {
+      "names": {
+        "final": "lookml-refinements#using_final_yes_to_prevent_further_refinements=final"
+      }
+    },
+    "derived_table": {
+      "names": {
+        "distribution": "param-view-distribution",
+        "distribution_style": "param-view-distribution-style",
+        "sortkeys": "param-view-sortkeys",
+        "indexes": "param-view-indexes",
+        "increment_key": "param-view-increment-key",
+        "increment_offset": "param-view-increment-offset",
+        "publish_as_db_view": "param-view-publish-as-db-view",
+        "cluster_keys": "param-view-cluster-keys",
+        "partition_keys": "param-view-partition-keys",
+        "materialized_view": "param-view-materialized-view",
+        "interval_trigger": "param-view-interval-trigger",
+        "table_compression": "param-view-table-compression",
+        "table_format": "param-view-table-format",
+        "distkey": "param-view-distkey=distkey"
+      }
+    },
+    "dimension": {
+      "names": {
+        "type": "written:dimension.type",
+        "sql_start": "written:dimension,dimension_group.sql_start",
+        "sql_end": "written:dimension,dimension_group.sql_end",
+        "tiers": "written:dimension.tiers",
+        "bins": "written:dimension.bins",
+        "style": "param-dimension-filter-parameter-types#style",
+        "alpha_sort": "param-field-case#choosing_the_sort_order_of_labels_with_alpha_sort=alpha_sort",
+        "start_location_field": "written:dimension.start_location_field",
+        "end_location_field": "written:dimension.end_location_field",
+        "units": "written:dimension.units",
+        "sql_latitude": "written:dimension.sql_latitude",
+        "sql_longitude": "written:dimension.sql_longitude",
+        "decimals": "param-field-decimals",
+        "format": "param-field-format=format"
+      }
+    },
+    "dimension_group": {
+      "names": {
+        "type": "written:dimension_group.type",
+        "timeframes": "written:dimension_group.timeframes",
+        "intervals": "written:dimension_group.intervals",
+        "sql_start": "written:dimension,dimension_group.sql_start",
+        "sql_end": "written:dimension,dimension_group.sql_end",
+        "custom_timeframes": "param-field-dimension-group#custom_timeframes",
+        "based_on_calendar": "param-field-dimension-group#based_on_calendar"
+      }
+    },
+    "filter": {
+      "names": {
+        "type": "written:filter.type"
+      }
+    },
+    "parameter": {
+      "names": {
+        "type": "written:parameter.type",
+        "allowed_value": "param-field-parameter#specifying_allowed_values=allowed_value"
+      }
+    },
+    "measure": {
+      "names": {
+        "type": "written:measure.type",
+        "percentile": "written:measure.percentile",
+        "list_field": "written:measure.list_field",
+        "decimals": "param-field-decimals",
+        "based_on": "period-over-period#based_on",
+        "based_on_time": "period-over-period#based_on_time",
+        "kind": "period-over-period#kind",
+        "period": "period-over-period#period",
+        "custom_calendar_period": "period-over-period#custom_calendar_period",
+        "value_to_date": "period-over-period#value_to_date",
+        "format": "param-field-format=format"
+      }
+    },
+    "allowed_value": {
+      "names": {
+        "label": "written:allowed_value.label",
+        "value": "written:allowed_value.value"
+      }
+    },
+    "access_filter": {
+      "names": {
+        "field": "written:access_filter.field",
+        "user_attribute": "written:access_filter.user_attribute"
+      }
+    },
+    "access_grant": {
+      "names": {
+        "user_attribute": "written:access_grant.user_attribute",
+        "allowed_values": "written:access_grant.allowed_values"
+      }
+    },
+    "always_filter": {
+      "names": {
+        "filters": "written:always_filter.filters"
+      }
+    },
+    "conditionally_filter": {
+      "names": {
+        "filters": "written:conditionally_filter.filters",
+        "unless": "written:conditionally_filter.unless"
+      }
+    },
+    "named_value_format": {
+      "names": {
+        "value_format": "written:named_value_format.value_format",
+        "strict_value_format": "param-model-named-value-format#strict_value_format_overrides_the_number_format_user_attribute"
+      }
+    },
+    "create_process": {
+      "names": {
+        "sql_step": "written:create_process.sql_step"
+      }
+    },
+    "column": {
+      "names": {
+        "field": "written:column.field"
+      }
+    },
+    "derived_column": {
+      "names": {
+        "sql": "written:derived_column.sql"
+      }
+    },
+    "bind_filters": {
+      "names": {
+        "from_field": "written:bind_filters.from_field",
+        "to_field": "written:bind_filters.to_field"
+      }
+    },
+    "assert": {
+      "names": {
+        "expression": "written:assert.expression"
+      }
+    },
+    "set": {
+      "names": {
+        "fields": "written:set.fields"
+      }
+    },
+    "param": {
+      "names": {
+        "name": "written:param.name",
+        "value": "written:param.value"
+      }
+    },
+    "user_attribute_param": {
+      "names": {
+        "user_attribute": "written:user_attribute_param.user_attribute",
+        "name": "written:user_attribute_param.name"
+      }
+    },
+    "form_param": {
+      "names": {
+        "name": "param-field-action@name@form_options",
+        "type": "param-field-action@type@form_options",
+        "label": "param-field-action@label@form_options",
+        "description": "param-field-action@description@form_options",
+        "required": "param-field-action@required@form_options",
+        "default": "param-field-action@default@form_options",
+        "option": "param-field-action@option@form_options"
+      }
+    },
+    "option": {
+      "names": {
+        "name": "written:option.name",
+        "label": "written:option.label"
+      }
+    },
+    "override_constant": {
+      "names": {
+        "value": "written:override_constant.value"
+      }
+    },
+    "local_dependency": {
+      "names": {
+        "project": "written:local_dependency.project",
+        "override_constant": "param-manifest-remote-dependency#override_constant"
+      }
+    },
+    "localization_settings": {
+      "names": {
+        "default_locale": "written:localization_settings.default_locale",
+        "localization_level": "written:localization_settings.localization_level",
+        "import_locale_defs": "written:localization_settings.import_locale_defs"
+      }
+    },
+    "dashboard": {
+      "names": {
+        "dashboard": "param-lookml-dashboard#dashboard",
+        "preferred_viewer": "param-lookml-dashboard#preferred_viewer_deprecated=preferred_viewer",
+        "title": "param-lookml-dashboard#title_for_dashboard=title",
+        "description": "param-lookml-dashboard#description_for_dashboard=description",
+        "enable_viz_full_screen": "param-lookml-dashboard#enable_viz_full_screen",
+        "enabled_dashboard_agents": "param-lookml-dashboard#enabled_dashboard_agents",
+        "default_dashboard_agent": "param-lookml-dashboard#default_dashboard_agent",
+        "extends": "param-lookml-dashboard#extends",
+        "extension": "param-lookml-dashboard#extension",
+        "layout": "param-lookml-dashboard#layout",
+        "tabs": "param-lookml-dashboard#tabs",
+        "rows": "param-lookml-dashboard#rows",
+        "tile_size": "param-lookml-dashboard#tile_size",
+        "width": "param-lookml-dashboard#width",
+        "refresh": "param-lookml-dashboard#refresh",
+        "auto_run": "param-lookml-dashboard#auto_run",
+        "crossfilter_enabled": "param-lookml-dashboard#crossfilter_enabled",
+        "filters_bar_collapsed": "param-lookml-dashboard#filters_bar_collapsed",
+        "filters_location_top": "param-lookml-dashboard#filters_location_top",
+        "filters": "param-lookml-dashboard#filters",
+        "embed_style": "param-lookml-dashboard#embed_style",
+        "elements": "param-lookml-dashboard#elements_2=elements"
+      }
+    },
+    "dashboard/tabs": {
+      "names": {
+        "tab_name": "param-lookml-dashboard#tab_name"
+      }
+    },
+    "dashboard/rows": {
+      "names": {
+        "elements": "param-lookml-dashboard#elements",
+        "height": "param-lookml-dashboard#height"
+      }
+    },
+    "dashboard/filters": {
+      "names": {
+        "title": "param-lookml-dashboard#title_for_filters=title",
+        "name": "param-lookml-dashboard#name",
+        "default_value": "param-lookml-dashboard#default_value",
+        "allow_multiple_values": "param-lookml-dashboard#allow_multiple_values",
+        "required": "param-lookml-dashboard#required",
+        "ui_config": "param-lookml-dashboard#ui_config",
+        "model": "param-lookml-dashboard#model",
+        "explore": "param-lookml-dashboard#explore",
+        "field": "param-lookml-dashboard#field",
+        "listens_to_filters": "param-lookml-dashboard#listens_to_filters",
+        "vis_filter": "param-lookml-dashboard#vis_filter",
+        "type": "param-lookml-dashboard#type=type"
+      }
+    },
+    "dashboard/filters/ui_config": {
+      "names": {
+        "type": "param-lookml-dashboard#type_2=type",
+        "display": "param-lookml-dashboard#display",
+        "options": "param-lookml-dashboard#options"
+      }
+    },
+    "dashboard/embed_style": {
+      "names": {
+        "background_color": "param-lookml-dashboard#background_color",
+        "show_title": "param-lookml-dashboard#show_title",
+        "title_color": "param-lookml-dashboard#title_color",
+        "show_filters_bar": "param-lookml-dashboard#show_filters_bar",
+        "tile_background_color": "param-lookml-dashboard#tile_background_color",
+        "tile_text_color": "param-lookml-dashboard#tile_text_color"
+      }
+    },
+    "dashboard/elements": {
+      "names": {
+        "group": "param-lookml-dashboard#group",
+        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+      }
+    },
+    "calendar_definition": {
+      "names": {
+        "reference_date": "param-view-calendar-definition#reference_date",
+        "timeframe_mapping": "param-view-calendar-definition#timeframe_mapping",
+        "timeframe_ordinal_mapping": "param-view-calendar-definition#timeframe_ordinal_mapping",
+        "previous_ordinal_mapping": "param-view-calendar-definition#previous_ordinal_mapping"
+      }
+    },
+    "timeframe_mapping": {
+      "names": {
+        "custom_date": "param-field-dimension-group@custom_date@custom_timeframes",
+        "custom_day_num": "param-field-dimension-group@custom_day_num@custom_timeframes",
+        "custom_period": "param-field-dimension-group@custom_period@custom_timeframes",
+        "custom_period_num": "param-field-dimension-group@custom_period_num@custom_timeframes",
+        "custom_quarter": "param-field-dimension-group@custom_quarter@custom_timeframes",
+        "custom_quarter_num": "param-field-dimension-group@custom_quarter_num@custom_timeframes",
+        "custom_season": "param-field-dimension-group@custom_season@custom_timeframes",
+        "custom_season_num": "param-field-dimension-group@custom_season_num@custom_timeframes",
+        "custom_week": "param-field-dimension-group@custom_week@custom_timeframes",
+        "custom_week_of_year": "param-field-dimension-group@custom_week_of_year@custom_timeframes",
+        "custom_year": "param-field-dimension-group@custom_year@custom_timeframes",
+        "custom_year_num": "param-field-dimension-group@custom_year_num@custom_timeframes"
+      }
+    },
+    "timeframe_ordinal_mapping": {
+      "names": {
+        "custom_date": "param-field-dimension-group@custom_date@custom_timeframes",
+        "custom_day_num": "param-field-dimension-group@custom_day_num@custom_timeframes",
+        "custom_period": "param-field-dimension-group@custom_period@custom_timeframes",
+        "custom_period_num": "param-field-dimension-group@custom_period_num@custom_timeframes",
+        "custom_quarter": "param-field-dimension-group@custom_quarter@custom_timeframes",
+        "custom_quarter_num": "param-field-dimension-group@custom_quarter_num@custom_timeframes",
+        "custom_season": "param-field-dimension-group@custom_season@custom_timeframes",
+        "custom_season_num": "param-field-dimension-group@custom_season_num@custom_timeframes",
+        "custom_week": "param-field-dimension-group@custom_week@custom_timeframes",
+        "custom_week_of_year": "param-field-dimension-group@custom_week_of_year@custom_timeframes",
+        "custom_year": "param-field-dimension-group@custom_year@custom_timeframes",
+        "custom_year_num": "param-field-dimension-group@custom_year_num@custom_timeframes"
+      }
+    },
+    "previous_ordinal_mapping": {
+      "names": {
+        "custom_date": "param-field-dimension-group@custom_date@custom_timeframes",
+        "custom_day_num": "param-field-dimension-group@custom_day_num@custom_timeframes",
+        "custom_period": "param-field-dimension-group@custom_period@custom_timeframes",
+        "custom_period_num": "param-field-dimension-group@custom_period_num@custom_timeframes",
+        "custom_quarter": "param-field-dimension-group@custom_quarter@custom_timeframes",
+        "custom_quarter_num": "param-field-dimension-group@custom_quarter_num@custom_timeframes",
+        "custom_season": "param-field-dimension-group@custom_season@custom_timeframes",
+        "custom_season_num": "param-field-dimension-group@custom_season_num@custom_timeframes",
+        "custom_week": "param-field-dimension-group@custom_week@custom_timeframes",
+        "custom_week_of_year": "param-field-dimension-group@custom_week_of_year@custom_timeframes",
+        "custom_year": "param-field-dimension-group@custom_year@custom_timeframes",
+        "custom_year_num": "param-field-dimension-group@custom_year_num@custom_timeframes"
+      }
+    },
+    "join": {
+      "names": {
+        "sql": "param-explore-join-sql=sql"
+      }
+    },
+    "dashboard/elements:looker_scatter": {
+      "names": {
+        "quadrant_properties": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+      }
+    },
+    "dashboard/elements/quadrant_properties": {
+      "names": {
+        "color": "written:quadrant_properties.color",
+        "label": "written:quadrant_properties.label"
+      }
+    },
+    "dashboard/elements/merged_queries": {
+      "names": {
+        "model": "param-lookml-dashboard-table-chart#model",
+        "explore": "param-lookml-dashboard-table-chart#explore",
+        "fields": "param-lookml-dashboard-table-chart#fields",
+        "sorts": "param-lookml-dashboard-table-chart#sorts",
+        "limit": "param-lookml-dashboard-table-chart#limit",
+        "column_limit": "param-lookml-dashboard-table-chart#column_limit",
+        "filters": "param-lookml-dashboard-table-chart#filters",
+        "listen": "param-lookml-dashboard-table-chart#listen",
+        "query_timezone": "param-lookml-dashboard-table-chart#query_timezone",
+        "join_fields": "written:merged_queries.join_fields"
+      }
+    },
+    "dashboard/elements/analysis_config/forecasting": {
+      "like": [
+        "dashboard/elements/analysis_config"
+      ],
+      "drop": [
+        "forecasting"
+      ],
+      "names": {}
+    },
+    "dashboard/elements/series_value_format": {
+      "names": {
+        "format_string": "written:series_value_format.format_string"
+      }
+    },
+    "dashboard/elements/series_cell_visualizations/palette": {
+      "names": {
+        "palette_id": "written:cell_palette.palette_id",
+        "collection_id": "written:cell_palette.collection_id",
+        "custom_colors": "written:cell_palette.custom_colors"
+      }
+    },
+    "dashboard/elements/color_application": {
+      "names": {
+        "collection_id": "written:color_application.collection_id",
+        "palette_id": "written:color_application.palette_id",
+        "options": "written:color_application.options"
+      }
+    },
+    "dashboard/elements/color_application/options": {
+      "names": {
+        "steps": "param-lookml-dashboard-table-chart@steps@color_application_2",
+        "mirror": "param-lookml-dashboard-table-chart@mirror@color_application_2",
+        "constraints": "param-lookml-dashboard-table-chart@constraints@color_application_2",
+        "reverse": "param-lookml-dashboard-table-chart@reverse@color_application_2"
+      }
+    },
+    "dashboard/elements/conditional_formatting/color_application": {
+      "names": {
+        "collection_id": "written:color_application.collection_id",
+        "palette_id": "written:color_application.palette_id",
+        "options": "written:color_application.options"
+      }
+    },
+    "dashboard/elements/conditional_formatting/color_application/options": {
+      "names": {
+        "steps": "param-lookml-dashboard-table-chart@steps@color_application_2",
+        "mirror": "param-lookml-dashboard-table-chart@mirror@color_application_2",
+        "constraints": "param-lookml-dashboard-table-chart@constraints@color_application_2",
+        "reverse": "param-lookml-dashboard-table-chart@reverse@color_application_2"
+      }
+    },
+    "dashboard/elements/reference_lines": {
+      "names": {
+        "value": "written:reference_lines.value",
+        "label": "written:reference_lines.label",
+        "color": "written:reference_lines.color"
+      }
+    },
+    "dashboard/filters/ui_config/options": {
+      "names": {
+        "min": "param-lookml-dashboard@min",
+        "max": "param-lookml-dashboard@max"
+      }
+    },
+    "dashboard/elements/merged_queries/join_fields": {
+      "names": {
+        "field_name": "written:merged_queries.join_fields.field_name",
+        "source_field_name": "written:merged_queries.join_fields.source_field_name"
+      }
+    },
+    "dashboard/elements/dynamic_fields": {
+      "names": {
+        "category": "written:dynamic_fields.category"
+      }
+    },
+    "dashboard/elements/dynamic_fields/args": {
+      "names": {
+        "label": "written:dynamic_fields.args.label",
+        "filter": "written:dynamic_fields.args.filter"
+      }
+    },
+    "dashboard/elements/map_plot_mode": {
+      "drop": [
+        "points",
+        "automagic_heatmap",
+        "heatmap",
+        "lines",
+        "areas"
+      ]
+    },
+    "dashboard/elements/custom_quadrant_value_y": {
+      "drop": [
+        "quadrant_properties"
+      ]
+    }
+  },
+  "values": {
+    "param-explore-join-relationship": [
+      "headings:param-explore-join-relationship#definition"
+    ],
+    "param-explore-join-type": [
+      "headings:param-explore-join-type",
+      {
+        "left_outer": "All rows from the Explore are included, and data from the joined view is brought in, if available. You may know it from SQL as a `LEFT JOIN`. It is the default and the most common join type in Looker."
+      },
+      {
+        "full_outer": "All rows from the Explore and the joined view are included, even if there is no corresponding data from the other view. You may know it from SQL as a `FULL OUTER JOIN`. Not supported in MySQL."
+      }
+    ],
+    "param-manifest-constant#export": [
+      "listed:param-manifest-constant#export"
+    ],
+    "written:dimension.type": [
+      "listed:param-dimension-filter-parameter-types#type_definitions|D",
+      "listed:param-dimension-filter-parameter-types#available_time-based_types",
+      "listed:param-dimension-filter-parameter-types#available_duration_types",
+      {
+        "date_fiscal_month_num": "Integer number of the fiscal month of the underlying datetime"
+      }
+    ],
+    "written:filter.type": [
+      "listed:param-dimension-filter-parameter-types#type_definitions|F"
+    ],
+    "written:parameter.type": [
+      "listed:param-dimension-filter-parameter-types#type_definitions|P"
+    ],
+    "written:dimension_group.type": [
+      "listed:param-dimension-filter-parameter-types#type_definitions|DG",
+      {
+        "custom_calendar": "Creates a set of time-based dimensions from a custom calendar table in your database. `based_on_calendar` names the view that models the calendar."
+      }
+    ],
+    "written:measure.type": [
+      "listed:param-measure-types#list_of_type_definitions",
+      "headings:param-measure-types"
+    ],
+    "written:dimension_group.timeframes": [
+      "listed:param-field-dimension-group#timeframe_options"
+    ],
+    "written:dimension_group.intervals": [
+      "listed:param-field-dimension-group#interval_options"
+    ],
+    "param-field-dimension-group#custom_timeframes": [
+      "listed:param-field-dimension-group#custom_timeframes"
+    ],
+    "param-dimension-filter-parameter-types#style": [
+      "headings:param-dimension-filter-parameter-types#style"
+    ],
+    "param-lookml-dashboard#type=type": [
+      "headings:param-lookml-dashboard#type"
+    ],
+    "param-lookml-dashboard#type_2=type": [
+      "listed:param-lookml-dashboard#type_2"
+    ],
+    "param-lookml-dashboard-google-maps#map_plot_mode": [
+      "headings:param-lookml-dashboard-google-maps#map_plot_mode"
+    ],
+    "param-lookml-dashboard-map#map_plot_mode": [
+      "headings:param-lookml-dashboard-map#map_plot_mode"
+    ],
+    "param-field-value-format-name": [
+      "examples:param-field-value-format-name"
+    ],
+    "param-lookml-dashboard#preferred_viewer_deprecated=preferred_viewer": [
+      {
+        "dashboards-next": "Looker's default dashboard experience, as opposed to a legacy dashboard."
+      }
+    ]
+  },
+  "valuesOnly": {
+    "param-explore-join-type": [
+      "left_outer",
+      "full_outer",
+      "inner",
+      "cross"
+    ]
+  },
+  "entries": {
+    "written:dimension.type": {
+      "definition": "Sets the data type of the dimension, which decides how Looker builds its SQL, how it is formatted and which filter options it offers.\n\n`bin` and `tier` need `bins` or `tiers`, `distance` needs `start_location_field` and `end_location_field`, and `location` needs `sql_latitude` and `sql_longitude`.\n\nSingle time types such as `date_week` and single duration types such as `duration_day` also work on a dimension, but a `dimension_group` is the usual choice.\n\nWeeks start on Monday unless the model sets `week_start_day`. The fiscal types work only when the model sets `fiscal_month_offset`.",
+      "accepts": "A dimension type",
+      "usage": "dimension: field_name {\n  type: number\n  sql: ${TABLE}.column_name ;;\n}",
+      "url": "param-dimension-filter-parameter-types#type_definitions"
+    },
+    "written:dimension_group.type": {
+      "definition": "Chooses what the group creates. `time` makes one dimension per timeframe, `duration` makes one dimension per interval between `sql_start` and `sql_end`, and `custom_calendar` makes timeframes from a custom calendar view.",
+      "accepts": "`time`, `duration` or `custom_calendar`",
+      "usage": "dimension_group: created {\n  type: time\n  timeframes: [date, week, month]\n  sql: ${TABLE}.created_at ;;\n}",
+      "url": "param-field-dimension-group#definition"
+    },
+    "written:filter.type": {
+      "definition": "Sets the data type of the filter-only field, which decides the filter options a user sees.",
+      "accepts": "A filter type",
+      "usage": "filter: filter_name {\n  type: string\n}",
+      "url": "param-dimension-filter-parameter-types#type_definitions"
+    },
+    "written:parameter.type": {
+      "definition": "Sets the data type of the value a user enters in the parameter. `unquoted` is for values that are inserted directly into SQL without quotes.",
+      "accepts": "A parameter type",
+      "usage": "parameter: parameter_name {\n  type: unquoted\n  allowed_value: { label: \"Total\" value: \"total\" }\n}",
+      "url": "param-dimension-filter-parameter-types#type_definitions"
+    },
+    "written:measure.type": {
+      "definition": "Sets the kind of calculation the measure does. Aggregate types such as `sum` and `count` aggregate rows. Non-aggregate types such as `number`, `string`, `date` and `yesno` work on other measures or on SQL that is already aggregated. Post-SQL types such as `running_total` are calculated after the query has run.",
+      "accepts": "A measure type",
+      "usage": "measure: total_sales {\n  type: sum\n  sql: ${sale_price} ;;\n}",
+      "url": "param-measure-types#list_of_type_definitions"
+    },
+    "written:dimension_group.timeframes": {
+      "definition": "Lists the time dimensions to create for a group of `type: time`. Each one becomes a field named `group_timeframe`, for example `created_date`.\n\nIf `timeframes` is left out, every timeframe is added to the group.\n\nWeeks start on Monday unless the model sets `week_start_day`, which does not affect `week_of_year`. The fiscal timeframes work only when the model sets `fiscal_month_offset`.",
+      "accepts": "A list of timeframe names in square brackets",
+      "usage": "dimension_group: created {\n  type: time\n  timeframes: [raw, date, week, month, year]\n  sql: ${TABLE}.created_at ;;\n}",
+      "url": "param-field-dimension-group#timeframe_options"
+    },
+    "written:dimension_group.intervals": {
+      "definition": "Lists the units of time difference to create for a group of `type: duration`. Each one becomes its own dimension.\n\nIf `intervals` is left out, the group includes every possible interval.",
+      "accepts": "A list of interval names in square brackets",
+      "usage": "dimension_group: enrolled {\n  type: duration\n  intervals: [day, week, month]\n  sql_start: ${TABLE}.enrollment_date ;;\n  sql_end: ${TABLE}.graduation_date ;;\n}",
+      "url": "param-field-dimension-group#interval_options"
+    },
+    "written:dimension,dimension_group.sql_start": {
+      "definition": "Gives the start time of a duration, for a dimension group of `type: duration` or a single duration dimension.\n\nIt takes any valid SQL expression that holds a timestamp, datetime, date, epoch or yyyymmdd value. It can be:\n\n- a reference to a `raw` timeframe of a `type: time` dimension group\n- a reference to a dimension of `type: date_raw`\n- a SQL expression that is a timestamp\n- a LookML field reference that uses `::datetime` or `::date`",
+      "accepts": "A SQL expression",
+      "usage": "sql_start: ${created_raw} ;;\nsql_end: ${shipped_raw} ;;",
+      "url": "param-field-dimension-group#defining_the_start_and_end_of_a_duration"
+    },
+    "written:dimension,dimension_group.sql_end": {
+      "definition": "Gives the end time of a duration, for a dimension group of `type: duration` or a single duration dimension.\n\nIt takes any valid SQL expression that holds a timestamp, datetime, date, epoch or yyyymmdd value. It can be:\n\n- a reference to a `raw` timeframe of a `type: time` dimension group\n- a reference to a dimension of `type: date_raw`\n- a SQL expression that is a timestamp\n- a LookML field reference that uses `::datetime` or `::date`",
+      "accepts": "A SQL expression",
+      "usage": "sql_start: ${created_raw} ;;\nsql_end: ${shipped_raw} ;;",
+      "url": "param-field-dimension-group#defining_the_start_and_end_of_a_duration"
+    },
+    "written:dimension.tiers": {
+      "definition": "Lists the numbers that split a numeric dimension of `type: tier` into ranges. Use `style` to change how the ranges appear in Looker.\n\n`type: bin` with `bins` and `type: tier` with `tiers` are interchangeable.",
+      "accepts": "A list of numbers in square brackets",
+      "usage": "dimension: age_tier {\n  type: tier\n  tiers: [0, 10, 20, 30, 40]\n  style: integer\n  sql: ${age} ;;\n}",
+      "url": "param-dimension-filter-parameter-types#tier"
+    },
+    "written:dimension.bins": {
+      "definition": "Lists the numbers that split a numeric dimension of `type: bin` into ranges. Use `style` to change how the ranges appear in Looker.\n\n`type: bin` with `bins` and `type: tier` with `tiers` are interchangeable.",
+      "accepts": "A list of numbers in square brackets",
+      "usage": "dimension: age_bin {\n  type: bin\n  bins: [0, 10, 20, 30, 40]\n  style: integer\n  sql: ${age} ;;\n}",
+      "url": "param-dimension-filter-parameter-types#bin"
+    },
+    "written:dimension.start_location_field": {
+      "definition": "Names the `type: location` dimension that is the start point of a `type: distance` dimension. The distance is the most direct path between the two points. A distance dimension has no `sql` parameter.",
+      "accepts": "A reference to a dimension of `type: location`",
+      "usage": "dimension: distance_to_pickup {\n  type: distance\n  start_location_field: customer.home_location\n  end_location_field: rental.pickup_location\n  units: miles\n}",
+      "url": "param-dimension-filter-parameter-types#distance"
+    },
+    "written:dimension.end_location_field": {
+      "definition": "Names the `type: location` dimension that is the end point of a `type: distance` dimension. The distance is the most direct path between the two points. A distance dimension has no `sql` parameter.",
+      "accepts": "A reference to a dimension of `type: location`",
+      "usage": "dimension: distance_to_pickup {\n  type: distance\n  start_location_field: customer.home_location\n  end_location_field: rental.pickup_location\n  units: miles\n}",
+      "url": "param-dimension-filter-parameter-types#distance"
+    },
+    "written:dimension.units": {
+      "definition": "Sets the unit of a `type: distance` dimension.",
+      "accepts": "One of the listed units",
+      "usage": "dimension: distance_to_pickup {\n  type: distance\n  start_location_field: customer.home_location\n  end_location_field: rental.pickup_location\n  units: miles\n}",
+      "values": {
+        "feet": "",
+        "kilometers": "",
+        "meters": "",
+        "miles": "",
+        "nautical_miles": "",
+        "yards": ""
+      },
+      "url": "param-dimension-filter-parameter-types#distance"
+    },
+    "written:dimension.sql_latitude": {
+      "definition": "Gives the latitude of a `type: location` dimension. The location can be plotted on a Map or Static Map (Points) visualization, or used in a `type: distance` dimension.",
+      "accepts": "A SQL expression",
+      "usage": "dimension: store_location {\n  type: location\n  sql_latitude: ${store_latitude} ;;\n  sql_longitude: ${store_longitude} ;;\n}",
+      "url": "param-dimension-filter-parameter-types#location"
+    },
+    "written:dimension.sql_longitude": {
+      "definition": "Gives the longitude of a `type: location` dimension. The location can be plotted on a Map or Static Map (Points) visualization, or used in a `type: distance` dimension.",
+      "accepts": "A SQL expression",
+      "usage": "dimension: store_location {\n  type: location\n  sql_latitude: ${store_latitude} ;;\n  sql_longitude: ${store_longitude} ;;\n}",
+      "url": "param-dimension-filter-parameter-types#location"
+    },
+    "written:measure.percentile": {
+      "definition": "Sets which percentile a measure of `type: percentile` or `type: percentile_distinct` returns, meaning the percent of the data that should be below the returned value. `percentile: 75` returns the value at the 75th percentile.",
+      "accepts": "A number",
+      "usage": "measure: test_scores_75th_percentile {\n  type: percentile\n  percentile: 75\n  sql: ${TABLE}.test_scores ;;\n}",
+      "url": "param-measure-types#percentile"
+    },
+    "written:measure.list_field": {
+      "definition": "Names the dimension whose distinct values a measure of `type: list` collects. A list measure does not need a `sql` parameter.",
+      "accepts": "A dimension name",
+      "usage": "measure: name_list {\n  type: list\n  list_field: name\n}",
+      "url": "param-measure-types#list"
+    },
+    "written:allowed_value.label": {
+      "definition": "The friendly name a user sees and picks in the filter. The matching `value` is what is passed on.",
+      "accepts": "A string",
+      "usage": "allowed_value: {\n  label: \"Less than 500\"\n  value: \"< 500\"\n}",
+      "url": "param-field-parameter#specifying_allowed_values"
+    },
+    "written:allowed_value.value": {
+      "definition": "The value that is used when a user picks the matching `label`.",
+      "accepts": "A string",
+      "usage": "allowed_value: {\n  label: \"Less than 500\"\n  value: \"< 500\"\n}",
+      "url": "param-field-parameter#specifying_allowed_values"
+    },
+    "written:access_filter.field": {
+      "definition": "The field whose values are restricted for each user.",
+      "accepts": "A LookML field name, as `view_name.field_name`",
+      "usage": "access_filter: {\n  field: orders.region\n  user_attribute: allowed_region\n}",
+      "url": "param-explore-access-filter"
+    },
+    "written:access_filter.user_attribute": {
+      "definition": "The user attribute that holds the values the user is allowed to see in `field`. Every user of the Explore needs a value for it. A user with no value gets an error when they open the Explore.",
+      "accepts": "A user attribute name",
+      "usage": "access_filter: {\n  field: orders.region\n  user_attribute: allowed_region\n}",
+      "url": "param-explore-access-filter"
+    },
+    "written:access_grant.user_attribute": {
+      "definition": "The user attribute that decides who gets the grant. A user gets access when their value for it is one of the `allowed_values`.",
+      "accepts": "A user attribute name",
+      "usage": "access_grant: can_view_financial_data {\n  user_attribute: department\n  allowed_values: [\"finance\", \"executive\"]\n}",
+      "url": "param-model-access-grant"
+    },
+    "written:access_grant.allowed_values": {
+      "definition": "The user attribute values that give access. Only users assigned one of them get the grant.\n\nThe values must match the user attribute values exactly.",
+      "accepts": "A list of strings in square brackets",
+      "usage": "access_grant: can_view_financial_data {\n  user_attribute: department\n  allowed_values: [\"finance\", \"executive\"]\n}",
+      "url": "param-model-access-grant#definition"
+    },
+    "written:always_filter.filters": {
+      "definition": "The filters shown to every user of the Explore, with their default values. Users cannot remove a filter, but they can change its value or condition. They can also clear all its values, which has the same effect as removing it. To restrict data in a way users cannot change, use `sql_always_where` or `access_filter`.",
+      "accepts": "Field names with Looker filter expressions, in square brackets",
+      "usage": "always_filter: {\n  filters: [orders.created_date: \"last 7 days\"]\n}",
+      "url": "param-explore-always-filter"
+    },
+    "written:conditionally_filter.filters": {
+      "definition": "The default filters that apply unless the user filters on at least one field named in `unless`. Users can change the default value.",
+      "accepts": "Field names with Looker filter expressions, in square brackets",
+      "usage": "conditionally_filter: {\n  filters: [orders.created_date: \"7 days\"]\n  unless: [orders.id, customers.name]\n}",
+      "url": "param-explore-conditionally-filter"
+    },
+    "written:conditionally_filter.unless": {
+      "definition": "The fields that lift the default filters. Once a user filters on at least one of them, the filters in `conditionally_filter` can be removed.",
+      "accepts": "A list of field names in square brackets",
+      "usage": "conditionally_filter: {\n  filters: [orders.created_date: \"7 days\"]\n  unless: [orders.id, customers.name]\n}",
+      "url": "param-explore-conditionally-filter"
+    },
+    "written:named_value_format.value_format": {
+      "definition": "The Excel-style formatting string that this named format stands for. Some special characters, such as international currency symbols, must be enclosed in double quotes.",
+      "accepts": "An Excel-style formatting string",
+      "usage": "named_value_format: euro_in_thousands {\n  value_format: \"0.000,\\\" K\\\"\"\n}",
+      "url": "param-model-named-value-format"
+    },
+    "written:create_process.sql_step": {
+      "definition": "One SQL statement of the process that builds the persistent derived table. The steps run in the order they are listed, and you write the full `CREATE` statements yourself. Use a step for an index as well.",
+      "accepts": "A SQL statement",
+      "usage": "create_process: {\n  sql_step:\n    CREATE TABLE ${SQL_TABLE_NAME} (\n      customer_id int(11)\n    ) ;;\n}",
+      "url": "param-view-create-process"
+    },
+    "written:column.field": {
+      "definition": "The Explore field that this column of the native derived table is taken from.",
+      "accepts": "A field name, as `view_name.field_name`",
+      "usage": "column: cust_id {\n  field: orders.customer_id\n}",
+      "url": "param-view-explore-source"
+    },
+    "written:derived_column.sql": {
+      "definition": "The expression for the column, written in terms of the inner columns. Aggregate SQL expressions do not work here, because there is no SQL grouping at this step.",
+      "accepts": "A SQL expression",
+      "usage": "derived_column: average_item_price {\n  sql: order_amount / item_qty ;;\n}",
+      "url": "param-view-explore-source"
+    },
+    "written:bind_filters.from_field": {
+      "definition": "The field whose filter is passed into the native derived table at runtime. It is a field defined in the native derived table view, or one accessible in the Explore that the table is joined to.\n\nA native derived table that uses `bind_filters` cannot be a persistent derived table (PDT).",
+      "accepts": "A field name, as `view_name.field_name`",
+      "usage": "bind_filters: {\n  from_field: users.created_date\n  to_field: orders.created_date\n}",
+      "url": "param-view-explore-source#bind_filters_example"
+    },
+    "written:bind_filters.to_field": {
+      "definition": "The field in the `explore_source` that receives the filter from `from_field`.",
+      "accepts": "A field name, as `view_name.field_name`",
+      "usage": "bind_filters: {\n  from_field: users.created_date\n  to_field: orders.created_date\n}",
+      "url": "param-view-explore-source#bind_filters_example"
+    },
+    "written:assert.expression": {
+      "definition": "A Looker expression that gives a `yesno` result. It is run on every row of the test query.\n\nFields must be fully scoped, as `view_name.field_name`. The table calculations dialog is a handy place to try the syntax.",
+      "accepts": "A Looker expression",
+      "usage": "assert: revenue_is_expected_value {\n  expression: ${orders.total_revenue} = 626000 ;;\n}",
+      "url": "param-model-test#assert"
+    },
+    "written:set.fields": {
+      "definition": "The fields that belong to the set. The set can then be reused wherever a field list is accepted.\n\nAdd `*` to the name of another set to include its fields, as in `set_name*`. Put `-` in front of a field to exclude it.",
+      "accepts": "A list of field or set names in square brackets",
+      "usage": "set: set_name {\n  fields: [field_one, field_two]\n}",
+      "url": "param-view-set"
+    },
+    "written:param.name": {
+      "definition": "Name of a parameter to pass to the receiving server.",
+      "accepts": "A string",
+      "url": "param-field-action"
+    },
+    "written:param.value": {
+      "definition": "Value of a parameter to pass to the receiving server. Do not put credentials or other private data here; pass those as a user attribute with `user_attribute_param`.",
+      "accepts": "A string",
+      "url": "param-field-action"
+    },
+    "written:user_attribute_param.user_attribute": {
+      "definition": "The name of the user attribute in Looker.",
+      "accepts": "A user attribute name",
+      "url": "param-field-action"
+    },
+    "written:user_attribute_param.name": {
+      "definition": "The name of the attribute as it should appear in the JSON payload.",
+      "accepts": "A string",
+      "url": "param-field-action"
+    },
+    "written:option.name": {
+      "definition": "Name of the form value as it will appear in the JSON payload.",
+      "accepts": "A string",
+      "url": "param-field-action#form_options"
+    },
+    "written:option.label": {
+      "definition": "Label of the choice as users see it in the drop-down list.",
+      "accepts": "A string",
+      "url": "param-field-action#form_options"
+    },
+    "written:constant.value": {
+      "definition": "The text of the constant. Use it elsewhere in the project as `@{constant_name}`. A project that imports this one can change the value only when `export` is `override_optional` or `override_required`.",
+      "accepts": "A string",
+      "usage": "constant: city {\n  value: \"Okayama\"\n}",
+      "url": "param-manifest-constant"
+    },
+    "written:override_constant.value": {
+      "definition": "The new value for a constant that is defined in the imported project. It works only when that constant has `export` set to `override_optional` or `override_required`.",
+      "accepts": "A string",
+      "usage": "local_dependency: {\n  project: \"other_project\"\n  override_constant: constant_name {\n    value: \"string value\"\n  }\n}",
+      "url": "param-manifest-local-dependency"
+    },
+    "written:local_dependency.project": {
+      "definition": "The name of the other LookML project on this Looker instance whose files you want to use.",
+      "accepts": "A project name",
+      "usage": "local_dependency: {\n  project: \"other_project\"\n}",
+      "url": "param-manifest-local-dependency"
+    },
+    "written:localization_settings.default_locale": {
+      "definition": "The default locale strings file, which defines the strings in your model that are localized.\n\nEnter the exact file name without its extension. It is case-sensitive. For a file named `en.strings.json`, write `default_locale: en`.",
+      "accepts": "The name of a locale strings file, without the extension",
+      "usage": "localization_settings: {\n  default_locale: en\n  localization_level: permissive\n}",
+      "url": "param-manifest-localization-settings#definition"
+    },
+    "written:localization_settings.localization_level": {
+      "definition": "Sets whether strings with no translation are allowed in your model.",
+      "accepts": "`strict` or `permissive`",
+      "usage": "localization_settings: {\n  default_locale: en\n  localization_level: permissive\n}",
+      "values": {
+        "strict": "The Looker IDE returns a LookML validation error for labels or descriptions that are not defined in the default locale strings file.",
+        "permissive": "Labels and descriptions that are not defined in the default locale strings file are allowed."
+      },
+      "url": "param-manifest-localization-settings#definition"
+    },
+    "written:localization_settings.import_locale_defs": {
+      "definition": "Sets whether locale definitions from imported projects are combined with those of the importing project.",
+      "accepts": "Boolean (`yes` or `no`)",
+      "default": "`no`",
+      "values": {
+        "yes": "Combine the locale definitions of imported projects with those of the importing project.",
+        "no": "Ignore locale definitions from imported projects."
+      },
+      "url": "param-manifest-localization-settings#definition"
+    },
+    "written:explore.sql_preamble": {
+      "definition": "The Explore reference lists this parameter in its syntax outline as taking a SQL statement, but gives no further description.",
+      "accepts": "A SQL statement",
+      "usage": "explore: explore_name {\n  sql_preamble: SQL STATEMENT ;;\n}",
+      "url": "param-explore"
+    },
+    "written:quadrant_properties.color": {
+      "definition": "The background color of this quadrant. Set it under the number of the quadrant, from `'0'` (first) to `'3'` (fourth).",
+      "accepts": "A color, such as `'#EDEDED'`",
+      "url": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+    },
+    "written:quadrant_properties.label": {
+      "definition": "The label shown to users for this quadrant. Set it under the number of the quadrant, from `'0'` (first) to `'3'` (fourth).",
+      "accepts": "A string",
+      "url": "param-lookml-dashboard-scatter-chart#quadrant_properties"
+    },
+    "written:merged_queries.join_fields": {
+      "definition": "Specifies how the results of this source query are merged with the first query. Each item pairs a `field_name` with a `source_field_name`.",
+      "accepts": "A list of `field_name` and `source_field_name` pairs",
+      "url": "param-lookml-dashboard-table-chart#merged_queries"
+    },
+    "written:series_value_format.format_string": {
+      "definition": "Defines the format for the series, using Excel-style formatting. The formatting is the same as in the `value_format` LookML parameter.",
+      "accepts": "An Excel-style format string, such as `\"$#,##0.00\"`",
+      "url": "param-lookml-dashboard-table-chart#series_value_format"
+    },
+    "written:cell_palette.palette_id": {
+      "definition": "Together with `collection_id`, applies the colors of a specific palette to the bar visualizations. Use the ID of a sequential or diverging palette.",
+      "url": "param-lookml-dashboard-table-chart#palette"
+    },
+    "written:cell_palette.collection_id": {
+      "definition": "Together with `palette_id`, applies the colors of a specific palette to the bar visualizations.",
+      "url": "param-lookml-dashboard-table-chart#palette"
+    },
+    "written:cell_palette.custom_colors": {
+      "definition": "Sets two to five custom colors to use for the bars. It is the alternative to `palette_id` and `collection_id`.",
+      "accepts": "A list of two to five colors",
+      "url": "param-lookml-dashboard-table-chart#palette"
+    },
+    "written:color_application.collection_id": {
+      "definition": "The ID of the color collection to apply. It is used together with `palette_id`. To find the ID, choose the colors in the UI and generate the LookML.",
+      "accepts": "A color collection ID",
+      "url": "param-lookml-dashboard-table-chart#color_application_2"
+    },
+    "written:color_application.palette_id": {
+      "definition": "The ID of the color palette to apply. It is used together with `collection_id`. To find the ID, choose the colors in the UI and generate the LookML.",
+      "accepts": "A color palette ID",
+      "url": "param-lookml-dashboard-table-chart#color_application_2"
+    },
+    "written:color_application.options": {
+      "definition": "Adjusts how the palette is applied, with the child parameters `steps`, `mirror`, `constraints` and `reverse`. In a conditional formatting rule it can be used when `type` is `along a scale...`.",
+      "url": "param-lookml-dashboard-table-chart#color_application_2"
+    },
+    "written:reference_lines.value": {
+      "definition": "Where to draw the reference. This is the only required field of a reference line.\n\n- One number or calculation name draws a line. The calculations are `median`, `mean`, `max`, `min`, `deviation` and `variance`, and are based on the dataset returned from the query, not your entire dataset.\n- An array of two values is treated as the bounds of a range, and the area between them is shaded.\n- An array of three values is a line with errors: the error below, the value of the line, then the error above.",
+      "accepts": "A number, a calculation name, or an array of two or three of them",
+      "url": "param-lookml-dashboard-reference-line"
+    },
+    "written:reference_lines.label": {
+      "definition": "The label of the reference line or area, such as `Sales Goal`.",
+      "accepts": "A string",
+      "url": "param-lookml-dashboard-reference-line"
+    },
+    "written:reference_lines.color": {
+      "definition": "The color of the reference line or area, such as `crimson`.",
+      "accepts": "A color",
+      "url": "param-lookml-dashboard-reference-line"
+    },
+    "written:merged_queries.join_fields.field_name": {
+      "definition": "One half of a merge rule: a field of this source query, written as `view_name.field_name`. Its values are matched with the values of the `source_field_name` next to it.",
+      "accepts": "A field name, as `view_name.field_name`",
+      "url": "param-lookml-dashboard-table-chart#merged_queries"
+    },
+    "written:merged_queries.join_fields.source_field_name": {
+      "definition": "The other half of a merge rule: the field that the `field_name` next to it is matched with, written as `view_name.field_name`.",
+      "accepts": "A field name, as `view_name.field_name`",
+      "url": "param-lookml-dashboard-table-chart#merged_queries"
+    },
+    "written:dynamic_fields.category": {
+      "definition": "The kind of dynamic field. The reference shows it only in samples: `table_calculation` for a table calculation, and `dimension` for custom groups and custom bins.",
+      "accepts": null,
+      "url": "param-lookml-dashboard-table-chart#dynamic_fields"
+    },
+    "written:dynamic_fields.args.label": {
+      "definition": "For custom groups: the label given to the dimension values that meet the `filter` condition next to it. You can add as many `label` and `filter` conditions as you need.",
+      "accepts": "A string",
+      "url": "param-lookml-dashboard-table-chart#args_for_custom_groups"
+    },
+    "written:dynamic_fields.args.filter": {
+      "definition": "For custom groups: the condition that dimension values must meet to get the `label` next to it, for example `Oregon,Idaho,Washington`.",
+      "accepts": "A condition for values",
+      "url": "param-lookml-dashboard-table-chart#args_for_custom_groups"
+    }
+  },
+  "definitions": {
+    "param-explore-join-type": "`type` lets you describe the type of join that you want to perform. Looker typically works best with the default, `left_outer`, which is like a `LEFT JOIN` in SQL.\n\nUse the value names listed here, not the SQL names: an inner join is `type: inner`.\n\nLooker only uses the joins needed for the selected fields. To make sure another join type always restricts the rows, add the join to `always_join` on the Explore.",
+    "param-explore-join-relationship": "`relationship` lets you describe the join relationship between joined views. It's important to properly define the type of relationship in order for Looker to calculate accurate measures.\n\nThe relationship is read from the Explore (or the view named in the join) to the joined view: `many_to_one` means many rows there match one row of the joined view.\n\n`one_to_one` requires that there be no null values in the primary keys of the tables. If there are, the relationship is either `many_to_many` or `many_to_one`.",
+    "param-field-drill-fields": "`drill_fields` controls what happens when a user clicks the value of a table cell while exploring data. The user can see the individual records that make up the cell, limit the query to its value, or slice the data in a related way.\n\nIt accepts a list of fields, a list of [sets](https://docs.cloud.google.com/looker/docs/reference/param-view-set), or a combination of both.\n\n**Measures:** drilling shows the row-level data behind the measure. It works with any measure type, but generally makes most sense with `type: count` or `type: count_distinct`.\n\n**Dimensions:** drilling lets the user limit the query to the selected value, or limit it and replace the dimension with another one. Limiting the query to the value is the default behavior and does not need `drill_fields`.\n\nIf a measure uses `drill_fields`, the drill fields set [at the view level](https://docs.cloud.google.com/looker/docs/reference/param-view-drill-fields) are not applied to that measure.\n\nDrilling can be disabled when `can_filter` is used, or for the `raw` timeframe of a dimension group.\n\nThe drill overlay is sorted by the first date dimension, descending. Without one, it uses the first measure, descending; without a measure, the first added dimension, ascending."
+  },
+  "leads": {
+    "param-explore-access-filter": "`access_filter` restricts the rows of an Explore for each user, based on a user attribute. Write `field` with both the view name and the field name. A user who has no value for the attribute gets an error when they open the Explore.",
+    "period-over-period#custom_calendar_period": "`custom_calendar_period` sets the period that a period-over-period measure uses when it is based on a custom calendar.",
+    "param-explore-explore": "`explore` adds an existing view to the Looker menu of Explores.",
+    "param-view-view": "`view` describes a table of data that will be used in a Looker model: an existing database table or a derived table.",
+    "param-field-hidden": "`hidden` hides a field from the field picker, while the field stays available for modeling.",
+    "param-field-suggestions": "`suggestions` lets you hard-code the list of suggested values for a field used as a filter.",
+    "param-field-full-suggestions": "`full_suggestions` controls how Looker queries your database to provide filter suggestions for a field.",
+    "param-field-suggestable": "`suggestable` lets you disable suggestions for a field when a user filters on it in a Look or an Explore.",
+    "param-view-suggestions": "`suggestions: no` turns off filter suggestions for all the fields of a view.",
+    "param-field-approximate": "`approximate` lets you use approximate counting with measures of `type: count` and `type: count_distinct`.",
+    "param-field-bypass-suggest-restrictions": "`bypass_suggest_restrictions` lets a field show filter suggestions in Explores where `sql_always_where` or `access_filter` would restrict them.",
+    "param-field-case-sensitive": "`case_sensitive` sets whether filters on a field are case-sensitive.",
+    "param-field-convert-tz": "`convert_tz` sets whether Looker converts the time zone of a time-based field.",
+    "param-field-skip-drill-filter": "`skip_drill_filter: yes` leaves a dimension out of the filters that Looker adds when a user drills into a measure.",
+    "param-field-suggest-persist-for": "`suggest_persist_for` sets how long the filter suggestions of a field are cached.",
+    "param-field-direction": "`direction` sets whether a `percent_of_total` or `running_total` measure is calculated across the row or down the column when used with a pivot.",
+    "param-field-case#choosing_the_sort_order_of_labels_with_alpha_sort=alpha_sort": "`alpha_sort: yes` sorts the values of a `case` dimension alphabetically.",
+    "param-field-parameter#specifying_allowed_values=allowed_value": "`allowed_value` defines one label and value that a user can choose for a `parameter`.",
+    "param-model-named-value-format#strict_value_format_overrides_the_number_format_user_attribute": "`strict_value_format` sets whether a named format overrides the `number_format` user attribute.",
+    "param-model-fiscal-month-offset": "`fiscal_month_offset` declares the number of months your fiscal year is offset from the calendar year.",
+    "param-model-persist-for": "`persist_for` sets how long cached query results are used for the Explores of a model.",
+    "param-explore-persist-for": "`persist_for` sets how long cached query results are used for an Explore.",
+    "param-view-persist-for-for-derived-table": "`persist_for` sets the maximum time a persistent derived table may be used before it is regenerated.",
+    "param-view-sql-trigger-value": "`sql_trigger_value` triggers the regeneration of a persistent derived table based on a SQL statement that you provide. It needs persistent derived tables enabled in the database connection, else LookML validation shows errors. In Development Mode every derived table is treated as if it had `persist_for: 24 hours`.",
+    "param-explore-join-sql-table-name": "`sql_table_name` sets the table in your database to be queried by a join.",
+    "param-view-create-process": "`create_process` defines a list of SQL statements, run in the order listed, that create a persistent derived table (PDT).",
+    "param-view-fields-hidden-by-default": "`fields_hidden_by_default: yes` hides all fields of a view by default.",
+    "param-view-calendar-definition#previous_ordinal_mapping": "`previous_ordinal_mapping` maps the `custom_date` and `custom_week` timeframes to the dimensions that hold the previous day and previous week of a custom calendar.",
+    "param-explore-autogenerate-primary-keys": "`autogenerate_primary_keys` makes Looker generate a temporary primary key for views that do not define one.",
+    "param-manifest-new-lookml-runtime": "`new_lookml_runtime` overrides the default LookML runtime of your Looker instance for a project.",
+    "param-model-test": "`test` defines a data test that validates the logic of your model.",
+    "param-lookml-dashboard-scatter-chart#cluster_points": "`cluster_points` groups the points of a scatter chart into clusters.",
+    "param-lookml-dashboard#preferred_viewer_deprecated=preferred_viewer": "`preferred_viewer` is a deprecated parameter that chose between the default dashboard experience and a legacy dashboard.",
+    "param-explore-join-outer-only": "`outer_only` sets whether all queries for the Explore must use an outer join.",
+    "param-field-action@option@form_options": "`option` defines one choice of a form field of `type: select`.",
+    "param-field-case@else": "`else` is the label used when no `when` condition is met.",
+    "param-field-case@label": "`label` is the text shown for rows that meet the SQL condition.",
+    "param-manifest-application@dashboard_tile": "`dashboard_tile` sets whether the extension can be used as a dashboard tile.",
+    "param-manifest-application@dashboard_vis": "`dashboard_vis` sets whether the extension can be used as a visualization.",
+    "param-lookml-dashboard-waterfall-chart#color_application_and_the_positive_negative_and_total_value_bars": "`color_application` sets the colors of the positive, negative and total bars of a waterfall chart."
+  }
+}

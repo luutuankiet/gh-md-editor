@@ -69,7 +69,8 @@ function readSettings(value, where, spec, merge, problems) {
     if (parts.some((p) => !p || UNSAFE.has(p))) {
       problems.push(`${where}.settings: "${key}" is not a setting name`);
     } else if (!spec.settingsAtInit && !spec.sections?.includes(parts[0])) {
-      problems.push(`${where}.settings: "${key}" is ignored, names must start with ${(spec.sections ?? []).map((s) => `"${s}."`).join(' or ')}`);
+      const allowed = (spec.sections ?? []).map((s) => `"${s}."`).join(' or ');
+      problems.push(`${where}.settings: "${key}" is ignored, ${allowed ? `names must start with ${allowed}` : 'this server has no settings'}`);
     } else {
       tree = merge(tree, parts.reduceRight((inner, p) => ({ [p]: inner }), v));
     }

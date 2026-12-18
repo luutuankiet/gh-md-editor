@@ -127,12 +127,15 @@ export function scopeAllowed(scope, settings) {
 // Script servers alive at once. Each is a separate process of some 100 MB.
 export const SCRIPT_SERVERS_MAX = 3;
 
-// The sessions to stop so that at most the cap stays: those with no open file
-// first, then the one used longest ago. `keep` is never picked.
+// The sessions to stop so that at most the cap stays, used longest ago first.
+// Only those with no open file are ever picked: stopping one whose file is
+// open makes that tab ask for it back, which stops the next one, in a loop.
+// When every one has a file open the cap is exceeded instead. `keep` is never
+// picked.
 export function scriptServersToStop(sessions, keep) {
-  const others = sessions.filter((s) => s !== keep);
-  others.sort((a, b) => (a.openDocs().size > 0) - (b.openDocs().size > 0) || a.script.usedAt - b.script.usedAt);
-  return others.slice(0, Math.max(0, sessions.length - SCRIPT_SERVERS_MAX));
+  const idle = sessions.filter((s) => s !== keep && s.openDocs().size === 0);
+  idle.sort((a, b) => a.script.usedAt - b.script.usedAt);
+  return idle.slice(0, Math.max(0, sessions.length - SCRIPT_SERVERS_MAX));
 }
 
 // While the environment is being built every package looks missing. Those

@@ -15,7 +15,15 @@ import {
 import {
   forEachDiagnostic, linter, nextDiagnostic, openLintPanel, previousDiagnostic, setDiagnostics, type Diagnostic,
 } from '@codemirror/lint';
-import { pathForUri, type Conn } from './client';
+import { pathForUri, referenceOnly, type Conn } from './client';
+
+// The tab path of a URI the project owns: null for a file outside every root
+// and for read-only reference (a package go to definition reached in a venv
+// inside the root), which get no squiggles and are never edited.
+const ownedPath = (uri: string) => {
+  const p = pathForUri(uri);
+  return p == null || referenceOnly(p) ? null : p;
+};
 import { rebindableKeymap, label as kbLabel } from '../keybindings.svelte';
 import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRange } from './diag-store.svelte';
 import { lineHasDiagnostic } from './error-lens';
@@ -48,7 +56,7 @@ export function ruleLabel(d: LspDiagnostic): string {
 
 function pushToView(view: EditorView, serverId: string) {
   const plugin = LSPPlugin.get(view);
-  const path = plugin && pathForUri(plugin.uri);
+  const path = plugin && ownedPath(plugin.uri);
   if (!plugin || path == null) return;
   const len = plugin.syncedDoc.length;
   const at = (p: { line: number; character: number }) => {
@@ -213,6 +221,12 @@ export async function applyWorkspaceEdit(client: LSPClient, edit: WorkspaceEdit)
   } else {
     for (const [uri, edits] of Object.entries(edit.changes ?? {})) per.push([uri, edits]);
   }
+  // A file outside every root (an installed package, the stdlib) is read-only
+  // reference. Refuse the whole edit up front: applying the project half of a
+  // rename that also touches a library leaves the code calling a name the
+  // library does not have.
+  const outside = per.map(([uri]) => uri).filter((uri) => ownedPath(uri) == null);
+  if (outside.length) return { applied: false, failureReason: `it would change files outside the project: ${outside.join(', ')}` };
   const failed: string[] = [];
   for (const [uri, edits] of per) {
     const path = pathForUri(uri);
@@ -334,6 +348,8 @@ export const quickFix: Command = (view) => {
 export const renameSymbol: Command = (view) => {
   const plugin = LSPPlugin.get(view);
   if (!plugin || !plugin.client.serverCapabilities?.renameProvider) return false;
+  // A library file opened by go to definition is read-only reference.
+  if (ownedPath(plugin.uri) == null) return true;
   const word = view.state.wordAt(view.state.selection.main.head);
   if (!word) return true;
   const el = document.createElement('div');
@@ -627,7 +643,7 @@ export function lspFeatures(serverId: string): LSPClientExtension {
     },
     notificationHandlers: {
       'textDocument/publishDiagnostics': (_client, params: { uri: string; diagnostics: LspDiagnostic[] }) => {
-        const path = pathForUri(params.uri);
+        const path = ownedPath(params.uri);
         if (path != null) publish(serverId, path, params.diagnostics ?? []);
         return true;
       },

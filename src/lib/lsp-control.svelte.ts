@@ -293,6 +293,19 @@ export function ownServerFor(path: string): Promise<boolean> {
   return answer;
 }
 
+/**
+ * The server swapped an exercise's server for a new one (after a package
+ * install). Cached "a server is on the way" answers describe the old one, so
+ * they go; the client drops `replaces` before refreshing, so open tabs attach
+ * to the new server now instead of on the next poll.
+ */
+export function lspReplaced(id: string, replaces: string) {
+  scriptAsked.clear();
+  autostartTried.clear();
+  window.dispatchEvent(new CustomEvent('gmd:lsp-replaced', { detail: { id, replaces } }));
+  changed();
+}
+
 export interface LspOffer {
   kind: LspKind;
   label: string;

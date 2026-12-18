@@ -2,6 +2,8 @@
 // inert until the user's settings file turns it on, so a plain editor session
 // never opens the events socket's handlers to anything but settings changes.
 
+import { lspReplaced } from './lsp-control.svelte';
+
 export type TeachSettings = {
   'chat.enabled': boolean;
   'exercises.enabled': boolean;
@@ -37,11 +39,12 @@ export function startEvents() {
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
     ws.onopen = () => { delay = 1000; };
     ws.onmessage = (ev) => {
-      let msg: { t?: string; kind?: string; deleted?: string[] };
+      let msg: { t?: string; kind?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind } }));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'settings') void loadSettings();
+      else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
     };
     ws.onclose = () => {
       setTimeout(connect, delay);

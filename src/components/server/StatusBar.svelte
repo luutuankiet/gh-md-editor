@@ -4,7 +4,7 @@
   // that actually matters when the file is headed for a model. Every segment
   // is either a fact or a button — nothing decorative.
   import { formatTokens } from '../../lib/token-estimate';
-  import LspStatus from './LspStatus.svelte';
+  import LspStatus, { type ServingLsp } from './LspStatus.svelte';
   import ToolchainPicker from './ToolchainPicker.svelte';
   import SchemaPicker from './SchemaPicker.svelte';
   import { totals } from '../../lib/lsp/diag-store.svelte';
@@ -66,6 +66,10 @@
     // of opening the source control panel first.
     onOpenGraph?: (repo: string) => void;
   } = $props();
+
+  // The language server answering for the active file, read by the Python
+  // interpreter item so it names the environment that server really uses.
+  let lspServing = $state<ServingLsp | null>(null);
 
   let repos = $state<Repo[]>([]);
   let menuOpen = $state(false);
@@ -389,10 +393,10 @@
 
   <span class="gap"></span>
 
-  <ToolchainPicker kind="python" path={lspPath} />
+  <ToolchainPicker kind="python" path={lspPath} serving={lspServing} />
   <ToolchainPicker kind="go" path={lspPath} />
   <SchemaPicker path={lspPath} />
-  <LspStatus path={lspPath} />
+  <LspStatus path={lspPath} bind:serving={lspServing} />
 
   {#if tokens > 0}
     <span class="seg flat" title="{tokenLabel || 'Active file'} — estimate, not an exact tokenizer count">

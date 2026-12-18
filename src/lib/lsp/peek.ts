@@ -21,9 +21,9 @@ import { describeFor } from '../lang-detect';
 import { editingCore, editingKeymap, editingTheme } from '../editor-core';
 import { gutterExtensions, prefsExtensions, indentExtensions } from '../editor-prefs';
 import { shareDoc, liveText, tabOwns, saveViaTab, fromShare } from './doc-share';
-import { lspFor, languageIdFor, type Conn } from './client';
+import { isAbsPath, lspFor, languageIdFor, referenceOnly, type Conn } from './client';
 import { referencesLens } from './lens';
-import { lspDefinition, lspReferences, type LspLoc } from './actions';
+import { lspDefinition, lspReferences, PATIENT_MS, type LspLoc } from './actions';
 import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 import { dotenvCloakArmed } from '../dotenv-cloak';
 import { isDotenvFile } from '../lang-dotenv';
@@ -70,7 +70,18 @@ function openAt(path: string, line: number, word?: string, col?: [number, number
 
 function splitPath(path: string) {
   const cut = path.lastIndexOf('/');
-  return { base: cut < 0 ? path : path.slice(cut + 1), dir: cut < 0 ? '' : path.slice(0, cut) };
+  return { base: cut < 0 ? path : path.slice(cut + 1), dir: cut < 0 ? '' : shortDir(path.slice(0, cut)) };
+}
+
+// An installed package's folder is a long cache path whose head says nothing
+// (`/home/u/.cache/uv/archive-v0/<hash>/lib/python3.12/site-packages/pkg`).
+// Show it from the package-root folder on; the row's title keeps the full path.
+function shortDir(dir: string): string {
+  if (!isAbsPath(dir)) return dir;
+  const m = /(?:^|\/)((?:site-packages|dist-packages|node_modules|typeshed)(?:\/.*)?)$/.exec(dir);
+  if (m) return m[1];
+  const segs = dir.split('/').filter(Boolean);
+  return segs.length > 2 ? '…/' + segs.slice(-2).join('/') : dir;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) {
@@ -326,6 +337,9 @@ class Peek {
     this.wrapWatch.observe(this.outer.contentDOM, { attributes: true, attributeFilter: ['class'] });
   }
   private lspSeq = 0;
+  // Bumped by every go to definition inside the peek, so a slow answer for an
+  // older click is dropped.
+  private defSeq = 0;
 
   // Hover, completion and the references lens for the file in the left pane,
   // when a running server covers it.
@@ -350,8 +364,14 @@ class Peek {
   private async gotoDef(v: EditorView, pos: number, full = false) {
     const ls = this.ls;
     if (!ls) return;
-    const hit = (await lspDefinition(ls.conn, ls.uri, v, pos).catch(() => []))[0];
-    if (!hit) return;
+    // A slow server (a first ty query on a fresh environment) is waited on
+    // like the tab's own go to definition; a newer click, or the peek moving
+    // to another file, ends the wait.
+    const seq = ++this.defSeq;
+    const path = this.innerPath;
+    const current = () => seq === this.defSeq && this.innerPath === path && this.ls === ls;
+    const hit = (await lspDefinition(ls.conn, ls.uri, v, pos, { totalMs: PATIENT_MS, onSlow: current }).catch(() => []))[0];
+    if (!hit || !current()) return;
     const w = v.state.wordAt(pos);
     const end = hit.endLine === hit.line ? hit.endCol : hit.col;
     if (full) { this.openOut(hit.path, hit.line, undefined, [hit.col, end]); return; }
@@ -471,6 +491,8 @@ class Peek {
         const from = c ? Math.max(lead, c[0]) : lead;
         const to = c ? Math.max(from, c[1]) : from;
         r.append(
+          // Two hits on one line read as a duplicate row without the number.
+          el('span', 'cm-peekHitLine', String(h.line)),
           document.createTextNode(h.text.slice(lead, from)),
           el('mark', 'cm-peekHitMark', h.text.slice(from, to)),
           document.createTextNode(h.text.slice(to)),
@@ -571,7 +593,11 @@ class Peek {
 
   private innerExtensions(lang: Extension, path: string, doc: Text): Extension {
     const langId = languageIdFor(path);
+    // A library file (a uv cache, or site-packages in a venv no server's folder
+    // holds) is for reading: Mod+S must never write into an installed package.
+    const libFile = referenceOnly(path);
     return [
+      EditorState.readOnly.of(libFile),
       // Line numbers and fold arrows, as settings.json has them.
       gutterExtensions(),
       history(),
@@ -596,7 +622,7 @@ class Peek {
       Prec.highest(keymap.of([
         // As in VS Code: the first Escape closes the find box, the next the peek.
         { key: 'Escape', run: (v) => { if (searchPanelOpen(v.state)) closeSearchPanel(v); else this.close(); return true; } },
-        { key: 'Mod-s', preventDefault: true, run: () => { void this.save(path); return true; } },
+        { key: 'Mod-s', preventDefault: true, run: () => { if (!libFile) void this.save(path); return true; } },
         { key: 'F4', preventDefault: true, run: () => { this.step(1); return true; } },
         { key: 'Shift-F4', preventDefault: true, run: () => { this.step(-1); return true; } },
         { key: 'F12', preventDefault: true, run: (v) => { void this.gotoDef(v, v.state.selection.main.head, true); return true; } },
@@ -870,6 +896,7 @@ const theme = EditorView.baseTheme({
   '&light .cm-peekFile:hover, &light .cm-peekHit:hover': { backgroundColor: '#e8e8e8' },
   '&dark .cm-peekHit.sel': { backgroundColor: '#0e5a8f', color: '#ffffff' },
   '&light .cm-peekHit.sel': { backgroundColor: '#b6d6fb' },
+  '.cm-peekHitLine': { display: 'inline-block', minWidth: '2.5em', marginRight: '6px', opacity: '0.55', fontVariantNumeric: 'tabular-nums' },
   '.cm-peekHitMark': {
     backgroundColor: 'rgba(234, 92, 0, 0.33)',
     color: 'inherit',
@@ -922,8 +949,11 @@ export function definitionInGrace(asked: Promise<LspLoc | null>): () => Promise<
 // present: servers differ on the column a declaration starts at.
 export function withDefinition(locs: LspLoc[], def: LspLoc | null): LspLoc[] {
   const missing = def && !locs.some((l) => l.path === def.path && l.line === def.line);
+  // Project files first: an absolute path (a library outside the root) sorts
+  // by `/` above every project folder otherwise.
+  const outside = (l: LspLoc) => (isAbsPath(l.path) ? 1 : 0);
   return (missing ? [...locs, def] : [...locs])
-    .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
+    .sort((a, b) => outside(a) - outside(b) || a.path.localeCompare(b.path) || a.line - b.line);
 }
 
 /** Server locations as peek rows, each line read from an open editor or disk. */

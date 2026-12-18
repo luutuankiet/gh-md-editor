@@ -8,6 +8,9 @@
 
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { pushNav, registerNavCursor } from '../../lib/nav-history';
+  import { sameLanguageFamily, unguessableReason } from '../../lib/def-guess';
+  import { servedRootPath } from '../../lib/link-gestures';
   import { toClipboard } from '../../lib/clipboard';
   import { info } from '../../lib/toasts.svelte';
   import { ideLink, serverRoot, absPath, contextPayload, selectedLineSpan } from '../../lib/copy-link';
@@ -57,11 +60,12 @@
   } from '../../lib/tab-view-state.svelte';
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint';
-  import { languageIdFor, lspFor, onLspChange, type Conn } from '../../lib/lsp/client';
+  import { languageIdFor, lspFor, lspPendingFor, onLspChange, referenceOnly, type Conn } from '../../lib/lsp/client';
   import { runSaveParticipants } from '../../lib/lsp/features';
   import { codeActionsOnSave, type BeforeSave } from '../../lib/save-participants';
-  import { lspDefinition, lspReferences, LspTimeout, type LspLoc } from '../../lib/lsp/actions';
+  import { lspDefinition, lspReferences, LspTimeout, PATIENT_MS, QUICK_MS, type LspLoc } from '../../lib/lsp/actions';
   import { referencesLens } from '../../lib/lsp/lens';
+  import { defLink } from '../../lib/lsp/def-link';
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
   import { peekInline, showPeek, closePeek, hitsFromLocs, withDefinition, definitionInGrace } from '../../lib/lsp/peek';
@@ -871,7 +875,28 @@
     return first;
   }
 
-  function landOn(vw: EditorView, range: { from: number; to: number }) {
+  // A server can answer with the absolute form of a file inside the served
+  // root (a root reached through a symlink, or a URI it could not map back);
+  // that is still this buffer, not a second tab for it.
+  function isThisFile(p: string): boolean {
+    if (p === gitPath) return true;
+    const root = servedRootPath();
+    return !!root && !!gitPath && !gitPath.startsWith('/') && p === `${root}/${gitPath}`;
+  }
+
+  function caretOf(path: string, vw: EditorView): { path: string; line: number; col: number } {
+    const head = vw.state.selection.main.head;
+    const ln = vw.state.doc.lineAt(head);
+    return { path, line: ln.number, col: head - ln.from };
+  }
+
+  // `record` is false when a reveal lands a jump that arrived from another
+  // file: the shell already recorded where that jump left from, and this
+  // tab's caret is still wherever it opened (line 1 of a fresh tab), which is
+  // not a place anyone was.
+  function landOn(vw: EditorView, range: { from: number; to: number }, record = true) {
+    // A jump inside this file still counts for Go Back.
+    if (record && gitPath) pushNav(caretOf(gitPath, vw));
     vw.dispatch({
       selection: EditorSelection.single(range.from, range.to),
       effects: [
@@ -894,7 +919,9 @@
     const ls = lsp;
     if (!ls) return false;
     let locs: LspLoc[];
-    try { locs = await lspReferences(ls.conn, ls.uri, vw, pos); } catch { return false; }
+    // The click is waiting on this: the definition lookup's short budget, not
+    // the one a whole-project references search gets.
+    try { locs = await lspReferences(ls.conn, ls.uri, vw, pos, QUICK_MS); } catch { return false; }
     if (view !== vw) return true;
     const doc = vw.state.doc;
     const here = locs
@@ -946,6 +973,43 @@
     return dt ?? (dbtJinja && !gitPath.startsWith('/') ? await dbtRefFile(vw.state, pos, searchScope()) : null);
   }
 
+  // The language server's answer for go to definition and peek. A slow or
+  // starting server is waited on (up to PATIENT_MS, with a status) before the
+  // caller guesses, and a newer click ends the wait (`stale` in the result:
+  // show nothing). `note` says why there is no hit, since an empty answer, a
+  // timeout and a server still starting call for different next steps; `stop`
+  // means do not guess at all. A server attached to this file that gives no
+  // answer always stops: it knows the file, so a root-wide name match (`from`
+  // in Python landing in some markdown file) is noise, never a definition.
+  async function serverDefinition(
+    vw: EditorView, pos: number, stale: () => boolean,
+  ): Promise<{ hit: LspLoc | null; note: string; stop: boolean; stale: boolean }> {
+    const out = (hit: LspLoc | null, note = '', stop = false) => ({ hit, note, stop, stale: stale() });
+    let ls = lsp;
+    if (!ls && gitPath && lspPendingFor(gitPath)) {
+      showNotice('Waiting for the language server…', PATIENT_MS);
+      ls = await attachedLsp(PATIENT_MS, stale);
+      if (stale()) return out(null);
+      if (!ls) {
+        // A guess for Python while its server starts lands in the wrong
+        // exercise's file more often than not; say so and stop.
+        if (/\.pyi?$/i.test(gitPath)) return out(null, 'the language server is still starting, try again in a moment', true);
+        return out(null, 'language server still starting');
+      }
+    }
+    if (!ls) return out(null);
+    try {
+      const hit = (await lspDefinition(ls.conn, ls.uri, vw, pos, {
+        totalMs: PATIENT_MS,
+        onSlow: () => { if (stale()) return false; showNotice('Waiting for the language server…', PATIENT_MS); return true; },
+      }))[0] ?? null;
+      if (!stale() && notice.startsWith('Waiting for the language server')) showNotice('');
+      return out(hit, hit ? '' : 'the language server found no definition', !hit);
+    } catch (e) {
+      return out(null, e instanceof LspTimeout ? 'the language server did not answer in time' : 'the language server is not connected', true);
+    }
+  }
+
   // Resolution order, cheapest and most certain first: a declaration in this
   // very file, then the module this file imports the name from, then a
   // workspace-wide scan for anything shaped like a declaration.
@@ -963,29 +1027,29 @@
       window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path: dt.path, line: dt.line, word: dt.word ?? word } }));
       return;
     }
-    // A running language server knows; everything below is a guess. Any
-    // failure or empty answer falls through to the guesses.
-    const ls = lsp;
-    if (ls) {
-      try {
-        const hit = (await lspDefinition(ls.conn, ls.uri, vw, pos))[0];
-        if (hit) {
-          if (hit.path === gitPath) {
-            const ln = vw.state.doc.line(Math.min(hit.line, vw.state.doc.lines));
-            const from = Math.min(ln.from + hit.col, ln.to);
-            const to = hit.endLine === hit.line ? Math.min(ln.from + hit.endCol, ln.to) : from;
-            // Already on the definition: go on to the symbol's next use in
-            // this file instead, VS Code's alternativeDefinitionCommand.
-            if (from <= w.to && w.from <= Math.max(from, to) && await nextReference(vw, pos, w, word, hit)) return;
-            landOn(vw, { from, to });
-          } else {
-            window.dispatchEvent(new CustomEvent('gmd:open-request', {
-              detail: { kind: 'file', path: hit.path, line: hit.line, word },
-            }));
-          }
-          return;
-        }
-      } catch { /* fall back to the heuristics */ }
+    // A running language server knows; everything below is a guess.
+    const click = ++defClick;
+    const stale = () => click !== defClick || view !== vw;
+    const asked = await serverDefinition(vw, pos, stale);
+    if (asked.stale) return;
+    if (asked.stop) { showNotice(`No definition found for “${word}” (${asked.note})`); return; }
+    const lspNote = asked.note;
+    const hit = asked.hit;
+    if (hit) {
+      if (isThisFile(hit.path)) {
+        const ln = vw.state.doc.line(Math.min(hit.line, vw.state.doc.lines));
+        const from = Math.min(ln.from + hit.col, ln.to);
+        const to = hit.endLine === hit.line ? Math.min(ln.from + hit.endCol, ln.to) : from;
+        // Already on the definition: go on to the symbol's next use in
+        // this file instead, VS Code's alternativeDefinitionCommand.
+        if (from <= w.to && w.from <= Math.max(from, to) && await nextReference(vw, pos, w, word, hit)) return;
+        landOn(vw, { from, to });
+      } else {
+        window.dispatchEvent(new CustomEvent('gmd:open-request', {
+          detail: { kind: 'file', path: hit.path, line: hit.line, word },
+        }));
+      }
+      return;
     }
 
     const here = localDef(outlineNodes, word, vw.state, pos);
@@ -1015,6 +1079,12 @@
       } catch { /* an unreachable resolver is not a reason to give up */ }
     }
 
+    // The root-wide name search below is for names, not prose or syntax.
+    const why = unguessableReason(vw.state, pos, word);
+    if (why) {
+      showNotice(`No definition found for “${word}” (${why})`);
+      return;
+    }
     try {
       // Without the scope the server defaults to its own root, which on a root
       // holding several checkouts answers with definitions from projects that
@@ -1023,9 +1093,12 @@
         `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}${dbtJinja ? '&prefer=jinja' : ''}`,
       );
       const j = (await r.json()) as { hits?: { path: string; line: number }[]; error?: string };
-      const hits = j.hits ?? [];
+      // Only files of this file's language can define what it names.
+      const hits = (j.hits ?? []).filter((h) => sameLanguageFamily(gitPath, h.path));
       if (!hits.length) {
-        showNotice(j.error ? `Definition lookup: ${j.error}` : `No definition found for “${word}”`);
+        // Each reason reads differently: an empty answer, a timeout and a
+        // server still starting call for different next steps.
+        showNotice(j.error ? `Definition lookup: ${j.error}` : `No definition found for “${word}”${lspNote ? ` (${lspNote})` : ''}`);
         return;
       }
       window.dispatchEvent(new CustomEvent('gmd:open-request', {
@@ -1152,33 +1225,41 @@
     vw.dispatch({ effects: shareCompartment.reconfigure(p && !ro ? shareDoc(p, 'main') : []) });
   });
 
-  // Where the symbol at `pos` is defined: the server first, then a declaration
-  // in this file, then the first workspace-wide guess.
-  async function definitionTarget(vw: EditorView, pos: number): Promise<{ path: string; line: number } | null> {
+  // Where the symbol at `pos` is defined: the server first (waited on as for
+  // go to definition), then a declaration in this file, then the first
+  // workspace-wide guess. `stale` means a newer click took over; `note` is why
+  // the server gave nothing, for the "not found" notice.
+  async function definitionTarget(
+    vw: EditorView, pos: number,
+  ): Promise<{ hit: { path: string; line: number } | null; note: string; stale: boolean }> {
     const dt = await dbtTarget(vw, pos);
-    if (dt) return dt;
-    const ls = lsp;
-    if (ls) {
-      try {
-        const hit = (await lspDefinition(ls.conn, ls.uri, vw, pos))[0];
-        if (hit) return { path: hit.path, line: hit.line };
-      } catch { /* fall back */ }
-    }
+    if (dt) return { hit: dt, note: '', stale: false };
+    const click = ++defClick;
+    const stale = () => click !== defClick || view !== vw;
+    const asked = await serverDefinition(vw, pos, stale);
+    if (asked.stale) return { hit: null, note: '', stale: true };
+    if (asked.hit) return { hit: { path: asked.hit.path, line: asked.hit.line }, note: '', stale: false };
+    if (asked.stop) return { hit: null, note: `No definition found (${asked.note})`, stale: false };
+    const none = { hit: null, note: asked.note ? `No definition found (${asked.note})` : 'No definition found', stale: false };
     const w = vw.state.wordAt(pos);
-    if (!w) return null;
+    if (!w) return none;
     const word = vw.state.sliceDoc(w.from, w.to);
     const here = localDef(outlineNodes, word, vw.state, pos);
-    if (here) return { path: gitPath, line: vw.state.doc.lineAt(here.from).number };
-    if (!gitPath) return null;
+    if (here) return { hit: { path: gitPath, line: vw.state.doc.lineAt(here.from).number }, note: '', stale: false };
+    if (!gitPath) return none;
+    // Same rules as go to definition's guess: names only, same language only.
+    const why = unguessableReason(vw.state, pos, word);
+    if (why) return { hit: null, note: `No definition found for “${word}” (${why})`, stale: false };
     try {
       const r = await fetch(
         `/api/defs?name=${encodeURIComponent(word)}&path=${encodeURIComponent(searchScope())}${dbtJinja ? '&prefer=jinja' : ''}`,
       );
       const j = (await r.json()) as { hits?: { path: string; line: number }[] };
-      const h = j.hits?.[0];
-      return h ? { path: h.path, line: h.line } : null;
+      const h = j.hits?.find((x) => sameLanguageFamily(gitPath, x.path));
+      if (stale()) return { hit: null, note: '', stale: true };
+      return h ? { hit: { path: h.path, line: h.line }, note: '', stale: false } : none;
     } catch {
-      return null;
+      return none;
     }
   }
 
@@ -1189,8 +1270,10 @@
   }
 
   async function peekDefinition(vw: EditorView, pos: number) {
-    const t = await definitionTarget(vw, pos);
-    if (!t) { showNotice('No definition found'); return; }
+    const found = await definitionTarget(vw, pos);
+    if (found.stale) return;
+    const t = found.hit;
+    if (!t) { showNotice(found.note); return; }
     const w = vw.state.wordAt(pos);
     showPeek(vw, pos, {
       kind: 'def',
@@ -1320,13 +1403,31 @@
   // surfaced as a notice rather than thrown, so the chord never looks dead.
   let notice = $state('');
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function showNotice(msg: string) {
+  function showNotice(msg: string, ms = 3000) {
     notice = msg;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice = ''; }, 3000);
+    noticeTimer = setTimeout(() => { notice = ''; }, ms);
+  }
+
+  // Bumped by every go to definition / peek, so a wait for a slow server is
+  // dropped once the user has clicked somewhere else.
+  let defClick = 0;
+
+  // The tab's server once it is attached and connected (syncLsp sets `lsp`
+  // when the start lands), or null after `ms` or once `stale` says stop.
+  async function attachedLsp(ms: number, stale: () => boolean): Promise<{ conn: Conn; uri: string } | null> {
+    const until = Date.now() + ms;
+    while (Date.now() < until && !stale()) {
+      const ls = lsp;
+      if (ls?.conn.client.connected) return ls;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
   }
 
   function formatDocument(vw: EditorView): boolean {
+    // Nothing to format in a frozen buffer (a library file, a commit's copy).
+    if (vw.state.readOnly) return true;
     // A language server that formats this file wins, as in VS Code; the
     // built-in JSON formatter is the fallback when none does.
     if (formatViaServer(vw)) return true;
@@ -1566,8 +1667,10 @@
       doc: initialDoc,
       extensions: [
         // Read at creation like the document itself: a tab never changes from
-        // editable to frozen, it opens as one or the other.
-        EditorState.readOnly.of(untrack(() => readOnly)),
+        // editable to frozen, it opens as one or the other. A library file a
+        // definition jump reached is frozen here rather than through the
+        // 'readOnly' prop, which would also cut it off from its language server.
+        EditorState.readOnly.of(untrack(() => readOnly || referenceOnly(gitPath))),
         overviewRuler(rulerExtra),
         // Pinned enclosing scope headers over the top of the text. Its layer
         // stops at the scroller's client width, so the ruler stays uncovered.
@@ -1596,6 +1699,8 @@
         changePeeks,
         changePeekDecorations,
         navFlashField,
+        // Mod+hover underlines a word the server can jump to (Mod+click below).
+        defLink(() => lsp),
         // Registers this view as the file's main buffer so a peek showing the
         // same file edits the same text.
         shareCompartment.of([]),
@@ -1887,6 +1992,10 @@
       view = created;
     });
     pushOutline(created);
+    // Lets Go Back record where the caret is in this file. Read-only views
+    // (a merge pane, a commit's copy) are not places to come back to.
+    const navPath = untrack(() => (readOnly ? '' : gitPath));
+    const dropNav = navPath ? registerNavCursor(navPath, () => caretOf(navPath, created)) : null;
 
     // Opening a file should leave the caret in the editor. Without this the
     // document keeps body focus, so the first Mod-F after a click reaches the
@@ -1895,6 +2004,7 @@
     const focusFrame = requestAnimationFrame(() => created.focus());
 
     return () => {
+      dropNav?.();
       cancelAnimationFrame(focusFrame);
       cancelAnimationFrame(crumbFrame);
       if (histKey) {
@@ -2131,7 +2241,7 @@
       const last = doc.line(Math.min(Math.max(1, r.endLine), doc.lines));
       v.dispatch({ selection: EditorSelection.single(pos, last.to), effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
     } else if (found) {
-      landOn(v, found);
+      landOn(v, found, false);
     } else if (r.col) {
       // A search hit: select the match itself. Columns are UTF-16 offsets
       // into the line, the unit CodeMirror counts in.

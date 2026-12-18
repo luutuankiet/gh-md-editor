@@ -3,6 +3,7 @@
   import { startHandoffResponder } from '../lib/link-handoff';
   import { openExternal, externalHref, popupFeatures } from '../lib/open-external';
   import { IS_MAC, setServedRoot } from '../lib/link-gestures';
+  import { locOf, navBack, navForward, pushNav } from '../lib/nav-history';
   import { headingLineForAnchor } from '../lib/markdown';
   import { EditorView } from '@codemirror/view';
   import FileTree from './server/FileTree.svelte';
@@ -349,6 +350,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   const paletteId = (label: string) => 'gmd.palette.' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   registerCommands(COMMANDS.map((c) => ({ id: c.id ?? paletteId(c.label), label: c.label, run: c.id && editorOwned.has(c.id) ? undefined : c.run })));
   registerCommands([
+    { id: 'workbench.action.navigateBack', label: 'Go Back', run: () => goNav(-1) },
+    { id: 'workbench.action.navigateForward', label: 'Go Forward', run: () => goNav(1) },
     { id: 'workbench.action.files.save', label: 'File: Save', run: () => { if (activeTab) void saveTab(activeTab).then(() => window.dispatchEvent(new CustomEvent('gmd:git-refresh'))); } },
     { id: 'workbench.action.closeActiveEditor', label: 'View: Close Editor', run: () => { if (activeGroup.activePath) closeTab(activeGroup, activeGroup.activePath); } },
     { id: 'editor.action.toggleWordWrap', label: 'View: Toggle Word Wrap', run: () => { if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath); } },
@@ -1092,10 +1095,19 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     const onOpenRequest = (e: Event) => {
       const d = (e as CustomEvent).detail as
-        { kind?: string; path?: string; reuse?: boolean; line?: number; endLine?: number; word?: string; col?: [number, number] } | null;
+        { kind?: string; path?: string; reuse?: boolean; line?: number; endLine?: number; word?: string; col?: [number, number]; preview?: boolean } | null;
       if (!d?.path) return;
-      if (d.kind === 'folder') openWorkspaceIn(d.path, d.reuse ? 'same' : 'tab');
-      else void openFile(d.path, { pinned: true, line: d.line, endLine: d.endLine, word: d.word, col: d.col });
+      if (d.kind === 'folder') { openWorkspaceIn(d.path, d.reuse ? 'same' : 'tab'); return; }
+      // A server may name an in-root file by its absolute path; the short
+      // form is the tab key, so this finds the tab already open for it.
+      const path = toWorkspacePath(d.path);
+      // Remember where the jump left from, for Go Back.
+      const from = activeTab;
+      if (from && (from.kind === 'code' || from.kind === 'md') && !from.untitled && !from.path.startsWith('gmd-')) pushNav(locOf(from.path));
+      // A jump while reading code (go to definition, a reference, a peek's
+      // open, which all name the word) opens as a preview the next jump
+      // reuses, as in VS Code. Opening by name stays a deliberate, pinned act.
+      void openFile(path, { pinned: !(d.word || d.preview), line: d.line, endLine: d.endLine, word: d.word, col: d.col });
     };
     window.addEventListener('gmd:open-request', onOpenRequest);
     // An unsaved buffer holding text a panel produced (dbt Preview's "Open in editor").
@@ -2038,6 +2050,32 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     activeGroupId = home.id;
     noteRecentFile(tab.path);
   }
+
+  // Go Back / Go Forward. The tab is reopened when it was closed since; it
+  // comes back as a preview, the same way the jump first opened it.
+  function goNav(dir: -1 | 1) {
+    const cur = activeTab;
+    const here = cur && (cur.kind === 'code' || cur.kind === 'md') && !cur.untitled && !cur.path.startsWith('gmd-') ? locOf(cur.path) : null;
+    const to = dir < 0 ? navBack(here) : navForward(here);
+    if (!to) return;
+    void openFile(to.path, { pinned: false, line: to.line ?? 1, col: to.col != null ? [to.col, to.col] : undefined });
+  }
+
+  // The mouse's back and forward side buttons do the same, instead of taking
+  // the whole page back in the browser's history.
+  $effect(() => {
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (e.type === 'mouseup') goNav(e.button === 3 ? -1 : 1);
+    };
+    window.addEventListener('mousedown', onMouse, true);
+    window.addEventListener('mouseup', onMouse, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouse, true);
+      window.removeEventListener('mouseup', onMouse, true);
+    };
+  });
 
   // A file exactly as it was at a commit. Distinct from a diff tab, which
   // shows what changed, and from opening it in the tree, which gives the

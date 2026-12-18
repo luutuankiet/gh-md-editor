@@ -145,7 +145,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
-import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
+import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
@@ -5155,6 +5155,16 @@ const LSP_KEEP_IF_EMPTY = new Set([
 
 const lspServers = new Map();
 let lspSeq = 0;
+// Numbers each editor socket, so its request ids get a namespace of their own.
+let lspSockSeq = 0;
+
+// A reloaded page or a second window starts its ids from 0 again, so the
+// browser's own id cannot be what the server answers to: a late answer meant
+// for the old page would resolve the new page's request of the same number.
+// The server sees `editor<n>:<id>`; the browser gets its own id back.
+function lspServerId(sock, id) {
+  return `editor${sock.n}:${typeof id}:${id}`;
+}
 const lspWss = new WebSocketServer({ noServer: true });
 
 // --- file → language associations -------------------------------------------
@@ -5926,6 +5936,21 @@ function lspIgnoredDirs(folderAbs) {
   });
 }
 
+// The ignored folders change under a running server: a `.venv` or `tmp/`
+// made after it started would otherwise never be filtered. Listed again at
+// most this often, in the background, when the editor asks for locations;
+// that answer still uses the old list, the next ones the new.
+const LSP_IGNORED_TTL_MS = 30_000;
+function lspRefreshIgnored(s) {
+  // Script servers filter nothing; see lspStart.
+  if (s.script || s.ignoredRefresh || Date.now() - s.ignoredAt < LSP_IGNORED_TTL_MS) return;
+  s.ignoredRefresh = lspIgnoredDirs(s.folderAbs).then((dirs) => {
+    s.ignored = dirs;
+    s.ignoredAt = Date.now();
+    s.ignoredRefresh = null;
+  });
+}
+
 // An ignored folder stops being ignored for a server while the editor has a
 // file under it open: the user is working there, so that file's diagnostics
 // and the folder's navigation results are wanted. Nothing else under it is
@@ -5989,7 +6014,7 @@ function lspEntry(s) {
     status: lspStatus(s),
     progress: last ? { title: last.title ?? '', message: last.message ?? '', percentage: last.percentage ?? null }
       : s.script?.state === 'building' ? { title: `installing packages for ${s.script.name}`, message: '', percentage: null } : null,
-    ...(s.script ? { script: { name: s.script.name, state: s.script.state, error: s.script.error } } : {}),
+    ...(s.script ? { script: { name: s.script.name, state: s.script.state, error: s.script.error, python: s.script.python } } : {}),
     resolvedVia: s.via,
     command: s.command,
     startedAt: s.startedAt,
@@ -6256,8 +6281,9 @@ function lspFromServer(s, msg) {
       s.bridgePending.delete(msg.id);
       return own(msg);
     }
-    const method = s.browserPending.get(msg.id);
+    const pending = s.browserPending.get(msg.id);
     s.browserPending.delete(msg.id);
+    const method = pending?.method;
     if (method === 'initialize' && msg.result) {
       s.initResult = msg.result;
       // Only TypeScript 7 needs pulling. ty advertises diagnosticProvider
@@ -6269,10 +6295,13 @@ function lspFromServer(s, msg) {
     } else if (method === 'initialize' && msg.error) {
       lspLog(s, 'bridge', `initialize failed: ${lspShort(msg.error)}`);
     }
-    if (method && LSP_LOCATION_METHODS.has(method) && msg.result) {
+    // An answer for a socket that has since gone (or one the bridge never
+    // passed on) has nobody left to read it.
+    if (!pending || pending.sock !== s.socket) return;
+    if (LSP_LOCATION_METHODS.has(method) && msg.result) {
       msg = { ...msg, result: lspFilterLocations(s, method, msg.result) };
     }
-    return lspSendBrowser(s, msg);
+    return lspSendBrowser(s, { ...msg, id: pending.id });
   }
   // Notification.
   if (msg.method === '$/progress') {
@@ -6342,9 +6371,10 @@ function lspFromBrowser(s, sock, msg) {
     const spec = LSP_KINDS[s.kind];
     if (spec.initOptions) params.initializationOptions = lspMergePatch(params.initializationOptions ?? {}, spec.initOptions(s.settings));
     if (spec.settingsAtInit && s.custom) params.initializationOptions = lspMergePatch(params.initializationOptions ?? {}, s.custom.settings);
-    s.browserPending.set(msg.id, m);
+    const id = lspServerId(sock, msg.id);
+    s.browserPending.set(id, { sock, id: msg.id, method: m });
     s.initSent = true;
-    return lspSendServer(s, { ...msg, params });
+    return lspSendServer(s, { ...msg, id, params });
   }
   if (m === 'initialized' && sock.swallowInitialized) {
     sock.swallowInitialized = false;
@@ -6368,7 +6398,16 @@ function lspFromBrowser(s, sock, msg) {
     clearTimeout(s.pullTimers.get(uri));
     s.pullTimers.delete(uri);
   }
-  if (msg.id !== undefined && m) s.browserPending.set(msg.id, m);
+  if (msg.id !== undefined && m) {
+    if (LSP_LOCATION_METHODS.has(m)) lspRefreshIgnored(s);
+    const id = lspServerId(sock, msg.id);
+    s.browserPending.set(id, { sock, id: msg.id, method: m });
+    msg = { ...msg, id };
+  } else if (m === '$/cancelRequest' && msg.params?.id !== undefined) {
+    // The editor cancels by its own id; the server knows the request by ours.
+    const id = lspServerId(sock, msg.params.id);
+    if (s.browserPending.has(id)) msg = { ...msg, params: { ...msg.params, id } };
+  }
   lspSendServer(s, msg);
   if (m === 'textDocument/didOpen' && uri && s.diagCache.has(uri)) lspSendBrowser(s, lspHeldBack(s, s.diagCache.get(uri)));
   if (s.script && uri) {
@@ -6391,6 +6430,13 @@ function lspDetach(s, sock, code, reason) {
     s.pullTimers.delete(uri);
   }
   sock.docs.clear();
+  // Its open requests are cancelled: nobody is left to read the answers. An
+  // initialize stays, because its answer is what every later attach reuses.
+  for (const [id, p] of s.browserPending) {
+    if (p.sock !== sock || p.method === 'initialize') continue;
+    s.browserPending.delete(id);
+    lspSendServer(s, { jsonrpc: '2.0', method: '$/cancelRequest', params: { id } });
+  }
   s.socket = null;
   lspFailForwarded(s, 'the editor detached');
   lspArmIdle(s);
@@ -6500,6 +6546,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     startedAt: new Date().toISOString(),
     state: 'starting',
     ignored,
+    ignoredAt: Date.now(),
+    ignoredRefresh: null,
     settings,
     // shared.schemas feeds what the JSON server is sent besides settings.
     sharedSettings: stored.shared,
@@ -6696,8 +6744,17 @@ async function apiLspList(res, params) {
     servers: all.map((s) => ({ ...lspEntry(s), custom: customView(s.custom, custom.servers[s.kind]) })),
     customProblems: custom.problems,
     kinds: lspKindsPublic(),
-    // Which Python files the editor should ask a server of their own for.
-    scripts: { mode: settings['python.scriptEnvironments'], exercises: settings['exercises.enabled'] === true },
+    // Which Python files the editor should ask a server of their own for, and
+    // why one may have none: no ty opt-in anywhere (`consent`), or the user
+    // stopped that folder's server (`stopped`, folders as the editor names
+    // them). A file there is then served by the workspace's ty, if any, which
+    // has no exercise environment.
+    scripts: {
+      mode: settings['python.scriptEnvironments'],
+      exercises: settings['exercises.enabled'] === true,
+      consent: !!(await lspScriptConsent(ws ?? ROOT)),
+      stopped: [...lspScriptStopped].map((k) => k.split('\0')).filter(([w]) => !ws || w === ws).map(([, f]) => toClientPath(f)),
+    },
   });
 }
 
@@ -6716,6 +6773,16 @@ async function lspReadJson(req, res) {
 // path; the served root when it names none.
 function lspWorkspaceAbs(ws) {
   return resolveSafe(typeof ws === 'string' && ws ? ws : '.');
+}
+
+// Whether a file opened in the editor may get a server at all. A file reached
+// by an absolute path outside the served root (a library in the uv cache or
+// site-packages, opened from go to definition) gets none: a server started
+// for it would be rooted somewhere the user never pointed the editor at. A
+// workspace anchored outside the root still serves its own files.
+function lspServable(fileAbs, workspaceAbs) {
+  if (insideRoot(fileAbs)) return true;
+  return !!workspaceAbs && workspaceAbs !== ROOT && fileAbs.startsWith(workspaceAbs + path.sep);
 }
 
 const lspStarting = new Map(); // `${kind}\0${folderAbs}\0${workspaceAbs}` -> lspStart promise
@@ -6800,11 +6867,29 @@ async function lspScriptBuild(s) {
   Object.assign(s.script, built);
   lspLog(s, 'bridge', built.error ?? `using the environment uv built for ${s.script.name}`);
   // ty reads the environment once, at start, and ignores a later settings push,
-  // so it is replaced. The editor attaches to the new one by itself.
+  // so it is replaced. The new one starts first and the old one keeps
+  // answering until then, so a click right after the install never lands in a
+  // gap with no server at all.
   if (built.python && built.python !== python) {
+    let r;
+    try {
+      r = await lspStart(s.kind, s.folderAbs, s.allowDownload, s.workspaceAbs, scope);
+    } catch (e) {
+      r = { error: String(e?.message ?? e) };
+    }
+    if (!r.server) {
+      lspLog(s, 'bridge', `could not start a server with the new environment, keeping this one: ${r.error ?? `needs download: ${r.command}`}`);
+      return;
+    }
+    // Told to go, or a newer header took over, while the new one started.
+    if (s.script.scope !== scope || s.stopRequested || s.state === 'exited') {
+      void lspStop(r.server);
+      return;
+    }
+    lspLog(r.server, 'bridge', `replaces ${s.id}, which started before the packages were installed`);
     void lspStop(s);
-    const r = await lspEnsure(s.kind, s.folderAbs, s.allowDownload, s.workspaceAbs, scope);
-    if (r.server) lspLog(r.server, 'bridge', `replaces ${s.id}, which started before the packages were installed`);
+    // The editor would otherwise only notice on its next retry, seconds later.
+    broadcastEvent({ t: 'lsp', reason: 'replaced', id: r.server.id, replaces: s.id });
     return;
   }
   // No environment: what was held back is all there is to say.
@@ -6838,9 +6923,16 @@ async function lspScriptStart(scope, workspaceAbs, allowDownload) {
   if (!r.server) return r;
   if (r.server.script) r.server.script.usedAt = Date.now();
   const live = [...lspServers.values()].filter((s) => s.script && s.state !== 'exited' && s.state !== 'stopping');
-  for (const s of scriptServersToStop(live, r.server)) {
+  const stop = scriptServersToStop(live, r.server);
+  for (const s of stop) {
     lspLog(s, 'bridge', 'stopped to make room for another script; opening its file starts it again');
     void lspStop(s);
+  }
+  const left = live.length - stop.length;
+  if (left > SCRIPT_SERVERS_MAX && r.server.script && r.server.script.overCap !== left) {
+    // Logged once per count, not on every file switch.
+    r.server.script.overCap = left;
+    lspLog(r.server, 'bridge', `${left} script servers are running, over the usual ${SCRIPT_SERVERS_MAX}: each has a file open, so none is stopped`);
   }
   return r;
 }
@@ -6865,12 +6957,20 @@ async function lspScriptFileSaved(abs) {
   }
 }
 
-function lspRemember(workspaceAbs, kind, folderAbs, allowDownload) {
+// `exercises` marks the one entry that stands for every exercise: it is the
+// opt-in for their own servers, never a folder to start a plain server in.
+function lspRemember(workspaceAbs, kind, folderAbs, allowDownload, exercises = false) {
   return lspUpdateSettings(workspaceAbs, (cur) => {
     const rest = cur.autoStart.filter((a) => !(a.kind === kind && a.folder === folderAbs));
-    cur.autoStart = [...rest, { kind, folder: folderAbs, allowDownload: !!allowDownload }];
+    cur.autoStart = [...rest, { kind, folder: folderAbs, allowDownload: !!allowDownload, ...(exercises ? { exercises: true } : {}) }];
     return cur;
   });
+}
+
+// Entries remembered before the mark existed are told apart by their folder:
+// ty at teaching-exercises/ itself was only ever remembered for an exercise.
+function lspExercisesEntry(a) {
+  return a.exercises === true || (a.kind === 'ty' && path.basename(a.folder) === 'teaching-exercises');
 }
 
 function lspForget(workspaceAbs, kind, folderAbs) {
@@ -6915,7 +7015,7 @@ async function apiLspStart(req, res) {
   if (typeof body.workspace === 'string') {
     try {
       // One entry for all exercises, not one per exercise ever opened.
-      await lspRemember(workspaceAbs, kind, scope ? path.dirname(path.dirname(folderAbs)) : folderAbs, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx');
+      await lspRemember(workspaceAbs, kind, scope ? path.dirname(path.dirname(folderAbs)) : folderAbs, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx', !!scope);
     } catch (e) {
       lspLog(r.server, 'bridge', `could not remember this server for the workspace: ${e.message}`);
     }
@@ -7027,6 +7127,7 @@ async function apiLspAutostart(req, res) {
   const workspaceAbs = lspWorkspaceAbs(body.workspace);
   const fileAbs = typeof body.path === 'string' && body.path ? resolveSafe(body.path) : null;
   if (!workspaceAbs || !fileAbs) return sendJson(res, 400, { error: 'workspace and path are required' });
+  if (!lspServable(fileAbs, workspaceAbs)) return sendJson(res, 200, { started: [], errors: [] });
   const settings = await lspReadSettings(workspaceAbs);
   const started = [];
   const errors = [];
@@ -7044,6 +7145,10 @@ async function apiLspAutostart(req, res) {
     if (!Object.hasOwn(LSP_KINDS, a.kind)) continue;
     // The file has its own server, or just lost it to the user's stop.
     if (scope && a.kind === 'ty') continue;
+    // Exercises get their own servers, above; a file there with none (a
+    // topic-level script, or exercises turned off) must not get a plain ty
+    // rooted at teaching-exercises/ instead.
+    if (lspExercisesEntry(a)) continue;
     const spec = LSP_KINDS[a.kind];
     if (!lspLanguageIdFor(spec, fileAbs)) continue;
     if (fileAbs !== a.folder && !fileAbs.startsWith(a.folder + path.sep)) continue;
@@ -7069,6 +7174,7 @@ async function apiLspOffer(res, rel, ws) {
   // A server without a marker starts in the workspace the file is opened
   // from, not the served root, so it never reaches into sibling projects.
   const wsAbs = lspWorkspaceAbs(ws);
+  if (!lspServable(fileAbs, wsAbs)) return sendJson(res, 200, { offers: [] });
   const home = wsAbs && (fileAbs === wsAbs || fileAbs.startsWith(wsAbs + path.sep)) ? wsAbs : ROOT;
   const scope = await lspScriptScope(fileAbs);
   const offers = [];
@@ -7173,7 +7279,7 @@ async function apiLspSettingsPatch(req, res) {
       if (!a || !Object.hasOwn(LSP_KINDS, a.kind)) return sendJson(res, 400, { error: `unknown kind in autoStart: ${a?.kind}` });
       const folderAbs = resolveSafe(typeof a.folder === 'string' && a.folder ? a.folder : '.');
       if (!folderAbs) return sendJson(res, 400, { error: `autoStart folder is outside the served root: ${a.folder}` });
-      autoStart.push({ kind: a.kind, folder: folderAbs, allowDownload: !!a.allowDownload });
+      autoStart.push({ kind: a.kind, folder: folderAbs, allowDownload: !!a.allowDownload, ...(a.exercises === true ? { exercises: true } : {}) });
     }
   }
   try {
@@ -7602,7 +7708,7 @@ lspWss.on('connection', (ws, req) => {
     return;
   }
   if (s.socket) lspDetach(s, s.socket, 4000, 'replaced by a newer attach');
-  const sock = { ws, docs: new Set(), swallowInitialized: false };
+  const sock = { n: ++lspSockSeq, ws, docs: new Set(), swallowInitialized: false };
   s.socket = sock;
   clearTimeout(s.idleTimer);
   s.idleTimer = null;

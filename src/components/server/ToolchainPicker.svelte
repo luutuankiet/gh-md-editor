@@ -47,9 +47,22 @@
 <script lang="ts">
   import { currentWorkspace } from '../../lib/lsp-control.svelte';
   import PathBrowser from './PathBrowser.svelte';
+  import type { ServingLsp } from './LspStatus.svelte';
 
   // Root-relative path of the active code editor; '' when none.
-  let { path, kind }: { path: string; kind: ToolchainKind } = $props();
+  let { path, kind, serving = null }: { path: string; kind: ToolchainKind; serving?: ServingLsp | null } = $props();
+
+  // An exercise's own ty runs on the uv environment built from the script's
+  // inline metadata, not on the workspace interpreter this picker sets, so
+  // naming the workspace venv there would describe a server that is not the
+  // one answering. Show that environment instead, read-only.
+  let scriptEnv = $derived(kind === 'python' && serving?.kind === 'ty' && serving.script ? serving.script : null);
+  let scriptEnvText = $derived(scriptEnv ? `uv env (${scriptEnv.name || 'script'})` : '');
+  let scriptEnvTitle = $derived(
+    scriptEnv
+      ? `${serving?.library ? 'This library file is served read-only by the exercise\'s language server. ' : ''}The language server for this exercise uses its own uv environment${scriptEnv.python ? `:\n${scriptEnv.python}` : ''}\nbuilt from the inline metadata of ${scriptEnv.name || 'the exercise script'} (${scriptEnv.state}), not the workspace interpreter.`
+      : '',
+  );
 
   type Candidate = { path: string; display: string; version: string; name: string; kind: string; label: string };
   type View = {
@@ -173,7 +186,9 @@
   );
 </script>
 
-{#if applies && view}
+{#if applies && scriptEnv}
+  <span class="seg" title={scriptEnvTitle}>{scriptEnvText}</span>
+{:else if applies && view}
   <button type="button" class="seg" class:warn={!!view.warning} title={statusTitle} onclick={show}>
     {#if view.warning}<span class="warn-icon" aria-hidden="true"><i class="codicon codicon-warning ci-inline" aria-hidden="true"></i></span>{/if}
     <span>{statusText}</span>

@@ -109,6 +109,14 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'mod+down', command: 'gmd.panel.shrink', when: 'panelFocus' },
   { key: 'mod+k mod+s', command: 'workbench.action.openGlobalKeybindings' },
   { key: 'mod+k r', command: 'workbench.files.action.showActiveFileInExplorer' },
+  // VS Code's Go Back / Go Forward. Ctrl is literal on every platform, as in
+  // VS Code on macOS. Alt+Left/Right (VS Code on Windows) only outside text:
+  // inside an editor CodeMirror already uses them (syntax jump, or word jump
+  // on macOS), and on macOS they move by word in every text field.
+  { key: 'ctrl+-', command: 'workbench.action.navigateBack' },
+  { key: 'ctrl+shift+-', command: 'workbench.action.navigateForward' },
+  { key: 'alt+left', command: 'workbench.action.navigateBack', when: '!isMac && !inputFocus' },
+  { key: 'alt+right', command: 'workbench.action.navigateForward', when: '!isMac && !inputFocus' },
   // Editor (CodeMirror) bindings.
   { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
   { key: 'alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },

@@ -77,8 +77,28 @@ const decodeUri = (u: string) => {
   try { return decodeURIComponent(u.replace(/^file:\/\//, '')); } catch { return u.replace(/^file:\/\//, ''); }
 };
 
+/** A host path rather than one relative to the served root: `/x` or `C:/x`. */
+export const isAbsPath = (p: string) => p.startsWith('/') || /^[A-Za-z]:\//.test(p);
+
+// A decoded file URI as the host writes the path: `file:///C:/x` decodes to
+// `/C:/x`, and the drive form is what tabs and the server use.
+const hostPathOf = (uri: string) => {
+  const abs = decodeUri(uri);
+  return /^\/[A-Za-z]:\//.test(abs) ? abs.slice(1) : abs;
+};
+
+/** The file:// URI of an absolute host path; the drive colon stays unencoded. */
+function absUri(path: string): string {
+  const drive = /^[A-Za-z]:\//.test(path);
+  return drive ? `file:///${path.slice(0, 2)}${encPath(path.slice(2))}` : `file://${encPath(path)}`;
+}
+
+// A workspace outside the served root comes with its absolute folder, and its
+// tabs carry absolute paths, so there is no served-root base to cut: '' here,
+// and the path helpers below work from the folder itself.
 function rootBaseOf(entry: ServerEntry): string {
   const root = entry.rootUri.replace(/\/+$/, '');
+  if (isAbsPath(entry.folder)) return '';
   if (!entry.folder) return root;
   const tail = '/' + encPath(entry.folder.replace(/^\/+|\/+$/g, ''));
   if (root.endsWith(tail)) return root.slice(0, -tail.length);
@@ -88,18 +108,38 @@ function rootBaseOf(entry: ServerEntry): string {
 }
 
 export function uriFor(conn: Conn, path: string): string {
-  return `${conn.rootBase}/${encPath(path)}`;
+  // An absolute path (a library file reached by go to definition, or a tab in
+  // a workspace outside the root) is its own URI; prefixing the root built
+  // `file:///root//home/...`, a file that does not exist.
+  if (isAbsPath(path)) return absUri(path);
+  // A root-relative path always hangs off the served root, never the server's
+  // folder: a server outside the root that pointed at a file inside it has no
+  // base of its own, so any in-root server's base is borrowed.
+  const base = conn.rootBase || [...conns.values()].find((c) => c.rootBase)?.rootBase;
+  return base ? `${base}/${encPath(path)}` : absUri(path);
 }
 
-/** Root-relative path for a server URI, or null when it lies outside the served root. */
+/**
+ * The tab path for a server URI: root-relative inside the served root, absolute
+ * inside a workspace outside it, null anywhere else (an installed package, the
+ * stdlib). Every connection's root is tried and the longest match wins, so the
+ * order servers started in does not matter.
+ */
 export function pathForUri(uri: string): string | null {
-  const conn = conns.values().next().value as Conn | undefined;
-  const base = conn ? decodeUri(conn.rootBase) : null;
-  if (!base) return null;
-  const abs = decodeUri(uri);
-  if (abs === base) return '';
-  if (!abs.startsWith(base + '/')) return null;
-  return abs.slice(base.length + 1);
+  if (!/^file:\/\//.test(uri)) return null;
+  const abs = hostPathOf(uri);
+  let best: string | null = null;
+  let bestLen = -1;
+  for (const c of conns.values()) {
+    const absFolder = isAbsPath(c.entry.folder);
+    const base = absFolder ? c.entry.folder.replace(/\/+$/, '') : c.rootBase ? hostPathOf(c.rootBase) : '';
+    if (!base || base.length <= bestLen) continue;
+    if (abs !== base && !abs.startsWith(base + '/')) continue;
+    bestLen = base.length;
+    // A workspace outside the root names its tabs by absolute path.
+    best = absFolder ? abs : abs === base ? '' : abs.slice(base.length + 1);
+  }
+  return best;
 }
 
 /**
@@ -113,10 +153,29 @@ export function openPathForUri(uri: string): string | null {
   const rel = pathForUri(uri);
   if (rel != null) return rel;
   if (!/^file:\/\//.test(uri)) return null;
-  const abs = decodeUri(uri);
-  // `file:///C:/x` decodes to `/C:/x`; the drive form is what the host uses.
-  return /^\/[A-Za-z]:\//.test(abs) ? abs.slice(1) : abs;
+  return hostPathOf(uri);
 }
+
+// Which server answered with a location no server's folder holds, by tab
+// path: an installed package outside the root (absolute path), or one in a
+// venv inside the root but outside the folder of the server that found it
+// (root-relative path). A tab opened there asks that same server, so the next
+// F12 inside the package resolves against the environment that found it. Lost
+// on reload; `connFor` then falls back to any server of a matching kind for an
+// absolute path, and to nothing for a relative one.
+const extOrigin = new Map<string, string>();
+
+/**
+ * Notes that `conn` pointed at `path`, when no server's folder holds `path`.
+ * Inside the root only installed-package folders count: a project file in a
+ * sibling workspace should start that workspace's own server instead.
+ */
+export function rememberOrigin(path: string, conn: Conn) {
+  if (folderConn(path)) return;
+  if (!isAbsPath(path) && !LIBRARY_DIR.test(path)) return;
+  extOrigin.set(path, conn.entry.id);
+}
+const LIBRARY_DIR = /(^|\/)(site-packages|dist-packages|node_modules|\.venv|venv|typeshed)\//;
 
 // --- workspace ---------------------------------------------------------------
 
@@ -152,8 +211,10 @@ class GmdWorkspace extends Workspace {
     return (this.versions[uri] = (this.versions[uri] ?? -1) + 1);
   }
 
+  // A library file opened by go to definition has its tab under the absolute
+  // path, so it parks like any other tab instead of being closed on a switch.
   private tabBuffer(uri: string): string | null {
-    const path = pathForUri(uri);
+    const path = openPathForUri(uri);
     return path == null ? null : tabText(path);
   }
 
@@ -253,7 +314,7 @@ class GmdWorkspace extends Workspace {
   }
 
   async displayFile(uri: string): Promise<EditorView | null> {
-    const path = pathForUri(uri);
+    const path = openPathForUri(uri);
     if (path != null) {
       window.dispatchEvent(new CustomEvent('gmd:open-request', { detail: { kind: 'file', path } }));
     }
@@ -478,17 +539,68 @@ export function refreshServers(): Promise<void> {
 }
 
 /** The connection whose folder holds `path` and whose language matches; deepest folder wins. */
+function folderConn(path: string): Conn | null {
+  const lang = lspLanguageFor(path);
+  if (!lang) return null;
+  const abs = isAbsPath(path);
+  let best: Conn | null = null;
+  let bestLen = -1;
+  for (const c of conns.values()) {
+    if (!lang.kinds.includes(c.entry.kind)) continue;
+    const absFolder = isAbsPath(c.entry.folder);
+    // A server inside the root (its folder '' included) never covers an
+    // absolute path: a root server matched everything by prefix and sent the
+    // library file over as a phantom file under the root.
+    if (abs !== absFolder) continue;
+    const f = absFolder ? c.entry.folder.replace(/\/+$/, '') : c.entry.folder.replace(/^\/+|\/+$/g, '');
+    if (f && path !== f && !path.startsWith(f + '/')) continue;
+    if (f.length > bestLen) { best = c; bestLen = f.length; }
+  }
+  return best;
+}
+
+/**
+ * The connection that serves `path`: the server whose folder holds it, else,
+ * for a file go to definition reached outside every server's folder, the
+ * server that pointed there.
+ */
 export function connFor(path: string): Conn | null {
   const lang = lspLanguageFor(path);
   if (!lang) return null;
-  let best: Conn | null = null;
-  for (const c of conns.values()) {
-    if (!lang.kinds.includes(c.entry.kind)) continue;
-    const f = c.entry.folder.replace(/^\/+|\/+$/g, '');
-    if (f && path !== f && !path.startsWith(f + '/')) continue;
-    if (!best || f.length > best.entry.folder.length) best = c;
-  }
-  return best;
+  const own = folderConn(path);
+  if (own) return own;
+  const origin = conns.get(extOrigin.get(path) ?? '');
+  if (origin && lang.kinds.includes(origin.entry.kind)) return origin;
+  if (!isAbsPath(path)) return null;
+  // Outside every root with no origin (a restored tab has lost it): any
+  // server of the kind, one serving a single script first.
+  const kin = [...conns.values()].filter((c) => lang.kinds.includes(c.entry.kind));
+  return kin.find((c) => c.entry.script) ?? kin[0] ?? null;
+}
+
+/** True for an absolute path no server folder holds: a library file. */
+export function outsideRoots(path: string): boolean {
+  return isAbsPath(path) && pathForUri(absUri(path)) == null;
+}
+
+/**
+ * A file served as read-only reference, with no diagnostics, rename or
+ * autostart: a library outside every root, or one go to definition reached
+ * inside the root but outside every server's folder (a venv's site-packages
+ * next to the workspace whose server found it).
+ */
+export function referenceOnly(path: string): boolean {
+  if (!path) return false;
+  return outsideRoots(path) || (!isAbsPath(path) && !folderConn(path) && extOrigin.has(path));
+}
+
+/**
+ * A server covers `path` but cannot answer yet: still starting, or its socket
+ * is down. Go to definition waits on this rather than guessing.
+ */
+export function lspPendingFor(path: string): boolean {
+  const c = connFor(path);
+  return !!c && (c.entry.state === 'starting' || !c.client.connected) && !c.evicted;
 }
 
 /**
@@ -505,6 +617,14 @@ export async function lspFor(path: string): Promise<{ conn: Conn; uri: string; e
   const conn = connFor(path);
   const id = languageIdFor(path);
   if (!id) return null;
+  // A library file is served by whoever pointed at it, as read-only
+  // reference: no own server and no autostart for a path in a uv cache or a
+  // venv, which would start a server rooted in site-packages.
+  if (referenceOnly(path)) {
+    if (!conn) return null;
+    const uri = uriFor(conn, path);
+    return { conn, uri, extension: conn.client.plugin(uri, id) };
+  }
   // A server of its own is on the way: the workspace's would report its imports
   // as missing. `gmd:lsp-changed` brings the editor back here.
   if (!conn?.entry.script && mayHaveOwnServer(path) && await ownServerFor(path)) return null;
@@ -526,6 +646,22 @@ if (typeof window !== 'undefined') {
     void refreshServers();
   };
   window.addEventListener('gmd:lsp-changed', reclaim);
+  // The old server of a swap may still be listed while it stops; drop it now
+  // so no tab reattaches to it (both serve the same folder).
+  window.addEventListener('gmd:lsp-replaced', (e) => {
+    const { id, replaces } = (e as CustomEvent<{ id: string; replaces: string }>).detail;
+    const old = conns.get(replaces);
+    if (!old) return;
+    old.dead = true;
+    old.ws?.close();
+    if (old.client.connected) old.client.disconnect();
+    conns.delete(old.entry.id);
+    dropServer(old.entry.id);
+    // Library tabs the old server pointed at move to its replacement, which
+    // serves the same environment (plus the new package), so their next F12
+    // still resolves there. `connFor` skips an id not connected yet.
+    for (const [p, from] of extOrigin) if (from === old.entry.id) extOrigin.set(p, id);
+  });
   window.addEventListener('focus', () => {
     if ([...conns.values()].some((c) => c.evicted)) reclaim();
   });

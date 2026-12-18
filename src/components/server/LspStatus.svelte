@@ -1,3 +1,16 @@
+<script lang="ts" module>
+  export type ServingLsp = {
+    kind: string;
+    folder: string;
+    script?: { name: string; state: string; error: string | null; python?: string | null };
+    // An exercise file answered by a plain workspace server, not its own.
+    workspaceForExercise: boolean;
+    // A library file outside every server folder, served read-only by the
+    // server whose go to definition reached it.
+    library?: boolean;
+  };
+</script>
+
 <script lang="ts">
   import {
     LSP_KINDS,
@@ -14,9 +27,15 @@
     stopLanguageServer,
     type LspOffer,
   } from '../../lib/lsp-control.svelte';
+  import { connFor, referenceOnly } from '../../lib/lsp/client';
 
   // Root-relative path of the active code editor; '' when none.
-  let { path }: { path: string } = $props();
+  let { path, serving = $bindable(null) }: {
+    path: string;
+    // The server that answers for `path`, handed up so the interpreter item
+    // can name the environment that server really uses.
+    serving?: ServingLsp | null;
+  } = $props();
 
   type Entry = {
     id: string;
@@ -27,11 +46,15 @@
     status?: 'starting' | 'waiting' | 'indexing' | 'ready' | 'stopping' | 'crashed' | 'stopped';
     state: string;
     progress?: { title: string; message: string; percentage: number | null } | null;
-    script?: { name: string; state: string; error: string | null };
+    script?: { name: string; state: string; error: string | null; python?: string | null };
     exitCode?: number | null;
   };
 
   let servers = $state<Entry[]>([]);
+  // Exercise-server state from the same list: the feature switch, whether ty
+  // was ever turned on (the opt-in), and exercise folders the user stopped.
+  type Scripts = { exercises?: boolean; consent?: boolean; stopped?: string[] };
+  let scripts = $state<Scripts | null>(null);
   let menuOpen = $state(false);
   let error = $state('');
   let log = $state<{ id: string; title: string; text: string } | null>(null);
@@ -40,8 +63,9 @@
     try {
       const r = await fetch(lspListUrl(), { cache: 'no-store' });
       if (r.ok) {
-        const d = (await r.json()) as { servers?: Entry[]; kinds?: unknown };
+        const d = (await r.json()) as { servers?: Entry[]; kinds?: unknown; scripts?: Scripts };
         servers = d.servers ?? [];
+        scripts = d.scripts ?? null;
         // Keeps the PATH checks (shellcheck, gopls) current.
         setLspKinds(d.kinds);
       }
@@ -51,9 +75,18 @@
   // The server serving `path`: same rule as the editor client (a kind that
   // serves the file, deepest folder wins), but a running server beats one
   // that has exited so a stale crashed entry never hides a fresh one.
+  // A library file (outside the project, reached by go to definition) lies in
+  // no server's folder; the server that answers there is the one the editor
+  // client picked for it. Read with the list so a refresh re-asks.
+  let library = $derived.by(() => { void servers; return !!path && referenceOnly(path); });
+
   let current = $derived.by(() => {
     const lang = path ? lspLanguageFor(path) : null;
     if (!lang) return null;
+    if (library) {
+      const id = connFor(path)?.entry.id;
+      return servers.find((s) => s.id === id) ?? null;
+    }
     let best: Entry | null = null;
     const rank = (e: Entry) => (e.state === 'exited' ? 0 : 1);
     for (const s of servers) {
@@ -63,6 +96,24 @@
       if (!best || rank(s) > rank(best) || (rank(s) === rank(best) && f.length > best.folder.length)) best = s;
     }
     return best;
+  });
+
+  // An exercise file is meant to get a ty of its own, built on the exercise's
+  // uv environment. When the server answering is a plain one instead (no
+  // consent yet, stopped, or exercises turned off), imports from the
+  // exercise's dependencies will not resolve, so say so rather than look
+  // healthy.
+  let exerciseFolder = $derived(/^(.*?(?:^|\/)teaching-exercises\/[^/]+\/[^/]+)\//.exec(path)?.[1] ?? '');
+  let workspaceForExercise = $derived(!!current && current.kind === 'ty' && !current.script && !!exerciseFolder);
+  let workspaceWhy = $derived(
+    !scripts?.exercises ? 'exercise servers are turned off'
+      : scripts?.stopped?.includes(exerciseFolder) ? 'you stopped the server of this exercise'
+      : !scripts?.consent ? 'ty has not been turned on for exercises yet'
+      : 'its own server is starting, or was stopped while idle',
+  );
+
+  $effect(() => {
+    serving = current ? { kind: current.kind, folder: current.folder, script: current.script, workspaceForExercise, library } : null;
   });
 
   // Helpers the running server would use but cannot find.
@@ -191,12 +242,15 @@
   <button
     type="button"
     class="seg lsp st-{status}"
-    title={error || current.script?.error || `${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}${current.pid ? ` (pid ${current.pid})` : ''}`}
+    title={error || current.script?.error || (library
+      ? `A library file outside the project, served read-only (no diagnostics, no edits) by ${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}`
+      : `${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}${current.pid ? ` (pid ${current.pid})` : ''}`)}
     onclick={() => (menuOpen = !menuOpen)}
   >
     <span class="dot" aria-hidden="true"></span>
     <span>{current.label ?? current.kind}: {status}{progressText ? ` · ${progressText}` : ''}</span>
     {#if current.script?.error}<span class="warn">packages not installed</span>{/if}
+    {#if workspaceForExercise}<span class="warn" title={`This exercise file is answered by the workspace ty (${workspaceWhy}). It does not use the exercise's uv environment, so imports from its dependencies may not resolve.`}>workspace server</span>{/if}
     {#if missingTools.length}<span class="warn">no {missingTools.map((t) => t.bin).join(', ')}</span>{/if}
     {#if error}<span class="err">!</span>{/if}
   </button>

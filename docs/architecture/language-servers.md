@@ -34,8 +34,12 @@ done by a bridge in `server/index.mjs`.
 | `src/lib/lsp/client.ts` | `refreshServers`, `lspFor`, `attach` | one `LSPClient` per running server, for the whole page |
 | `src/lib/lsp/actions.ts` | `lspDefinition`, `lspReferences` | requests the editor makes itself, 4 s timeout |
 | `src/lib/lsp/error-lens.ts` | `errorLens`, `lineHasDiagnostic` | inline diagnostics after the line end |
-| `src/lib/lsp/peek.ts` | `peekInline`, `showPeek` | the inline peek under the line, shared by Peek Definition, Find All References and the codelens: an editable nested editor on the left (theme, language, settings-driven gutters and display, and the main editor's keys and find box from `src/lib/editor-core.ts`; Mod+S saves; F12 opens the definition in a tab, Alt+F12 or Mod+click and Shift+F12 re-aim the peek), hits grouped by file on the right; picking a row swaps the left pane, Enter or double-click opens it, F4 / Shift+F4 step through the hits, Tab moves from the list to the code; Escape closes the find box first, then the peek |
+| `src/lib/lsp/peek.ts` | `peekInline`, `showPeek` | the inline peek under the line, shared by Peek Definition, Find All References and the codelens: a nested editor on the left (read-only for a library file outside the project) (theme, language, settings-driven gutters and display, and the main editor's keys and find box from `src/lib/editor-core.ts`; Mod+S saves; F12 opens the definition in a tab, Alt+F12 or Mod+click and Shift+F12 re-aim the peek), hits grouped by file on the right; picking a row swaps the left pane, Enter or double-click opens it, F4 / Shift+F4 step through the hits, Tab moves from the list to the code; Escape closes the find box first, then the peek |
 | `src/components/server/CodeTab.svelte` | `lspCompartment` | per-tab attach |
+| `src/lib/lsp/client.ts` | `connFor`, `folderConn`, `rememberOrigin`, `referenceOnly` | which server serves a path, including library files reached by a definition jump |
+| `src/components/server/CodeTab.svelte` | `serverDefinition` | the shared wait-and-explain half of go to definition, Peek and the hover preview |
+| `src/lib/lsp/def-link.ts` | `defLink` | the Cmd/Ctrl+hover underline |
+| `src/lib/nav-history.ts` | `pushNav`, `navBack`, `navForward` | Back / Forward history of cursor places |
 | `src/lib/editor-core.ts` | `editingCore`, `editingKeymap`, `editingTheme` | the editing keys (expand / shrink selection, multi-cursor, find, fold, Tab indent), find box and bracket styling shared by the main editor and the peek's code pane; a pane's own keymap goes before `editingKeymap` to win a chord |
 | `src/lib/lsp/completion.ts` | `lspCompletion`, `serverCompletionSource` | completion in place of the stock source: resolves the highlighted or accepted item and applies its `additionalTextEdits` (auto-import) with the main text as one undo step; when the server only sends the import on resolve, accept waits for it up to `RESOLVE_WAIT_MS`, and text typed meanwhile is mapped through, never dropped |
 | `src/lib/lsp/inlay.ts` | | inlay hints for the visible lines plus 40 either side, 300 ms after typing or scrolling, gated by `editor.inlayHints.enabled` |
@@ -154,8 +158,17 @@ out: the bridge sends no server an exclude list, and a server's own exclude
 setting is no guarantee it stops indexing a folder. An ignored folder with a file
 open under it is not filtered (`lspUriIgnored`): the user is working there.
 Only folders strictly below the server's folder count; when the server's folder
-is itself inside an ignored folder, git refuses the listing (exit 128) and
-nothing is filtered.
+is itself inside an ignored folder, git exits 0 and lists `./`, which the bridge
+drops, so nothing is filtered. The list is refreshed in the background at most
+every 30 s (`LSP_IGNORED_TTL_MS`) when a location request arrives, so a `.venv`
+created after start is filtered from the next answer on.
+
+**Request ids per socket.** Each editor socket gets a number (`sock.n`) and its
+request ids reach the server as `editor<n>:<type>:<id>`, restored on the way
+back. When a socket detaches, its pending requests are cancelled and dropped
+(except `initialize`, whose result the next attach reuses). Without this, a
+reloaded page restarts its ids at 0 and a late answer meant for the old page
+resolved an unrelated request on the new one.
 
 **Socket takeover.** One socket per server. A newer attach closes the older one
 with code **4000**; the bridge first sends `didClose` for every document the old
@@ -205,8 +218,27 @@ nothing is written beside the script). A file without a header, such as one unde
   any workspace. One the user stopped stays off until started by hand, or until
   the IDE's server restarts.
 - At most `SCRIPT_SERVERS_MAX` (3) run at once; the one unused longest makes room,
-  those with no open file first. The idle timer counts from its last open file,
-  not from the socket, because an open page keeps a socket to every server.
+  but only among those with no open file (`scriptServersToStop`). When every one
+  has an open file the cap is exceeded rather than a tab losing its server,
+  which used to make four open exercises evict each other in a loop. The idle
+  timer counts from its last open file, not from the socket, because an open
+  page keeps a socket to every server.
+- Script servers are per workspace: one exercise opened from two workspaces runs
+  two ty processes. Sharing them needs several sockets per server, since a newer
+  attach takes the socket over (see Socket takeover).
+- When the package install finishes, `lspScriptBuild` starts the new ty first,
+  then stops the old one and broadcasts `{t:'lsp', reason:'replaced', id,
+  replaces}` on `/api/events`; `lspReplaced` in `lsp-control.svelte.ts` moves
+  the open tabs over at once instead of after a retry.
+- The opt-in remembered for `teaching-exercises/` is saved with `exercises:
+  true` (older entries are recognised by the folder name), and autostart skips
+  it, so no plain ty without the uv environment starts there.
+- `/api/lsp/autostart` and `/api/lsp/offer` answer nothing for a file outside
+  the served root (`lspServable`), so a file in uv's cache never starts a server
+  rooted in `site-packages`. `GET /api/lsp` adds `scripts.consent` and
+  `scripts.stopped`, from which the status bar explains why an exercise file is
+  on the workspace server instead of its own, and each script server's
+  `script.python`, which the Python interpreter picker shows.
 
 **Spawn.** `lspStart` is the one place where a server's command line and
 environment are put together, just above its `spawn` call. Anything added per
@@ -260,14 +292,59 @@ server goes away, since that state lives outside the compartment.
 `file://` location outside the root into an absolute path, and the tab opens it
 the way Open File opens any absolute path. This is how a ty definition reaches an
 installed package: an exercise's packages live in uv's cache
-(`~/.cache/uv/environments-v2/...`), never under the root. The tab gets no
-language server, and it is editable. `pathForUri` still returns null there, because
-document sync and diagnostics need a root-relative path. Only a non-file URI, such
-as ty's `vendored://` typeshed, is still dropped.
+(`~/.cache/uv/environments-v2/...`), never under the root. Only a non-file URI,
+such as ty's `vendored://` typeshed, is still dropped.
 
-**Fallbacks.** Go-to-definition and Peek ask the server first; an error, a
-timeout or an empty answer falls through to the older heuristics (same file,
-then the imported module, then `/api/defs`). Find References does the same with
+**Library files keep their server.** `normalize` in `actions.ts` calls
+`rememberOrigin` for every location no server's folder holds: an absolute path
+outside the root, or a root-relative path under `site-packages`, `.venv`,
+`node_modules` and the like (`LIBRARY_DIR`). `connFor` then hands that file to
+the server that pointed there, after the folder match (`folderConn`) and before
+any fallback, so F12, hover and references keep working one hop, two hops, any
+number of hops into a package. `referenceOnly(path)` marks such a file: `lspFor`
+skips autostart and the own-server check for it, `ownedPath` in `features.ts`
+drops its diagnostics, rename and any workspace edit touching it are refused,
+and a peek of it is read-only. A server rooted at the served root (folder `''`)
+never matches an absolute path by prefix. The origin map is lost on reload;
+an absolute path then falls back to any server of a matching kind, preferring a
+script server. When a script server is swapped (`gmd:lsp-replaced`) its entries
+move to the new id. A project file in a sibling workspace is deliberately not
+remembered, so it still starts its own workspace's server.
+
+**Waiting instead of guessing.** `serverDefinition()` in `CodeTab.svelte` backs
+go to definition, Peek and the hover preview target. A click counter drops an
+answer once a newer click arrives; a server still starting is waited on; a slow
+answer is waited on up to `PATIENT_MS` (15 s) with a "Waiting for the language
+server…" notice; and the "No definition found" message names the reason (empty
+answer, timed out, not connected, still starting). A Python file gets no
+`/api/defs` guess while its server starts, since the guess can land in another
+exercise.
+
+**Cmd/Ctrl+hover underline.** `def-link.ts` underlines the word under the mouse
+while Mod is held, only when the server has a definition for it: one request
+per word after a 150 ms rest, cached until the next edit.
+
+**Navigation history and preview tabs.** `src/lib/nav-history.ts` keeps up to
+50 places. `onOpenRequest` in `App-server.svelte` records the caret before a
+cross-file jump and `landOn` before a same-file one; `workbench.action.navigateBack`
+/ `navigateForward` are bound to `ctrl+-` / `ctrl+shift+-`, `alt+left` /
+`alt+right` outside text inputs (CodeMirror owns them in the editor), and the
+mouse back and forward buttons. An open request that carries `word` (every
+definition, reference and peek jump) opens as a preview tab, so a chain of jumps
+reuses one tab; `onOpenRequest` also normalises the path with
+`toWorkspacePath()` so an absolute path to an open file reuses its tab.
+
+**Fallbacks.** Go-to-definition and Peek ask the server first. When a server
+covers the file, its answer is final: an empty answer, a timeout or a lost
+connection ends in "No definition found (reason)", never a guess, because the
+root-wide name search used to open an unrelated file for a keyword like `from`.
+Only a file no server covers uses the older heuristics (same file, then the
+imported module, then `/api/defs`), and `src/lib/def-guess.ts` limits them:
+`sameLanguageFamily()` keeps candidates in related file types, and
+`unguessableReason()` refuses keywords and words inside comments or strings.
+Back and Forward record only the place jumped from and the place landed on:
+`landOn(view, range, false)` after a cross-file open does not push the new tab's
+initial line 1. Find References does the same with
 `/api/refs`, which is ripgrep. A peek of references
 always includes the definition: `withDefinition` in `peek.ts` adds it when the
 server's list lacks it, and `definitionInGrace` limits the wait for it. Only the editor-initiated requests in

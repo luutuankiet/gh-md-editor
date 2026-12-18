@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import TerminalView from './TerminalView.svelte';
+  import ScreenTextDialog from './ScreenTextDialog.svelte';
+  import { note, offerCopy } from '../../lib/clip-card';
   import { labelSuffix } from '../../lib/keybindings.svelte';
 
   // Multi-terminal container, VS Code integrated-terminal model: the server
@@ -163,6 +165,29 @@
     drop(id);
   }
 
+  // The chat toolbar acts on the view that is on screen.
+  let views = $state<Record<string, ReturnType<typeof TerminalView> | undefined>>({});
+  const view = $derived(activeId ? views[activeId] : undefined);
+  let reading = $state(false);
+  let copyingPrompt = $state(false);
+  // A press on these must not take the keyboard from the prompt.
+  const keepFocus = (e: MouseEvent) => e.preventDefault();
+
+  async function copyPrompt() {
+    if (!activeId || copyingPrompt) return;
+    copyingPrompt = true;
+    try {
+      const { text, closed } = await api(`/api/terminals/prompt?id=${encodeURIComponent(activeId)}`, { method: 'POST' });
+      const warning = closed ? '' : 'Vim is still open in the chat.';
+      if (text) await offerCopy(text, warning);
+      else note(`The prompt is empty. ${warning}`.trim());
+    } catch (e) {
+      note(`Prompt not copied: ${(e as Error)?.message ?? e}`);
+    } finally {
+      copyingPrompt = false;
+    }
+  }
+
   // Shell exited on its own, or was killed: remove the tab and fall back to a
   // neighbour. Deliberately no auto-respawn — a shell that dies instantly
   // would otherwise spin forever.
@@ -250,6 +275,15 @@
       </select>
     {/if}
     <span class="tbar-gap"></span>
+    {#if ns === 'chat' && activeId}
+      <button type="button" class="tbar-btn" title="Scroll up (PageUp)" aria-label="Scroll up" onmousedown={keepFocus} onclick={() => view?.scrollChat('up')}><i class="codicon codicon-fold-up" aria-hidden="true"></i></button>
+      <button type="button" class="tbar-btn" title="Scroll down (PageDown)" aria-label="Scroll down" onmousedown={keepFocus} onclick={() => view?.scrollChat('down')}><i class="codicon codicon-fold-down" aria-hidden="true"></i></button>
+      <button type="button" class="tbar-btn" title="Jump to the newest message (Ctrl+End)" aria-label="Jump to the newest message" onmousedown={keepFocus} onclick={() => view?.scrollChat('end')}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
+      <span class="tbar-sep"></span>
+      <button type="button" class="tbar-btn" title="Show screen text, to select and copy" aria-label="Show screen text" onclick={() => (reading = true)}><i class="codicon codicon-output" aria-hidden="true"></i></button>
+      <button type="button" class="tbar-btn" title="Copy my prompt (opens it in vim and comes back)" aria-label="Copy my prompt" disabled={copyingPrompt} onmousedown={keepFocus} onclick={copyPrompt}><i class="codicon codicon-copy" aria-hidden="true"></i></button>
+      <span class="tbar-sep"></span>
+    {/if}
     <button type="button" class="tbar-btn" title={ns === 'chat' ? `New chat${newIn ? ` about ${newIn.name}` : ''}` : `New terminal${labelSuffix('workbench.action.terminal.new')}`} onclick={spawnNew}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2.75h1.5v4.5h4.5v1.5h-4.5v4.5h-1.5v-4.5h-4.5v-1.5h4.5z" /></svg>
     </button>
@@ -272,7 +306,7 @@
              is only the last command's status. Anything else (a nonzero status
              with no input before it, a signal, a dropped socket) keeps the tab,
              so the failure and the output around it stay readable. -->
-        <TerminalView id={t.id} takesFocus={ns !== 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
+        <TerminalView bind:this={views[t.id]} id={t.id} takesFocus={ns !== 'chat'} copies={ns === 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
       {#if booted && (terms.length === 0 || (ns === 'chat' && !activeId))}
         <div class="tempty">
@@ -337,6 +371,8 @@
   </div>
 </div>
 
+{#if reading}<ScreenTextDialog read={() => view?.screenText() ?? ''} onclose={() => (reading = false)} />{/if}
+
 <style>
   .tpanel {
     flex: 1 1 0;
@@ -348,8 +384,9 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 6px 3px 12px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    padding: 3px 6px 2px 12px;
   }
   .tbar-label {
     font-size: 11px;
@@ -365,12 +402,14 @@
   .tbar-gap {
     flex: 1 1 auto;
   }
+  .tbar-sep { flex: 0 0 auto; width: 1px; height: 14px; background: #404040; }
   .tbar-btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: none;
     border-radius: 5px;

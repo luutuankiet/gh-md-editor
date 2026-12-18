@@ -1132,6 +1132,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
+  import { loadHome, winLine } from '../lib/exercises-home.svelte';
+  import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
   import LargeFileView from './server/LargeFileView.svelte';
@@ -3168,7 +3170,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     startEvents();
     const onEffect = (e: Event) => {
       const kind = (e as CustomEvent).detail?.kind;
-      if (kind === 'confetti') confetti();
+      if (kind === 'confetti') {
+        confetti();
+        const won = (e as CustomEvent).detail?.exercise;
+        // The streak and topic count land with the confetti, whatever tab is open.
+        if (won) void loadHome(folder).then(() => { const line = winLine(won); if (line) note(line); });
+      }
       else if (kind === 'shake') {
         shaking = false;
         requestAnimationFrame(() => { shaking = true; setTimeout(() => { shaking = false; }, 600); });

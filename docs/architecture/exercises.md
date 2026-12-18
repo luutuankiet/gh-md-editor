@@ -15,12 +15,13 @@ record per exercise for what was open.
 | in the exercise folder | who writes it | what it is for |
 |---|---|---|
 | `README.md` | the author | a line `Entrypoint: <path>` names the file to open; without it `ex.*`, then the first visible file |
-| `.grade/task.md` | the author | the challenge; its first plain line is the description on the home tab |
+| `.grade/task.md` | the author | the challenge; a heading `# <exercise>: <summary>` gives the summary on the home tab, and the first plain line the concept under it |
 | `.grade/prompt.md` | the author, optional | the grading prompt for this exercise only |
-| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `chat-deleted` |
+| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` |
 
 The state is computed from the attempts on every read and never stored: no lines
 is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted`.
+`reopened` takes back every `manual-complete` before it; a passed check stays.
 
 ## Where it lives
 
@@ -35,7 +36,11 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/index.mjs` | `apiExerciseGrade`, `apiExerciseComplete`, `graderArgv`, `parseVerdict` | grading and "mark complete" |
 | `server/index.mjs` | `/api/terminals` with `ns=chat`, `broadcastEvent` | chat terminals; the `/api/events` socket |
 | `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
-| `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `exerciseUrl` | the home tab's state and its calls to the server |
+| `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
+| `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
+| `src/components/server/ExerciseProgress.svelte` | | draws them on top of the home tab |
+| `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
+| `src/lib/clip-card.ts` | `offerCopy`, `note` | the card in the bottom-right corner |
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
 | `src/components/server/ExercisesHome.svelte` | | the home tab |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
@@ -115,6 +120,14 @@ When the exercise folder is gone but its project is still there, `listAll` drops
 record. When the project is gone too, the row stays as "Not available" with a Forget
 action, because a disk may only be unmounted.
 
+## Progress
+
+Streak, totals and badges are computed in the page on every load, because a day is
+the reader's own calendar day. The only stored part is
+`exercise-wins.jsonl` in the settings folder: deleting a finished exercise deletes
+its attempts, so `keepWin` in `server/exercises.mjs` first copies its date there and
+a streak survives tidying up. Today not being done yet does not break a streak.
+
 ## Grading
 
 `gmd:grade` opens the dialog, which posts to `/api/exercises/grade` and reads a
@@ -126,7 +139,8 @@ runs through the login shell, with the prompt passed in `GMD_GRADER_PROMPT` so t
 quoting cannot break it.
 
 A verdict appends a `graded` line with the grader's session id and sends confetti or
-a shake to **every** open page. No verdict line means nothing is recorded. Closing
+a shake to **every** open page, with the `exercise` it is about so the page can show
+the streak and topic count beside it. "Mark complete" does the same. No verdict line means nothing is recorded. Closing
 the dialog ends the request, and that stops the grader.
 
 ## Chat
@@ -146,6 +160,16 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
 - **The folder matters.** Claude Code only finds a conversation from the folder it
   began in, so a resume runs in the exercise folder. With no `cwd` the server looks up
   the owner with `folderOfSession`.
+
+### Working in a chat from the browser
+
+| button or event | what happens |
+|---|---|
+| text selected in Claude Code | it sends the text as an OSC 52 sequence; the page copies it, or shows a card to tap when the browser wants a click first. Only the visible chat, never replayed output |
+| Scroll up, Scroll down, Jump to newest | a full-screen program gets PageUp, PageDown and Ctrl+End; otherwise the terminal's own scrollback moves |
+| Show screen text | `ScreenTextDialog.svelte` shows the screen as plain text to select by hand |
+| Copy my prompt | `copyPrompt` opens the prompt in Claude Code's external editor, reads the file, closes the editor and leaves the draft as it was |
+| `POST /api/effect` from a hook | the chat gets `CC_WEB_URL`, so a hook can send `win` (confetti) or `retry` (shake) to every open page |
 
 ### Pair programming
 

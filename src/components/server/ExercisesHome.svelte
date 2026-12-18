@@ -3,8 +3,9 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick } from 'svelte';
-  import { home, loadHome, groupOf, exerciseUrl, twinOf, ago, forgetExercise, markExerciseComplete, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, numberOf, progress, type Topic, forgetExercise, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
+  import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
 
@@ -55,6 +56,21 @@
   });
   const clear = () => { home.query = ''; home.show = 'all'; home.hereOnly = false; };
   const GROUPS = [['progress', 'In progress'], ['new', 'Not started'], ['done', 'Done'], ['missing', 'Not available']] as const;
+  const STATE = { progress: 'in progress', new: 'not started', done: 'done', missing: 'not available' } as const;
+  const prog = $derived(progress());
+  const topics = $derived(topicsOf(shown));
+  const filtering = $derived(tools && (!!home.query.trim() || home.show !== 'all'));
+  // Only the topic being worked on starts open, so forty exercises fit on one
+  // screen; a search opens every topic that has a match.
+  const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? (t.path === topics[0]?.path && t.done < t.total));
+  const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
+  // task.md opens with "Concept: ..."; the label on every line says nothing.
+  const concept = (i: HomeExercise) => i.task?.replace(/^Concept:\s*/i, '') ?? '';
+  const facts = (i: HomeExercise) => [
+    i.firstTry ? '⚡ first check' : i.tries ? `${i.tries} check${i.tries > 1 ? 's' : ''}` : '',
+    i.chats.length ? `${i.chats.length} chat${i.chats.length > 1 ? 's' : ''}` : '',
+    i.doneAt ? `finished ${ago(i.doneAt)}` : groupOf(i) === 'progress' ? `opened ${ago(i.lastActivity)}` : '',
+  ].filter(Boolean).join(', ');
   const topicDone = $derived.by(() => {
     const m = new Map<string, [number, number]>();
     for (const i of home.items) {
@@ -91,6 +107,13 @@
     onDeleted(deleted);
     void afterRemoval(deleted, `${deleted.length} exercise${deleted.length > 1 ? 's' : ''} deleted`);
   }
+  // The row moves when its state changes, and the menu that had the focus is gone.
+  async function afterMark(path: string, message: string) {
+    await loadHome(folder);
+    await tick();
+    said = message;
+    (root?.querySelector<HTMLElement>(`.row[data-path="${CSS.escape(path)}"] .acts :is(button, a)`) || root?.querySelector<HTMLElement>('h1'))?.focus();
+  }
   async function act(work: Promise<unknown>, done: () => unknown) {
     try { await work; await done(); } catch (e) { home.error = String((e as Error)?.message ?? e); }
   }
@@ -103,7 +126,8 @@
   }
   const actions = (i: HomeExercise) => [
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
-    ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => loadHome(folder)) }]),
+    ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${i.name} marked complete`)) }]),
+    ...(i.state === 'done' && i.byHand ? [{ label: 'Mark not complete', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${i.name} marked not complete`)) }] : []),
     { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
@@ -116,6 +140,27 @@
   {:else}
     <a class="btn {cls}" href={exerciseUrl(i)} target="_blank" aria-label="{label} {i.name} in {i.projectName}, new tab" title="Opens {i.projectName} in a new tab">{label} ↗</a>
   {/if}
+{/snippet}
+
+{#snippet row(i: HomeExercise, withTopic: boolean)}
+  {@const t = topicDone.get(i.topicPath)}
+  {@const group = groupOf(i)}
+  <li class="row {group}" class:here={withTopic && i.inWorkspace} class:missing={i.missing} data-path={i.path} oncontextmenu={rowMenu}>
+    <span class="dot" role="img" aria-label={STATE[group]} title={STATE[group]}>{group === 'done' ? '✓' : numberOf(i.name)}</span>
+    <span class="name" title={i.name}><b>{titleOf(i.name)}</b>
+      {#if i.missing}<small>{i.path}</small>
+      {:else}
+        {#if i.summary}<span class="sum">{i.summary}</span>{/if}
+        {#if concept(i)}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
+      {/if}
+    </span>
+    <span class="where muted">{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]}<br />{i.projectName}{i.inWorkspace ? ' (open now)' : ''}<br />{/if}{facts(i) || (withTopic ? ago(i.lastActivity) : '')}</span>
+    <span class="acts">
+      {#if !i.missing}{@render open(i, group === 'progress' ? 'Continue' : 'Open', '')}{/if}
+      {#if i.missing}<button type="button" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
+      {:else}<ExerciseRowMenu name={i.name} items={actions(i)} />{/if}
+    </span>
+  </li>
 {/snippet}
 
 <div class="home" bind:this={root}>
@@ -142,11 +187,13 @@
       <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
     {/if}
 
+    {#if home.items.length}<ExerciseProgress p={prog} done={counts.done} total={home.items.length - counts.missing} />{/if}
+
     {#if resume}
       <section class="card" aria-label="Pick back up">
         <div class="muted">Pick back up</div>
-        <div><strong class="big">{resume.name}</strong> <span class="muted">{resume.topic}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
-        {#if resume.task}<p>{resume.task}</p>{/if}
+        <div><strong class="big">{titleOf(resume.name)}</strong> <span class="muted">{resume.topic}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
+        {#if resume.summary || resume.task}<p>{resume.summary ?? concept(resume)}</p>{/if}
         {#if resume.lastMessage}<p class="muted">Last hint: {resume.lastMessage}</p>{/if}
         {@render open(resume, 'Continue', 'go')}
       </section>
@@ -154,6 +201,10 @@
 
     {#if tools}
       <div class="bar">
+        <span class="seg" role="group" aria-label="Group by">
+          <button type="button" aria-pressed={home.view === 'topic'} onclick={() => (home.view = 'topic')}>By topic</button>
+          <button type="button" aria-pressed={home.view === 'state'} onclick={() => (home.view = 'state')}>By state</button>
+        </span>
         <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
         <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
         <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
@@ -163,6 +214,36 @@
     {/if}
     <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''} {said}</div>
 
+    {#if home.view === 'topic'}
+      {#each topics as t (t.path)}
+        {@const open_ = isOpen(t)}
+        <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} data-topic={t.path}>
+          <div class="thead">
+            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
+              <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
+              <span class="tname"><b>{titleOf(t.name)}</b>{#if t.done === t.total}<span title="Topic finished"> 🏆</span>{/if}
+                <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
+            </button></h2>
+            <span class="meter" role="progressbar" aria-label="{t.name} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
+              {#each t.rows as i (i.path)}<i class={groupOf(i)} title="{i.name}: {STATE[groupOf(i)]}"></i>{/each}
+            </span>
+            <span class="count">{t.done}/{t.total}</span>
+            {#if t.next}{@render open(t.next, groupOf(t.next) === 'progress' ? 'Continue' : t.done ? 'Next' : 'Start', 'go')}{/if}
+          </div>
+          {#if !open_ && t.next}<div class="upnext muted">Next: {titleOf(t.next.name)}{t.next.summary ? `, ${t.next.summary}` : ''}</div>{/if}
+          {#if open_}
+            <ul>{#each sorted(t.rows) as i (i.path)}{@render row(i, false)}{/each}</ul>
+          {/if}
+        </section>
+      {/each}
+      {@const lost = shown.filter((i) => i.missing)}
+      {#if lost.length}
+        <section data-group="missing">
+          <div class="head"><h2 tabindex="-1">Not available ({lost.length})</h2></div>
+          <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>
+        </section>
+      {/if}
+    {:else}
     {#each GROUPS as [key, title] (key)}
       {@const rows = shown.filter((i) => groupOf(i) === key)}
       {#if rows.length}
@@ -173,29 +254,20 @@
           </div>
           <ul>
             {#each rows as i (i.path)}
-              {@const t = topicDone.get(i.topicPath)}
-              <li class="row" class:here={i.inWorkspace} class:missing={i.missing} data-path={i.path} oncontextmenu={rowMenu}>
-                <span class="name"><b>{i.name}</b>{#if i.missing}<small>{i.path}</small>{:else if i.task}<small>{i.task}</small>{/if}</span>
-                <span class="topic">{i.topic} <span class="muted">{t?.[0]}/{t?.[1]}</span></span>
-                <span class="where muted">{i.projectName}{i.inWorkspace ? ' (open now)' : ''}<br />{ago(i.lastActivity)}{#if i.chats.length}, {i.chats.length} chat{i.chats.length > 1 ? 's' : ''}{/if}</span>
-                <span class="acts">
-                  {#if !i.missing}{@render open(i, 'Open', '')}{/if}
-                  {#if i.missing}<button type="button" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
-                  {:else}<ExerciseRowMenu name={i.name} items={actions(i)} />{/if}
-                </span>
-              </li>
+              {@render row(i, true)}
             {/each}
           </ul>
         </section>
       {/if}
     {/each}
+    {/if}
   </main>
 </div>
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
 
 <style>
   .home {
-    --bg: #1e1e1e; --fg: #d0d0d0; --dim: #a0a0a0; --line: #383838; --ctl: #2a2c2e; --edge: #555; --hover: #272a2c; --accent: #58a6ff; --warm: #e58520; --bad: #f48771;
+    --bg: #1e1e1e; --fg: #d0d0d0; --dim: #a0a0a0; --line: #383838; --ctl: #2a2c2e; --edge: #757a80; --hover: #272a2c; --accent: #58a6ff; --warm: #e58520; --bad: #f48771;
     position: relative; height: 100%; overflow: auto; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.5; color-scheme: dark; container-type: inline-size;
   }
   main { max-width: 900px; margin: 0 auto; padding: 24px; }
@@ -208,18 +280,28 @@
   .card { border: 1px solid var(--warm); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; } .bar label { display: flex; gap: 5px; align-items: center; }
   .bar input[type=search] { flex: 1 1 200px; min-width: 0; } .bar input[type=search], .bar select { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
+  .bar input::placeholder { color: var(--dim); opacity: 1; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .notice { border: 1px solid var(--line); border-left: 3px solid var(--warm); border-radius: 4px; padding: 8px 10px; } .notice.bad { border-left-color: var(--bad); }
   .empty { text-align: center; padding: 48px 0; color: var(--dim); }
-  .row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 170px 112px; gap: 12px; align-items: center; padding: 7px 6px 7px 9px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
-  .row:hover { background: var(--hover); } .row.here { border-left-color: var(--accent); } .row.missing .name, .row.missing .topic { color: var(--dim); }
-  .name, .topic, .where { min-width: 0; overflow-wrap: anywhere; } .where { font-size: 12px; }
+  .row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 150px 122px; gap: 12px; align-items: center; padding: 7px 6px 7px 9px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
+  .row:hover { background: var(--hover); } .row.here { border-left-color: var(--accent); } .row.missing .name { color: var(--dim); }
+  .name, .where { min-width: 0; overflow-wrap: anywhere; } .where { font-size: 12px; }
   .name small { display: block; color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum { display: block; } .row .concept { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+  .dot { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--edge); border-radius: 50%; font-size: 11px; color: var(--dim); }
+  .row.progress .dot { border-color: var(--warm); color: var(--warm); } .row.done .dot { background: #238636; border-color: #238636; color: #fff; } .row.done .name b { font-weight: 500; }
+  .topicbox { margin-top: 10px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; } .topicbox.here { border-left-color: var(--accent); } .topicbox.won { border-left-color: #3fb950; }
+  .thead h2 { display: flex; flex: 1; min-width: 0; margin: 0; font: inherit; color: inherit; text-transform: none; letter-spacing: 0; } .thead { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 4px; } .fold { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; border: 0; background: none; text-align: left; white-space: normal; padding: 2px 6px; }
+  .tname { min-width: 0; overflow-wrap: anywhere; } .tname b { font-size: 14px; } .tname small { display: block; color: var(--dim); font-size: 12px; } .chev { color: var(--dim); width: 10px; }
+  .meter { display: flex; flex-wrap: wrap; gap: 3px; width: 150px; justify-content: flex-end; } .meter i { width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px #7d848b; } .meter :is(.done, .progress) { box-shadow: none; } .meter .done { background: #3fb950; } .meter .progress { background: var(--warm); }
+  .count { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seg { display: inline-flex; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }
   .missing .name small { white-space: normal; }
   .acts { display: flex; gap: 6px; justify-content: flex-end; }
   button, .btn { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @container (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; } .topic, .where { grid-column: 1; } .acts { grid-column: 2; grid-row: 1; } }
+  @container (max-width: 640px) { .row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 2px 12px; } .where { grid-column: 2; } .acts { grid-column: 3; grid-row: 1; } .meter { display: none; } }
 </style>

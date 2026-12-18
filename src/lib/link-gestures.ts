@@ -61,6 +61,17 @@ export function setServedRoot(root: string, sep: string): void {
 /** The served folder's absolute path; '' until /api/root answers, or on Windows. */
 export const servedRootPath = (): string => servedRoot;
 
+const absOf = (p: string) => (p.startsWith('/') ? p : `${servedRoot}/${p}`).replace(/\/+$/, '');
+
+/**
+ * A file of one workspace, written relative to another (with `..` where it has
+ * to climb). null while the served root is unknown.
+ */
+export function fileFromWorkspace(here: string, folder: string, file: string): string | null {
+  if (!servedRoot) return null;
+  return relativeTo(absOf(here), `${absOf(folder)}/${file.replace(/^\/+/, '')}`);
+}
+
 // The address that opens a file of this server in a new IDE page. `newtab`
 // keeps that page from handing the file to the tab it was opened from.
 export function ideFileUrl(
@@ -68,8 +79,7 @@ export function ideFileUrl(
   path: string,
   at: { line?: number; endLine?: number } = {},
 ): string {
-  const abs = (p: string) => (p.startsWith('/') ? p : `${servedRoot}/${p}`).replace(/\/+$/, '');
-  return workspaceFileUrl(folder, relativeTo(abs(folder), abs(path)), {
+  return workspaceFileUrl(folder, relativeTo(absOf(folder), absOf(path)), {
     line: at.line ? `${at.line}${at.endLine ? `-${at.endLine}` : ''}` : null,
   });
 }

@@ -57,7 +57,9 @@ async function readAttempts(exAbs) {
       if (row && typeof row === 'object') rows.push(row);
     } catch { /* a torn line is skipped, not fatal */ }
   }
-  return rows;
+  // `reopened` takes back every completion by hand before it; a passed check stays.
+  const undo = rows.findLastIndex((r) => r.event === 'reopened');
+  return rows.filter((r, i) => r.event !== 'reopened' && !(i < undo && r.event === 'manual-complete'));
 }
 
 function exerciseState(attempts) {
@@ -105,10 +107,26 @@ async function readExercise(exAbs) {
   return { entry, attempts, chats, last, lastSessionId: chats.some((c) => c.sessionId === lastId) ? lastId : null };
 }
 
-async function taskLine(exAbs) {
+// What the challenge is about: the first plain line of task.md, and the summary
+// its heading carries after the folder name (`# 02-slug: summary`).
+async function taskText(exAbs) {
   const text = await fs.readFile(path.join(exAbs, '.grade', 'task.md'), 'utf8').catch(() => '');
-  const line = text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#') && !/^(-{3,}|```)/.test(l));
-  return line ? line.slice(0, 200) : null;
+  const lines = text.split('\n').map((l) => l.trim());
+  const line = lines.find((l) => l && !l.startsWith('#') && !/^(-{3,}|```)/.test(l));
+  const heading = lines.find((l) => /^#\s/.test(l))?.replace(/^#\s+/, '') ?? '';
+  const name = path.basename(exAbs);
+  const summary = heading.startsWith(name) ? heading.slice(name.length).replace(/^\s*[:,-]\s*/, '') : heading;
+  return { task: line ? line.slice(0, 400) : null, summary: summary ? summary.slice(0, 200) : null };
+}
+
+// When it was first finished, and how many checks that took.
+function winOf(attempts) {
+  const at = attempts.findIndex((a) => a.event === 'manual-complete' || a.verdict === 'pass');
+  const graded = (rows) => rows.filter((a) => a.event === 'graded').length;
+  const tries = graded(attempts);
+  if (at === -1) return { doneAt: null, tries, firstTry: false, byHand: false };
+  const byHand = !attempts.some((a) => a.verdict === 'pass' && a.event !== 'manual-complete');
+  return { doneAt: attempts[at].ts ?? null, tries, byHand, firstTry: attempts[at].verdict === 'pass' && attempts[at].event === 'graded' && graded(attempts.slice(0, at)) === 0 };
 }
 
 // Whether the grading command exists. It is looked up, never run.
@@ -127,6 +145,25 @@ export function createExercises(deps) {
   const rootReal = realpathSync(root);
   const scanner = createScanner(deps.limits);
   const records = createRecords(() => path.join(configHome(), 'exercises'));
+  // Deleting a finished exercise deletes its attempts, and a streak must not
+  // shrink because somebody tidied up: its win is kept here, one JSON line each.
+  const winsFile = () => path.join(configHome(), 'exercise-wins.jsonl');
+  async function keepWin(real, attempts) {
+    const win = winOf(attempts);
+    if (!win.doneAt) return;
+    const row = { ts: win.doneAt, name: path.basename(real), topic: path.basename(path.dirname(real)), firstTry: win.firstTry };
+    await fs.mkdir(configHome(), { recursive: true });
+    await fs.appendFile(winsFile(), `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  }
+  async function pastWins() {
+    const text = await fs.readFile(winsFile(), 'utf8').catch(() => '');
+    return text.split('\n').flatMap((line) => {
+      try {
+        const w = JSON.parse(line);
+        return typeof w?.ts === 'string' ? [{ ts: w.ts, name: String(w.name ?? ''), topic: String(w.topic ?? ''), firstTry: w.firstTry === true }] : [];
+      } catch { return []; }
+    });
+  }
   const grading = new Map(); // real path → running grades
   const deleting = new Set();
   let deletes = Promise.resolve();
@@ -168,7 +205,8 @@ export function createExercises(deps) {
       state: exerciseState(ex.attempts),
       opened: !!rec,
       lastActivity: activity ? new Date(activity).toISOString() : null,
-      task: await taskLine(real),
+      ...await taskText(real),
+      ...winOf(ex.attempts),
       lastVerdict: ex.last?.verdict ?? null,
       lastMessage: ex.last?.message ?? null,
       lastSessionId: ex.lastSessionId,
@@ -214,7 +252,7 @@ export function createExercises(deps) {
       }
       return {
         ...place(real, workspace), missing: true, exFile: null, state: null, opened: true, lastActivity: rec.lastOpenedAt ?? null,
-        task: null, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
+        task: null, summary: null, doneAt: null, tries: 0, firstTry: false, byHand: false, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
       };
     });
     const newestFirst = (a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? '') || a.path.localeCompare(b.path);
@@ -258,7 +296,7 @@ export function createExercises(deps) {
 
   async function apiHome(params) {
     const [list, conf] = await Promise.all([listAll(params.get('workspace'), params.get('fresh') === '1'), settings()]);
-    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items };
+    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items, pastWins: await pastWins() };
   }
 
   async function exerciseAt(p) {
@@ -351,12 +389,14 @@ export function createExercises(deps) {
     try {
       await sweepLeftovers(path.dirname(real));
       const parked = await takeAway(checked, deps.hooks);
-      const ids = chatsOf(await readAttempts(parked)).map((c) => c.sessionId);
+      const attempts = await readAttempts(parked);
+      const ids = chatsOf(attempts).map((c) => c.sessionId);
       const inside = (dir) => dir === real || dir.startsWith(real + path.sep);
       await stopChats((s) => inside(toAbs(s.cwd)) || ids.includes(s.resume));
       const freedChats = await pool(ids, 1, (id) => deleteOwnedChat(real, id).catch(() => null));
       const { bytes } = await measure(parked);
       await fs.rm(parked, { recursive: true, force: true });
+      await keepWin(real, attempts).catch((e) => console.error(`exercises: could not keep the win of ${real}: ${e.message}`));
       await records.remove(real);
       const parents = await removeEmptyParents(real);
       const own = freedChats.filter((b) => b !== null);

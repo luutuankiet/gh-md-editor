@@ -145,6 +145,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
+import { copyPrompt } from './prompt-copy.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
@@ -1566,7 +1567,7 @@ const server = http.createServer(async (req, res) => {
           const pair = settings['chat.pairProgramming'] === true && settings['exercises.enabled']
             ? await exercises.exerciseForChat(cwdAbs ?? ROOT) : null;
           if (pair) cwdAbs = pair.cwd;
-          const env = pair ? { PAIR_PROGRAMMING_WATCH: pair.real } : undefined;
+          const env = { ...effectTarget(), ...(pair ? { PAIR_PROGRAMMING_WATCH: pair.real } : {}) };
           const label = url.searchParams.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
           return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label, resume, env })));
         }
@@ -1575,6 +1576,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 500, { error: `failed to spawn shell: ${String(e?.message ?? e)}` });
       }
     }
+    if (url.pathname === '/api/terminals/prompt' && req.method === 'POST') return await apiPromptCopy(res, url.searchParams);
     if (url.pathname === '/api/terminals' && req.method === 'DELETE') {
       const ok = killSession(url.searchParams.get('id') ?? '');
       return sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'no such terminal' });
@@ -1591,6 +1593,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
+    if (url.pathname === '/api/exercises/reopen' && req.method === 'POST') return await apiExerciseReopen(req, res);
     if (url.pathname === '/api/exercises/grade' && req.method === 'POST') return await apiExerciseGrade(req, res);
     if (url.pathname === '/api/entry' && req.method === 'DELETE') return await apiDeleteEntry(res, url.searchParams);
     if (url.pathname === '/api/entry' && req.method === 'POST') return await apiCreateEntry(req, res);
@@ -3971,15 +3974,48 @@ async function apiTermPaths(res, params) {
   if (s?.pid) cwd = await fs.readlink(`/proc/${s.pid}/cwd`).catch(() => cwd);
   const home = os.homedir();
   const found = {};
+  const above = await foldersUpToRepo(cwd);
   for (const raw of params.getAll('path').slice(0, 64)) {
     if (!raw) continue;
     let p = raw;
     if (home && (p === '~' || p.startsWith('~/'))) p = path.join(home, p.slice(1));
-    const abs = path.resolve(cwd, p);
-    const st = await fs.stat(abs).catch(() => null);
-    if (st?.isFile()) found[raw] = toClientPath(abs);
+    // `./x` and `../x` say which folder they mean; any other relative path may
+    // be written from the repository, or from a project folder inside it.
+    const bases = path.isAbsolute(p) || /^\.{1,2}\//.test(p) ? [cwd] : [cwd, ...above];
+    for (const base of bases) {
+      const abs = path.resolve(base, p);
+      const st = await fs.stat(abs).catch(() => null);
+      if (st?.isFile()) { found[raw] = toClientPath(abs); break; }
+    }
   }
   sendJson(res, 200, { found });
+}
+
+// The parents of `dir` up to the top of its git repository, nearest first;
+// none when it is not in one, so a search never wanders over the whole disk.
+async function foldersUpToRepo(dir) {
+  const out = [];
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (d !== dir) out.push(d);
+    if (await fs.stat(path.join(d, '.git')).catch(() => null)) return out;
+    if (path.dirname(d) === d) return [];
+  }
+}
+
+// POST /api/terminals/prompt?id=<chat terminal> -> {text, lines, closed}
+// What the user has typed into the chat's prompt, see prompt-copy.mjs.
+async function apiPromptCopy(res, params) {
+  const s = sessions.get(params.get('id') ?? '');
+  if (!s || s.ns !== 'chat') return sendJson(res, 404, { error: 'no such chat' });
+  if (s.copyingPrompt) return sendJson(res, 409, { error: 'the prompt is already being copied' });
+  s.copyingPrompt = true;
+  try {
+    return sendJson(res, 200, await copyPrompt(s));
+  } catch (e) {
+    return sendJson(res, 502, { error: String(e?.message ?? e) });
+  } finally {
+    s.copyingPrompt = false;
+  }
 }
 
 const wss = new WebSocketServer({ noServer: true });
@@ -4149,7 +4185,9 @@ wss.on('connection', (ws, req) => {
     return;
   }
   s.sockets.add(ws);
-  if (s.buf) ws.send(JSON.stringify({ t: 'd', d: s.buf }));
+  // `replay` marks old output: the page must not act on it again (a clipboard
+  // request in it was answered when it was new).
+  if (s.buf) ws.send(JSON.stringify({ t: 'd', d: s.buf, replay: true }));
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
@@ -4172,9 +4210,10 @@ wss.on('connection', (ws, req) => {
 //   PATCH /api/teach/settings {key: value} → set keys in the user settings file
 // The user settings file is the same one the Settings tab edits, and it may
 // hold comments, so it is read as JSONC and written one key at a time.
-//   POST  /api/effect {kind}         → 'confetti' | 'shake' to every browser
+//   POST  /api/effect {kind}         → 'confetti' ('win') | 'shake' ('retry') to every browser
 //   GET   /api/exercises…, /api/chats  → see exercises.mjs
 //   POST  /api/exercises/complete {path}  → append a manual-complete line
+//   POST  /api/exercises/reopen {path}    → take that back
 //   POST  /api/exercises/grade {path}     → NDJSON stream: {t:'line'} … {t:'done'}
 //   WS    /api/events                → server pushes {t:'effect'}, {t:'exercises'}
 
@@ -4306,6 +4345,18 @@ function broadcastEvent(msg) {
   return n;
 }
 
+// Where a hook in a chat reports a graded answer: it posts {kind: 'win'|'retry'}
+// to $CC_WEB_URL/api/effect. Chats only: a tmux server started in a plain
+// terminal would hand the variable to everything started in it later. A hook has
+// no token to send, so with --auth it keeps its own default.
+function effectTarget() {
+  if (auth || process.env.CC_WEB_URL) return {};
+  const to = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+  return { CC_WEB_URL: `http://${to.includes(':') ? `[${to}]` : to}:${port}` };
+}
+
+const EFFECT_KINDS = { confetti: 'confetti', shake: 'shake', win: 'confetti', retry: 'shake' };
+
 async function apiEffect(req, res) {
   let body;
   try {
@@ -4313,7 +4364,7 @@ async function apiEffect(req, res) {
   } catch {
     return sendJson(res, 400, { error: 'invalid JSON body' });
   }
-  const kind = body.kind === 'shake' ? 'shake' : body.kind === 'confetti' ? 'confetti' : null;
+  const kind = Object.hasOwn(EFFECT_KINDS, body?.kind) ? EFFECT_KINDS[body.kind] : null;
   if (!kind) return sendJson(res, 400, { error: "kind must be 'confetti' or 'shake'" });
   return sendJson(res, 200, { ok: true, delivered: broadcastEvent({ t: 'effect', kind }) });
 }
@@ -4370,6 +4421,15 @@ async function apiExerciseComplete(req, res) {
   if (!exAbs) return;
   if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
   await exercises.append(exAbs, { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
+  broadcastEvent({ t: 'effect', kind: 'confetti', exercise: toClientPath(exAbs) });
+  return sendJson(res, 200, { ok: true });
+}
+
+async function apiExerciseReopen(req, res) {
+  const exAbs = await readExerciseBody(req, res);
+  if (!exAbs) return;
+  if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
+  await exercises.append(exAbs, { event: 'reopened', session_id: null });
   return sendJson(res, 200, { ok: true });
 }
 
@@ -4485,7 +4545,7 @@ async function apiExerciseGrade(req, res) {
     try {
       await exercises.append(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid });
     } catch { /* still report the verdict */ }
-    broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake' });
+    broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake', exercise: toClientPath(exAbs) });
     emit({ t: 'done', verdict: v.verdict, message, session_id: sid });
     res.end();
   });

@@ -1,7 +1,7 @@
 ---
 title: External links (server mode)
-covers: how every external URL leaves the IDE through one function, what Cmd-click, Shift-click and right click do on every kind of link, which clicks the global click listener takes over, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
-verified: 2026-12-16
+covers: how every external URL leaves the IDE through one function, what Cmd-click, Shift-click and right click do on every kind of link, which clicks the global click listener takes over, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how terminal and chat links that wrap over several rows or name another workspace open in this window, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
+verified: 2026-12-18
 ---
 
 # External links (server mode)
@@ -52,7 +52,19 @@ A page cannot ask for an ordinary browser window. `popup` gives a separate OS wi
 | mermaid "Open in mermaid.live" button | `src/lib/mermaid.ts` |
 | any external `<a>` anywhere in the page: preview, hovers, Outline GitHub icon, panels | the capture-phase window `click` listener in `src/components/App-server.svelte`, deciding through `externalHref(e)` |
 
-On Cmd-click the terminal's `follow()` still opens a same-origin `?file=` link for this workspace inside the editor (the `gmd:open-link` event) before it reaches `openExternal`.
+## Links in a terminal or chat
+
+On Cmd-click `follow()` opens a same-origin `?file=` link inside the editor (the `gmd:open-link` event) before it reaches `openExternal`, whichever workspace of this server the link names. `fileFromWorkspace()` in `src/lib/link-gestures.ts` turns the other workspace's path into one this window can open. A folder of another workspace, an `exercise=` link and anything on another origin keep going to `openExternal`. The origin must match the page exactly, so a link written with the server's host name opens a new window when the page was opened by IP address.
+
+| step | where |
+|---|---|
+| put wrapped rows back together | `logicalLine()` in `src/lib/term-rows.ts` |
+| find web addresses in the joined line | `findUrls()` in the same file |
+| find file paths in it | `findPaths()` in `src/lib/term-links.ts` |
+| keep only paths that exist | `GET /api/term-paths`, `apiTermPaths` in `server/index.mjs` |
+
+- **Rows are joined on a guess.** xterm marks the rows it wrapped itself, but a full-screen program such as Claude Code wraps its own text and draws each row separately. A row counts as continued when its text reaches the right edge and the next row starts with text. Paths are therefore tried on the joined line and on the row alone, and only files that exist become links. Nothing can confirm a web address, so one that would have fitted on a row stops at the join.
+- **Relative paths** are tried against the folder the program runs in, then each parent up to the top of its git repository, nearest first. `./x` and `../x` name their folder, so they are tried there only. Outside a git repository no parent is tried.
 
 ## Which anchor clicks the listener takes
 

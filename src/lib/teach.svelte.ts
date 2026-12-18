@@ -39,9 +39,9 @@ export function startEvents() {
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
     ws.onopen = () => { delay = 1000; };
     ws.onmessage = (ev) => {
-      let msg: { t?: string; kind?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
+      let msg: { t?: string; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
-      if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind } }));
+      if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'settings') void loadSettings();
       else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
@@ -60,6 +60,7 @@ export function confetti() {
   // A hidden tab never runs animation frames, so the burst would freeze on
   // screen until the tab is shown; skip it there.
   if (typeof document === 'undefined' || document.hidden) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const canvas = document.createElement('canvas');
   setTimeout(() => canvas.remove(), 6000);
   canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:10000';

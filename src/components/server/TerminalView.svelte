@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { Terminal } from '@xterm/xterm';
+  import { Terminal, type ILink } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
-  import { WebLinksAddon } from '@xterm/addon-web-links';
   import { Unicode11Addon } from '@xterm/addon-unicode11';
   import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
   import { untrack } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
   import { setting } from '../../lib/settings-schema.svelte';
   import { findPaths } from '../../lib/term-links';
+  import { findUrls, logicalLine, type Cell, type Logical, type UrlHit } from '../../lib/term-rows';
+  import { offerCopy } from '../../lib/clip-card';
+  import { toClipboard } from '../../lib/clipboard';
   import { openExternal } from '../../lib/open-external';
-  import { IS_MAC, MOD_NAME, ideFileUrl, isMenuPress, linkGesture, offerLinkMenu } from '../../lib/link-gestures';
+  import { IS_MAC, MOD_NAME, fileFromWorkspace, ideFileUrl, isMenuPress, linkGesture, offerLinkMenu } from '../../lib/link-gestures';
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
@@ -37,12 +39,15 @@
     id,
     visible = true,
     takesFocus = true,
+    copies = false,
     onexit,
   }: {
     id: string;
     visible?: boolean;
     // Answers "Focus Terminal"; off for chat, which can be on screen beside it.
     takesFocus?: boolean;
+    // Whether the program inside may put text on the clipboard; on for chat.
+    copies?: boolean;
     // `byUser` is true when the user sent input just before the exit (typing
     // `exit`, Ctrl+D), so the panel can tell a deliberate exit from a crash.
     onexit?: (code: number | null, signal: number, byUser: boolean) => void;
@@ -152,6 +157,28 @@
     term?.focus();
   }
 
+  // What is in the buffer as plain text, wrapped lines joined. A full-screen
+  // program keeps no scrollback, so for one this is the visible screen.
+  export function screenText(): string {
+    const b = term?.buffer.active;
+    if (!b) return '';
+    let out = '';
+    for (let y = Math.max(0, b.length - 5000); y < b.length; y++) {
+      const wraps = b.getLine(y + 1)?.isWrapped ?? false;
+      out += (b.getLine(y)?.translateToString(!wraps) ?? '') + (wraps ? '' : '\n');
+    }
+    return out.trimEnd();
+  }
+
+  // Scroll the conversation. A full-screen program scrolls itself, so it gets
+  // the key; otherwise the conversation is this terminal's own scrollback.
+  export function scrollChat(to: 'up' | 'down' | 'end') {
+    if (!term) return;
+    if (term.buffer.active.type === 'alternate') term.input({ up: '\x1b[5~', down: '\x1b[6~', end: '\x1b[1;5F' }[to], false);
+    else if (to === 'end') term.scrollToBottom();
+    else term.scrollPages(to === 'up' ? -1 : 1);
+  }
+
   $effect(() => {
     if (!root) return;
     const sessionId = id;
@@ -222,8 +249,9 @@
         return u.href;
       } catch { return uri; }
     };
-    // Cmd-click on a file in the workspace this tab shows opens an editor tab; any
-    // other link gets a new tab (which hands itself to a matching tab if one
+    // Cmd-click on a file opens an editor tab here, whichever workspace of this
+    // server the link names. A folder of another workspace, an exercise and any
+    // other link get a new tab (which hands itself to a matching tab if one
     // exists, see src/lib/link-handoff.ts).
     const follow = (ev: MouseEvent, uri: string) => {
       const how = gesture(ev);
@@ -235,10 +263,15 @@
         const dir = !u.searchParams.has('file') && u.searchParams.get('dir') !== null;
         const file = u.searchParams.get('file') ?? u.searchParams.get('dir');
         const norm = (f: string) => f.replace(/\/+$/, '');
-        if (u.origin === location.origin && file && norm(u.searchParams.get('folder') ?? '') === norm(here)) {
+        const folder = u.searchParams.get('folder') ?? '';
+        const local = !file || u.origin !== location.origin ? null
+          : norm(folder) === norm(here) ? file
+          : dir || u.searchParams.has('exercise') ? null
+          : fileFromWorkspace(here, folder, file);
+        if (local) {
           const hash = u.hash.replace(/^#/, '');
           const line = u.searchParams.get('line') ?? (/^L\d+(-L?\d+)?$/i.test(hash) ? hash : null);
-          window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file, line, dir } }));
+          window.dispatchEvent(new CustomEvent('gmd:open-link', { detail: { file: local, line, dir } }));
           return;
         }
       } catch { /* not a URL: let the browser have it */ }
@@ -251,13 +284,34 @@
       hover: (_ev, text) => hover(pageUrl(text), linkHint),
       leave,
     };
-    t.loadAddon(new WebLinksAddon(
-      (ev, uri) => follow(ev, uri),
-      {
-        hover: (_ev, uri) => hover(pageUrl(uri), linkHint),
-        leave,
+    // A link's cells, which may run over several rows.
+    const rangeOf = (l: Logical, start: number, end: number) => ({ start: l.at[start], end: l.at[end - 1] });
+    // A file on the row after a full-width address is that file, not the
+    // address's tail, unless the address plainly goes on.
+    const cutAtFile = async (line: Logical, u: UrlHit): Promise<UrlHit> => {
+      for (const at of u.joins) {
+        if (/[/=&?%#-]/.test(line.text[at - 1])) continue;
+        const file = findPaths(line.text.slice(at))[0];
+        if (file?.start !== 0 || !(await resolvePaths([file.path]))[0]) continue;
+        return { ...u, end: at, url: line.text.slice(u.start, at) };
+      }
+      return u;
+    };
+    t.registerLinkProvider({
+      async provideLinks(y, done) {
+        const line = logicalLine(t, y);
+        const urls = line ? await Promise.all(findUrls(line).map((u) => cutAtFile(line, u))) : [];
+        const links = urls.map((u) => ({
+          range: rangeOf(line!, u.start, u.end),
+          text: u.url,
+          decorations: { underline: true, pointerCursor: true },
+          activate: (ev: MouseEvent) => follow(ev, u.url),
+          hover: () => hover(pageUrl(u.url), linkHint),
+          leave,
+        })).filter((l) => l.range.start.y <= y && l.range.end.y >= y);
+        done(links.length ? links : undefined);
       },
-    ));
+    });
     // File paths in the output (dbt's models/x.sql, tsc's src/a.ts(12,5),
     // /abs/path:3:7) open as editor tabs on Cmd/Ctrl-click, as in VS Code,
     // and in a new IDE window on Shift-click.
@@ -280,29 +334,25 @@
     };
     t.registerLinkProvider({
       provideLinks(y, done) {
-        const bl = t.buffer.active.getLine(y - 1);
-        if (!bl) return done(undefined);
-        // String offset to 1-based cell column, so wide characters before a
-        // path do not shift its underline.
-        let text = '';
-        const colOf: number[] = [];
-        for (let x = 0; x < bl.length; x++) {
-          const cell = bl.getCell(x);
-          if (!cell || cell.getWidth() === 0) continue;
-          const ch = cell.getChars() || ' ';
-          for (let i = 0; i < ch.length; i++) colOf.push(x + 1);
-          text += ch;
-        }
-        colOf.push(bl.length + 1);
-        const hits = findPaths(text.trimEnd());
+        // The joined line first, then the row on its own: rows joined by
+        // mistake glue two words together and hide a path that was whole.
+        // Only files that exist become links, so a wrong join shows nothing.
+        const joined = logicalLine(t, y);
+        const alone = joined?.guesses.length ? logicalLine(t, y, true) : null;
+        const hits = [joined, alone].flatMap((line) => (line ? findPaths(line.text).map((h) => ({ ...h, from: line })) : []))
+          .filter((h) => h.from.at[h.start].y <= y && h.from.at[h.end - 1].y >= y);
         if (!hits.length) return done(undefined);
         void resolvePaths(hits.map((h) => h.path)).then((found) => {
-          const links = hits.flatMap((h, i) => {
+          const links: ILink[] = [];
+          const key = (c: Cell) => c.y * 10_000 + c.x;
+          hits.forEach((h, i) => {
             const target = found[i];
-            if (!target) return [];
-            return [{
-              range: { start: { x: colOf[h.start], y }, end: { x: colOf[h.end] - 1, y } },
-              text: text.slice(h.start, h.end),
+            if (!target) return;
+            const range = rangeOf(h.from, h.start, h.end);
+            if (links.some((l) => key(l.range.start) <= key(range.end) && key(l.range.end) >= key(range.start))) return;
+            links.push({
+              range,
+              text: h.from.text.slice(h.start, h.end),
               decorations: { underline: true, pointerCursor: true },
               activate: (ev: MouseEvent) => {
                 const how = gesture(ev);
@@ -313,12 +363,30 @@
               },
               hover: () => hover(ideFileUrl(workspace(), target, h), fileHint),
               leave,
-            }];
+            });
           });
           done(links.length ? links : undefined);
         });
       },
     });
+    // A program that has taken the mouse (Claude Code) does its own selecting
+    // and hands the text over with OSC 52, which xterm ignores by default. Only
+    // the chat on screen may use the clipboard, and never from replayed output.
+    let replaying = false;
+    let lastCopy = { text: '', at: 0 };
+    if (untrack(() => copies)) {
+      t.parser.registerOscHandler(52, (data) => {
+        const b64 = data.slice(data.indexOf(';') + 1);
+        if (replaying || !b64 || b64 === '?' || !untrack(() => visible)) return true;
+        let text = '';
+        try { text = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); } catch { return true; }
+        const now = Date.now();
+        const again = text === lastCopy.text && now - lastCopy.at < 1000;
+        lastCopy = { text, at: now };
+        if (!again) void offerCopy(text);
+        return true;
+      });
+    }
     // Width tables are a nicety; the shell behind them is not. A throw here
     // used to happen before the socket below was even created, which left the
     // panel saying "connecting…" forever with no way back.
@@ -329,6 +397,15 @@
       console.warn('unicode11 unavailable', e);
     }
     t.open(root);
+    // xterm's own link handling sits on this element and reporting the mouse
+    // to the program on its parent. Stopping between the two keeps a click
+    // that follows a link from also reaching a program that opens links itself.
+    t.element?.querySelector('.xterm-screen')?.addEventListener('mousedown', (e) => {
+      const ev = e as MouseEvent;
+      if (!hovered || t.modes.mouseTrackingMode === 'none' || linkGesture(ev) !== 'tab') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
     f.fit();
     term = t;
     fit = f;
@@ -375,7 +452,8 @@
         try { msg = JSON.parse(ev.data); } catch { return; }
         if (msg.t === 'd') {
           if (pendingReset) { pendingReset = false; t.reset(); }
-          t.write(msg.d);
+          if (msg.replay) { replaying = true; t.write(msg.d, () => { replaying = false; }); }
+          else t.write(msg.d);
         }
         else if (msg.t === 'open') {
           // `code-gh` ran in this shell and the server pushed the request back
@@ -456,7 +534,7 @@
         if (ev.code === 'KeyC') {
           ev.preventDefault();
           const sel = t.getSelection();
-          if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
+          if (sel) void toClipboard(sel);
         }
         return false;
       }

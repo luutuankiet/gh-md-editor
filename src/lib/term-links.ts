@@ -24,13 +24,14 @@ const PATH = [
   // version numbers like 1.2.3 stay plain text.
   String.raw`[\w@+\-]${C}*\.[A-Za-z]\w*`,
 ].join('|');
-// :12, :12:5 (gcc, eslint, dbt); (12,5) (tsc); ", line 12" (python).
-const POS = String.raw`:(\d+)(?::(\d+))?|\((\d+)(?:,\s*(\d+))?\)|", line (\d+)`;
+// :12, :12:5 (gcc, eslint, dbt), :12-18 (a range, opened at its first line); (12,5) (tsc); ", line 12" (python);
+// #L12, #L12-L18 (GitHub).
+const POS = String.raw`:(\d+)(?:-\d+|:(\d+))?|\((\d+)(?:,\s*(\d+))?\)|", line (\d+)|#L(\d+)(?:-L?\d+)?`;
 const RE = new RegExp(String.raw`(?<![\w.~\/@+\-])(${PATH})(?:${POS})?`, 'g');
 const URL_RE = /\b[a-z][\w+.-]*:\/\/\S+/gi;
 
 export function findPaths(text: string): PathHit[] {
-  // URLs belong to the web-links addon; a path inside one is not a file link.
+  // URLs are found by findUrls in term-rows.ts; a path inside one is not a file link.
   const urls: [number, number][] = [];
   for (const m of text.matchAll(URL_RE)) urls.push([m.index!, m.index! + m[0].length]);
   const out: PathHit[] = [];
@@ -43,7 +44,7 @@ export function findPaths(text: string): PathHit[] {
     if (!p || p === '.' || p === '..' || /^\.+\/?$/.test(p)) continue;
     const end = start + (posText ? m[0].length : p.length);
     if (urls.some(([a, b]) => start < b && end > a)) continue;
-    const line = Number(m[2] ?? m[4] ?? m[6]) || undefined;
+    const line = Number(m[2] ?? m[4] ?? m[6] ?? m[7]) || undefined;
     const col = Number(m[3] ?? m[5]) || undefined;
     // The python shape starts with the quote after the path: the link covers
     // the path alone, which is what a click target should look like there.

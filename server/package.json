@@ -16,6 +16,7 @@
     "exercise-chats.mjs",
     "exercise-delete.mjs",
     "path-links.mjs",
+    "prompt-copy.mjs",
     "lsp-scripts.mjs",
     "lsp-custom.mjs",
     "lookml/server.mjs",

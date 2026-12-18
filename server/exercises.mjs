@@ -14,7 +14,7 @@
 // index.mjs passes in what it owns; this file never imports it.
 import { promises as fs, realpathSync, constants } from 'node:fs';
 import path from 'node:path';
-import { EX_ROOT, createScanner, pool } from './exercise-scan.mjs';
+import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
@@ -189,7 +189,7 @@ export function createExercises(deps) {
       topicPath: toClient(path.dirname(real)),
       project: toClient(project),
       projectName: path.basename(project),
-      inWorkspace: real.startsWith(workspace + path.sep),
+      inWorkspace: real === workspace || real.startsWith(workspace + path.sep),
     };
   }
 
@@ -199,8 +199,9 @@ export function createExercises(deps) {
     const workspace = await realOf(workspaceParam || '.');
     const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
     const recs = await records.all();
-    const perRoot = await pool([...new Set(scans.flatMap((s) => s.roots))], 8, exercisesIn);
-    const reals = new Set([...perRoot.flat(), ...recs.keys()]);
+    // A start inside a tree lists only what is under it, never its sibling topics.
+    const perScan = await pool(scans, 2, async (s) => (await pool(s.roots, 8, exercisesIn)).flat().filter((ex) => withinScope(ex, s.only)));
+    const reals = new Set([...perScan.flat(), ...recs.keys()]);
     const items = await pool([...reals], 8, async (real) => {
       const rec = recs.get(real) ?? null;
       const item = await describe(real, rec, workspace);
@@ -223,14 +224,18 @@ export function createExercises(deps) {
   async function apiTopics(params) {
     const base = resolveSafe(params.get('folder') || '.');
     if (!base) throw new HttpError(400, 'folder escapes root');
-    const { roots, partial } = await scanner.find(base, params.get('fresh') === '1');
+    // A folder inside a tree (a topic, an exercise) comes back with `only`:
+    // its own topic, or its one exercise.
+    const { roots, partial, only } = await scanner.find(base, params.get('fresh') === '1');
     const topics = [];
     for (const exRoot of roots) {
       for (const name of await subfolders(exRoot)) {
         const topicAbs = path.join(exRoot, name);
+        if (only && !(only + path.sep).startsWith(topicAbs + path.sep)) continue;
         const exercises = [];
         for (const exName of await subfolders(topicAbs)) {
           const exAbs = path.join(topicAbs, exName);
+          if (!withinScope(exAbs, only)) continue;
           const ex = await readExercise(exAbs);
           if (!ex) continue;
           exercises.push({

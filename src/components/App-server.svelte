@@ -353,6 +353,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'workbench.action.closeActiveEditor', label: 'View: Close Editor', run: () => { if (activeGroup.activePath) closeTab(activeGroup, activeGroup.activePath); } },
     { id: 'editor.action.toggleWordWrap', label: 'View: Toggle Word Wrap', run: () => { if (activeGroup.activePath) toggleWrapFor(activeGroup.activePath); } },
     { id: 'workbench.action.toggleSidebarVisibility', label: 'View: Toggle Explorer Sidebar', run: () => { layout.showLeft = !layout.showLeft; } },
+    { id: 'workbench.action.toggleAuxiliaryBar', label: 'View: Toggle Right Panel', run: () => { layout.showRight = !layout.showRight; } },
     { id: 'gmd.view.toggleSourceControl', label: 'View: Toggle Source Control Sidebar', run: () => {
       const front = layout.showRight && rightShown === 'scm';
       rightView = 'scm';
@@ -389,7 +390,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
     ...COMMANDS,
-    ...(teach.settings['exercises.enabled'] ? [{ id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() }] : []),
+    ...(teach.settings['exercises.enabled'] ? [
+      { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
+      { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
+    ] : []),
     ...LSP_KINDS.map((k) => {
       // A never-downloaded server missing from PATH: say how to install it
       // instead of asking for a folder it cannot start in.
@@ -1106,6 +1110,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
   import { toastState } from '../lib/toasts.svelte';
+  import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
   import GitGraphTab from './server/GitGraphTab.svelte';
   import { estimateTokens } from '../lib/token-estimate';
   import type { QoItem } from '../lib/quickopen';
@@ -2271,6 +2276,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
 
   // Exercises home: one tab listing every exercise on this server.
   const EXERCISES_TAB = 'gmd-exercises:';
+  // The active file's exercise, else the workspace's when it is in one.
+  function copyCurrentExerciseLink() {
+    const file = activeTab && !activeTab.path.includes(':') ? activeTab.path : null;
+    const at = (file && exerciseDirFor(file)) ?? exerciseDirFor(folder || '.') ?? file ?? (folder || '.');
+    void copyExerciseLink(at);
+  }
   function openExercisesHome() {
     const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
     const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);
@@ -2295,7 +2306,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     if (homeLinked || !teach.settings['exercises.enabled']) return;
     homeLinked = true;
-    registerCommands([{ id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: openExercisesHome }]);
+    registerCommands([
+      { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: openExercisesHome },
+      { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: copyCurrentExerciseLink },
+    ]);
     void sessionReady.then(() => {
       const q = new URLSearchParams(location.search);
       if (q.get('view') !== 'exercises') return;
@@ -3305,7 +3319,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <button type="button" class:on={layout.showBottom} title={`Toggle panel${kbSuffix('workbench.action.togglePanel')}`} aria-pressed={layout.showBottom} onclick={() => { layout.showBottom = !layout.showBottom; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M2 9.5h12" stroke="currentColor" />{#if layout.showBottom}<rect x="2.75" y="10.5" width="10.5" height="2" fill="currentColor" />{/if}</svg>
       </button>
-      <button type="button" class:on={layout.showRight} title={teach.settings['chat.enabled'] ? 'Toggle right panel' : `Toggle source control${kbSuffix('gmd.view.toggleSourceControl')}`} aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
+      <button type="button" class:on={layout.showRight} title={`Toggle right panel${kbSuffix('workbench.action.toggleAuxiliaryBar')}`} aria-pressed={layout.showRight} onclick={() => { layout.showRight = !layout.showRight; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M10 3v10" stroke="currentColor" />{#if layout.showRight}<rect x="11" y="3.75" width="2.25" height="8.5" fill="currentColor" />{/if}</svg>
       </button>
     </div>

@@ -3,9 +3,10 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick } from 'svelte';
-  import { home, loadHome, groupOf, exerciseUrl, ago, forgetExercise, markExerciseComplete, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, loadHome, groupOf, exerciseUrl, twinOf, ago, forgetExercise, markExerciseComplete, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
+  import { copyExerciseLink } from '../../lib/exercise-link';
 
   let { folder, dirtyPaths, onDeleted, onOpenSettings }: {
     folder: string;
@@ -93,9 +94,17 @@
   async function act(work: Promise<unknown>, done: () => unknown) {
     try { await work; await done(); } catch (e) { home.error = String((e as Error)?.message ?? e); }
   }
+  // Right-click a row opens the same menu as its ⋯ button.
+  function rowMenu(e: MouseEvent) {
+    const more = (e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('button[aria-haspopup=menu]');
+    if (!more) return;
+    e.preventDefault();
+    if (more.getAttribute('aria-expanded') !== 'true') more.click();
+  }
   const actions = (i: HomeExercise) => [
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
     ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => loadHome(folder)) }]),
+    { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
   ];
@@ -165,7 +174,7 @@
           <ul>
             {#each rows as i (i.path)}
               {@const t = topicDone.get(i.topicPath)}
-              <li class="row" class:here={i.inWorkspace} class:missing={i.missing} data-path={i.path}>
+              <li class="row" class:here={i.inWorkspace} class:missing={i.missing} data-path={i.path} oncontextmenu={rowMenu}>
                 <span class="name"><b>{i.name}</b>{#if i.missing}<small>{i.path}</small>{:else if i.task}<small>{i.task}</small>{/if}</span>
                 <span class="topic">{i.topic} <span class="muted">{t?.[0]}/{t?.[1]}</span></span>
                 <span class="where muted">{i.projectName}{i.inWorkspace ? ' (open now)' : ''}<br />{ago(i.lastActivity)}{#if i.chats.length}, {i.chats.length} chat{i.chats.length > 1 ? 's' : ''}{/if}</span>

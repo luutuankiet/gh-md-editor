@@ -92,7 +92,9 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'alt+z', command: 'editor.action.toggleWordWrap' },
   { key: 'mod+b', command: 'workbench.action.toggleSidebarVisibility' },
   { key: 'mod+l', command: 'workbench.action.toggleSidebarVisibility' },
-  { key: 'mod+g', command: 'gmd.view.toggleSourceControl' },
+  // The right panel holds Source Control and Chat, so the short chord toggles
+  // the panel as it is; the shifted one still brings Source Control forward.
+  { key: 'mod+g', command: 'workbench.action.toggleAuxiliaryBar' },
   { key: 'mod+shift+g', command: 'gmd.view.toggleSourceControl' },
   { key: 'mod+1', command: 'workbench.action.togglePanel' },
   { key: 'mod+5', command: 'workbench.action.terminal.focus' },

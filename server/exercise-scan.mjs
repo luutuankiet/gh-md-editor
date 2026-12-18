@@ -39,6 +39,20 @@ async function datedRoots(tmpAbs) {
   return found;
 }
 
+// A start inside a teaching-exercises/ tree, at a topic, an exercise or deeper:
+// the tree's root, and the topic or exercise folder the start sits in. Walking
+// down from such a start finds no root, so the root is taken from the path, and
+// `only` keeps the listing to what is under the start. Null for any other start.
+export function treeScope(start) {
+  const parts = start.split(path.sep);
+  const i = parts.lastIndexOf(EX_ROOT);
+  if (i === -1 || i === parts.length - 1) return null;
+  return { root: parts.slice(0, i + 1).join(path.sep), only: parts.slice(0, i + 3).join(path.sep) };
+}
+
+// Whether an exercise folder is one a scan restricted to `only` may list.
+export const withinScope = (exAbs, only) => !only || exAbs === only || exAbs.startsWith(only + path.sep);
+
 export function createScanner(overrides = {}) {
   const limits = { ...LIMITS, ...overrides };
   const cache = new Map(); // start folder → { at, promise }
@@ -79,6 +93,9 @@ export function createScanner(overrides = {}) {
   // looked at again (the start folder, its tmp/, and every tmp/ the walk saw):
   // a few reads, and an exercise created a second ago is there.
   async function find(start, fresh = false) {
+    // Inside a tree the answer comes from the path alone: no walk, no cache.
+    const scope = treeScope(start);
+    if (scope) return { roots: [scope.root], partial: false, only: scope.only };
     let hit = cache.get(start);
     const warm = !!hit && (!hit.done || (!fresh && Date.now() - hit.at < limits.ttl));
     if (!warm) {

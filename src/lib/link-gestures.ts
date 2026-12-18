@@ -58,6 +58,8 @@ let servedRoot = '';
 export function setServedRoot(root: string, sep: string): void {
   servedRoot = sep === '/' ? root.replace(/\/+$/, '') : '';
 }
+/** The served folder's absolute path; '' until /api/root answers, or on Windows. */
+export const servedRootPath = (): string => servedRoot;
 
 // The address that opens a file of this server in a new IDE page. `newtab`
 // keeps that page from handing the file to the tab it was opened from.

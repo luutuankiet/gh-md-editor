@@ -8,6 +8,8 @@
   import { toClipboard } from '../../lib/clipboard';
   import { ideLink as buildIdeLink, absPath as toAbsPath } from '../../lib/copy-link';
   import { info } from '../../lib/toasts.svelte';
+  import { teach } from '../../lib/teach.svelte';
+  import { copyExerciseLink, exerciseDirFor } from '../../lib/exercise-link';
   import { PATH_DND_MIME } from '../../lib/dnd';
   import { estimateTokens, formatTokens } from '../../lib/token-estimate';
 
@@ -1786,6 +1788,11 @@
     <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && copyLink(menu.paths, menu.type === 'dir')}>
       Copy link{#if menu.paths.length > 1}s&nbsp;({menu.paths.length}){/if}
     </button>
+    {#if teach.settings['exercises.enabled'] && menu.paths.length === 1 && exerciseDirFor(menu.paths[0])}
+      <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => { if (menu) void copyExerciseLink(menu.paths[0]); menu = null; }}>
+        Copy exercise link
+      </button>
+    {/if}
     <button type="button" role="menuitem" tabindex="-1" class="ctx-item" onclick={() => menu && download(menu.paths)}>
       Download{#if menu.paths.length > 1}&nbsp;({menu.paths.length}&nbsp;as zip){:else if menu.type === 'dir'}&nbsp;as zip{/if}
     </button>

@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
-verified: 2026-12-16
+verified: 2026-12-18
 ---
 
 # Exercises, grading and chat (server mode)
@@ -78,6 +78,10 @@ the read or time limit cut it short. It skips `EX_SKIP` and hidden folders and n
 follows a symlink. Inside a `tmp/` only `tmp/YYYYMMDD/teaching-exercises` counts,
 because `tmp/` is full of scratch copies.
 
+A start folder already inside a tree (a topic, an exercise, or deeper) takes no
+walk: `treeScope` in `server/exercise-scan.mjs` reads the tree root from the path,
+and `only` limits the sidebar and `listAll` to that topic or exercise.
+
 The result is cached for 60 seconds per start folder. **Only the places are cached,
 never what is in them**, so a verdict or a new exercise in a known place is never
 stale. A warm call also looks again at the start folder, its `tmp/`, and every
@@ -87,6 +91,11 @@ exercise with no scan.
 
 The sidebar lists one folder. The home tab and the Sessions list use `listAll`: the
 served folder, the open workspace, and every exercise with a record, wherever it is.
+
+Every "Copy link" (home tab row, sidebar row, explorer, and the palette command
+`gmd.exercises.copyLink`) builds the same `?folder=&exercise=` address through
+`src/lib/exercise-link.ts`, which the sidebar opens on load. An exercise under a
+dated `tmp/` folder is named by its full path, since another day may reuse the name.
 
 ## Records and resume
 

@@ -2,6 +2,8 @@
 // server, and the calls that change it. The state lives here and not in the
 // tab, so switching tabs keeps the rows, the search and the filters.
 
+import { exerciseHref } from './exercise-link';
+
 export type HomeExercise = {
   path: string; name: string; topic: string; topicPath: string;
   project: string; projectName: string; inWorkspace: boolean; missing: boolean;
@@ -75,14 +77,13 @@ export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
 export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing' =>
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';
 
-// The address that opens an exercise in its own workspace. Two dated folders of
-// one project can hold the same topic and name, so those use the full path.
+// The address that opens an exercise in its own workspace; exerciseHref builds
+// it, so it matches every "Copy link". Two folders of one project can hold the
+// same topic and name, so those use the full path.
+export const twinOf = (i: HomeExercise): boolean =>
+  home.items.some((o) => o !== i && o.path !== i.path && o.project === i.project && o.topic === i.topic && o.name === i.name);
 export function exerciseUrl(i: HomeExercise): string {
-  const twin = home.items.some((o) => o !== i && o.path !== i.path && o.project === i.project && o.topic === i.topic && o.name === i.name);
-  const q = new URLSearchParams();
-  if (i.project !== '.') q.set('folder', i.project);
-  q.set('exercise', twin ? i.path : `${i.topic}/${i.name}`);
-  return `${location.pathname}?${q}`;
+  return exerciseHref(i.path, { full: twinOf(i) }) ?? `${location.pathname}?${new URLSearchParams({ exercise: i.path })}`;
 }
 
 export function ago(iso: string | null): string {

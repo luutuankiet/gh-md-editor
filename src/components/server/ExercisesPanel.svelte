@@ -5,6 +5,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
   import { fetchExercise, reportOpened } from '../../lib/exercises-home.svelte';
+  import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
@@ -236,6 +237,7 @@
     <div class="xmenu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
       <button type="button" role="menuitem" onclick={() => menu && check(menu.ex)}>Check solution</button>
       <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)}>Mark complete</button>
+      <button type="button" role="menuitem" onclick={() => menu && void copyExerciseLink(menu.ex.path)}>Copy link</button>
     </div>
   {/if}
 </div>

@@ -15,6 +15,7 @@
     "exercise-records.mjs",
     "exercise-chats.mjs",
     "exercise-delete.mjs",
+    "progress-sync.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "lsp-scripts.mjs",

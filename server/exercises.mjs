@@ -535,5 +535,5 @@ export function createExercises(deps) {
     return true;
   }
 
-  return { route, append, beginGrade, folderOfSession, exerciseForChat, listAll, scanner };
+  return { route, append, beginGrade, folderOfSession, exerciseForChat, listAll, scanner, records };
 }

@@ -37,6 +37,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/index.mjs` | `/api/terminals` with `ns=chat`, `broadcastEvent` | chat terminals; the `/api/events` socket |
 | `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
 | `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
+| `server/progress-sync.mjs` | `createProgressSync`, `snapshotItems`, `route` | fleet sync: pushes this host's snapshot to the sync service and proxies the fleet list to the page |
+| `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
 | `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
 | `src/components/server/ExerciseProgress.svelte` | | draws them on top of the home tab |
 | `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
@@ -127,6 +129,28 @@ the reader's own calendar day. The only stored part is
 `exercise-wins.jsonl` in the settings folder: deleting a finished exercise deletes
 its attempts, so `keepWin` in `server/exercises.mjs` first copies its date there and
 a streak survives tidying up. Today not being done yet does not break a streak.
+
+## Fleet sync
+
+Opt-in, off by default. The user-only `sync.*` settings (`enabled`, `endpoint`,
+`username`, `password`, `host`, `openUrl`) turn it on; a workspace cannot set them.
+The node server pushes this host's whole snapshot (`PUT /v1/hosts/<host>/snapshot`)
+5 s after start, 10 s after any `POST /api/exercises/*`, and every 15 min. The
+service keeps exercises a snapshot no longer lists and marks them `localDeleted`;
+the home tab shows those as archived, and their finish dates still count.
+
+The page never talks to the service. It calls `/api/sync/fleet` (cached 30 s on the
+server), `/api/sync/settings` and `/api/sync/test`. The password is never sent to the
+page: the settings reply carries `passwordSet` instead, and an empty password on
+save keeps the saved one. The Settings tab and `settings.json` itself still show it,
+because that file is the user's own.
+
+A remote row links to `<openUrl>/?folder=<project>&exercise=<path>` in a new tab. No
+token is ever uploaded. On a host started with `--auth`, the link works when the
+browser has opened that host once before: the `gmd_token_<port>` cookie is
+`SameSite=Lax` so a top-level link from another host carries it.
+
+With sync off, `/api/sync/fleet` answers `{enabled:false}` and the tab is unchanged.
 
 ## Grading
 

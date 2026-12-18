@@ -21,7 +21,8 @@ Both modes plus a VS Code extension build from one source tree.
 - **Personal use on a trusted network.** Auth is a bearer token in the URL — no
   user model, no multi-tenancy.
 - **No Electron, no Tauri;** the client is a browser and the host runs plain node.
-  Content never leaves the host: no telemetry, no cloud sync.
+  Content never leaves the host, except opt-in exercise sync (off by default)
+  to a service you deploy yourself from `cloud/progress-sync/`. No telemetry.
 - **Three deliverables, three independent version numbers** — web app (root
   `package.json`), npm server (`server/package.json`), extension
   (`vscode/package.json`).

@@ -26,7 +26,7 @@ export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
   query: string; show: 'all' | 'progress' | 'new' | 'done'; sort: 'recent' | 'name'; hereOnly: boolean;
-  view: 'topic' | 'state'; toggled: Record<string, boolean>;
+  view: 'topic' | 'state' | 'host'; toggled: Record<string, boolean>;
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   query: '', show: 'all', sort: 'recent', hereOnly: false,
@@ -120,7 +120,7 @@ export function topicsOf(items: HomeExercise[]): Topic[] {
 
 export function progress() {
   const wins = home.items.flatMap((i) => (i.doneAt ? [{ ts: i.doneAt, name: i.name, topic: i.topic, firstTry: i.firstTry }] : []));
-  return progressOf([...home.pastWins, ...wins], topicsOf(home.items).filter((t) => t.done === t.total).length);
+  return progressOf([...home.pastWins, ...wins, ...remoteWins()], topicsOf(home.items).filter((t) => t.done === t.total).length);
 }
 
 // One line to show beside the confetti when an exercise was just finished.
@@ -159,4 +159,63 @@ export function ago(iso: string | null): string {
 
 export function size(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+// Fleet sync: the same list from every host that pushes to one cloud store.
+// Off by default; with it off the page sees `{enabled:false}` and changes nothing.
+export type FleetRow = {
+  id: string; path: string; topic: string; name: string; summary: string;
+  state: 'new' | 'attempted' | 'done'; createdAt: string | null; updatedAt: string | null;
+  finishedDates: string[]; attempts: number;
+  host?: string; localDeleted?: boolean; clientPath?: string; firstTry?: boolean;
+};
+export type FleetHost = { host: string; openUrl: string; serverVersion?: string; lastSeenAt?: string };
+export type SyncSettings = {
+  enabled: boolean; endpoint: string; username: string; host: string; openUrl: string;
+  passwordSet: boolean; defaultHost: string; lastPush: { at: string; ok: boolean; error: string | null } | null;
+};
+export const fleet = $state<{
+  enabled: boolean; host: string; local: FleetRow[]; hosts: FleetHost[]; exercises: FleetRow[]; error: string | null;
+  settings: SyncSettings | null; groupByHost: boolean; hostSort: 'updated' | 'created';
+}>({ enabled: false, host: '', local: [], hosts: [], exercises: [], error: null, settings: null, groupByHost: true, hostSort: 'updated' });
+
+export async function loadFleet() {
+  try {
+    const [f, s] = await Promise.all([
+      call<{ enabled: boolean; host?: string; local?: FleetRow[]; hosts?: FleetHost[]; exercises?: FleetRow[]; error?: string | null }>('/api/sync/fleet'),
+      call<SyncSettings>('/api/sync/settings'),
+    ]);
+    Object.assign(fleet, {
+      enabled: f.enabled, host: f.host ?? '', local: f.local ?? [], hosts: f.hosts ?? [], exercises: f.exercises ?? [],
+      error: f.error ?? null, settings: s,
+    });
+  } catch {
+    // Exercises off, or an older server: the tab works as before.
+    fleet.enabled = false;
+  }
+}
+export const saveSync = (body: Record<string, unknown>) => call<SyncSettings>('/api/sync/settings', body);
+export const testSync = () => call<{ ok: boolean; health: unknown; auth: unknown; error: string | null }>('/api/sync/test', {});
+
+// Remote exercises count toward the stats. An archived one still counts its wins.
+export function remoteWins(): Win[] {
+  if (!fleet.enabled) return [];
+  return fleet.exercises.flatMap((e) => e.finishedDates.map((d) => ({ ts: `${d}T12:00:00`, name: e.name, topic: e.topic, firstTry: false })));
+}
+export function remoteCounts() {
+  const live = fleet.enabled ? fleet.exercises.filter((e) => !e.localDeleted) : [];
+  return { done: live.filter((e) => e.state === 'done').length, total: live.length };
+}
+
+// The ?folder=&exercise= address on the host that holds it, as exerciseHref builds it there.
+export function remoteUrl(e: FleetRow): string | null {
+  const h = fleet.hosts.find((o) => o.host === e.host);
+  if (!h?.openUrl || e.localDeleted) return null;
+  const holder = e.path.replace(/\/?teaching-exercises\/[^/]+\/[^/]+$/, '');
+  const dated = /^(?:(.*)\/)?tmp\/\d{8}$/.exec(holder);
+  const project = dated ? (dated[1] || '/') : holder;
+  const q = new URLSearchParams();
+  if (project) q.set('folder', project);
+  q.set('exercise', e.path);
+  return `${h.openUrl.replace(/\/+$/, '')}/?${q}`;
 }

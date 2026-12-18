@@ -3,7 +3,7 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick } from 'svelte';
-  import { home, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, numberOf, progress, type Topic, forgetExercise, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, numberOf, progress, type Topic, forgetExercise, fleet, loadFleet, saveSync, testSync, remoteCounts, remoteUrl, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
@@ -20,7 +20,8 @@
   let root = $state<HTMLElement | null>(null);
 
   onMount(() => {
-    const on = () => void loadHome(folder);
+    const on = () => { void loadHome(folder); void loadFleet(); };
+    void loadFleet();
     window.addEventListener('gmd:exercises', on);
     void loadHome(folder).then(tick).then(() => {
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
@@ -34,16 +35,18 @@
     for (const i of home.items) n[groupOf(i)]++;
     return n;
   });
+  const remote = $derived(remoteCounts());
   const stats = $derived([
     counts.progress && `${counts.progress} in progress`,
     counts.new && `${counts.new} not started`,
     counts.done && `${counts.done} done`,
     counts.missing && `${counts.missing} not available`,
+    remote.total && `${remote.total} on other hosts`,
   ].filter(Boolean).join(', '));
   // The server sends newest activity first.
   const resume = $derived(home.items.find((i) => groupOf(i) === 'progress'));
   // With only a few rows the tools are noise, and a filter left on would hide rows with no way back.
-  const tools = $derived(home.items.length > 8);
+  const tools = $derived(home.items.length > 8 || fleet.enabled);
   const mixed = $derived(home.items.some((i) => i.inWorkspace) && home.items.some((i) => !i.inWorkspace));
   const shown = $derived.by(() => {
     if (!tools) return home.items;
@@ -132,7 +135,103 @@
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
   ];
+
+  // By host: this host's rows (Local) and every other host's, from the sync store.
+  type HostRow = FleetRow & { local: boolean; hostName: string };
+  const hostRows = $derived.by(() => {
+    const words = home.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const key = fleet.hostSort === 'created' ? 'createdAt' : 'updatedAt';
+    const rows: HostRow[] = [
+      ...fleet.local.map((e) => ({ ...e, local: true, hostName: fleet.host })),
+      ...fleet.exercises.map((e) => ({ ...e, local: false, hostName: e.host ?? '?' })),
+    ];
+    return rows
+      .filter((e) => words.every((w) => `${e.name} ${e.topic} ${e.hostName} ${e.summary}`.toLowerCase().includes(w)))
+      .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
+  });
+  const hostGroups = $derived.by(() => {
+    if (!fleet.groupByHost) return [['', hostRows]] as [string, HostRow[]][];
+    const m = new Map<string, HostRow[]>();
+    for (const r of hostRows) m.set(r.local ? '' : r.hostName, [...(m.get(r.local ? '' : r.hostName) ?? []), r]);
+    return [...m].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
+  });
+  const HOST_STATE = { new: 'not started', attempted: 'in progress', done: 'done' } as const;
+
+  // The sync form. The password field starts empty; an empty password keeps the saved one.
+  let form = $state({ enabled: false, endpoint: '', username: '', password: '', host: '', openUrl: '' });
+  let formNote = $state('');
+  let formBusy = $state(false);
+  $effect(() => {
+    const s = fleet.settings;
+    if (s) form = { enabled: s.enabled, endpoint: s.endpoint ?? '', username: s.username ?? '', password: '', host: s.host ?? '', openUrl: s.openUrl ?? '' };
+  });
+  async function syncDo(what: 'save' | 'test') {
+    formBusy = true; formNote = '';
+    try {
+      if (what === 'save') {
+        const { password, ...rest } = form;
+        await saveSync(password ? form : rest);
+        formNote = 'Saved.';
+        await loadFleet();
+      } else {
+        const r = await testSync();
+        formNote = r.ok ? 'Connected: health and sign-in both work.' : `Failed: ${r.error ?? 'unknown error'}`;
+      }
+    } catch (e) {
+      formNote = `Failed: ${(e as Error)?.message ?? e}`;
+    } finally { formBusy = false; }
+  }
 </script>
+
+{#snippet hostView()}
+  <div class="bar">
+    <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
+    <select aria-label="Sort hosts list" bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
+  </div>
+  {#if fleet.error}<p class="notice">Other hosts could not be loaded: {fleet.error}</p>{/if}
+  {#each hostGroups as [name, rows] (name)}
+    <section data-host={name}>
+      {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `Local (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
+      <ul>
+        {#each rows as e (`${e.hostName}~${e.id}`)}
+          {@const url = e.local ? null : remoteUrl(e)}
+          {@const g = e.state === 'attempted' ? 'progress' : e.state}
+          <li class="row {g}" class:archived={e.localDeleted}>
+            <span class="dot" role="img" aria-label={HOST_STATE[e.state]} title={HOST_STATE[e.state]}>{e.state === 'done' ? '✓' : numberOf(e.name)}</span>
+            <span class="name" title={e.path}><b>{titleOf(e.name)}</b>
+              {#if e.summary}<span class="sum">{e.summary}</span>{/if}</span>
+            <span class="where muted"><span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span>{#if e.localDeleted} <span class="hbadge archived">archived</span>{/if}<br />{e.topic}<br />{ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}</span>
+            <span class="acts">
+              {#if e.local && e.clientPath}<button type="button" aria-label="Open {e.name}" onclick={() => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: e.clientPath } }))}>Open</button>
+              {:else if url}<a class="btn" href={url} target="_blank" rel="noopener noreferrer" aria-label="Open {e.name} on {e.hostName}, new tab" title="Opens on {e.hostName} in a new tab">Open ↗</a>{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/each}
+  {#if !hostRows.length}<p class="empty">Nothing here yet.</p>{/if}
+{/snippet}
+
+{#snippet syncForm()}
+  <details class="sync">
+    <summary>Cloud sync{fleet.enabled ? ` (on, as ${fleet.host})` : ' (off)'}</summary>
+    <p class="muted">Shares exercise progress between your hosts through your own sync service. The password stays on this server.</p>
+    <form onsubmit={(ev) => { ev.preventDefault(); void syncDo('save'); }}>
+      <label class="wide"><input type="checkbox" bind:checked={form.enabled} /> Sync this host</label>
+      <label>Endpoint<input type="url" bind:value={form.endpoint} placeholder="https://…" /></label>
+      <label>Username<input bind:value={form.username} autocomplete="username" /></label>
+      <label>Password<input type="password" bind:value={form.password} autocomplete="new-password" placeholder={fleet.settings?.passwordSet ? 'saved' : ''} /></label>
+      <label>Host name<input bind:value={form.host} placeholder={fleet.settings?.defaultHost ?? ''} /></label>
+      <label>Open URL<input type="url" bind:value={form.openUrl} placeholder="http://thishost:3457" /></label>
+      <div class="wide acts left">
+        <button type="submit" disabled={formBusy}>Save</button>
+        <button type="button" disabled={formBusy} onclick={() => void syncDo('test')}>Test</button>
+        <span class="muted" role="status">{formNote}{#if !formNote && fleet.settings?.lastPush} Last push {ago(fleet.settings.lastPush.at)}: {fleet.settings.lastPush.ok ? 'ok' : fleet.settings.lastPush.error}{/if}</span>
+      </div>
+    </form>
+  </details>
+{/snippet}
 
 {#snippet open(i: HomeExercise, label: string, cls: string)}
   {#if i.inWorkspace}
@@ -170,7 +269,7 @@
         <h1 tabindex="-1">Exercises</h1>
         {#if stats}<div class="muted stats">{stats}</div>{/if}
       </div>
-      <button type="button" disabled={home.loading} onclick={() => void loadHome(folder, true)}>{home.loading ? 'Loading…' : 'Refresh'}</button>
+      <button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>
     </header>
 
     {#if home.error}
@@ -187,7 +286,7 @@
       <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
     {/if}
 
-    {#if home.items.length}<ExerciseProgress p={prog} done={counts.done} total={home.items.length - counts.missing} />{/if}
+    {#if home.items.length || remote.total}<ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} />{/if}
 
     {#if resume}
       <section class="card" aria-label="Pick back up">
@@ -204,6 +303,7 @@
         <span class="seg" role="group" aria-label="Group by">
           <button type="button" aria-pressed={home.view === 'topic'} onclick={() => (home.view = 'topic')}>By topic</button>
           <button type="button" aria-pressed={home.view === 'state'} onclick={() => (home.view = 'state')}>By state</button>
+          {#if fleet.enabled}<button type="button" aria-pressed={home.view === 'host'} onclick={() => (home.view = 'host')}>By host</button>{/if}
         </span>
         <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
         <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
@@ -214,7 +314,9 @@
     {/if}
     <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''} {said}</div>
 
-    {#if home.view === 'topic'}
+    {#if home.view === 'host' && fleet.enabled}
+      {@render hostView()}
+    {:else if home.view !== 'state'}
       {#each topics as t (t.path)}
         {@const open_ = isOpen(t)}
         <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} data-topic={t.path}>
@@ -261,6 +363,7 @@
       {/if}
     {/each}
     {/if}
+    {@render syncForm()}
   </main>
 </div>
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
@@ -304,4 +407,8 @@
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   @container (max-width: 640px) { .row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 2px 12px; } .where { grid-column: 2; } .acts { grid-column: 3; grid-row: 1; } .meter { display: none; } }
+  .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); } .hbadge.archived { color: var(--dim); border-style: dashed; } .row.archived .name { color: var(--dim); }
+  .sync { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 10px; } .sync summary { cursor: pointer; color: var(--dim); }
+  .sync form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 8px; } .sync label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); } .sync .wide { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 8px; }
+  .sync input:not([type=checkbox]) { font: inherit; background: var(--ctl); color: var(--fg); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; } .acts.left { justify-content: flex-start; align-items: center; }
 </style>

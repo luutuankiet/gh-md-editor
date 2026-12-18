@@ -13,6 +13,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSION } from './daemon.mjs';
+import { createProgressSync } from './progress-sync.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -1512,7 +1513,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (auth && url.searchParams.get('token') === auth) {
     // Persist the token so subsequent fetches/websockets authenticate via cookie.
-    res.setHeader('set-cookie', `${TOKEN_COOKIE}=${auth}; HttpOnly; SameSite=Strict; Path=/`);
+    // Lax, not Strict: a link from another host's fleet list must carry it; POSTs already need a JSON content type.
+    res.setHeader('set-cookie', `${TOKEN_COOKIE}=${auth}; HttpOnly; SameSite=Lax; Path=/`);
   }
   try {
     if (url.pathname === '/api/root' && req.method === 'GET') return await apiRoot(res);
@@ -1588,9 +1590,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req).then((b) => JSON.parse(b.toString('utf8'))).catch(() => null);
       return sendJson(res, 200, await resolveWrittenPaths(body, { root: ROOT, resolveSafe, toClientPath }));
     }
-    if (url.pathname === '/api/teach/settings' && req.method === 'GET') return sendJson(res, 200, await effectiveSettings());
+    if (url.pathname === '/api/teach/settings' && req.method === 'GET') return sendJson(res, 200, redactSettings(await effectiveSettings()));
     if (url.pathname === '/api/teach/settings' && req.method === 'PATCH') return await apiSettingsPatch(req, res);
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
+    // A change to an exercise reaches the cloud once the answer is sent, so a grading counts.
+    if (req.method === 'POST' && url.pathname.startsWith('/api/exercises/')) res.once('finish', () => progressSync.changed());
+    if (url.pathname.startsWith('/api/sync/') && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
     if (url.pathname === '/api/exercises/reopen' && req.method === 'POST') return await apiExerciseReopen(req, res);
@@ -4229,6 +4234,14 @@ const SETTINGS_DEFAULTS = {
   // exercises | all | off. Building an environment can run a package's build
   // code, so this is read from the user file only, never from a workspace.
   'python.scriptEnvironments': 'exercises',
+  // Fleet progress sync, see server/progress-sync.mjs. User file only: the
+  // password is a secret and the endpoint is where progress is sent.
+  'sync.enabled': false,
+  'sync.endpoint': '',
+  'sync.username': '',
+  'sync.password': '',
+  'sync.host': '',
+  'sync.openUrl': '',
 };
 
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
@@ -4302,7 +4315,15 @@ async function apiSettingsPatch(req, res) {
   for (const k of Object.keys(body)) {
     if (!SETTING_KEY_RE.test(k) || UNSAFE_KEYS.has(k)) return sendJson(res, 400, { error: `not a settings key: ${k}` });
   }
-  // null removes a key, so a setting can go back to its default.
+  try { await patchUserSettings(body); } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
+  broadcastEvent({ t: 'settings' });
+  return sendJson(res, 200, redactSettings(await effectiveSettings()));
+}
+
+// Writes keys into the user's settings.json and keeps the rest of the file,
+// comments and layout included. null removes a key, so a setting can go back
+// to its default. Writes to one file run one after another.
+async function patchUserSettings(body) {
   const file = settingsFile();
   const prev = settingsChains.get(file) ?? Promise.resolve();
   const write = prev.catch(() => {}).then(async () => {
@@ -4318,9 +4339,7 @@ async function apiSettingsPatch(req, res) {
   });
   settingsChains.set(file, write);
   write.finally(() => { if (settingsChains.get(file) === write) settingsChains.delete(file); }).catch(() => {});
-  try { await write; } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
-  broadcastEvent({ t: 'settings' });
-  return sendJson(res, 200, await effectiveSettings());
+  await write;
 }
 
 // One socket per browser tab, whatever workspace it shows. Effects are meant
@@ -4386,6 +4405,23 @@ const exercises = createExercises({
   broadcast: broadcastEvent,
   chatTerminals: () => [...sessions.values()].filter((s) => s.ns === 'chat'),
   killTerminal: killSession,
+});
+
+// The password stays on this host: the page only learns whether one is set.
+function redactSettings(settings) {
+  const { 'sync.password': password, ...rest } = settings;
+  return { ...rest, 'sync.passwordSet': !!password };
+}
+
+const progressSync = createProgressSync({
+  root: ROOT,
+  exercises,
+  settings: effectiveSettings,
+  saveSettings: patchUserSettings,
+  offReason,
+  sendJson,
+  readBody,
+  version: VERSION,
 });
 
 async function readExerciseBody(req, res) {
@@ -8094,6 +8130,7 @@ setTimeout(() => {
 
 watchUserSettings();
 server.listen(port, host, () => {
+  progressSync.start();
   console.log(`gh-md-editor server mode`);
   console.log(`  root: ${ROOT}`);
   console.log(`  url:  http://${host}:${port}/${auth ? `?token=${auth}` : ''}`);

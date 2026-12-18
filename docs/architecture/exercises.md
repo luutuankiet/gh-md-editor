@@ -166,7 +166,7 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
 | button or event | what happens |
 |---|---|
 | text selected in Claude Code | it sends the text as an OSC 52 sequence; the page copies it, or shows a card to tap when the browser wants a click first. Only the visible chat, never replayed output |
-| Scroll up, Scroll down, Jump to newest | a full-screen program gets PageUp, PageDown and Ctrl+End; otherwise the terminal's own scrollback moves |
+| Scroll up, Scroll down, Jump to newest (the column left of the prompt) | a full-screen program gets PageUp, PageDown and Ctrl+End; otherwise the terminal's own scrollback moves |
 | Show screen text | `ScreenTextDialog.svelte` shows the screen as plain text to select by hand |
 | Copy my prompt | `copyPrompt` opens the prompt in Claude Code's external editor, reads the file, closes the editor and leaves the draft as it was |
 | `POST /api/effect` from a hook | the chat gets `CC_WEB_URL`, so a hook can send `win` (confetti) or `retry` (shake) to every open page |

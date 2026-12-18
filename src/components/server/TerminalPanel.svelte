@@ -276,10 +276,6 @@
     {/if}
     <span class="tbar-gap"></span>
     {#if ns === 'chat' && activeId}
-      <button type="button" class="tbar-btn" title="Scroll up (PageUp)" aria-label="Scroll up" onmousedown={keepFocus} onclick={() => view?.scrollChat('up')}><i class="codicon codicon-fold-up" aria-hidden="true"></i></button>
-      <button type="button" class="tbar-btn" title="Scroll down (PageDown)" aria-label="Scroll down" onmousedown={keepFocus} onclick={() => view?.scrollChat('down')}><i class="codicon codicon-fold-down" aria-hidden="true"></i></button>
-      <button type="button" class="tbar-btn" title="Jump to the newest message (Ctrl+End)" aria-label="Jump to the newest message" onmousedown={keepFocus} onclick={() => view?.scrollChat('end')}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
-      <span class="tbar-sep"></span>
       <button type="button" class="tbar-btn" title="Show screen text, to select and copy" aria-label="Show screen text" onclick={() => (reading = true)}><i class="codicon codicon-output" aria-hidden="true"></i></button>
       <button type="button" class="tbar-btn" title="Copy my prompt (opens it in vim and comes back)" aria-label="Copy my prompt" disabled={copyingPrompt} onmousedown={keepFocus} onclick={copyPrompt}><i class="codicon codicon-copy" aria-hidden="true"></i></button>
       <span class="tbar-sep"></span>
@@ -299,6 +295,15 @@
   </div>
 
   <div class="tbody">
+    {#if ns === 'chat' && activeId}
+      <!-- Beside the prompt, where the pointer already is. A column, not an
+           overlay, so it never covers the conversation. -->
+      <div class="crail" role="group" aria-label="Scroll the chat">
+        <button type="button" class="tbar-btn crail-btn" title="Scroll up (PageUp)" aria-label="Scroll up" onmousedown={keepFocus} onclick={() => view?.scrollChat('up')}><i class="codicon codicon-fold-up" aria-hidden="true"></i></button>
+        <button type="button" class="tbar-btn crail-btn" title="Scroll down (PageDown)" aria-label="Scroll down" onmousedown={keepFocus} onclick={() => view?.scrollChat('down')}><i class="codicon codicon-fold-down" aria-hidden="true"></i></button>
+        <button type="button" class="tbar-btn crail-btn" title="Jump to the newest message (Ctrl+End)" aria-label="Jump to the newest message" onmousedown={keepFocus} onclick={() => view?.scrollChat('end')}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
+      </div>
+    {/if}
     <div class="tviews">
       {#each terms as t (t.id)}
         <!-- A clean exit closes the tab, the way a terminal emulator does, and so
@@ -434,6 +439,30 @@
     flex: 1 1 0;
     min-height: 0;
     display: flex;
+  }
+  .crail {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 0 8px 6px;
+    /* In a very short panel the buttons shrink, then clip; spilling upward
+       would cover the header and take its clicks. */
+    min-height: 0;
+    overflow: hidden;
+  }
+  .crail-btn {
+    flex: 0 1 28px;
+    min-height: 16px;
+    width: 28px;
+    height: 28px;
+    border: 1px solid #6e6e6e;
+    background: #272727;
+  }
+  .crail-btn:focus-visible {
+    outline: 2px solid #c5c8c6;
+    outline-offset: -2px;
   }
   .tviews {
     position: relative;

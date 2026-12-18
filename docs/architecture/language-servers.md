@@ -1,7 +1,7 @@
 ---
 title: Language servers (LSP bridge and client)
 covers: where hover, completion, diagnostics, go-to-definition and references from a real language server come from, what the node bridge does to the messages, and how a code tab attaches
-verified: 2026-12-17
+verified: 2026-12-18
 ---
 
 # Language servers (LSP bridge and client)
@@ -255,6 +255,15 @@ makes it index an ignored folder. `CodeTab.svelte` reconfigures `lspCompartment`
 returned extension (completion, hover, signature help, `serverDiagnostics()`,
 Error Lens), skips read-only and untitled tabs, and clears lint state when the
 server goes away, since that state lives outside the compartment.
+
+**Definitions outside the served root.** `openPathForUri` in `client.ts` turns a
+`file://` location outside the root into an absolute path, and the tab opens it
+the way Open File opens any absolute path. This is how a ty definition reaches an
+installed package: an exercise's packages live in uv's cache
+(`~/.cache/uv/environments-v2/...`), never under the root. The tab gets no
+language server, and it is editable. `pathForUri` still returns null there, because
+document sync and diagnostics need a root-relative path. Only a non-file URI, such
+as ty's `vendored://` typeshed, is still dropped.
 
 **Fallbacks.** Go-to-definition and Peek ask the server first; an error, a
 timeout or an empty answer falls through to the older heuristics (same file,

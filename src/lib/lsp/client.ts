@@ -102,6 +102,22 @@ export function pathForUri(uri: string): string | null {
   return abs.slice(base.length + 1);
 }
 
+/**
+ * Where a server URI opens in a tab: root-relative inside the served root, the
+ * absolute path outside it (installed packages in a uv cache or a venv above
+ * the root, the stdlib). The server reads an absolute path anywhere, so the
+ * file opens like one picked in Open File. Null for a non-file URI (ty's
+ * `vendored://` typeshed).
+ */
+export function openPathForUri(uri: string): string | null {
+  const rel = pathForUri(uri);
+  if (rel != null) return rel;
+  if (!/^file:\/\//.test(uri)) return null;
+  const abs = decodeUri(uri);
+  // `file:///C:/x` decodes to `/C:/x`; the drive form is what the host uses.
+  return /^\/[A-Za-z]:\//.test(abs) ? abs.slice(1) : abs;
+}
+
 // --- workspace ---------------------------------------------------------------
 
 class GmdFile implements WorkspaceFile {

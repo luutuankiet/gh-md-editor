@@ -1,10 +1,10 @@
 // Requests the editor makes on its own behalf (definition, references), as
 // opposed to the hover / completion / diagnostics the lsp-client extensions
-// drive. Results come back as root-relative paths with 1-based lines, the
-// shape the rest of the IDE already speaks.
+// drive. Results come back as root-relative paths (absolute outside the served
+// root) with 1-based lines, the shape the rest of the IDE already speaks.
 
 import type { EditorView } from '@codemirror/view';
-import { pathForUri, type Conn } from './client';
+import { openPathForUri, type Conn } from './client';
 
 export interface LspLoc {
   path: string;
@@ -33,9 +33,9 @@ export function normalize(raw: unknown): LspLoc[] {
     if (!l || typeof l !== 'object') continue;
     const uri = 'targetUri' in l ? l.targetUri : l.uri;
     const range = 'targetUri' in l ? (l.targetSelectionRange ?? l.targetRange) : l.range;
-    const path = typeof uri === 'string' ? pathForUri(uri) : null;
-    // A definition outside the served root (a global typings folder, the
-    // Python stdlib) has nowhere to open in this IDE.
+    const path = typeof uri === 'string' ? openPathForUri(uri) : null;
+    // Outside the served root the path is absolute (an installed package, the
+    // stdlib); only a URI that is not a file is skipped.
     if (path == null || !range) continue;
     out.push({
       path,

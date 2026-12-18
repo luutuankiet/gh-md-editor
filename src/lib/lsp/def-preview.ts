@@ -14,7 +14,7 @@
 import type { EditorView } from '@codemirror/view';
 import { language } from '@codemirror/language';
 import type { LSPPlugin } from '@codemirror/lsp-client';
-import { pathForUri } from './client';
+import { openPathForUri, pathForUri } from './client';
 import { liveText } from './doc-share';
 import { splitLines } from '../eol';
 
@@ -108,7 +108,7 @@ export async function definitionPreview(plugin: LSPPlugin, view: EditorView, pos
   if (!target) return null;
   // Hovering the name in its own definition: the source is already on screen.
   if (target.uri === plugin.uri && contains(target.sel, here)) return null;
-  const path = pathForUri(target.uri);
+  const path = openPathForUri(target.uri);
   if (path == null) return null;
   const sym = symbolAt(await within(client.request('textDocument/documentSymbol', { textDocument: { uri: target.uri } })), target.sel.start);
   if (!sym || !TYPE_KINDS.has(sym.kind)) return null;

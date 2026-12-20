@@ -165,6 +165,13 @@ export function openPathForUri(uri: string): string | null {
 // absolute path, and to nothing for a relative one.
 const extOrigin = new Map<string, string>();
 
+// The same paths, kept for this browser tab so a reload does not unlock an
+// installed package that was opened read-only.
+const REACHED_KEY = 'ghmd.lspReached';
+const reached = new Set<string>((() => {
+  try { return JSON.parse(sessionStorage.getItem(REACHED_KEY) ?? '[]'); } catch { return []; }
+})());
+
 /**
  * Notes that `conn` pointed at `path`, when no server's folder holds `path`.
  * Inside the root only installed-package folders count: a project file in a
@@ -174,6 +181,9 @@ export function rememberOrigin(path: string, conn: Conn) {
   if (folderConn(path)) return;
   if (!isAbsPath(path) && !LIBRARY_DIR.test(path)) return;
   extOrigin.set(path, conn.entry.id);
+  if (reached.has(path)) return;
+  reached.add(path);
+  try { sessionStorage.setItem(REACHED_KEY, JSON.stringify([...reached])); } catch {}
 }
 const LIBRARY_DIR = /(^|\/)(site-packages|dist-packages|node_modules|\.venv|venv|typeshed)\//;
 
@@ -592,6 +602,15 @@ export function outsideRoots(path: string): boolean {
 export function referenceOnly(path: string): boolean {
   if (!path) return false;
   return outsideRoots(path) || (!isAbsPath(path) && !folderConn(path) && extOrigin.has(path));
+}
+
+/**
+ * A file the editor must not write to: one a language server led to, outside
+ * every project folder. Narrower than `referenceOnly`, which is also true for
+ * any absolute path: a file the user opened from anywhere stays editable.
+ */
+export function frozenLibrary(path: string): boolean {
+  return referenceOnly(path) && reached.has(path);
 }
 
 /**

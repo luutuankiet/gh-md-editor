@@ -304,7 +304,11 @@ any fallback, so F12, hover and references keep working one hop, two hops, any
 number of hops into a package. `referenceOnly(path)` marks such a file: `lspFor`
 skips autostart and the own-server check for it, `ownedPath` in `features.ts`
 drops its diagnostics, rename and any workspace edit touching it are refused,
-and a peek of it is read-only. A server rooted at the served root (folder `''`)
+and a peek of it is read-only. The tab itself is locked by the narrower
+`frozenLibrary(path)`: a server's answer led to the file. Those paths are kept in
+sessionStorage, so a reload keeps the lock, and the header shows a `Read-only`
+badge. Any other file outside the root (`~/.zshrc`, the user `settings.json`)
+is editable. A server rooted at the served root (folder `''`)
 never matches an absolute path by prefix. The origin map is lost on reload;
 an absolute path then falls back to any server of a matching kind, preferring a
 script server. When a script server is swapped (`gmd:lsp-replaced`) its entries

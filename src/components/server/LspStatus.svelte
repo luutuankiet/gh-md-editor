@@ -243,7 +243,7 @@
     type="button"
     class="seg lsp st-{status}"
     title={error || current.script?.error || (library
-      ? `A library file outside the project, served read-only (no diagnostics, no edits) by ${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}`
+      ? `A file outside the project, served for navigation only (no diagnostics) by ${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}`
       : `${current.label ?? current.kind} in ${current.folder || '(root)'}: ${status}${current.pid ? ` (pid ${current.pid})` : ''}`)}
     onclick={() => (menuOpen = !menuOpen)}
   >

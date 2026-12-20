@@ -60,7 +60,7 @@
   } from '../../lib/tab-view-state.svelte';
   import { readScrollAnchor, applyScrollAnchor } from '../../lib/cm-scroll-anchor';
   import { setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint';
-  import { languageIdFor, lspFor, lspPendingFor, onLspChange, referenceOnly, type Conn } from '../../lib/lsp/client';
+  import { languageIdFor, lspFor, lspPendingFor, onLspChange, frozenLibrary, type Conn } from '../../lib/lsp/client';
   import { runSaveParticipants } from '../../lib/lsp/features';
   import { codeActionsOnSave, type BeforeSave } from '../../lib/save-participants';
   import { lspDefinition, lspReferences, LspTimeout, PATIENT_MS, QUICK_MS, type LspLoc } from '../../lib/lsp/actions';
@@ -1215,6 +1215,9 @@
     if (!on) untrack(() => { if (!lsp) vw.dispatch(setDiagnostics(vw.state, [])); });
   });
 
+  // Whether the editor on screen refuses edits, for the badge in the header.
+  let locked = $state(false);
+
   // An editable file tab shares its text with any peek showing the same file.
   const shareCompartment = new Compartment();
   $effect(() => {
@@ -1663,6 +1666,8 @@
     // the settings arrived just after mount. The new view came up without its
     // grammar, since the language effect saw nothing to change. Live settings
     // edits reach the editor through the reconfigure effect further up.
+    const frozen = untrack(() => readOnly || frozenLibrary(gitPath));
+    locked = frozen;
     const config = untrack(() => ({
       doc: initialDoc,
       extensions: [
@@ -1670,7 +1675,7 @@
         // editable to frozen, it opens as one or the other. A library file a
         // definition jump reached is frozen here rather than through the
         // 'readOnly' prop, which would also cut it off from its language server.
-        EditorState.readOnly.of(untrack(() => readOnly || referenceOnly(gitPath))),
+        EditorState.readOnly.of(frozen),
         overviewRuler(rulerExtra),
         // Pinned enclosing scope headers over the top of the text. Its layer
         // stops at the scroller's client width, so the ruler stays uncovered.
@@ -2310,6 +2315,15 @@
         </button>
       {/each}
     </div>
+    {#if locked}
+      <span
+        class="read-only"
+        role="status"
+        title={readOnly
+          ? 'This view cannot be edited'
+          : 'Opened through Go to Definition or References, outside your project. Locked so an installed package is not changed by accident.'}
+      >Read-only</span>
+    {/if}
     {#if csvDelim}
       <button type="button" class="lang-picker" title="Pad every column to the same width (Rainbow CSV Align)" disabled={readOnly} onclick={() => csvRewrite('align')}>Align</button>
       <button type="button" class="lang-picker" title="Remove the padding Align added (Rainbow CSV Shrink)" disabled={readOnly} onclick={() => csvRewrite('shrink')}>Shrink</button>
@@ -2504,6 +2518,18 @@
     background: #272727;
     color: #949494;
     max-width: 150px;
+  }
+  .read-only {
+    flex: none;
+    margin-right: 6px;
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    color: #d18616;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    white-space: nowrap;
   }
   .lang-picker:hover {
     color: #c5c8c6;

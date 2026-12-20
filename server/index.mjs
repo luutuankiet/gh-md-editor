@@ -4075,6 +4075,13 @@ function createSession(cwd, opts = {}) {
       // for passwords. See
       // docs/traps/GIT_ASKS_FOR_A_PASSWORD_IN_THE_TERMINAL_BUT_NOT_IN_TERMINAL_APP.md
       COLORTERM: process.env.COLORTERM || 'truecolor',
+      // xterm.js renders OSC 8 hyperlinks, but nothing in a bare xterm-256color
+      // environment says so, and CLIs that ask (Claude Code among them) fall
+      // back to printing a markdown link as `label (url)`, the whole address
+      // spelled out over several rows. With this they print just the label as
+      // a link, which the terminal's linkHandler opens like any other link.
+      // A value the user set themselves, `0` included, is kept.
+      FORCE_HYPERLINK: process.env.FORCE_HYPERLINK ?? '1',
       ...(auth ? { GMD_TOKEN: auth } : {}),
       ...opts.env,
     },

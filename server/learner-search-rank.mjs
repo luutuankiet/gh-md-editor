@@ -10,6 +10,8 @@ const TYPO_WEIGHT = 0.45;
 const ALIAS_WEIGHT = 0.6;
 const LINK_WEIGHT = 0.3;
 const FILLER_WEIGHT = 0.3;
+const TOGETHER_WORDS = 30; // about two sentences
+const CLOSE_SCORE = 0.5; // share of the best focused score that also counts as strong
 const FIELD_WEIGHT = {
   title: 3, aliases: 2, tags: 2, principle: 2, pattern: 2, summary: 2, blurb: 2, topic: 2,
   about: 1, task: 1, readme: 1, code: 1, roadmap: 1,
@@ -38,6 +40,7 @@ export const ALIAS_GROUPS = [
   ['foreign key', 'fk'],
   ['primary key', 'pk'],
   ['common table expression', 'cte'],
+  ['revert', 'undo', 'roll back', 'rollback'],
 ];
 
 export const wordsOf = (value) => [value ?? ''].flat().join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -83,11 +86,33 @@ function closeness(typed, word, known) {
   return edits <= allowed ? { how: 'typo', weight: TYPO_WEIGHT * (1 - edits / typed.length) } : null;
 }
 
+// True when `needed` typed words all occur within TOGETHER_WORDS neighbouring words.
+// `typedAt(i)` gives the typed words that the text's word `i` stands for.
+function together(length, typedAt, needed) {
+  const seen = []; // [position, typed word], oldest first
+  const counts = new Map();
+  let from = 0;
+  for (let i = 0; i < length; i++) {
+    for (const typed of typedAt(i)) {
+      seen.push([i, typed]);
+      counts.set(typed, (counts.get(typed) ?? 0) + 1);
+    }
+    for (; from < seen.length && seen[from][0] <= i - TOGETHER_WORDS; from++) {
+      const [, typed] = seen[from];
+      if (counts.get(typed) === 1) counts.delete(typed);
+      else counts.set(typed, counts.get(typed) - 1);
+    }
+    if (counts.size === needed) return true;
+  }
+  return false;
+}
+
 export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
   const groups = aliasGroups.map((phrases) => phrases.map(phraseKey));
   const fields = Object.entries(FIELD_WEIGHT).map(([name, weight]) => {
     const postings = new Map();
     const lengths = [];
+    const texts = []; // only long fields need their word order
     const add = (term, doc) => {
       if (!postings.has(term)) postings.set(term, new Map());
       const docs = postings.get(term);
@@ -97,12 +122,13 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
       const value = name === 'title' ? item.title : item.fields[name];
       const words = wordsOf(value);
       lengths.push(words.length);
+      if (weight === 1) texts.push(words);
       for (const word of words) add(word, doc);
       // `~3` cannot be typed: wordsOf drops the tilde.
       if (words.length) for (const { group } of groupsIn(value, groups)) add(`~${group}`, doc);
     });
     const filled = lengths.filter(Boolean).length || 1;
-    return { name, weight, postings, lengths, average: lengths.reduce((sum, n) => sum + n, 0) / filled || 1 };
+    return { name, weight, postings, lengths, texts, average: lengths.reduce((sum, n) => sum + n, 0) / filled || 1 };
   });
   const vocabulary = [...new Set(fields.flatMap((f) => [...f.postings.keys()]))].filter((term) => term[0] !== '~');
   const known = new Set(vocabulary);
@@ -120,14 +146,19 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
   return { items, fields, vocabulary, known, neighbours, groups };
 }
 
+const byRank = (x, y) => y.focused - x.focused || y.strong - x.strong || y.score - x.score;
+
 // → ranked [{ item, score, full, strong, words, matched, reason, via }]. `full`: the
-// item holds every typed word that carries meaning; `strong`: it is full or linked
-// to one that is. Strong rows come first, then the score decides. `words` are the typed
+// item holds every typed word that carries meaning. A full item is focused when its
+// title, summary and other short fields hold them all, or one passage of a long field
+// does; words scattered through a long text say little. `strong`: focused, linked to a
+// focused item, or scored close to the best focused one; with no focused item every row
+// is strong. Strong rows come first, then the score decides. `words` are the typed
 // words the item itself holds; `matched` are those words as the item spells them; `reason` is its strongest field match, null when only
 // a link brought it in; `via` is then the linked item that matched.
 export function rank(index, query) {
   const { items, fields, vocabulary, known, neighbours, groups } = index;
-  const own = items.map(() => ({ score: 0, words: new Set(), matched: new Set(), reason: null, best: 0 }));
+  const own = items.map(() => ({ score: 0, words: new Set(), short: new Set(), matched: new Set(), reason: null, best: 0 }));
 
   const addTerm = (term, how, weight, typedWords) => {
     for (const field of fields) {
@@ -139,7 +170,10 @@ export function rank(index, query) {
         const gain = field.weight * weight * idf * tf;
         const row = own[doc];
         row.score += gain;
-        for (const word of typedWords) row.words.add(word);
+        for (const word of typedWords) {
+          row.words.add(word);
+          if (field.weight > 1) row.short.add(word);
+        }
         if (how !== 'alias' && !FILLER.has(term)) row.matched.add(term);
         if (gain > row.best) {
           row.best = gain;
@@ -150,19 +184,38 @@ export function rank(index, query) {
   };
 
   const typedWords = [...new Set(wordsOf(query))];
+  const typedFor = new Map(); // word in the index → content words it stands for
   for (const typed of typedWords) {
     const share = FILLER.has(typed) ? FILLER_WEIGHT : 1;
     for (const word of vocabulary) {
       const match = closeness(typed, word, known.has(typed));
-      if (match) addTerm(word, match.how, match.weight * share, [typed]);
+      if (!match) continue;
+      addTerm(word, match.how, match.weight * share, [typed]);
+      if (!FILLER.has(typed)) typedFor.set(word, [...(typedFor.get(word) ?? []), typed]);
     }
   }
+  const aliases = []; // phrases as word lists, with the typed words each one stands for
   for (const { group, words } of groupsIn(query, groups)) {
-    addTerm(`~${group}`, 'alias', ALIAS_WEIGHT, typedWords.filter((w) => words.has(singular(w))));
+    const named = typedWords.filter((w) => words.has(singular(w)));
+    addTerm(`~${group}`, 'alias', ALIAS_WEIGHT, named);
+    for (const phrase of groups[group]) aliases.push({ phrase: phrase.trim().split(' '), typed: named.filter((w) => !FILLER.has(w)) });
   }
 
   const content = typedWords.filter((word) => !FILLER.has(word));
   const full = own.map((row) => content.length > 0 && content.every((word) => row.words.has(word)));
+  const focused = own.map((row, doc) => {
+    if (!full[doc]) return false;
+    if (content.every((word) => row.short.has(word))) return true;
+    return fields.some(({ weight, texts }) => {
+      if (weight > 1) return false;
+      const text = texts[doc];
+      const typedAt = (i) => [
+        ...(typedFor.get(text[i]) ?? []),
+        ...aliases.flatMap(({ phrase, typed }) => (phrase.every((word, k) => singular(text[i + k] ?? '') === word) ? typed : [])),
+      ];
+      return together(text.length, typedAt, content.length);
+    });
+  });
   const out = [];
   own.forEach((row, doc) => {
     let link = null;
@@ -172,10 +225,12 @@ export function rank(index, query) {
     const score = row.score + LINK_WEIGHT * (link ? own[link.doc].score : 0);
     if (!score) return;
     const via = !row.score && link ? { item: items[link.doc], relation: link.relation, forward: link.forward } : null;
-    const strong = full[doc] || neighbours[doc].some((near) => full[near.doc]);
-    out.push({ item: items[doc], score, full: full[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
+    const strong = focused[doc] || neighbours[doc].some((near) => focused[near.doc]);
+    out.push({ item: items[doc], score, full: full[doc], focused: focused[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
   });
-  return out.sort((x, y) => y.strong - x.strong || y.score - x.score || x.item.id.localeCompare(y.item.id));
+  const best = Math.max(0, ...out.filter((row) => row.focused).map((row) => row.score));
+  for (const row of out) row.strong ||= row.score >= CLOSE_SCORE * best;
+  return out.sort((x, y) => byRank(x, y) || x.item.id.localeCompare(y.item.id));
 }
 
 // True when one item holds every word that carries meaning.
@@ -188,6 +243,6 @@ const groupOf = (row) => GROUP_OF[row.item.kind] ?? 'topics';
 export function groupOrder(ranked) {
   const best = new Map();
   for (const row of ranked) if (!best.has(groupOf(row))) best.set(groupOf(row), row);
-  return [...best].sort(([a, x], [b, y]) => y.strong - x.strong || y.score - x.score || (b === 'exercises') - (a === 'exercises'))
+  return [...best].sort(([a, x], [b, y]) => byRank(x, y) || (b === 'exercises') - (a === 'exercises'))
     .map(([group]) => group);
 }

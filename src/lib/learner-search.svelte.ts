@@ -85,14 +85,16 @@ export function typeWords(words: string) {
     from = { page: home.page, group: home.group };
     goPage('search');
     // Escape can then go back over this entry instead of adding one.
-    history.replaceState({ gmdSearch: true }, '');
+    history.replaceState({ gmdSearch: from.page }, '');
     // Rows of an earlier search are not an answer to these words.
-    Object.assign(search, { answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
+    Object.assign(search, { words: '', answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
   }
+  // A space at the end asks nothing new, so the rows stay.
+  const same = home.page === 'search' && words.trim() !== '' && words.trim() === search.words.trim();
   search.words = words;
   // Typing stays in one history entry, so one Back leaves the search.
   history.replaceState(history.state, '', `${location.pathname}${location.search}${hashOf(words)}`);
-  ask(KEYWORD_WAIT);
+  if (!same) ask(KEYWORD_WAIT);
 }
 
 // The address changed under the page: Back, Forward, a link or a reload.
@@ -122,7 +124,7 @@ async function freshenStates(words: string) {
 export function leaveSearch() {
   if (history.state?.gmdSearch) {
     // Set now, because Back is not immediate and a second Escape must not go back twice.
-    home.page = from.page;
+    home.page = history.state.gmdSearch;
     history.back();
     return;
   }
@@ -156,9 +158,9 @@ function ask(wait: number) {
 // Try again and Search again ask the same words, so the groups stay unfolded.
 const keep = (words: string) => ({ answered: words, unfolded: words === search.answered ? search.unfolded : {} });
 
-// The reader has begun: a key, a click or a pointer movement since the rows came, or a
-// pointer or the focus resting on them.
-const begun = () => search.touched || home.page !== 'search' || !!document.querySelector('.results:hover, .results:focus-within');
+// The reader has begun: a key, a click, the wheel or a pointer movement since the rows came,
+// or the focus on them. A pointer that only rests there was left while typing.
+const begun = () => search.touched || home.page !== 'search' || !!document.querySelector('.results:focus-within');
 
 async function askMeaning(mine: number, words: string, signal: AbortSignal) {
   let answer: Meaning;

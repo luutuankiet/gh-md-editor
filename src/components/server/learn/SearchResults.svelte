@@ -57,7 +57,8 @@
 
   let el = $state<HTMLElement | null>(null);
   const ACTS = ['keydown', 'pointermove', 'pointerdown', 'wheel'];
-  const touch = () => { search.touched = true; };
+  // Rows that appear under a resting pointer can send a pointermove that moved nothing.
+  const touch = (e: Event) => { if (e.type !== 'pointermove' || (e as PointerEvent).movementX || (e as PointerEvent).movementY) search.touched = true; };
   // Back lands on the row that was opened.
   onMount(() => {
     for (const act of ACTS) window.addEventListener(act, touch, { capture: true, passive: true });

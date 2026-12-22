@@ -272,10 +272,17 @@ a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows
   focus, and only refreshes the states and prerequisites on the rows.
 - Every question takes a number. An answer to an older one is dropped.
 - Keyword rows (`/api/learner-search`) never wait for the meaning rows
-  (`/api/learner-search/meaning`), which arrive in their own group below. Items already in
-  view above are left out of it. While the server builds its index the page asks every 3 s.
+  (`/api/learner-search/meaning`), which arrive later in their own group, normally below.
+  While the server builds its index the page asks every 3 s.
+- On a weak match (`exactMatch: false`) the meaning group goes above the keyword rows, but
+  only if the reader has not begun. `askMeaning` decides this once, when the answer arrives.
+  A key, a click, the wheel, a pointer movement, the focus in the results or an opened row
+  counts as begun; a pointer that only rests on the rows does not. Otherwise the group goes
+  below and nothing on screen moves. The lower of the two leaves out what the upper shows.
+- Search again and Try again keep unfolded groups. A space after the words asks nothing.
 - Rows are links, not a listbox. Arrows move the focus, Enter in the box opens the first row,
-  Escape clears the words and a second Escape returns to the page before.
+  Escape clears the words and a second Escape returns to the page before. If typing made
+  the entry (`history.state.gmdSearch` names the page before) that is a Back, not a new entry.
 - Item text is only ever drawn as text; matches are marked by splitting the string.
 
 ## Archived copies, restore and forget

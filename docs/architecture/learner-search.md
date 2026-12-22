@@ -1,0 +1,147 @@
+---
+title: Learner search (server side)
+covers: which module owns collecting, ranking and embeddings for the search over exercises, roadmaps and skills; keyword search versus meaning search; the vector cache and what makes an item be sent again; retries and states; the saved roadmap copy; exactly what text leaves the host and what is stripped first; the learnerSearch settings; known limits
+verified: 2026-12-22
+---
+
+# Learner search (server side)
+
+One search over exercises, roadmap topics and skills, answered by two GET routes.
+Both take only `q` (cut at 300 characters) and answer 403 while
+`exercises.enabled` is off.
+
+| | `/api/learner-search` | `/api/learner-search/meaning` |
+|---|---|---|
+| finds | typed words, prefixes, typos, aliases, linked items | items whose text means something close |
+| needs | nothing; never waits on a network | an embeddings endpoint in the settings |
+| returns | at most 30 results | at most 10, plus a `state` |
+| sends out | nothing to the embeddings service | item text and the typed query |
+
+They are separate so that a slow or broken service cannot delay keyword results.
+
+## Files
+
+| file | owns |
+|---|---|
+| `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved roadmap copy, cleaning text before it is sent, the meaning cut-off |
+| `server/learner-search-rank.mjs` | keyword ranking and `ALIAS_GROUPS`; pure functions, no files, no network |
+| `server/learner-search-embed.mjs` | the embeddings client, retries, the vector cache, the per-model table `MODELS` |
+| `roadmapSource()` in `server/roadmaps.mjs` | loads roadmaps with each node's state, and says whether that load calls the sync service |
+| `server/index.mjs` | mounts the routes, holds the setting defaults |
+
+Collected items are reused for 2 s, so a change on disk shows up in a search
+about 2 s later. An exercise brings its lesson card, readme and entry file (the
+first 100,000 characters of each file).
+
+## Keyword search
+
+BM25 over weighted fields: the title counts most, readme and code least. An item
+also gets 0.3 of the score of its best linked neighbour, so a topic can appear
+because an exercise built on it matched; its `why` then holds `via`.
+`exactMatch: false` means no single item holds every meaningful typed word.
+
+## Meaning search
+
+The endpoint must speak the OpenAI embeddings format: the server POSTs to
+`<endpoint>/embeddings`. It must be `https://`, or `http://` on this machine, with
+no login or query in the URL. Redirects are refused.
+
+| `state` | when |
+|---|---|
+| `off` | no endpoint, or `learnerSearch.enabled` is false |
+| `building` | some items have no vector yet; a background build is running |
+| `ready` | every item has a vector; `results` can still be empty |
+| `unavailable` | the endpoint is not allowed, the last build failed, or this query failed |
+
+An empty `q` starts the build without searching.
+
+**Cut-off.** `learnerSearch.minScore` wins, then the model's own value in
+`MODELS`. A model with neither uses 0.25 or, from 20 items up, the mean score
+plus 1.5 standard deviations if that is higher. The Gemini value (0.68) was chosen
+on six queries, so treat it as a starting point.
+
+**Retries.** They apply to the build only; a query is tried once, for up to 4 s.
+
+| build failure | tried again |
+|---|---|
+| 429 | 5 times |
+| no answer in 10 s, network failure, 5xx | 2 times |
+| any other status, such as a refused key or unknown model | never |
+
+Waits start at 1 s and double, or follow `Retry-After`, up to 60 s. Finished
+batches are kept. After a failed build, no new one starts for 30 s unless the
+key changes.
+
+The service's own error text is never shown or logged, because it can repeat the
+key. `reason` is always one of our own sentences.
+
+## The vector cache
+
+`~/.cache/gh-md-editor/learner-search/vectors-<id>.jsonl` (`GH_MD_EDITOR_HOME`
+moves the folder), mode 600. Each line is a hash of the sent text and its
+vector, never the text. The last 100 query vectors are kept in memory only.
+
+| change | sent again |
+|---|---|
+| the cleaned text of one item | that item |
+| endpoint, model, vector size or text format | everything, into another file |
+| the service starts returning another vector size | everything |
+| progress, prerequisites, tags, readme or code | nothing: they are not part of the sent text |
+| the API key | nothing |
+
+Changing the cleaning rules or a model's `document` format changes the sent text,
+so it also sends the affected items again. Unused vectors stay in the file until
+it holds at least 2,000.
+
+## The saved roadmap copy
+
+With sync on, roadmaps live in the sync service, and a search must not wait for
+it. The server keeps the last loaded roadmaps and states in
+`roadmaps-<hash of endpoint and username>.json`, in the same folder, mode 600. A
+search uses that copy at once and starts a refresh when the last one began over
+60 s ago.
+
+- `missing: ["roadmaps"]`: no copy yet, normal for the first search on a new host.
+- `stale: ["roadmaps"]`: the copy is not refreshed yet, or the last refresh failed.
+
+With sync off, roadmaps are read from the local folder and nothing is copied.
+
+## What leaves the host
+
+Meaning search sends nothing until `learnerSearch.endpoint` is set. After that, these go to that
+endpoint and nowhere else:
+
+- **For every item:** its title (for an exercise, the folder name), and those it
+  has of topic, summary, principle, pattern, blurb, about and aliases
+  (`SENT_FIELDS`).
+- **For every search:** the typed query, cleaned by the same rules.
+- **With each request:** the model name, the vector size and the API key.
+
+Readme text, code, tags, item ids and progress are not sent. Opening the search
+box may be enough to send the items, because an empty `q` starts the build.
+
+`scrubber()` first removes or replaces URLs, email addresses, IPv4 addresses,
+file paths, names of common file types, and project names. A project name is the
+served folder's name, the folder that holds an exercise's `tmp` or
+`teaching-exercises`, or a lesson's `origin.project`.
+
+**This is not anonymisation.** A client or person named in free text is removed
+only when that name is one of those project names and longer than two
+characters. If "Acme" appears in a summary and no project is called Acme, "Acme"
+is sent. Do not set an endpoint you would not trust with the summaries.
+
+## Settings
+
+Read only from the user's `settings.json`, never from a workspace.
+
+| key | default | meaning |
+|---|---|---|
+| `learnerSearch.enabled` | `true` | `false` turns meaning search off; keyword search stays |
+| `learnerSearch.endpoint` | empty | base URL of the service; empty means off |
+| `learnerSearch.model` | `gemini-embedding-2` | sent as `model`; also picks the row in `MODELS` |
+| `learnerSearch.apiKey` | empty | sent as a bearer token; the page only gets `learnerSearch.apiKeySet` |
+| `learnerSearch.minScore` | `null` | overrides the cut-off |
+| `learnerSearch.dimensions` | `null` | overrides the vector size |
+
+The key is plain text in `settings.json`, so opening that file in the editor shows
+it. See [settings secrets](server-http-surface.md#secrets-in-settingsjson).

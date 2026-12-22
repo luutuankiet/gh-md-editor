@@ -1,6 +1,6 @@
 ---
 title: The server HTTP surface
-covers: where an API handler lives in server/index.mjs, how paths are made safe, and how symlinks are classified
+covers: where an API handler lives in server/index.mjs, how paths are made safe, how symlinks are classified, and how secrets in settings.json are kept from the page
 verified: 2026-12-16
 ---
 
@@ -81,6 +81,34 @@ refuses to write if the result does not hold exactly the requested value.
 `POST /api/settings/file` creates either file as `{}` and returns its path; the
 user file is outside the workspace and opens through the normal absolute-path
 rule above.
+
+## Secrets in settings.json
+
+*verified: 2026-12-22*
+
+`sync.password` and `learnerSearch.apiKey` are secrets. The page never gets their
+values from a settings route, only whether one is set: `sync.passwordSet`,
+`learnerSearch.apiKeySet` (`/api/sync/settings` calls it `passwordSet`).
+
+**A new secret must be registered in two places** in `server/index.mjs`:
+
+| place | protects |
+|---|---|
+| `SECRET_KEYS` | `GET /api/settings` and `GET /api/lang-associations`, for every settings file |
+| `redactSettings()` | `GET` and `PATCH /api/teach/settings`; it names each key itself and does not read `SECRET_KEYS` |
+
+Missing either one sends the secret to the page with no error. Both match the
+flat key only: `"sync": {"password": "..."}` is not recognised, neither as a
+setting nor as a secret.
+
+- **Parse errors carry only a line number.** `JSON.parse` quotes the text around a
+  mistake, which can be the secret, so `parseJsonc` replaces its message. Never
+  pass on a raw `JSON.parse` message for a settings file.
+- **The user file is owner-only.** `commitTemp` sets mode 600 whenever it writes
+  that file, and `POST /api/settings/file` creates it so. A file made by hand keeps
+  its mode until the IDE next writes it.
+- **The file itself is not hidden.** Opening `settings.json` in the editor shows
+  every secret in it.
 
 ## Search and ignored files
 

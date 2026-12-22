@@ -12,6 +12,23 @@ const MAX_EXERCISES = 2000;
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const ID_RE = /^[a-f0-9]{16}$/;
 const STATES = new Set(['new', 'attempted', 'done']);
+const RESTORED_FROM_RE = /^[a-z0-9-]{1,40}~[a-f0-9]{16}$/;
+const SHA1_RE = /^[a-f0-9]{40}$/;
+// Blueprint caps (bytes of UTF-8 text). The client applies the same caps and lists what it left out.
+const BP_MAX_TOTAL = 256 * 1024;
+const BP_MAX_FILE = 64 * 1024;
+const BP_MAX_FILES = 200;
+const BP_MAX_DEPTH = 6;
+const BP_MAX_PATH = 300;
+const BP_MAX_SKIPPED = 1000;
+const BP_MAX_BODY = 2 * 1024 * 1024;
+const SKIP_REASONS = new Set(['too-large', 'binary', 'over-cap', 'excluded']);
+// Lesson card rules, copied from the npm package's reader (no shared code between the two).
+const LESSON_MAX = 8 * 1024;
+const DIFFICULTIES = new Set(['intro', 'core', 'stretch']);
+const TAG_RE = /^[a-z0-9-]{1,32}$/;
+const SKILL_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // GMD_USERS is mounted from Secret Manager: { "<user>": "<scrypt hash>" }
 const USERS = JSON.parse(process.env.GMD_USERS || '{}');
 
@@ -33,12 +50,12 @@ function send(res, status, body, headers = {}) {
   res.end(payload);
 }
 
-async function readJson(req) {
+async function readJson(req, max = MAX_BODY) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, 'body too large (5 MB cap)');
+    if (size > max) throw new HttpError(413, `body too large (${max} byte cap)`);
     chunks.push(chunk);
   }
   try {
@@ -96,6 +113,18 @@ function cleanExercise(raw, host) {
     localDeleted: false,
     seenAt: FieldValue.serverTimestamp(),
   };
+  // Older clients (before lessons) send neither key; leaving the fields out keeps their content
+  // hash, so the deploy rewrites nothing for them. A key that is sent is always written, null
+  // included, so a removed lesson clears the stored one (the write merges).
+  if ('lesson' in raw) doc.lesson = cleanLesson(raw.lesson);
+  if ('restoredFrom' in raw) {
+    const from = raw.restoredFrom;
+    if (from != null && (typeof from !== 'string' || !RESTORED_FROM_RE.test(from))) {
+      throw bad('exercise.restoredFrom must be null or "<host>~<16 hex id>"');
+    }
+    doc.restoredFrom = from ?? null;
+  }
+  // Inline blueprint from clients before the blueprint collection; still accepted.
   if (raw.blueprint != null) {
     doc.blueprint = {
       readme: str(raw.blueprint.readme ?? '', 'blueprint.readme', MAX_BLUEPRINT),
@@ -103,6 +132,111 @@ function cleanExercise(raw, host) {
     };
   }
   return doc;
+}
+
+// ---------- lesson card ----------
+
+const isObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const shortText = (v, max) => (typeof v === 'string' && v.trim() !== '' && v.length <= max ? v : undefined);
+
+function cleanList(value, max, keep) {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter(keep).slice(0, max);
+  return items.length ? items : undefined;
+}
+
+function cleanOrigin(raw) {
+  if (!isObject(raw)) return undefined;
+  const origin = {
+    project: shortText(raw.project, 120),
+    repo: shortText(raw.repo, 200),
+    client: shortText(raw.client, 120),
+    createdAt: typeof raw.createdAt === 'string' && DATE_RE.test(raw.createdAt) ? raw.createdAt : undefined,
+    story: shortText(raw.story, 500),
+  };
+  return dropUndefined(origin);
+}
+
+function dropUndefined(obj) {
+  const out = {};
+  for (const [key, value] of Object.entries(obj)) if (value !== undefined) out[key] = value;
+  return Object.keys(out).length ? out : undefined;
+}
+
+// Whole-value problems (not an object, over 8 KB) are a 400; a single bad field is dropped alone.
+function cleanLesson(raw) {
+  if (raw == null) return null;
+  if (!isObject(raw)) throw bad('exercise.lesson must be an object or null');
+  if (JSON.stringify(raw).length > LESSON_MAX) throw bad(`exercise.lesson must be at most ${LESSON_MAX} bytes as JSON`);
+  const minutes = raw.minutes;
+  const lesson = {
+    principle: shortText(raw.principle, 280),
+    pattern: shortText(raw.pattern, 280),
+    origin: cleanOrigin(raw.origin),
+    prerequisites: cleanList(raw.prerequisites, 6, (p) => shortText(p, 120) !== undefined),
+    difficulty: DIFFICULTIES.has(raw.difficulty) ? raw.difficulty : undefined,
+    minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= 240 ? minutes : undefined,
+    tags: cleanList(raw.tags, 8, (t) => typeof t === 'string' && TAG_RE.test(t)),
+    skills: cleanList(raw.skills, 4, (s) => typeof s === 'string' && s.length <= 200 && SKILL_RE.test(s)),
+  };
+  return dropUndefined(lesson) ?? null;
+}
+
+// ---------- blueprint ----------
+
+function checkBlueprintPath(value, name) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > BP_MAX_PATH) {
+    throw bad(`${name} must be a string of 1 to ${BP_MAX_PATH} chars`);
+  }
+  if (value.startsWith('/') || value.includes('\\') || value.includes('\0')) {
+    throw bad(`${name} must be relative, use "/" and contain no "\\" or NUL`);
+  }
+  const segments = value.split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) throw bad(`${name} has an empty, "." or ".." segment`);
+  if (segments.length > BP_MAX_DEPTH) throw bad(`${name} is deeper than ${BP_MAX_DEPTH} levels`);
+  return value;
+}
+
+// sha1 over the files sorted by path (JS default string order), each as `path\0text\0`.
+function blueprintHash(files) {
+  const hash = createHash('sha1');
+  for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    hash.update(file.path + '\0' + file.text + '\0', 'utf8');
+  }
+  return hash.digest('hex');
+}
+
+function cleanBlueprint(body) {
+  if (!isObject(body)) throw bad('body must be an object');
+  if (typeof body.hash !== 'string' || !SHA1_RE.test(body.hash)) throw bad('hash must be 40 lowercase hex chars');
+  if (!Array.isArray(body.files) || body.files.length > BP_MAX_FILES) throw bad(`files must be an array of at most ${BP_MAX_FILES}`);
+
+  const seen = new Set();
+  let bytes = 0;
+  const files = body.files.map((file, i) => {
+    if (!isObject(file)) throw bad(`files[${i}] must be an object`);
+    const path = checkBlueprintPath(file.path, `files[${i}].path`);
+    if (seen.has(path)) throw bad(`files[${i}].path is a duplicate`);
+    seen.add(path);
+    if (typeof file.text !== 'string') throw bad(`files[${i}].text must be a string`);
+    const size = Buffer.byteLength(file.text, 'utf8');
+    if (size > BP_MAX_FILE) throw bad(`files[${i}] is over the ${BP_MAX_FILE} byte file cap`);
+    bytes += size;
+    return { path, text: file.text };
+  });
+  if (bytes > BP_MAX_TOTAL) throw bad(`files total ${bytes} bytes, over the ${BP_MAX_TOTAL} byte cap`);
+
+  const skippedRaw = body.skipped ?? [];
+  if (!Array.isArray(skippedRaw)) throw bad('skipped must be an array');
+  // Not covered by the hash and informational only, so an over-long list is cut, not refused.
+  const skipped = skippedRaw.slice(0, BP_MAX_SKIPPED).map((item, i) => {
+    if (!isObject(item)) throw bad(`skipped[${i}] must be an object`);
+    if (!SKIP_REASONS.has(item.reason)) throw bad(`skipped[${i}].reason must be too-large, binary, over-cap or excluded`);
+    return { path: str(item.path, `skipped[${i}].path`, 1000), reason: item.reason };
+  });
+
+  if (blueprintHash(files) !== body.hash) throw bad('hash does not match the files');
+  return { hash: body.hash, files, skipped, bytes };
 }
 
 // Timestamps leave as ISO strings; Firestore Timestamp objects are not JSON friendly.
@@ -174,8 +308,12 @@ async function putSnapshot(user, host, body) {
 
   const writer = db.bulkWriter();
   writer.set(hostRef, hostDoc, { merge: true });
-  // merge: a snapshot without a blueprint keeps the stored one
-  for (const doc of toWrite) writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { merge: true });
+  // mergeFields: each sent field is replaced whole (a lesson that lost its tags loses them here
+  // too, where merge: true would keep them), and fields not sent are kept: the old inline
+  // blueprint, and blueprintHash/Bytes/Files set by the blueprint route.
+  for (const doc of toWrite) {
+    writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) });
+  }
   for (const snap of toMark) writer.update(snap.ref, { localDeleted: true });
   await writer.close();
   fleetCache.delete(user);
@@ -198,7 +336,8 @@ async function loadFleet(user) {
     user$
       .collection('exercises')
       .select('host', 'id', 'path', 'topic', 'name', 'summary', 'state', 'createdAt', 'updatedAt',
-        'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted')
+        'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted',
+        'lesson', 'restoredFrom', 'blueprintBytes', 'blueprintFiles')
       .get(),
   ]);
   return {
@@ -210,22 +349,94 @@ async function loadFleet(user) {
   };
 }
 
+function pathId(value) {
+  if (!ID_RE.test(value)) throw bad('id must be 16 hex chars');
+  return value;
+}
+
 async function getExercise(user, host, id) {
-  if (!ID_RE.test(id)) throw bad('id must be 16 hex chars');
-  const snap = await userRef(user).collection('exercises').doc(exerciseKey(host, id)).get();
+  const user$ = userRef(user);
+  const key = exerciseKey(host, id);
+  const [snap, blueprint] = await Promise.all([
+    user$.collection('exercises').doc(key).get(),
+    user$.collection('blueprints').doc(key).get(),
+  ]);
   if (!snap.exists) throw new HttpError(404, 'exercise not found');
-  return plain(snap.data());
+  const out = plain(snap.data());
+  if (blueprint.exists) {
+    out.files = blueprint.get('files') ?? [];
+    out.skipped = blueprint.get('skipped') ?? [];
+    out.blueprintHash = blueprint.get('hash');
+    out.legacy = false;
+  } else {
+    // Only the old inline { readme, task } (or nothing) was ever saved for this one.
+    out.legacy = out.blueprint != null;
+  }
+  return out;
+}
+
+async function blueprintStatus(user, host, body) {
+  if (!isObject(body) || !Array.isArray(body.items) || body.items.length > MAX_EXERCISES) {
+    throw bad(`items must be an array of at most ${MAX_EXERCISES}`);
+  }
+  const items = body.items.map((item, i) => {
+    if (!isObject(item) || typeof item.id !== 'string' || !ID_RE.test(item.id)) throw bad(`items[${i}].id must be 16 hex chars`);
+    if (typeof item.hash !== 'string' || item.hash.length > 64) throw bad(`items[${i}].hash must be a string`);
+    return item;
+  });
+  const stored = await userRef(user).collection('blueprints').where('host', '==', host).select('hash').get();
+  const hashes = new Map(stored.docs.map((d) => [d.id.slice(host.length + 1), d.get('hash')]));
+  return { need: items.filter((item) => hashes.get(item.id) !== item.hash).map((item) => item.id) };
+}
+
+async function putBlueprint(user, host, id, body) {
+  const blueprint = cleanBlueprint(body);
+  const user$ = userRef(user);
+  const key = exerciseKey(host, id);
+  const exerciseRef = user$.collection('exercises').doc(key);
+  // The snapshot goes first: a blueprint never exists without its exercise row.
+  if (!(await exerciseRef.get()).exists) throw new HttpError(404, 'exercise not found; push the snapshot first');
+  const batch = db.batch();
+  batch.set(user$.collection('blueprints').doc(key), {
+    host, id, ...blueprint, savedAt: FieldValue.serverTimestamp(),
+  });
+  batch.set(exerciseRef, {
+    blueprintHash: blueprint.hash, blueprintBytes: blueprint.bytes, blueprintFiles: blueprint.files.length,
+  }, { merge: true });
+  await batch.commit();
+  fleetCache.delete(user);
+  return { ok: true, bytes: blueprint.bytes, files: blueprint.files.length };
+}
+
+async function deleteExercise(user, host, id) {
+  const user$ = userRef(user);
+  const key = exerciseKey(host, id);
+  const exerciseRef = user$.collection('exercises').doc(key);
+  const snap = await exerciseRef.get();
+  if (!snap.exists) throw new HttpError(404, 'exercise not found');
+  // A live exercise would come straight back with the next snapshot.
+  if (snap.get('localDeleted') !== true) throw new HttpError(409, 'exercise still exists on its host; delete it there first');
+  const batch = db.batch();
+  batch.delete(exerciseRef);
+  batch.delete(user$.collection('blueprints').doc(key));
+  await batch.commit();
+  fleetCache.delete(user);
+  return { ok: true };
 }
 
 async function deleteHost(user, host) {
   const user$ = userRef(user);
-  const exercises = await user$.collection('exercises').where('host', '==', host).select().get();
+  const [exercises, blueprints] = await Promise.all([
+    user$.collection('exercises').where('host', '==', host).select().get(),
+    user$.collection('blueprints').where('host', '==', host).select().get(),
+  ]);
   const writer = db.bulkWriter();
   for (const snap of exercises.docs) writer.delete(snap.ref);
+  for (const snap of blueprints.docs) writer.delete(snap.ref);
   writer.delete(user$.collection('hosts').doc(host));
   await writer.close();
   fleetCache.delete(user);
-  return { ok: true, deletedExercises: exercises.size };
+  return { ok: true, deletedExercises: exercises.size, deletedBlueprints: blueprints.size };
 }
 
 async function route(req, res) {
@@ -240,7 +451,19 @@ async function route(req, res) {
   if (parts[0] !== 'v1') throw new HttpError(404, 'not found');
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'fleet') return send(res, 200, await getFleet(user));
   if (req.method === 'GET' && parts.length === 4 && parts[1] === 'exercises') {
-    return send(res, 200, await getExercise(user, pathHost(parts[2]), parts[3]));
+    return send(res, 200, await getExercise(user, pathHost(parts[2]), pathId(parts[3])));
+  }
+  if (req.method === 'DELETE' && parts.length === 4 && parts[1] === 'exercises') {
+    return send(res, 200, await deleteExercise(user, pathHost(parts[2]), pathId(parts[3])));
+  }
+  if (req.method === 'POST' && parts.length === 5 && parts[1] === 'hosts' && parts[3] === 'blueprints' && parts[4] === 'status') {
+    const host = pathHost(parts[2]);
+    return send(res, 200, await blueprintStatus(user, host, await readJson(req)));
+  }
+  if (req.method === 'PUT' && parts.length === 4 && parts[1] === 'blueprints') {
+    const host = pathHost(parts[2]);
+    const id = pathId(parts[3]);
+    return send(res, 200, await putBlueprint(user, host, id, await readJson(req, BP_MAX_BODY)));
   }
   if (req.method === 'PUT' && parts.length === 4 && parts[1] === 'hosts' && parts[3] === 'snapshot') {
     const host = pathHost(parts[2]);

@@ -14,13 +14,36 @@ HTTP Basic auth. Not part of the npm package.
 | `GET /v1/exercises/{host}/{id}` | one exercise. With a stored blueprint it adds `files: [{path, text}]`, `skipped: [{path, reason}]`, `blueprintHash`, `legacy: false`; without one, `legacy` is `true` when only the old inline `blueprint: {readme, task}` exists, else `false` |
 | `POST /v1/hosts/{host}/blueprints/status` | `{ items: [{id, hash}] }` → `{ need: [id] }`: ids whose stored blueprint hash differs or is missing |
 | `PUT /v1/blueprints/{host}/{id}` | `{ hash, files, skipped }` → `{ ok, bytes, files }`. 404 until the snapshot holding the exercise has been pushed |
-| `DELETE /v1/exercises/{host}/{id}` | removes an archived exercise and its blueprint; 409 unless `localDeleted` is true (a live one would come back with the next snapshot) |
-| `DELETE /v1/hosts/{host}` | removes a host, its exercises and its blueprints; reply `{ ok, deletedExercises, deletedBlueprints }` |
+| `DELETE /v1/exercises/{host}/{id}` | removes an archived exercise, its blueprint and its links; 409 unless `localDeleted` is true (a live one would come back with the next snapshot) |
+| `DELETE /v1/hosts/{host}` | removes a host, its exercises, blueprints and links; reply `{ ok, deletedExercises, deletedBlueprints, deletedLinks }` |
+| `GET /v1/usage` | `{ day, writes, cap, resetsInSeconds }`: document writes counted today (Pacific day) against the daily cap |
+| `GET /v1/roadmaps` | `{ roadmaps: [{ id, title, summary, version, updatedAt, source, nodeCount }] }`, no nodes |
+| `GET /v1/roadmaps/{rid}` | one roadmap with its nodes; 404 when absent |
+| `PUT /v1/roadmaps/{rid}` | body is a roadmap whose `version` is the version you read (0 to create) → `{ ok, id, nodeCount, version, updatedAt }`; 409 `{ error, version }` when stale |
+| `DELETE /v1/roadmaps/{rid}` | removes the roadmap (progress stays until `DELETE /v1/progress/{rid}`) |
+| `GET /v1/progress` | progress of every roadmap |
+| `GET /v1/progress/{rid}` | `{ roadmap, nodes: { <nodeId>: { state, at, source } } }` |
+| `POST /v1/progress/{rid}` | `{ node, state, source, at? }` or `{ items: [...] }` (200 max); `state` is `done`, `learning`, `skip` or null to clear; `source` is `exercise`, `manual` or `agent` |
+| `DELETE /v1/progress/{rid}` | removes all progress of one roadmap |
+| `GET /v1/links?node=` or `?roadmap=` or `?exercise={host}~{id}` | `{ links, next }`; `limit` (500 default, 1000 max) and `after` page through |
+| `POST /v1/links` | `{ nodes, host, exId, result, tries?, at? }`: upserts one link per node (20 max); the exercise is not checked to exist; `result` is `pass`, `fail` or `open` |
+| `DELETE /v1/links/{node}~{host}~{exId}` | removes one link |
+| `GET /v1/checkins?from&to` | `YYYY-MM-DD` bounds, default the last 90 days, newest first |
+| `GET` and `PUT /v1/checkins/{YYYY-MM-DD}` | one day: `{ energy 1-5, minutesPlanned, minutesDone, note, plan: [nodeId], summary }` |
 
 Host names match `[a-z0-9-]{1,40}`, exercise ids are 16 hex chars, body cap 5 MB (2 MB on the
 blueprint upload). `openUrl` must be a plain http(s) URL with no credentials, query or fragment.
 Exercises missing from a snapshot are kept and flagged `localDeleted: true`, blueprint kept.
-Errors are `401` with `WWW-Authenticate: Basic`, `400`/`404`/`409`/`413` with `{ "error": "..." }`, never a stack.
+Errors are `401` with `WWW-Authenticate: Basic`, `400`/`404`/`409`/`413`/`429` with `{ "error": "..." }`, never a stack.
+
+### Roadmaps
+
+Storage only: the client computes frontier, readiness and suggestions from what these routes
+return. Roadmap ids match `[a-z0-9-]{1,40}`; `skills` is reserved for the built-in skill map
+(400). A roadmap is at most 512 KB as JSON (413) and 2000 nodes. Every node id is dotted
+lowercase and starts with `{rid}.`; `kind` is `milestone`, `topic` or `skill`; `parent` and
+`prereqs` must name nodes of the same roadmap; `aliases` may name ids anywhere (skill-map ids).
+`source` is `builtin`, `agent` (default) or `owner`.
 
 ### Exercise fields added after v1.0
 
@@ -57,6 +80,9 @@ Kept until the exercise is removed with `DELETE /v1/exercises/...` or its host i
 Data layout: `users/{user}/hosts/{host}`, `users/{user}/exercises/{host}~{exerciseId}` and
 `users/{user}/blueprints/{host}~{exerciseId}` = `{ host, id, hash, files, skipped, bytes, savedAt }`.
 A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles` on its exercise row.
+Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/progress/{rid}`,
+`users/{user}/links/{nodeId}~{host}~{exerciseId}`, `users/{user}/checkins/{YYYY-MM-DD}` and the
+write counter `users/{user}/usage/{YYYY-MM-DD}`.
 
 ## Cost controls
 
@@ -66,6 +92,13 @@ A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles`
   `lastSeenAt` for freshness.
 - `GET /v1/fleet` is cached in memory per user (5 minutes, cleared on every write). The service
   is capped at one instance, so the cache cannot go stale behind another instance.
+- Daily write cap: each user may make `GMD_WRITE_CAP` document writes per Pacific day (default
+  5000, well inside the Firestore free tier of 20,000). Once reached, every non-GET request gets
+  `429` with `retry-after` (seconds to Pacific midnight); reads keep working. The counter lives
+  in memory and is flushed to `users/{user}/usage/{day}` every 25 writes, every 60 s and on
+  shutdown, so a restart can lose up to 24 counted writes. `GET /v1/usage` shows where you are.
+- A billing budget with alerts at 50, 90 and 100% on the project is the backstop; create it once
+  with `gcloud billing budgets create ... --filter-projects projects/<project number>`.
 
 ## Deploy
 

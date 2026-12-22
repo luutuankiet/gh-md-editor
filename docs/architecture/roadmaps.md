@@ -86,7 +86,9 @@ between the read and the put also retries once.
   service without roadmap routes, and the local store serves until restart.
 
 Exercise evidence is always local: `snapshotItems()` from the progress sync
-module; the cleaned lesson card carries `nodes`, `buildsOn` and `introduces`,
+module, which sees only exercises under a folder named `teaching-exercises`
+(`<root>/teaching-exercises/<topic>/<NN-slug>/`, or the same under
+`tmp/YYYYMMDD/`); a lesson card anywhere else adds nothing, with no error; the cleaned lesson card carries `nodes`, `buildsOn` and `introduces`,
 and each exercise carries its grader `passes` timestamps.
 
 ## The learner view
@@ -106,8 +108,10 @@ and a link both name it.
   (the learner says they know it, no grader evidence); learning on any attempt
   or pass; else new. A progress `done` with source `exercise` does not count on
   its own. **state (parent)**: done when every child not skipped is done;
-  claimed on its own manual or agent `done`; learning when any child is done,
-  learning or claimed.
+  claimed on its own manual or agent `done`, or when every child not skipped
+  is done or claimed; learning when any child is done, learning or claimed.
+  So a claimed leaf unlocks what depends on its parent, at claimed strength
+  (0.5) in readiness; one claimed and one new child leave the parent learning.
 - **review boxes**: a mastered node starts in Leitner box 2 of
   `BOX_DAYS = [1, 3, 7, 14, 30, 60]`; a spaced pass (half the interval or more
   since the previous) moves it up one, and past box 3 only on a first-try

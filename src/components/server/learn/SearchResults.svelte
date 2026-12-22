@@ -131,7 +131,7 @@
 {/snippet}
 
 <div class="results" bind:this={el}>
-  <div class="sr" role="status">{#if search.answered !== null && !search.error}{capped ? `Showing the closest ${count}` : count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{#if weaker.length && !search.unfolded.weaker}, {weaker.length} weaker {weaker.length === 1 ? 'match' : 'matches'} hidden{/if}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
+  <div class="sr" role="status">{#if search.answered !== null && !search.error}{capped ? `Showing the closest ${search.found?.results.length ?? 0}` : count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{#if weaker.length && !search.unfolded.weaker}, {weaker.length} weaker {weaker.length === 1 ? 'match' : 'matches'} hidden{/if}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
   <!-- One line that is always there, so the rows under it never move when its text changes. -->
   <p class="status muted" data-meaning={!search.words.trim() ? undefined : meaning?.state ?? 'looking'}>
     {#if !search.words.trim()}<span>Type to search exercises, roadmap topics and skills.</span>

@@ -1,5 +1,14 @@
 <script lang="ts">
   import { teach } from '../../lib/teach.svelte';
+  import InlineCode from './learn/InlineCode.svelte';
+
+  let { saveFirst, onHome }: {
+    // The grader reads the disk: write this exercise's open edits first.
+    // Resolves to the names of the files that are still unsaved.
+    saveFirst: (dir: string) => Promise<string[]>;
+    // After a pass: back to the exercises home, which names the next step.
+    onHome: () => void;
+  } = $props();
 
   // Grading dialog. Opens on a `gmd:grade` window event, streams the grader's
   // output while it works, then shows the verdict: pass, or "almost there"
@@ -33,6 +42,14 @@
     showLog = false;
     message = '';
     sessionId = null;
+    const mine = ctrl;
+    const unsaved = await saveFirst(target.path);
+    if (mine.signal.aborted || !target) return;
+    if (unsaved.length) {
+      message = `Not checked: ${unsaved.join(', ')} could not be saved, and the grader reads the saved file. Save it, then press Recheck.`;
+      phase = 'done';
+      return;
+    }
     try {
       const res = await fetch('/api/exercises/grade', {
         method: 'POST',
@@ -115,10 +132,10 @@
         <p class="gsub">I'm reviewing your submission..</p>
       {:else if verdict === 'pass'}
         <h2>Your submission is <span class="ok">correct!</span></h2>
-        <p class="gmsg">{message}</p>
+        <p class="gmsg"><InlineCode text={message} /></p>
       {:else if verdict === 'retry'}
         <h2 class="amber">Almost there!</h2>
-        <p class="gmsg">{shownMessage}</p>
+        <p class="gmsg"><InlineCode text={shownMessage} /></p>
       {:else}
         <h2>No verdict</h2>
         <p class="gmsg">{message || 'The grader finished without a verdict line. Check the log below.'}</p>
@@ -140,8 +157,11 @@
           <button type="button" onclick={() => void run()}>Recheck</button>
           {#if verdict === 'retry'}
             <button type="button" class="primary amber" onclick={tryAgain}>Try again</button>
+          {:else if verdict === 'pass'}
+            <button type="button" onclick={close}>Stay here</button>
+            <button type="button" class="primary" onclick={() => { close(); onHome(); }}>See what is next</button>
           {:else}
-            <button type="button" class="primary" onclick={close}>Continue</button>
+            <button type="button" class="primary" onclick={close}>Close</button>
           {/if}
         </div>
       {:else}

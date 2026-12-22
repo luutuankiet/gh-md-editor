@@ -1,0 +1,137 @@
+<script lang="ts">
+  // One exercise as one action. Pass exactly one of:
+  //   item    HomeExercise from this server. Same workspace: a click sends the
+  //           window event `gmd:open-exercise` {path} (ExercisesPanel opens it);
+  //           another workspace: opens exerciseUrl(item) in a new tab.
+  //   remote  FleetRow from another host. Says "on host X", offers "Open on X"
+  //           (remoteUrl) when that host's address is known, plus "Copy path".
+  //           Archived rows (localDeleted) say what archived means and stay
+  //           openable through ArchivedExercises (Read, Restore).
+  // Optional: menu (snippet, e.g. ExerciseRowMenu), where (snippet replacing the
+  // default "where" line), here (accent edge for the open exercise),
+  // oncontextmenu (right-click menu of the caller), children (body under the
+// title, e.g. the lesson card), local (a FleetRow from this host: opens here
+// through its clientPath; defaults to remote.host === fleet.host).
+  // primary fills the button: at most one row per screen, the suggested one.
+  // State shows as icon plus word; the verb is Start, Continue or Review.
+  import type { Snippet } from 'svelte';
+  import { exerciseUrl, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import type { Difficulty } from '../../../lib/lesson';
+  import { DIFFICULTY } from '../../../lib/lesson';
+  import ArchivedExercises from '../ArchivedExercises.svelte';
+  import InfoTip from './InfoTip.svelte';
+  import { toClipboard } from '../../../lib/clipboard';
+
+  let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false }: {
+    item?: HomeExercise; remote?: FleetRow; menu?: Snippet; where?: Snippet; children?: Snippet; here?: boolean;
+    primary?: boolean; local?: boolean; oncontextmenu?: (e: MouseEvent) => void;
+  } = $props();
+
+  type St = 'new' | 'progress' | 'done' | 'missing';
+  const ST: Record<St, { icon: string; word: string; verb: string }> = {
+    new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
+    progress: { icon: 'circle-large-filled', word: 'In progress', verb: 'Continue' },
+    done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
+    missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
+  };
+  const st = $derived<St>(item ? groupOf(item) : remote?.state === 'done' ? 'done' : remote?.state === 'attempted' ? 'progress' : 'new');
+  const path = $derived(item?.path ?? remote?.path ?? '');
+  const name = $derived(item?.name ?? remote?.name ?? '');
+  const topic = $derived(item?.topic ?? remote?.topic ?? '');
+  const lesson = $derived(item?.lesson ?? remote?.lesson ?? null);
+  const diff = $derived<Difficulty | undefined>(lesson?.difficulty);
+  // With a body (the lesson card shows the pattern itself) only the summary shows here.
+  const summary = $derived(item?.summary || remote?.summary || (children ? '' : lesson?.pattern ?? ''));
+  const archived = $derived(!!remote?.localDeleted);
+  const isLocal = $derived(local ?? (!!remote && (!remote.host || remote.host === fleet.host)));
+  const otherHost = $derived(!!remote && !archived && !isLocal);
+  const hostUrl = $derived(remote ? remoteUrl(remote) : null);
+  let copied = $state(false);
+  let showArchived = $state(false);
+
+  function open() {
+    if (item) {
+      if (item.missing) return;
+      if (item.inWorkspace) window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: item.path } }));
+      else window.open(exerciseUrl(item), '_blank', 'noopener');
+    } else if (archived) showArchived = !showArchived;
+    else if (isLocal && remote?.clientPath) window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: remote.clientPath } }));
+    else if (hostUrl) window.open(hostUrl, '_blank', 'noopener');
+    else void copyPath();
+  }
+  async function copyPath() {
+    if (!(await toClipboard(remote?.clientPath ?? path))) return;
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
+  // A click anywhere on the row opens it, except on its own controls.
+  // Only controls inside this row count: the page around a row can itself sit in a `.body`.
+  function rowClick(e: MouseEvent) {
+    const control = (e.target as HTMLElement).closest('button, a, input, select, summary, [role=menu], .archived-box, .body');
+    if (control && (e.currentTarget as HTMLElement).contains(control)) return;
+    open();
+  }
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="row xrow {st}" class:here class:archived data-path={path} onclick={rowClick} {oncontextmenu}>
+  <span class="st" title={ST[st].word}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{archived ? 'Archived' : ST[st].word}</span></span>
+  <div class="name">
+    <button type="button" class="title" onclick={open} disabled={item?.missing}
+      title={item && !item.inWorkspace ? 'Opens in its own workspace, in a new tab' : undefined}><b>{titleOf(name)}</b></button>
+    {#if summary}<small class="concept">{summary}</small>{/if}
+    <small class="meta">
+      {#if where}{@render where()}{:else}
+        {topic}{#if item?.lastActivity} · {ago(item.lastActivity)}{/if}
+        {#if item && !item.inWorkspace} · <span class="codicon codicon-link-external"></span> other workspace{/if}
+      {/if}
+      {#if otherHost}· <span class="hbadge"><span class="codicon codicon-remote"></span> on host {remote?.host}</span>{/if}
+      {#if archived}· <span class="hbadge archived">archived</span>
+        <InfoTip label="Archived" text="Deleted on its host; the sync service keeps a copy you can read or restore." />{/if}
+    </small>
+    {#if children}<div class="body">{@render children()}</div>{/if}
+  </div>
+  {#if diff}<span class="diff" title={DIFFICULTY[diff]}>Level: {diff}</span>{/if}
+  <span class="acts">
+    {#if otherHost}
+      {#if hostUrl}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
+      <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
+    {:else if archived}
+      <button type="button" class="act" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'Hide' : 'Read or restore'}</button>
+    {:else if remote && !remote.clientPath && !hostUrl}
+      <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
+    {:else if !item?.missing}
+      <button type="button" class="act" class:go={primary} onclick={open}>{ST[st].verb}</button>
+    {/if}
+    {#if menu}{@render menu()}{/if}
+  </span>
+  {#if archived && showArchived && remote}
+    <div class="archived-box"><p>Deleted on its host; the sync service keeps a copy you can read or restore.</p><ArchivedExercises row={remote} /></div>
+  {/if}
+</div>
+
+<style>
+  .xrow { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center; padding: 7px 6px 7px 9px;
+    border-top: 1px solid var(--line, #383838); border-left: 3px solid transparent; cursor: pointer; }
+  .xrow:hover { background: var(--hover, #272a2c); } .xrow.here { border-left-color: var(--accent, #58a6ff); }
+  .st { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--dim, #a0a0a0); }
+  .progress .st { color: var(--warm, #e58520); } .done .st { color: #3fb950; } .archived .st, .missing .st { color: var(--dim, #a0a0a0); }
+  .name { min-width: 0; overflow-wrap: anywhere; }
+  .title { all: unset; cursor: pointer; } .title:hover b { text-decoration: underline; } .title:focus-visible { outline: 2px solid var(--accent, #58a6ff); }
+  .archived .title b, .missing .title b { color: var(--dim, #a0a0a0); }
+  small { display: block; color: var(--dim, #a0a0a0); font-size: 12px; }
+  .concept { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .diff { font-size: 11px; padding: 0 6px; border: 1px solid var(--edge, #757a80); border-radius: 8px; color: var(--dim, #a0a0a0); }
+  .acts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+  .act { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .act:hover { border-color: var(--accent, #58a6ff); } .act:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
+  .go { background: #a85500; border-color: #a85500; color: #fff; }
+  .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge, #757a80); border-radius: 8px; font-size: 11px; } .hbadge.archived { border-style: dashed; }
+  .archived-box { grid-column: 1 / -1; cursor: auto; } .archived-box p { margin: 4px 0; font-size: 12px; color: var(--dim, #a0a0a0); }
+  .body { cursor: auto; }
+  .codicon { font-size: 14px; } small .codicon { font-size: 11px; vertical-align: -1px; }
+  @container (max-width: 640px) {
+    .xrow { grid-template-columns: minmax(0, 1fr) auto; }
+    .st { grid-column: 1 / -1; } .name { grid-column: 1; } .acts { grid-column: 2; grid-row: 2 / span 2; } .diff { grid-column: 1; justify-self: start; }
+  }
+</style>

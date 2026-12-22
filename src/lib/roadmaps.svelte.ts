@@ -78,6 +78,29 @@ export function openRoadmap(id: string | null) {
   });
 }
 
+// Reloads what is on screen after a grader run, without closing the open topic.
+export async function refreshOpen(): Promise<void> {
+  void loadToday();
+  const id = rm.openId, node = rm.nodeId;
+  if (!id) return;
+  const q = encodeURIComponent(id);
+  await into(rm.open, async () => {
+    const [full, view] = await Promise.all([
+      call<{ roadmap: Roadmap; progress: ProgressMap }>(`/api/roadmaps/${q}`),
+      call<LearnerView>(`/api/learner?roadmap=${q}`),
+    ]);
+    remember(full.roadmap);
+    return { roadmap: full.roadmap, progress: full.progress, view };
+  });
+  if (node && rm.nodeId === node) await openNode(node);
+}
+
+// The server's `why` as the words the map uses; "prereqs done" is always true here, so it is dropped.
+export function whyWords(why: string): string[] {
+  if (why.startsWith('review')) return ['Done, due for review'];
+  return [why.includes('in progress') ? 'In progress' : 'Not started', ...(why.includes('optional') ? ['Optional'] : [])];
+}
+
 export function openNode(id: string | null) {
   rm.nodeId = id;
   if (!id) return Promise.resolve();
@@ -105,14 +128,14 @@ export function lookOf(n: LearnerNode | undefined, frontier: Set<string>, isLeaf
 
 // Codicon names, each checked against @vscode/codicons/dist/codicon.css.
 export const LOOKS: Record<Look, { icon: string; label: string }> = {
-  locked: { icon: 'lock', label: 'locked, prereqs first' },
-  todo: { icon: 'circle-large-outline', label: 'ready to start' },
-  learning: { icon: 'record', label: 'learning' },
-  claimed: { icon: 'pass', label: 'claimed, not proven yet' },
-  done: { icon: 'pass-filled', label: 'mastered' },
-  due: { icon: 'history', label: 'mastered, review due' },
-  rusty: { icon: 'warning', label: 'mastered, rusty' },
-  skip: { icon: 'circle-slash', label: 'skipped' },
+  locked: { icon: 'lock', label: 'Not started (learn earlier topics first)' },
+  todo: { icon: 'circle-large-outline', label: 'Not started' },
+  learning: { icon: 'record', label: 'In progress' },
+  claimed: { icon: 'pass', label: 'Done (self-marked)' },
+  done: { icon: 'pass-filled', label: 'Done' },
+  due: { icon: 'history', label: 'Done, due for review' },
+  rusty: { icon: 'warning', label: 'Done, review overdue' },
+  skip: { icon: 'circle-slash', label: 'Skipped' },
 };
 
 // Sections: milestones (or top-level nodes) in order, each with its

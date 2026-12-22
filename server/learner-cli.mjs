@@ -3,7 +3,8 @@
 // header and an `aim:` line; --budget trims whole sections from the bottom
 // (SUGGEST never below 3 lines) and the last line always says what was cut.
 //
-//   gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--budget N]
+//   gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--tag a,b] [--days N] [--budget N] [--json]
+//   gh-md-editor brief --node <id> [--prompt]   one node's evidence, or the build-an-exercise prompt
 //   gh-md-editor brief --check <exercise folder>
 //
 // Data: a live server on this host (registry), else the sync service, else the
@@ -15,8 +16,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { listServers } from './daemon.mjs';
-import { cleanLesson } from './exercise-lesson.mjs';
-import { fillRoadmap, nearNodes, localStore, cloudStore, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
+import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
+import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
+import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
+import { exercisePrompt } from './exercise-prompt.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
 const CHARS_PER_TOKEN = 3.6;
@@ -30,20 +33,32 @@ function configHome() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'gh-md-editor');
 }
 
+const BOOL_FLAGS = new Set(['json', 'prompt']);
+
+// Also used by GET /api/learner/brief with the query's values.
+export function cleanArgs(raw) {
+  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '', node: '', tag: '', days: 14, json: false, prompt: false, ...raw };
+  out.budget = Number(out.budget) || 1500;
+  const days = Number(out.days);
+  out.days = Number.isInteger(days) && days >= 1 ? Math.min(days, MAX_DAYS) : 14;
+  return out;
+}
+
 function parseArgs(argv) {
-  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '' };
+  const out = {};
+  const known = new Set(['topic', 'near', 'roadmap', 'budget', 'check', 'node', 'tag', 'days', ...BOOL_FLAGS]);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
-    if (!(key in out)) throw new Error(`unknown flag ${argv[i]}`);
-    out[key] = argv[++i] ?? '';
+    if (!known.has(key)) throw new Error(`unknown flag ${argv[i]}`);
+    out[key] = BOOL_FLAGS.has(key) ? true : (argv[++i] ?? '');
   }
-  out.budget = Number(out.budget) || 1500;
-  return out;
+  if (out.prompt && !out.node) throw new Error('--prompt needs --node <id>');
+  return cleanArgs(out);
 }
 
 // ---------- data sources ----------
 
-async function fromServer() {
+async function fromServer(days) {
   for (const e of listServers()) {
     const base = `http://127.0.0.1:${e.port}`;
     const q = e.auth ? `token=${encodeURIComponent(e.auth)}` : '';
@@ -60,7 +75,9 @@ async function fromServer() {
         const view = await get(`/api/learner?roadmap=${encodeURIComponent(r.id)}`);
         out.push({ roadmap, view });
       }
-      return { src: 'server', root: e.root, items: out };
+      // An older server has no activity route: FOCUS is built locally then.
+      const activity = await get(`/api/activity?days=${days}`).catch(() => null);
+      return { src: 'server', root: e.root, items: out, activity };
     } catch { /* try the next server, then the stores */ }
   }
   return null;
@@ -69,31 +86,35 @@ async function fromServer() {
 async function fromStore(store, src, exercises) {
   const listed = await store.listRoadmaps();
   const items = [];
+  // The built-in `skills` roadmap is always listed; it alone, with no marks,
+  // is not learner data.
+  let learner = false;
   for (const r of listed) {
     const roadmap = r.nodes ? r : await store.getRoadmap(r.id);
     if (!roadmap) continue;
     const [progress, links] = await Promise.all([store.getProgress(roadmap.id), store.listLinks({ roadmap: roadmap.id })]);
+    if (roadmap.source !== 'builtin' || Object.keys(progress ?? {}).length || links.length) learner = true;
     items.push({ roadmap, view: fillRoadmap({ roadmap, progress, exercises, links, checkin: null }) });
   }
-  return items.length ? { src, root: process.cwd(), items } : null;
+  return learner ? { src, root: process.cwd(), items } : null;
 }
 
 async function readSettings() {
   try { return JSON.parse(await fs.readFile(path.join(configHome(), 'settings.json'), 'utf8')); } catch { return {}; }
 }
 
-async function loadData(cards) {
-  const server = await fromServer();
+async function loadData(cards, days) {
+  const server = await fromServer(days);
   if (server) return server;
   const conf = await readSettings();
   const c = syncConfig(conf);
   const host = c.host || defaultHost();
   const exercises = cards.map((k) => ({ key: `${host}~${k.id}`, state: 'new', tries: 0, at: null, lesson: k.lesson, finishedDates: [], passes: [], byHand: false, firstTry: false }));
   if (c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint)) {
-    const cloud = await fromStore(cloudStore(c), 'cloud', exercises).catch(() => null);
+    const cloud = await fromStore(withSkills(cloudStore(c)), 'cloud', exercises).catch(() => null);
     if (cloud) return cloud;
   }
-  return fromStore(localStore(path.join(configHome(), 'roadmaps')), 'local', exercises).catch(() => null);
+  return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises).catch(() => null);
 }
 
 // Lesson cards under `root`: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
@@ -110,7 +131,10 @@ async function scanCards(root) {
         const lesson = await readCard(dir);
         if (lesson && path.basename(path.dirname(path.dirname(dir))) === 'teaching-exercises') {
           const real = await fs.realpath(dir).catch(() => dir);
-          out.push({ id: createHash('sha1').update(real).digest('hex').slice(0, 16), ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`, lesson });
+          out.push({
+            id: createHash('sha1').update(real).digest('hex').slice(0, 16), ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
+            topic: path.basename(path.dirname(dir)), lesson, dir: real, readme: await readmeOf(real, null), archived: false,
+          });
         }
         continue;
       }
@@ -137,28 +161,43 @@ function matcher(topic) {
   return { node, card };
 }
 
-// ---------- render ----------
+// ---------- brief data (shared by the CLI and GET /api/learner/brief) ----------
 
-function render(data, cards, args) {
+const CAP_FOCUS = 6;
+const tagsOf = (list) => (list ?? []).filter((t) => typeof t === 'string');
+const neighbour = (byId, state) => (id) => ({ id, title: byId.get(id)?.title ?? id, state: state.get(id)?.state ?? 'new', passes: state.get(id)?.evidence?.passes ?? 0 });
+
+// data: {src, root, items: [{roadmap, view}]}; cards: lesson cards
+// [{id, ref, topic, lesson, dir, host?, readme, archived}]; activity: the
+// /api/activity answer or null. → plain data, no budget cut (what --json prints).
+export function briefData(data, cards, activity, args) {
   const want = args.roadmap ? new Set(args.roadmap.split(',')) : null;
   const items = data.items.filter((it) => !want || want.has(it.roadmap.id));
+  const wantTags = args.tag ? args.tag.split(',').map((t) => t.trim()).filter(Boolean) : [];
+  const hasTags = (tags) => wantTags.every((t) => tags.includes(t));
   const match = matcher(args.topic);
   const suggest = [];
   const gaps = new Map();
   const ids = new Set();
   const scopeIds = new Set();
+  const nodeTags = new Map();
   let aim = null;
+  let node = null;
+
   for (const { roadmap, view: full } of items) {
-    const view = nearNodes(full, args.near || null);
     const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
+    // A node's tags: its own plus those of the exercises joined to it.
+    for (const n of roadmap.nodes) nodeTags.set(n.id, new Set(tagsOf(n.tags)));
+    for (const k of cards) for (const id of nodesOfLesson(k.lesson, roadmap)) for (const t of tagsOf(k.lesson?.tags)) nodeTags.get(id)?.add(t);
+    const view = nearNodes(full, args.near || null);
     const state = new Map(view.nodes.map((n) => [n.id, n]));
-    const inScope = (id) => state.has(id) && byId.has(id) && match.node(byId.get(id));
+    const inScope = (id) => state.has(id) && byId.has(id) && match.node(byId.get(id)) && hasTags([...(nodeTags.get(id) ?? [])]);
     for (const n of view.nodes) if (inScope(n.id)) scopeIds.add(n.id);
     if (!aim || (view.aim?.recent ?? 0) > aim.recent) aim = view.aim;
     for (const s of view.suggestedNext) {
       if (!inScope(s.id)) continue;
       const n = state.get(s.id);
-      suggest.push(`${s.id} ${GLYPH[n.state] ?? '.'} r${n.readiness ?? 0} aim:${s.difficulty} why: ${s.why}`);
+      suggest.push({ id: s.id, state: n.state, readiness: n.readiness ?? 0, difficulty: s.difficulty, why: s.why });
       ids.add(s.id);
     }
     const under = [...view.frontier.filter(inScope), ...view.recentStruggles.map((s) => s.node).filter(inScope)];
@@ -171,27 +210,141 @@ function render(data, cards, args) {
         ids.add(p);
       }
     }
+    if (args.node && byId.has(args.node) && !node) node = nodeBlock(args.node, roadmap, full, cards, nodeTags, data);
   }
-  const near = cards.filter((k) => match.card(k) || (k.lesson.nodes ?? []).some((n) => scopeIds.has(n)));
-  const skills = new Set(near.flatMap((k) => k.lesson.skills ?? []));
-  const scope = [args.topic && `topic:${args.topic}`, args.near && `near:${args.near}`].filter(Boolean).join(',') || 'all';
+
+  const cardOk = (k) => hasTags(tagsOf(k.lesson?.tags)) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n));
+  const near = cards.filter((k) => (match.card(k) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n))) && (!wantTags.length || cardOk(k)));
+  const skills = new Set(near.flatMap((k) => k.lesson?.skills ?? []));
+  const tagCount = new Map();
+  for (const k of cards) for (const t of tagsOf(k.lesson?.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+  for (const { roadmap } of items) for (const n of roadmap.nodes) for (const t of tagsOf(n.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+
+  return {
+    date: new Date().toISOString().slice(0, 10),
+    scope: [args.topic && `topic:${args.topic}`, args.near && `near:${args.near}`, wantTags.length && `tag:${wantTags.join(',')}`, args.node && `node:${args.node}`].filter(Boolean).join(',') || 'all',
+    roadmaps: items.map((i) => i.roadmap.id),
+    src: data.src,
+    aim,
+    suggest,
+    gaps: [...gaps].map(([id, by]) => ({ id, neededBy: [...by] })),
+    near: near.map((k) => ({ ref: k.ref, difficulty: k.lesson?.difficulty ?? null, pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '' })),
+    ids: { nodes: [...ids], skills: [...skills] },
+    focus: focusRows(activity, items, cards, nodeTags, hasTags, wantTags.length > 0),
+    focusDays: args.days,
+    tags: [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    node: args.node ? node : undefined,
+  };
+}
+
+// One node's evidence and what the "build an exercise" prompt needs.
+function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
+  const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
+  const state = new Map(full.nodes.map((n) => [n.id, n]));
+  const own = byId.get(id);
+  const ev = state.get(id)?.evidence ?? {};
+  const toNeighbour = neighbour(byId, state);
+  const joined = cards.filter((k) => nodesOfLesson(k.lesson, roadmap).includes(id));
+  const anyDir = cards.map((k) => k.dir).find((d) => d && d.includes('/teaching-exercises/'));
+  const folder = data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null;
+  return {
+    id,
+    title: own.title,
+    about: own.about ?? '',
+    tags: [...(nodeTags.get(id) ?? [])],
+    roadmap: { id: roadmap.id, title: roadmap.title },
+    state: state.get(id)?.state ?? 'new',
+    passes: ev.passes ?? 0,
+    lastPass: ev.lastPass ?? null,
+    box: ev.box ?? null,
+    due: ev.due === true,
+    prereqs: (own.prereqs ?? []).map(toNeighbour),
+    leadsTo: roadmap.nodes.filter((n) => (n.prereqs ?? []).includes(id)).map((n) => toNeighbour(n.id)),
+    exercises: joined.map((k) => ({
+      ref: k.ref, host: k.host ?? null, path: k.dir ?? null, readme: k.readme ?? null, archived: k.archived === true,
+      pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '', difficulty: k.lesson?.difficulty ?? null, tags: tagsOf(k.lesson?.tags),
+    })),
+    folder,
+  };
+}
+
+// Focus over the activity window: per node, topic and tag, tries + 2 x passes.
+function focusRows(activity, items, cards, nodeTags, hasTags, scoped) {
+  if (!activity?.exercises?.length) return [];
+  const byKey = new Map();
+  const bump = (kind, id, tries, passes, last, tags) => {
+    const k = `${kind}|${id}`;
+    const row = byKey.get(k) ?? { kind, id, tries: 0, passes: 0, last: '', tags: new Set() };
+    row.tries += tries;
+    row.passes += passes;
+    if (last > row.last) row.last = last;
+    for (const t of tags) row.tags.add(t);
+    byKey.set(k, row);
+  };
+  for (const ex of activity.exercises) {
+    if (scoped && !hasTags(tagsOf(ex.tags))) continue;
+    const dates = Object.keys(ex.byDay ?? {}).sort();
+    const tries = dates.reduce((s, d) => s + ex.byDay[d][0], 0);
+    const passes = dates.reduce((s, d) => s + ex.byDay[d][1], 0);
+    const last = dates[dates.length - 1] ?? '';
+    const tags = tagsOf(ex.tags);
+    bump('topic', ex.topic, tries, passes, last, tags);
+    for (const t of tags) bump('tag', t, tries, passes, last, []);
+    for (const { roadmap } of items) for (const id of nodesOfLesson(ex, roadmap)) bump('node', id, tries, passes, last, nodeTags.get(id) ?? []);
+  }
+  return [...byKey.values()]
+    .map((r) => ({ ...r, tags: [...r.tags], focus: r.tries + 2 * r.passes }))
+    .sort((a, b) => b.focus - a.focus || b.last.localeCompare(a.last));
+}
+
+// ---------- render ----------
+
+// The plain-text brief, cut to args.budget.
+export function renderBrief(b, args) {
   const head = [
-    `BRIEF ${new Date().toISOString().slice(0, 10)} scope=${scope} roadmaps=${items.map((i) => i.roadmap.id).join(',') || 'none'} src=${data.src} budget=${args.budget}`,
+    `BRIEF ${b.date} scope=${b.scope} roadmaps=${b.roadmaps.join(',') || 'none'} src=${b.src} budget=${args.budget}`,
     `glyphs: + done ~ learning . new - skip ? claimed | r=readiness`,
     // Grader passes live only in a running server's exercise state.
-    ...(data.src === 'server' ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
-    aim ? `aim: ${aim.difficulty} (first-try ${Math.round((aim.firstTry ?? 0) * 100)}% over last ${aim.recent})` : 'aim: core (no graded exercises yet)',
+    ...(b.src === 'server' ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
+    b.aim ? `aim: ${b.aim.difficulty} (first-try ${Math.round((b.aim.firstTry ?? 0) * 100)}% over last ${b.aim.recent})` : 'aim: core (no graded exercises yet)',
   ];
-  const sections = [
-    { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: suggest, cap: CAPS.suggest, floor: 3 },
-    { name: 'GAPS', title: 'GAPS (prereq under a frontier node or a struggle, no pass yet)', rows: [...gaps].map(([id, by]) => `${id}  needed by ${[...by].join(', ')}`), cap: CAPS.gaps },
-    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: near.map((k) => `${k.ref} ${k.lesson.difficulty ? `d:${k.lesson.difficulty} ` : ''}${(k.lesson.pattern ?? k.lesson.principle ?? '').slice(0, 50)}`), cap: CAPS.near },
-    { name: 'IDS', title: 'IDS for lesson.json', rows: [`nodes: ${[...ids].slice(0, CAPS.ids).join(' ') || '(none in scope)'}`, `skills: ${[...skills].slice(0, CAPS.ids).join(' ') || '(none in scope)'}`], cap: 2 },
-  ];
+  const sections = [];
+  if (b.node) {
+    const n = b.node;
+    sections.push({ name: 'NODE', title: `NODE ${n.id} "${n.title}" (${n.roadmap.id})`, cap: 20, rows: [
+      `state ${GLYPH[n.state] ?? '.'} ${n.state} passes ${n.passes}${n.lastPass ? ` last ${String(n.lastPass).slice(0, 10)}` : ''} box ${n.box ?? '-'}${n.due ? ' due' : ''}`,
+      ...(n.about ? [`about: ${n.about}`] : []),
+      `tags: ${n.tags.join(',') || '(none)'}`,
+      `prereqs: ${n.prereqs.map((p) => `${p.id} ${GLYPH[p.state] ?? '.'}`).join(', ') || '(none)'}`,
+      `leads to: ${n.leadsTo.map((p) => `${p.id} ${GLYPH[p.state] ?? '.'}`).join(', ') || '(none)'}`,
+      ...n.exercises.map((e) => `ex ${e.ref}${e.difficulty ? ` d:${e.difficulty}` : ''} ${e.pattern.slice(0, 50)} tags ${e.tags.join(',') || '-'} host ${e.host ?? 'this'}${e.archived ? ' archived' : ''} ${e.path ?? ''}`),
+      `folder: ${n.folder ?? '(unknown)'}`,
+    ] });
+  }
+  sections.push(
+    { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: b.suggest.map((s) => `${s.id} ${GLYPH[s.state] ?? '.'} r${s.readiness} aim:${s.difficulty} why: ${s.why}`), cap: CAPS.suggest, floor: 3 },
+    { name: 'FOCUS', title: `FOCUS (last ${b.focusDays} days; focus = tries + 2 x passes)`, rows: b.focus.map((f) => `${f.kind} ${f.id} tries ${f.tries} pass ${f.passes} last ${f.last}${f.tags.length ? ` tags ${f.tags.join(',')}` : ''}`), cap: CAP_FOCUS, floor: 3 },
+    { name: 'TAGS', title: 'TAGS (reuse these before inventing new ones)', rows: [b.tags.map(([t, c]) => `${t} ${c}`).join(', ') || '(none yet)'], cap: 1 },
+    { name: 'GAPS', title: 'GAPS (prereq under a frontier node or a struggle, no pass yet)', rows: b.gaps.map((g) => `${g.id}  needed by ${g.neededBy.join(', ')}`), cap: CAPS.gaps },
+    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: b.near.map((k) => `${k.ref} ${k.difficulty ? `d:${k.difficulty} ` : ''}${k.pattern.slice(0, 50)}`), cap: CAPS.near },
+    { name: 'IDS', title: 'IDS for lesson.json', rows: [`nodes: ${b.ids.nodes.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`, `skills: ${b.ids.skills.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`], cap: 2 },
+  );
   return fit(head, sections, args.budget);
 }
 
-// Lay out sections, then drop from the bottom until the text fits the budget.
+// What `brief` prints for these args: --prompt text, --json data, or the text brief.
+// → {type: 'text' | 'json', body}; null when --node names no known node.
+export function briefOutput(data, cards, activity, args) {
+  const b = briefData(data, cards, activity, args);
+  if (args.node && !b.node) return null;
+  if (args.prompt) return { type: 'text', body: exercisePrompt(b.node) };
+  if (args.json) return { type: 'json', body: b };
+  return { type: 'text', body: renderBrief(b, args) };
+}
+
+// Lay out sections, then cut until the text fits the budget: drop the lowest
+// section with no floor; when only floored sections are left, take a row off
+// the lowest one still above its floor.
 function fit(head, sections, budget) {
   const block = (s, n) => {
     const rows = s.rows.slice(0, n);
@@ -202,16 +355,15 @@ function fit(head, sections, budget) {
   const cut = [];
   const text = () => [...head, '', ...shown.flatMap(({ s, n }) => block(s, n)), `trimmed: ${cut.join(', ') || 'none'}`].join('\n');
   while (text().length / CHARS_PER_TOKEN > budget) {
-    const last = shown[shown.length - 1];
-    if (!last) break;
-    if (last.s.floor && last.n > last.s.floor) { last.n--; if (!cut.includes(`${last.s.name} rows`)) cut.push(`${last.s.name} rows`); continue; }
-    if (last.s.floor) break;
-    cut.unshift(last.s.name);
-    shown.pop();
+    const drop = shown.findLastIndex((x) => !x.s.floor && x.s.name !== 'NODE');
+    if (drop >= 0) { cut.unshift(shown[drop].s.name); shown.splice(drop, 1); continue; }
+    const shrink = shown.findLast((x) => x.s.floor && x.n > x.s.floor && x.n > 0 && Math.min(x.n, x.s.rows.length) > x.s.floor);
+    if (!shrink) break;
+    shrink.n = Math.min(shrink.n, shrink.s.rows.length) - 1;
+    if (!cut.includes(`${shrink.s.name} rows`)) cut.push(`${shrink.s.name} rows`);
   }
   return text();
 }
-
 // ---------- --check ----------
 
 async function check(dir, data) {
@@ -221,16 +373,37 @@ async function check(dir, data) {
   }
   const lesson = cleanLesson(raw) ?? {};
   const known = new Set((data?.items ?? []).flatMap((it) => it.roadmap.nodes.map((n) => n.id)));
+  // `skills.<id>` nodes come from the built-in skill map, so they are checked
+  // even without learner data; other nodes only with it.
+  for (const n of skillsRoadmap()?.nodes ?? []) known.add(n.id);
   const problems = [];
   for (const k of ['nodes', 'skills']) {
     const dropped = (Array.isArray(raw[k]) ? raw[k] : []).filter((x) => !(lesson[k] ?? []).includes(x));
     if (dropped.length) problems.push(`${k} dropped by the cleaner: ${dropped.join(' ')}`);
   }
-  const unknown = (lesson.nodes ?? []).filter((n) => !known.has(n));
-  if (data && unknown.length) problems.push(`nodes not in any roadmap: ${unknown.join(' ')}`);
+  const unknown = (lesson.nodes ?? []).filter((n) => !known.has(n) && (data || n.startsWith('skills.')));
+  if (unknown.length) problems.push(`nodes not in any roadmap: ${unknown.join(' ')}`);
   const nodes = lesson.nodes ?? [];
-  const summary = `${nodes.length} node${nodes.length === 1 ? '' : 's'}${nodes.length ? ` (${nodes.join(' ')})` : ''}, ${(lesson.skills ?? []).length} skill, difficulty ${lesson.difficulty ?? 'unset'}${data ? '' : ', nodes unchecked (no learner data)'}`;
+  const summary = `${nodes.length} node${nodes.length === 1 ? '' : 's'}${nodes.length ? ` (${nodes.join(' ')})` : ''}, ${(lesson.skills ?? []).length} skill, difficulty ${lesson.difficulty ?? 'unset'}${data ? '' : ', nodes outside skills unchecked (no learner data)'}`;
   return problems.length ? { code: 1, line: `fail lesson.json: ${problems.join('; ')}` } : { code: 0, line: `ok lesson.json: ${summary}` };
+}
+
+// topic.json of the exercise's topic folder (or of `dir` itself when it is a
+// topic folder) → {code, line}, or null when there is none.
+async function checkTopic(dir) {
+  for (const d of [dir, path.dirname(dir)]) {
+    let raw;
+    try { raw = JSON.parse(await fs.readFile(path.join(d, 'topic.json'), 'utf8')); } catch (e) {
+      if (e?.code === 'ENOENT') continue;
+      return { code: 1, line: 'fail topic.json: not JSON' };
+    }
+    const clean = cleanTopic(raw) ?? {};
+    const dropped = Object.keys(raw ?? {}).filter((k) => !(k in clean) || (Array.isArray(raw[k]) && raw[k].length !== clean[k].length));
+    return dropped.length
+      ? { code: 1, line: `fail topic.json: dropped by the cleaner: ${dropped.join(' ')}` }
+      : { code: 0, line: `ok topic.json: ${Object.keys(clean).join(' ') || 'empty'}` };
+  }
+  return null;
 }
 
 export async function runBrief(argv) {
@@ -238,15 +411,27 @@ export async function runBrief(argv) {
   try { args = parseArgs(argv); } catch (e) { console.error(String(e.message)); return 2; }
   const root = process.cwd();
   const cards = args.check ? [] : await scanCards(root);
-  const data = await loadData(cards);
+  const data = await loadData(cards, args.days);
   if (args.check) {
-    const r = await check(path.resolve(args.check), data);
+    const dir = path.resolve(args.check);
+    const r = await check(dir, data);
+    const t = await checkTopic(dir);
     console.log(r.line);
-    return r.code;
+    if (t) console.log(t.line);
+    return r.code || t?.code || 0;
   }
   if (!data) { console.log('no learner data (no server, no sync, no local store)'); return 3; }
   // A running server's own root holds the exercises it already counts.
   const scanned = data.root && data.root !== root ? await scanCards(data.root) : cards;
-  console.log(render(data, scanned, args));
+  const host = syncConfig(await readSettings()).host || defaultHost();
+  for (const k of scanned) k.host ??= host;
+  // Without a server answer, FOCUS reads the scanned cards' attempts directly.
+  const activity = data.activity ?? await buildActivity({
+    exercises: scanned.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
+    checkins: {}, days: args.days,
+  });
+  const out = briefOutput(data, scanned, activity, args);
+  if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
+  console.log(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);
   return 0;
 }

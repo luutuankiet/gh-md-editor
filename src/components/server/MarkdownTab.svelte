@@ -23,12 +23,14 @@
 
   // Three-pane markdown cockpit hosted inside a tab of the server shell.
   // `value` is the tab's document content, owned by App-server.svelte.
-  let { value = $bindable(''), name = '', reveal = null, viewKey = '', folder = '' }: {
+  let { value = $bindable(''), name = '', reveal = null, viewKey = '', folder = '', reading = false }: {
     value?: string;
     name?: string;
     // The workspace this IDE tab shows; a preview link to a file inside it
     // opens as an editor tab instead of navigating the browser tab.
     folder?: string;
+    // Start as the rendered page alone; a button brings the source back.
+    reading?: boolean;
     // Which tab this cockpit is hosted in, for the state the tab remembers on
     // its behalf: word wrap, and the scroll position of both panes.
     viewKey?: string;
@@ -99,6 +101,8 @@
   $effect(() => { savePct('mdSplit', splitPct); });
   $effect(() => { savePct('mdOutlineSplit', outlineSplitterPct); });
   let editorView: EditorView | null = $state(null);
+  let showSource = $state(false);
+  const pageOnly = $derived(reading && !showSource);
 
   // Markdown has no language server, so the reference chords that open the
   // peek in code tabs only say why nothing happens here.
@@ -484,7 +488,8 @@
   }
 </script>
 
-<main class="shell">
+<main class="shell" class:page-only={pageOnly}>
+  {#if reading}<button type="button" class="source-toggle" onclick={() => (showSource = !showSource)}>{showSource ? 'Hide source' : 'Edit source'}</button>{/if}
   <div class="editor-preview">
     <div
       class="pane editor-pane theme-{editorEffective}"
@@ -520,7 +525,7 @@
       />
     </div>
     <Splitter bind:pct={splitPct} />
-    <div class="pane" style="flex-basis: {100 - splitPct}%;">
+    <div class="pane" style="flex-basis: {pageOnly ? 100 : 100 - splitPct}%;">
       <Preview
         {html}
         bind:host={previewHost}
@@ -636,6 +641,12 @@
     height: 100%;
     width: 100%;
     overflow: hidden;
+    position: relative;
+  }
+  .page-only .editor-pane, .page-only .outline-host, .page-only :global(.splitter) { display: none; }
+  .source-toggle {
+    position: absolute; left: 16px; bottom: 12px; z-index: 30; padding: 2px 10px; border: 1px solid #757a80;
+    border-radius: 4px; background: #2a2c2e; color: #d0d0d0; font: inherit; font-size: 12px; cursor: pointer;
   }
   .pane {
     flex-grow: 0;

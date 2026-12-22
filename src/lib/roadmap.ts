@@ -6,7 +6,9 @@
 // at a roadmap.sh page through `ref` (a slug and a node id).
 
 import type { Lesson } from './lesson';
-import skillTree from './skill-map.json';
+import skillTree from '../../server/skill-map.json';
+// The prompt renderer the server and the `brief` command share (server/exercise-prompt.mjs).
+export type { PromptNode, PromptExercise, PromptNeighbour, SkillGuideEntry } from '../../server/exercise-prompt.mjs';
 
 export type NodeKind = 'milestone' | 'topic' | 'skill';
 export type Priority = 'core' | 'optional' | 'skip';
@@ -18,7 +20,9 @@ export interface RoadmapNode {
   parent?: string;         // milestone > topic > skill
   order: number;           // position among siblings
   blurb?: string;          // own words, <= 280 chars
-  prereqs?: string[];      // node ids that should be done first
+  about?: string;          // longer own words for the side panel, <= 600 chars
+  tags?: string[];         // <= 12, each [a-z0-9-]{1,32}; exercise tags add to these
+  prereqs?: string[];     // node ids that should be done first
   aliases?: string[];      // skill-map ids this node covers
   ref?: { site: 'roadmap.sh'; roadmap: string; node: string };  // a link, never content
   tailoring?: { priority: Priority; note?: string; by: 'agent' | 'owner'; at: string };
@@ -65,6 +69,7 @@ export type RoadmapLesson = Lesson & { nodes?: string[] };
 // One exercise as evidence for the learner view, local or from a link.
 export interface ExerciseEvidence {
   key: string;             // `{host}~{exId}`
+  same?: string;           // `{topic}/{name}`: copies in other workspaces share it and count once
   state: 'new' | 'attempted' | 'done';
   tries: number;
   at: string | null;       // last activity or pass, ISO
@@ -78,6 +83,7 @@ export interface ExerciseEvidence {
 export const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 export const ROADMAP_ID_RE = /^[a-z0-9-]{1,40}$/;
 export const MAX_ROADMAP_BYTES = 512 * 1024;
+export const TAG_RE = /^[a-z0-9-]{1,32}$/;   // same rule as lesson.json tags
 export const SKILLS_ROADMAP_ID = 'skills';
 const KINDS: NodeKind[] = ['milestone', 'topic', 'skill'];
 
@@ -103,6 +109,8 @@ export function roadmapProblems(r: Roadmap): string[] {
     if (typeof n.title !== 'string' || !n.title.trim()) out.push(`${n.id} has no title`);
     if (!KINDS.includes(n.kind)) out.push(`${n.id} kind must be milestone, topic or skill`);
     if (typeof n.blurb === 'string' && n.blurb.length > 280) out.push(`${n.id} blurb is over 280 chars`);
+    if (n.about !== undefined && (typeof n.about !== 'string' || n.about.length > 600)) out.push(`${n.id} about must be text of at most 600 chars`);
+    if (n.tags !== undefined && (!Array.isArray(n.tags) || n.tags.length > 12 || !n.tags.every((t) => typeof t === 'string' && TAG_RE.test(t)))) out.push(`${n.id} tags must be up to 12 of [a-z0-9-]{1,32}`);
     for (const a of n.aliases ?? []) if (!ID_RE.test(a)) out.push(`${n.id} alias ${JSON.stringify(a)} is not a skill id`);
   }
   for (const n of r.nodes) {
@@ -141,10 +149,10 @@ function prereqCycle(nodes: RoadmapNode[]): string[] | null {
   return null;
 }
 
-// The shipped skill map as a read-only roadmap with id `skills`, so every
+// The shipped skill map (server/skill-map.json) as a read-only roadmap with id `skills`, so every
 // skill id is also a node and each node aliases its own id. Its version is
-// the skill map's version.
-type SkillTreeNode = { id: string; title: string; blurb?: string; children?: SkillTreeNode[] };
+// the skill map's version. Twin of skillsRoadmap() in server/roadmaps.mjs: change both.
+type SkillTreeNode = { id: string; title: string; blurb?: string; about?: string; prereqs?: string[]; children?: SkillTreeNode[] };
 export function skillMapRoadmap(): Roadmap {
   const tree = skillTree as { version: number; nodes: SkillTreeNode[] };
   const nodes: RoadmapNode[] = [];
@@ -153,7 +161,8 @@ export function skillMapRoadmap(): Roadmap {
     (list ?? []).forEach((s, order) => {
       nodes.push({
         id: `${SKILLS_ROADMAP_ID}.${s.id}`, title: s.title, kind: kindAt[Math.min(depth, 2)], order,
-        ...(parent ? { parent } : {}), ...(s.blurb ? { blurb: s.blurb } : {}), aliases: [s.id],
+        ...(parent ? { parent } : {}), ...(s.blurb ? { blurb: s.blurb } : {}), ...(s.about ? { about: s.about } : {}),
+        ...(s.prereqs?.length ? { prereqs: s.prereqs.map((p) => `${SKILLS_ROADMAP_ID}.${p}`) } : {}), aliases: [s.id],
       });
       walk(s.children, `${SKILLS_ROADMAP_ID}.${s.id}`, depth + 1);
     });

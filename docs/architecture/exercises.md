@@ -169,11 +169,29 @@ same rules (`cloud/progress-sync/index.mjs`, no shared code). The service does n
 store the lesson `version`; a lesson it cannot read is stored as null.
 
 The **Skill map** view of the home tab (`SkillMap.svelte`) is a hand-written tree,
-domain then area then skill, in `src/lib/skill-map.json`. `fillSkillMap` in
+domain then area then skill, in `server/skill-map.json` (shipped in the npm package so the server serves it as the `skills` roadmap). `fillSkillMap` in
 `src/lib/skill-map.ts` fills it on every render from the skill ids the exercises
 name, local and remote, archived ones included; it is never stored. An id the tree
 does not know is listed under its own name. Ids are permanent: rename a title
 freely, never rename or reuse an id.
+
+## The home tab's learning views
+
+`ExerciseRow.svelte` (`src/components/server/learn/`) draws every exercise row. Its
+`primary` prop fills the button: at most one row per screen, the suggested one.
+State words are the same in rows, filters, the skill map and the roadmaps: Not
+started, In progress, Done.
+
+Opening an exercise puts the code in front and `.grade/task.md` beside it in a second
+editor group when the window is 900 px or wider (`openTaskBeside`). `MarkdownTab`
+gets `reading` for that file: the rendered page alone, with a button for the source.
+The markdown renderer links bare text only when it starts with a scheme or `www.`,
+so a file name such as `main.py` is not a link.
+
+Clicking a day in the activity squares filters the list to the exercises tried that
+day. The match is on the real folder: `path` in `/api/activity` equals `dir` in the
+exercises list (`path` in that list is the form the page opens files with, which is
+not always the full path). A day without practice keeps the whole list and only says so.
 
 ## Archived copies, restore and forget
 
@@ -208,6 +226,10 @@ Forget (`POST /api/sync/forget`) deletes an archived row and its copy from the
 service; the service answers 409 for a row still live on its host.
 
 ## Grading
+
+The grader reads the disk, so the dialog first calls `saveExercise(dir)` in
+`App-server.svelte`, which saves every open edit under the exercise folder. If one
+cannot be saved, nothing is graded and the dialog names the file.
 
 `gmd:grade` opens the dialog, which posts to `/api/exercises/grade` and reads a
 stream of JSON lines. The server runs the grader in the exercise folder, with the

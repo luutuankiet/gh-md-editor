@@ -18,7 +18,7 @@ import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
-import { readLesson } from './exercise-lesson.mjs';
+import { readLesson, readTopicMeta } from './exercise-lesson.mjs';
 
 const MAX_ITEMS = 500;
 const MAX_OPEN_FILES = 20;
@@ -226,6 +226,7 @@ export function createExercises(deps) {
     const project = projectOf(real);
     return {
       path: toClient(real),
+      dir: real,
       name: path.basename(real),
       topic: path.basename(path.dirname(real)),
       topicPath: toClient(path.dirname(real)),
@@ -292,7 +293,7 @@ export function createExercises(deps) {
         }
         if (exercises.length === 0) continue;
         const done = exercises.filter((x) => x.state === 'done').length;
-        topics.push({ name, path: toClientPath(topicAbs), root: toClientPath(exRoot), done, total: exercises.length, exercises });
+        topics.push({ name, path: toClientPath(topicAbs), root: toClientPath(exRoot), done, total: exercises.length, exercises, topicMeta: await readTopicMeta(topicAbs) });
       }
     }
     return { topics, partial };

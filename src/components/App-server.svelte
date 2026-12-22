@@ -2141,7 +2141,31 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       activeGroupId = groups[i + 1].id;
       normalizeSizes();
     }
-    void openFile(path, { pinned: true, ...opts });
+    return openFile(path, { pinned: true, ...opts });
+  }
+
+  const isTaskFile = (path: string) => path.endsWith('/.grade/task.md');
+  // An exercise's task goes beside its code, so both show at once. A second
+  // group that is already there is reused; a narrow window has room for one,
+  // so there the task goes in front. The code keeps the focus.
+  async function openTaskBeside(task: string, code: string | null) {
+    const at = groups.findIndex((g) => g.id === activeGroupId);
+    const open = groups.some((g) => g.tabs.some((t) => t.path === task));
+    // Both tabs in one group would hide the task behind the code: move it out.
+    if (code && window.innerWidth >= 900 && groups[at]?.tabs.some((t) => t.path === task)) {
+      const other = groups[at + 1] ?? groups[at - 1];
+      dragSrc = { groupId: groups[at].id, path: task };
+      dropTarget = { groupId: (other ?? groups[at]).id, zone: other ? 'center' : 'right' };
+      dropIndex = null;
+      handleDrop(dropTarget.groupId);
+    }
+    if (code && window.innerWidth >= 900 && !open) {
+      const other = groups[at + 1] ?? groups[at - 1];
+      if (other) activeGroupId = other.id;
+      else { await openFileToSide(task, {}); await openFile(code, { pinned: true }); return; }
+    }
+    await openFile(task, { pinned: true });
+    if (code && window.innerWidth >= 900) await openFile(code, { pinned: true });
   }
 
   async function openFileAtRef(repo: string, rel: string, sha: string, label: string) {
@@ -2391,7 +2415,11 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     ]);
     void sessionReady.then(() => {
       const q = new URLSearchParams(location.search);
-      if (q.get('view') !== 'exercises') return;
+      // A cold #skill= or #roadmap= link lands on the home; ExercisesHome picks the sub-tab.
+      if (q.get('view') !== 'exercises') {
+        if (/[#&](skill|roadmap)=/.test(location.hash)) openExercisesHome();
+        return;
+      }
       q.delete('view');
       history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
       openExercisesHome();
@@ -2759,6 +2787,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     } finally {
       savingPaths.delete(tab.path);
     }
+  }
+
+  // Check solution reads the disk, so an exercise's unsaved edits are written
+  // before the grader runs. Returns the names still unsaved afterwards.
+  async function saveExercise(dir: string): Promise<string[]> {
+    const mine = groups.flatMap((g) => g.tabs).filter((t) => t.path.startsWith(`${dir}/`));
+    for (const t of mine) if (isDirty(t)) await saveTab(t);
+    return mine.filter(isDirty).map((t) => t.name);
   }
 
   // Save As landed: the untitled buffer becomes a real file tab in place.
@@ -3435,7 +3471,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     onpick={qoPickItem}
     oninput={() => void qoSearch()}
   />
-  <div class="body" class:shake={shaking}>
+  <div class="body" class:shake={shaking} class:learn={activeTab?.kind === 'exercises'}>
     <nav class="activitybar">
       <button
         type="button"
@@ -3609,8 +3645,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}
+            onOpenTask={openTaskBeside}
             onHome={openExercisesHome}
-            onShow={() => { layout.showLeft = true; sideView = 'exercises'; }}
+            onShow={() => { layout.showLeft = window.innerWidth >= 700; sideView = 'exercises'; }}
             treeProps={{ onReveal: () => { layout.showLeft = true; sideView = 'exercises'; }, rootInfo, onOpenWorkspace: openWorkspaceIn, onNewTerminal: newTerminalAt, onCompare: compareFiles, onFindInFolder: findInFolder }}
           />
         </div>
@@ -3828,7 +3865,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                   {:else if at.kind === 'merge' && at.merge}
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}
-                    <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} {folder} />
+                    <MarkdownTab bind:value={at.content} name={at.name} reveal={at.reveal ?? null} viewKey={at.path} {folder} reading={isTaskFile(at.path)} />
                   {:else if at.scratch}
                     {@const src = compiledSource(at.path) ?? ''}
                     <div class="compiled-tab">
@@ -3930,7 +3967,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   />
 </div>
 
-  <GradeDialog />
+  <GradeDialog saveFirst={saveExercise} onHome={openExercisesHome} />
   {#if activeExerciseDir}
     <button
       type="button"
@@ -4076,6 +4113,11 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     color: #949494;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* A phone-width window showing the Exercises home: the side panels would
+     squeeze it to ~150 px, so the learning page takes the whole width. */
+  @media (max-width: 699px) {
+    .body.learn > .activitybar, .body.learn > .sidebar, .body.learn > .resizer, .body.learn > .rightpanel { display: none; }
   }
   .body {
     flex: 1 1 0;

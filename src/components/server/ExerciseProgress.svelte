@@ -7,7 +7,8 @@
 
   const pct = $derived(total ? Math.round((done / total) * 100) : 0);
   const nudge = $derived(
-    p.keptToday ? (p.streak > 1 ? `Streak kept today. Best so far: ${p.best}.` : 'One down today. Come back tomorrow to start a streak.')
+    p.keptToday && !p.today ? `Kept today by your study plan. Best so far: ${p.best}.`
+      : p.keptToday ? (p.streak > 1 ? `Streak kept today. Best so far: ${p.best}.` : 'One down today. Come back tomorrow to start a streak.')
       : p.streak ? `Finish one today to keep it. Best so far: ${p.best}.`
         : p.best > 1 ? `Finish one today to start again. Best so far: ${p.best}.` : 'Finish one today to light it.');
   // Only the highest badge of each kind; the tooltip names the rest.
@@ -22,7 +23,7 @@
 <section class="strip" aria-label="Your progress">
   <div class="tile streak" class:lit={p.streak > 0} class:risk={p.streak > 0 && !p.keptToday}>
     <div class="num"><span class="flame" aria-hidden="true">🔥</span>{p.streak}</div>
-    <div><b>day{p.streak === 1 ? '' : 's'} in a row</b><small>{nudge}</small></div>
+    <div><b>day{p.streak === 1 ? '' : 's'} in a row</b><small>{nudge}</small><small>A day counts when you pass an exercise or save a study plan.</small></div>
   </div>
   <div class="tile">
     <div class="num">{p.total}</div>
@@ -42,6 +43,7 @@
 </section>
 {#if shelf.length || p.next}
   <div class="badges">
+    {#if shelf.length}<small>Badges earned:</small>{/if}
     {#each shelf as kind (kind[0].icon)}
       <span class="badge" title={kind.map((b) => b.label).join('\n')}>{kind[0].icon} {kind[kind.length - 1].label}</span>
     {/each}

@@ -1,7 +1,12 @@
 <script lang="ts">
   // Today: the daily check-in (energy, minutes) and up to three next steps
   // from /api/today, with due reviews listed apart from new steps.
-  import { rm, loadToday, saveCheckin, today, nodeName, roadmapName, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
+  import { rm, loadToday, saveCheckin, today, nodeName, roadmapName, whyWords, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
+  import InfoTip from '../learn/InfoTip.svelte';
+  import PromptButtons from './PromptButtons.svelte';
+  import { activity, learnStreak } from '../../../lib/activity.svelte';
+
+  const ENERGY_WORDS = ['', 'very low', 'low', 'okay', 'good', 'high'];
 
   let { onPick }: { onPick: (s: TodaySuggestion) => void } = $props();
 
@@ -12,8 +17,10 @@
   let saveError = $state<string | null>(null);
 
   const t = $derived(rm.today.data);
-  const reviews = $derived((t?.suggested ?? []).filter((s) => s.why.startsWith('review')));
-  const steps = $derived((t?.suggested ?? []).filter((s) => !s.why.startsWith('review')));
+  // The first suggestion is the "Do this next" card above this panel.
+  const others = $derived((t?.suggested ?? []).slice(1));
+  const reviews = $derived(others.filter((s) => s.why.startsWith('review')));
+  const steps = $derived(others.filter((s) => !s.why.startsWith('review')));
   const showForm = $derived(!!t && (!t.checkin || editing));
 
   function edit() {
@@ -39,10 +46,11 @@
 
 {#snippet step(s: TodaySuggestion)}
   <li>
-    <button type="button" class="step" onclick={() => onPick(s)} aria-label="Open {nodeName(s.roadmap, s.id)}, {s.difficulty}, {s.why}">
+    <button type="button" class="step" onclick={() => onPick(s)} aria-label="Open {nodeName(s.roadmap, s.id)}, {whyWords(s.why).join(', ')}, level {s.difficulty}">
       <span class="title">{nodeName(s.roadmap, s.id)}</span>
-      <span class="muted">{roadmapName(s.roadmap)} · {s.why}</span>
-      <span class="pill">{s.difficulty}</span>
+      <span class="muted">{roadmapName(s.roadmap)}</span>
+      {#each whyWords(s.why) as w (w)}<span class="pill soft">{w}</span>{/each}
+      <span class="pill">Level: {s.difficulty}</span>
       {#if s.open.length}<span class="pill open" title="A linked exercise is open">exercise open</span>{/if}
     </button>
   </li>
@@ -50,10 +58,12 @@
 
 <section class="card today" aria-label="Today">
   <div class="head">
-    <strong><i class="codicon codicon-calendar" aria-hidden="true"></i> Today</strong>
+    <strong><i class="codicon codicon-calendar" aria-hidden="true"></i> Today's study plan</strong>
+    <InfoTip label="Today's study plan" text="Plan how much you will study today. Your plan decides which topics are suggested below." />
     {#if t}<span class="muted">{t.date}</span>{/if}
-    {#if t && t.streak > 0}<span class="muted" title="Days in a row with a check-in or a pass"><i class="codicon codicon-flame" aria-hidden="true"></i> {t.streak} day{t.streak === 1 ? '' : 's'}</span>{/if}
-    <button type="button" class="icon-btn" title="Refresh today" aria-label="Refresh today" disabled={rm.today.loading} onclick={() => void loadToday()}>
+    {#if t && learnStreak(t, activity.data).streak > 0}<span class="muted"><i class="codicon codicon-flame" aria-hidden="true"></i> {learnStreak(t, activity.data).streak}-day streak</span>
+      <InfoTip label="streak" text="Days in a row on which you checked in or passed an exercise. Miss a day and it starts again from zero." />{/if}
+    <button type="button" class="icon-btn" title="Reload today's plan" aria-label="Reload today's plan" disabled={rm.today.loading} onclick={() => void loadToday()}>
       <i class="codicon codicon-refresh" class:codicon-modifier-spin={rm.today.loading} aria-hidden="true"></i>
     </button>
   </div>
@@ -66,29 +76,34 @@
     {#if showForm}
       <form class="checkin" onsubmit={(e) => { e.preventDefault(); void submit(); }}>
         <fieldset>
-          <legend>Energy</legend>
+          <legend>How much energy do you have? (1 low, 5 high)
+            <InfoTip label="energy" text="On a low-energy day (1 or 2) suggestions stay at core level and go no harder. On a high-energy day harder exercises can be suggested." /></legend>
           <span class="seg" role="group" aria-label="Energy, 1 low to 5 high">
             {#each [1, 2, 3, 4, 5] as n (n)}
-              <button type="button" aria-pressed={energy === n} onclick={() => (energy = n)}>{n}</button>
+              <button type="button" class="en" class:on={energy === n} aria-pressed={energy === n} title="{n}: {ENERGY_WORDS[n]}" onclick={() => (energy = n)}>{n}</button>
             {/each}
           </span>
+          <span class="muted">{energy}: {ENERGY_WORDS[energy]}</span>
         </fieldset>
-        <label>Minutes
+        <label>Minutes to study today
           <select bind:value={minutes}>{#each [15, 30, 60, 90] as m (m)}<option value={m}>{m}</option>{/each}</select>
+          <InfoTip label="minutes" text="How long you plan to study today. It is saved with today's plan, so you can compare it later with the minutes you actually studied." />
         </label>
-        <button type="submit" class="go" disabled={saving}>{saving ? 'Saving…' : t.checkin ? 'Save' : 'Check in'}</button>
+        <button type="submit" disabled={saving} title="Saves your energy and minutes for today. A low energy makes the suggestions easier.">{saving ? 'Saving…' : "Save today's plan"}</button>
+        <InfoTip label="Save today's plan" text="Saves your energy and minutes for today. It also counts toward your streak. You can change it later the same day." />
         {#if editing}<button type="button" onclick={() => (editing = false)}>Cancel</button>{/if}
         {#if saveError}<span class="bad" role="alert">{saveError}</span>{/if}
       </form>
     {:else if t.checkin}
-      <p class="muted">Energy {t.checkin.energy}/5, {t.checkin.minutesPlanned} min planned{t.checkin.minutesDone ? `, ${t.checkin.minutesDone} done` : ''}. <button type="button" class="link" onclick={edit}>Change</button></p>
+      <p class="muted">Today: energy {t.checkin.energy} of 5, {t.checkin.minutesPlanned} minutes planned{t.checkin.minutesDone ? `, ${t.checkin.minutesDone} done` : ''}. <button type="button" class="link" onclick={edit}>Edit</button></p>
     {/if}
+    {#if !t.checkin && !editing}<p class="empty">You have not planned today yet. Pick your energy and minutes, then Save today's plan.</p>{/if}
 
     {#if !t.suggested.length}
-      <p class="empty">Nothing suggested yet. Open a roadmap below, or ask your agent to write one.</p>
+      <p class="empty">{(rm.list.data?.length ?? 1) ? 'Every ready topic is done or skipped. Open a roadmap to pick the next one yourself.' : 'Nothing to suggest yet. Create a roadmap, or ask your agent for one, and suggestions appear here.'}</p>
     {/if}
     {#if steps.length}
-      <div class="muted sub">Next steps</div>
+      <div class="muted sub">Also ready <InfoTip label="Also ready" text="Other topics you could practise next. A topic shows up here when you have done the topics it depends on. Click one to open it on its roadmap." /></div>
       <ul class="steps">{#each steps as s (s.roadmap + s.id)}{@render step(s)}{/each}</ul>
     {/if}
     {#if reviews.length}
@@ -96,6 +111,8 @@
       <ul class="steps">{#each reviews as s (s.roadmap + s.id)}{@render step(s)}{/each}</ul>
     {/if}
   {/if}
+  <!-- No node: the coach answers "what should I learn next today". -->
+  <PromptButtons coach={null} node={null} />
 </section>
 
 <style>
@@ -111,6 +128,8 @@
   .sub { margin-top: 4px; }
   .pill { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border, #8884); }
   .pill.open { border-color: var(--accent, #3794ff); }
+  .pill.soft { border-style: dashed; }
+  .en.on { background: var(--accent, #3794ff); color: var(--accent-fg, #fff); font-weight: 700; outline: 2px solid var(--accent, #3794ff); }
   .link { background: none; border: 0; padding: 0; color: var(--accent, #3794ff); text-decoration: underline; cursor: pointer; }
   .bad { color: var(--danger, #f14c4c); }
 </style>

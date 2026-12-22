@@ -88,3 +88,30 @@ export async function readLesson(exAbs) {
     return null;
   }
 }
+
+// A parsed `teaching-exercises/<topic>/topic.json` → the fields that pass, or
+// null when none does. Same rules as a lesson card: a bad field is dropped.
+export function cleanTopic(raw) {
+  if (!isObject(raw)) return null;
+  const topic = {
+    title: text(raw.title, 120),
+    about: text(raw.about, 400),
+    tags: list(raw.tags, 12, (t) => (typeof t === 'string' && TAG_RE.test(t) ? t : undefined)),
+    nodes: list(raw.nodes, 8, nodeId),
+    origin: cleanOrigin(raw.origin),
+  };
+  for (const k of Object.keys(topic)) if (topic[k] === undefined) delete topic[k];
+  return Object.keys(topic).length > 0 ? topic : null;
+}
+
+// → the cleaned topic.json of the topic folder `topicAbs`, or null.
+export async function readTopicMeta(topicAbs) {
+  try {
+    const file = path.join(topicAbs, 'topic.json');
+    const st = await fs.lstat(file);
+    if (!st.isFile() || st.size > MAX_FILE) return null;
+    return cleanTopic(JSON.parse(await fs.readFile(file, 'utf8')));
+  } catch {
+    return null;
+  }
+}

@@ -75,7 +75,7 @@ export function exerciseRef(ref: string): { topic: string | null; name: string }
 // Skill titles come from the skill map. It is read through a glob so this file
 // builds before the map exists; an id the map does not know shows as itself.
 type SkillNode = { id: string; title: string; blurb?: string; children?: SkillNode[] };
-const maps = import.meta.glob<{ nodes?: SkillNode[] }>('./skill-map.json', { eager: true, import: 'default' });
+const maps = import.meta.glob<{ nodes?: SkillNode[] }>('../../server/skill-map.json', { eager: true, import: 'default' });
 const skillIndex = new Map<string, SkillNode>();
 const walk = (nodes: SkillNode[] | undefined) => {
   for (const n of nodes ?? []) {
@@ -88,3 +88,39 @@ export const skillOf = (id: string): { title: string; blurb: string | null } => 
   const n = skillIndex.get(id);
   return { title: n?.title ?? id, blurb: n?.blurb ?? null };
 };
+
+// What `teaching-exercises/<topic>/topic.json` says about a whole topic. The
+// server cleans the file; every field may be missing. With no file the home
+// tab falls back to what the topic's exercises say (`topicFallback`).
+export type TopicMeta = {
+  title?: string; about?: string; tags?: string[]; nodes?: string[];
+  origin?: { project?: string; repo?: string; story?: string };
+};
+
+export function asTopicMeta(v: unknown): TopicMeta | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const src = o.origin && typeof o.origin === 'object' ? (o.origin as Record<string, unknown>) : {};
+  const origin = { project: text(src.project), repo: text(src.repo), story: text(src.story) };
+  const about = text(o.about);
+  const m: TopicMeta = {
+    title: text(o.title), about: about && about.length > 400 ? `${about.slice(0, 399)}…` : about,
+    tags: texts(o.tags)?.slice(0, 12), nodes: nodeIds(o.nodes),
+    origin: Object.values(origin).some(Boolean) ? origin : undefined,
+  };
+  return Object.values(m).some((x) => x !== undefined) ? m : null;
+}
+
+// A topic without topic.json: the union of its exercises' tags (most used
+// first) and the project most of them name.
+export function topicFallback(lessons: (Lesson | null | undefined)[]): TopicMeta {
+  const tags = new Map<string, number>();
+  const projects = new Map<string, number>();
+  for (const l of lessons) {
+    for (const t of new Set(l?.tags ?? [])) tags.set(t, (tags.get(t) ?? 0) + 1);
+    if (l?.origin?.project) projects.set(l.origin.project, (projects.get(l.origin.project) ?? 0) + 1);
+  }
+  const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+  const project = top(projects)[0];
+  return { tags: top(tags).slice(0, 12), origin: project ? { project } : undefined };
+}

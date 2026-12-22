@@ -18,6 +18,17 @@ const md = new MarkdownIt({
   typographer: false,
 });
 
+// Bare names link the way GitHub links them: only with a scheme or `www.`.
+// Guessing from the ending turned file names into sites (`main.py`, `run.sh`).
+md.linkify.set({ fuzzyLink: false });
+md.linkify.add('www.', {
+  validate: (text, pos, self) => {
+    const re = self.re as unknown as Record<string, string>;
+    return new RegExp(`^${re.src_host_port_strict}${re.src_path}`, 'i').exec(text.slice(pos))?.[0].length ?? 0;
+  },
+  normalize: (match) => { match.url = `http://${match.url}`; },
+});
+
 // GitHub-flavored callouts: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION].
 // The plugin rewrites `blockquote_open` → `alert_open` (tag=div, meta.title/type/icon)
 // and emits `<div class="markdown-alert markdown-alert-${type}"><p class="markdown-alert-title">…`.

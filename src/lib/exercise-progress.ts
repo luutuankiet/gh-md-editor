@@ -58,7 +58,7 @@ export function progressOf(wins: Win[], topicsDone: number, now = new Date()): P
     ...ladder('🎯', wins.length, [1, 5, 10, 25, 50, 100, 200], (n) => (n === 1 ? 'First exercise done' : `${n} exercises done`)),
     ...ladder('🔥', best, [3, 7, 14, 30, 60, 100], (n) => `${n} days in a row`),
     ...ladder('⚡', firstTry, [3, 10, 25, 50], (n) => `${n} first-check passes`),
-    ...ladder('🏆', topicsDone, [1, 3, 5, 10, 20], (n) => (n === 1 ? 'First topic finished' : `${n} topics finished`)),
+    ...ladder('🏆', topicsDone, [1, 3, 5, 10, 20], (n) => (n === 1 ? 'First exercise folder finished' : `${n} exercise folders finished`)),
   ];
   const earned = all.filter((b) => b.have >= b.need);
   // A streak badge counts from the running streak, not from an old best one.

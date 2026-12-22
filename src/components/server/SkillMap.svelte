@@ -1,75 +1,244 @@
 <script lang="ts">
-  // The Skill map view of the exercises home: one column per domain, a box per
-  // area with a meter, a chip per skill coloured by how far its exercises got.
-  // Clicking a chip lists the exercises behind it under the map. It reads the
-  // home list and the fleet itself and works with sync off.
-  import { home, fleet, titleOf, exerciseUrl, remoteUrl, type HomeExercise } from '../../lib/exercises-home.svelte';
-  import { mapExercises, fillSkillMap, type FilledSkill, type MapExercise, type SkillState } from '../../lib/skill-map';
+  // The Skill map view of the exercises home: the shipped skill tree filled from
+  // the exercises that name its ids. Cards mode is one column per domain, a box
+  // per area with an about line, a chip per skill; Graph mode draws the same tree
+  // through RoadmapGraph. Search and state filters dim what does not match. A
+  // picked skill opens SkillPanel (about, prerequisites, exercises you can open,
+  // the build-an-exercise prompt) and is kept in the URL hash `#skill=<id>`.
+  // Keys: "/" search, arrows move between skills, Enter opens, Esc closes.
+  import { onMount, tick } from 'svelte';
+  import { home, fleet } from '../../lib/exercises-home.svelte';
+  import { mapExercises, fillSkillMap, skillNode, skillsInOrder, nextSkillStep, loadSkillMarks, saveSkillMark, type FilledSkill, type MapExercise, type SkillState, type SkillMark, type SkillMarks } from '../../lib/skill-map';
+  import { skillMapRoadmap, SKILLS_ROADMAP_ID } from '../../lib/roadmap';
+  import type { Look } from '../../lib/roadmaps.svelte';
+  import { emptyFilter, matches, tagCounts, isFiltering, type LearnFilter } from '../../lib/learn-filter';
+  import FilterBar from './learn/FilterBar.svelte';
+  import InfoTip from './learn/InfoTip.svelte';
+  import ExerciseRow from './learn/ExerciseRow.svelte';
+  import RoadmapGraph from './roadmaps/RoadmapGraph.svelte';
+  import SkillPanel from './skill-map/SkillPanel.svelte';
+  import BuildPrompt from './skill-map/BuildPrompt.svelte';
 
   const exercises = $derived(mapExercises(home.items, fleet.enabled ? fleet.exercises : [], fleet.enabled ? fleet.local : []));
-  const fill = $derived(fillSkillMap(exercises));
+  let marks = $state<SkillMarks>({});
+  const fill = $derived(fillSkillMap(exercises, marks));
+  const ordered = $derived(skillsInOrder(fill));
 
-  // The picked node: a skill id, an area id (its direct exercises) or an unmapped id.
-  let picked = $state<string | null>(null);
-  const pickedNode = $derived.by((): FilledSkill | null => {
-    if (!picked) return null;
-    for (const d of fill.domains) for (const a of d.areas) {
-      if (a.node.id === picked) return { node: a.node, state: a.state, exercises: a.direct };
-      const s = a.skills.find((o) => o.node.id === picked);
-      if (s) return s;
+  // State of any id: a skill's own, an area's roll-up, a domain's best area.
+  const stateById = $derived.by(() => {
+    const m = new Map<string, SkillState>();
+    const rank: SkillState[] = ['empty', 'planned', 'started', 'done'];
+    for (const d of fill.domains) {
+      let best = 0;
+      for (const a of d.areas) {
+        m.set(a.node.id, a.state);
+        best = Math.max(best, rank.indexOf(a.state));
+        for (const s of a.skills) m.set(s.node.id, s.state);
+      }
+      m.set(d.node.id, rank[best]);
     }
-    return fill.unmapped.find((u) => u.node.id === picked) ?? null;
+    return m;
   });
-  const pick = (id: string) => { picked = picked === id ? null : id; };
+  // Marks set by hand outrank the fill: done shows done, learning at least started.
+  onMount(() => { loadSkillMarks().then((m) => (marks = m), () => {}); });
+  async function mark(id: string, to: SkillMark | null) {
+    await saveSkillMark(id, to);
+    const next = { ...marks };
+    if (to) next[id] = to; else delete next[id];
+    marks = next;
+  }
+  const stateOf = (id: string): SkillState => {
+    const s = stateById.get(id) ?? 'empty';
+    if (marks[id] === 'done') return 'done';
+    if (marks[id] === 'learning' && s !== 'done') return 'started';
+    return s;
+  };
 
-  const WORD: Record<SkillState, string> = { empty: 'no exercise yet', planned: 'planned', started: 'started', done: 'done' };
-  const STATE_WORD = { new: 'not started', attempted: 'in progress', done: 'done' } as const;
-  const openHere = (i: HomeExercise) => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: i.path } }));
+  // Filter: words match title, about and blurb; the area is the tag; states map to the shared words.
+  const LEARN: Record<SkillState, string> = { empty: 'new', planned: 'new', started: 'learning', done: 'done' };
+  let filter = $state<LearnFilter>(emptyFilter());
+  const itemOf = (s: FilledSkill, area: string) => ({
+    text: `${s.node.title} ${s.node.about ?? ''} ${s.node.blurb ?? ''} ${s.exercises.map((e) => e.name).join(' ')}`,
+    tags: [area], state: LEARN[stateOf(s.node.id)],
+  });
+  const items = $derived(fill.domains.flatMap((d) => d.areas.flatMap((a) => a.skills.map((s) => ({ id: s.node.id, ...itemOf(s, a.node.title) })))));
+  const hits = $derived(new Set(items.filter((i) => matches(filter, i)).map((i) => i.id)));
+  const filtering = $derived(isFiltering(filter));
+  const shown = (id: string) => !filtering || hits.has(id);
+
+  // Graph or cards; phones start in cards.
+  let mode = $state<'cards' | 'graph'>('cards');
+  const MODE_KEY = 'gmd-skill-map-mode';
+  onMount(() => {
+    const kept = localStorage.getItem(MODE_KEY);
+    mode = kept === 'cards' || kept === 'graph' ? kept : window.innerWidth >= 700 ? 'graph' : 'cards';
+  });
+  const setMode = (to: 'cards' | 'graph') => { mode = to; localStorage.setItem(MODE_KEY, to); };
+  const roadmap = skillMapRoadmap();
+  const gid = (id: string) => `${SKILLS_ROADMAP_ID}.${id}`;
+  const LOOK: Record<SkillState, Look> = { empty: 'todo', planned: 'todo', started: 'learning', done: 'done' };
+  // Same rule as a roadmap: an untouched skill is locked until what it builds on is done.
+  const lookOfSkill = (id: string): Look => {
+    const look = LOOK[stateOf(id)];
+    return look === 'todo' && (skillNode(id)?.prereqs ?? []).some((p) => stateOf(p) !== 'done') ? 'locked' : look;
+  };
+  const looks = $derived(new Map(roadmap.nodes.map((n) => [n.id, lookOfSkill(n.id.slice(SKILLS_ROADMAP_ID.length + 1))])));
+  const dimmed = $derived(filtering ? new Set(items.filter((i) => !hits.has(i.id)).map((i) => gid(i.id))) : null);
+  const firstHit = $derived(filtering ? items.find((i) => hits.has(i.id)) : undefined);
+  const next = $derived(nextSkillStep(fill));
+  const frontier = $derived(new Set(next ? [gid(next.skill.node.id)] : []));
+  const cardOf = (graphId: string) => {
+    const id = graphId.slice(SKILLS_ROADMAP_ID.length + 1);
+    const n = skillNode(id);
+    return { about: n?.about ?? n?.blurb, exercises: exercisesOf(id).length, last: null };
+  };
+
+  // The picked node, kept in the URL hash so it can be shared or reopened.
+  let picked = $state<string | null>(null);
+  const exercisesOf = (id: string): MapExercise[] => {
+    for (const d of fill.domains) for (const a of d.areas) {
+      if (a.node.id === id) return a.direct;
+      const s = a.skills.find((o) => o.node.id === id);
+      if (s) return s.exercises;
+    }
+    return fill.unmapped.find((u) => u.node.id === id)?.exercises ?? [];
+  };
+  const pickedNode = $derived(picked ? skillNode(picked) ?? fill.unmapped.find((u) => u.node.id === picked)?.node ?? null : null);
+  function pick(id: string | null) {
+    picked = id;
+    // Each pick is a history entry; closing goes back to the bare map.
+    const hash = id ? `#skill=${encodeURIComponent(id)}` : '#view=skills';
+    if (hash !== location.hash) history.pushState(history.state, '', `${location.pathname}${location.search}${hash}`);
+    if (id) showPanel();
+  }
+  // Beside the map on wide panes; under it on narrow ones, where the page scrolls to it.
+  const showPanel = () => tick().then(() => document.getElementById('sm-panel')?.scrollIntoView({ block: window.innerWidth < 1000 ? 'start' : 'nearest', behavior: 'smooth' }));
+  const fromHash = () => {
+    const m = /^#skill=([^&]+)/.exec(location.hash);
+    if (m) { picked = decodeURIComponent(m[1]); showPanel(); } else picked = null;
+  };
+  onMount(() => {
+    fromHash();
+    window.addEventListener('hashchange', fromHash);
+    return () => window.removeEventListener('hashchange', fromHash);
+  });
+
+  // Keyboard: "/" focuses search, arrows walk the visible skills in cards mode, Esc closes.
+  let root: HTMLDivElement | undefined = $state();
+  function onKey(e: KeyboardEvent) {
+    const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    if (e.key === '/' && !typing) { e.preventDefault(); root?.querySelector<HTMLInputElement>('input[type=search], input')?.focus(); return; }
+    if (e.key === 'Escape' && picked) { pick(null); return; }
+    if (typing || mode !== 'cards' || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
+    const visible = ordered.filter((s) => shown(s.node.id));
+    if (!visible.length) return;
+    const at = visible.findIndex((s) => s.node.id === picked);
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+    const to = visible[(at + step + visible.length) % visible.length];
+    e.preventDefault();
+    pick(to.node.id);
+    root?.querySelector<HTMLButtonElement>(`[data-skill="${to.node.id}"]`)?.focus();
+  }
+
+  const WORD: Record<SkillState, string> = { empty: 'No exercise yet', planned: 'Not started', started: 'In progress', done: 'Done' };
   const many = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const hint = (s: FilledSkill) => `${s.node.about ?? s.node.blurb ?? ''}\n${WORD[stateOf(s.node.id)]}, ${many(s.exercises.length, 'exercise')}`;
 </script>
 
-<div class="skillmap">
-  {#if !fill.linked}
-    <p class="muted">No exercise names a skill yet. New exercises fill this map as you finish them.</p>
-  {/if}
-  <div class="legend muted" aria-hidden="true">
-    {#each ['empty', 'planned', 'started', 'done'] as const as s (s)}<span class="chip {s}">{WORD[s]}</span>{/each}
+<svelte:window onkeydown={onKey} />
+
+<div class="skillmap" bind:this={root}>
+  <div class="top">
+    <p class="intro muted">Every skill a data engineer builds, grouped by area. A skill fills in as you finish exercises that name it. Click a skill to see what it is, open its exercises, or get an agent to build one.</p>
+    <div class="modes" role="group" aria-label="View">
+      <button type="button" aria-pressed={mode === 'graph'} onclick={() => setMode('graph')}>Graph</button>
+      <button type="button" aria-pressed={mode === 'cards'} onclick={() => setMode('cards')}>Cards</button>
+    </div>
   </div>
 
-  <div class="domains">
-    {#each fill.domains as d (d.node.id)}
-      <section class="domain" aria-labelledby="sm-{d.node.id}">
-        <h3 id="sm-{d.node.id}">{d.node.title} <span class="muted">{d.done}/{d.total}</span></h3>
-        {#each d.areas as a (a.node.id)}
-          <div class="area" class:won={a.total > 0 && a.done === a.total}>
-            <div class="ahead">
-              <b>{a.node.title}</b>
-              <span class="count">{a.done}/{a.total}</span>
-            </div>
-            <span class="bar" role="progressbar" aria-label="{a.node.title} skills done" aria-valuemin="0" aria-valuemax={a.total} aria-valuenow={a.done}>
-              <i style="width: {a.total ? (100 * a.done) / a.total : 0}%"></i>
-            </span>
-            <div class="chips">
-              {#each a.skills as s (s.node.id)}
-                <button type="button" class="chip {s.state}" aria-pressed={picked === s.node.id}
-                  title="{s.node.blurb ? `${s.node.blurb}\n` : ''}{WORD[s.state]}{s.exercises.length ? `, ${many(s.exercises.length, 'exercise')}` : ''}"
-                  aria-label="{s.node.title}, {WORD[s.state]}, {many(s.exercises.length, 'exercise')}"
-                  onclick={() => pick(s.node.id)}>{s.node.title}</button>
-              {/each}
-              {#if a.direct.length}
-                <button type="button" class="chip area-chip {a.state}" aria-pressed={picked === a.node.id}
-                  title="Exercises that name the whole area" onclick={() => pick(a.node.id)}>+ {many(a.direct.length, 'area exercise')}</button>
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </section>
-    {/each}
+  {#if next}
+    {@const nextEx = next.exercise}
+    <section class="next" aria-labelledby="sm-next">
+      <h3 id="sm-next">Next on this map: <button type="button" class="link" onclick={() => pick(next.skill.node.id)}>{next.skill.node.title}</button></h3>
+      <p class="muted">{next.why}</p>
+      {#if nextEx?.local}<ExerciseRow item={nextEx.local} primary={!picked} />
+      {:else if nextEx?.remote}<ExerciseRow remote={nextEx.remote} />
+      {:else}
+        <BuildPrompt emphasis={!picked} node={{ id: gid(next.skill.node.id), title: next.skill.node.title, about: next.skill.node.about, roadmap: { id: SKILLS_ROADMAP_ID, title: 'Skill map' }, folder: 'teaching-exercises/', exercises: [] }} />
+      {/if}
+    </section>
+  {/if}
+
+  <FilterBar bind:filter tags={tagCounts(items)} matchCount={filtering ? hits.size : items.length} states={['all', 'new', 'learning', 'done']} />
+
+  {#if filtering && !hits.size}<p class="muted">No skill matches these filters. <button type="button" class="link" onclick={() => (filter = emptyFilter())}>Clear filters</button></p>{/if}
+  {#if !fill.linked}
+    <p class="muted">No exercise names a skill yet. Pick a skill and use "Copy practice prompt" to get an agent to build your first one.</p>
+  {/if}
+  <div class="legend muted">
+    {#each ['empty', 'planned', 'started', 'done'] as const as s (s)}<span class="chip {s}">{WORD[s]}</span>{/each}
+    <InfoTip label="What the colours mean" text="Grey: no exercise names this skill yet. Not started (dashed blue): an exercise exists but you have not tried it. In progress (orange): you began it. Done (green): an exercise for it passed the grader." />
+  </div>
+
+  <div class="split" class:open={!!pickedNode}>
+  {#if mode === 'graph'}
+    <div class="graph">
+      <RoadmapGraph {roadmap} {looks} {dimmed} {frontier} {cardOf} selected={picked ? gid(picked) : null} match={firstHit ? gid(firstHit.id) : null}
+        onSelect={(id) => pick(id.slice(SKILLS_ROADMAP_ID.length + 1))} />
+    </div>
+  {:else}
+    <div class="domains">
+      {#each fill.domains as d (d.node.id)}
+        <section class="domain" aria-labelledby="sm-{d.node.id}">
+          <h3 id="sm-{d.node.id}">
+            <button type="button" class="link" onclick={() => pick(d.node.id)}>{d.node.title}</button>
+            <span class="muted">{d.done}/{d.total}</span>
+            {#if d.node.about}<InfoTip label="About {d.node.title}" text={d.node.about} />{/if}
+          </h3>
+          {#each d.areas as a (a.node.id)}
+            {@const visible = a.skills.filter((s) => shown(s.node.id))}
+            {#if !filtering || visible.length}
+              <div class="area" class:won={a.total > 0 && a.done === a.total}>
+                <div class="ahead">
+                  <button type="button" class="link" onclick={() => pick(a.node.id)}><b>{a.node.title}</b></button>
+                  <span class="count">{a.done}/{a.total}</span>
+                </div>
+                {#if a.node.about}<p class="about muted">{a.node.about}</p>{/if}
+                <span class="bar" role="progressbar" aria-label="{a.node.title} skills done" aria-valuemin="0" aria-valuemax={a.total} aria-valuenow={a.done}>
+                  <i style="width: {a.total ? (100 * a.done) / a.total : 0}%"></i>
+                </span>
+                <div class="chips">
+                  {#each a.skills as s (s.node.id)}
+                    <button type="button" class="chip {stateOf(s.node.id)}" class:dim={!shown(s.node.id)} data-skill={s.node.id}
+                      aria-pressed={picked === s.node.id} title={hint(s)}
+                      aria-label="{s.node.title}, {WORD[stateOf(s.node.id)]}, {many(s.exercises.length, 'exercise')}"
+                      onclick={() => pick(picked === s.node.id ? null : s.node.id)}>{s.node.title}{s.exercises.length ? ` (${s.exercises.length})` : ''}</button>
+                  {/each}
+                  {#if a.direct.length}
+                    <button type="button" class="chip area-chip {a.state}" aria-pressed={picked === a.node.id}
+                      title="Exercises that name the whole area" onclick={() => pick(a.node.id)}>+ {many(a.direct.length, 'area exercise')}</button>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          {/each}
+        </section>
+      {/each}
+    </div>
+  {/if}
+
+  {#if pickedNode}
+    <div id="sm-panel" class="picked" aria-live="polite">
+      <SkillPanel node={pickedNode} state={stateOf(pickedNode.id)} exercises={exercisesOf(pickedNode.id)} {stateOf}
+        mark={marks[pickedNode.id] ?? null} onMark={(to) => mark(pickedNode.id, to)}
+        onPick={(id) => pick(id)} onClose={() => pick(null)} />
+    </div>
+  {/if}
   </div>
 
   {#if fill.unmapped.length}
     <section class="unmapped" aria-labelledby="sm-unmapped">
-      <h3 id="sm-unmapped">Unmapped <span class="muted">ids the map does not know</span></h3>
+      <h3 id="sm-unmapped">Unmapped <InfoTip label="What unmapped means" text="Exercises that name a skill id this map does not have, often a typo or a skill added on another machine. Fix the id in the exercise's .grade/lesson.json to place it on the map." /></h3>
       <div class="chips">
         {#each fill.unmapped as u (u.node.id)}
           <button type="button" class="chip {u.state}" aria-pressed={picked === u.node.id} onclick={() => pick(u.node.id)}><code>{u.node.id}</code> ({u.exercises.length})</button>
@@ -77,42 +246,8 @@
       </div>
     </section>
   {/if}
-
-  {#if pickedNode}
-    <section class="picked" aria-live="polite" aria-labelledby="sm-picked">
-      <div class="phead">
-        <h3 id="sm-picked">{pickedNode.node.title} <span class="muted">{WORD[pickedNode.state]}</span></h3>
-        <button type="button" class="small" onclick={() => (picked = null)}>Close</button>
-      </div>
-      {#if pickedNode.node.blurb}<p class="muted">{pickedNode.node.blurb}</p>{/if}
-      {#if !pickedNode.exercises.length}
-        <p class="muted">No exercise names this skill yet.</p>
-      {:else}
-        <ul>
-          {#each pickedNode.exercises as e (e.key)}
-            {@render exRow(e)}
-          {/each}
-        </ul>
-      {/if}
-    </section>
-  {/if}
 </div>
 
-{#snippet exRow(e: MapExercise)}
-  {@const url = e.remote ? remoteUrl(e.remote) : null}
-  <li class="ex {e.state}">
-    <span class="state">{e.state === 'done' ? '✓' : e.state === 'attempted' ? '•' : '○'}</span>
-    <span class="exname"><b>{titleOf(e.name)}</b> <span class="muted">{e.topic} · {STATE_WORD[e.state]}{e.host ? ` · ${e.host}` : ''}{e.archived ? ' · archived' : ''}</span></span>
-    <span class="acts">
-      {#if e.local}
-        {#if e.local.inWorkspace}<button type="button" aria-label="Open {e.name}" onclick={() => openHere(e.local!)}>Open</button>
-        {:else}<a class="btn" href={exerciseUrl(e.local)} target="_blank" aria-label="Open {e.name} in {e.local.projectName}, new tab">Open ↗</a>{/if}
-      {:else if url}
-        <a class="btn" href={url} target="_blank" rel="noopener noreferrer" aria-label="Open {e.name} on {e.host}, new tab">Open ↗</a>
-      {/if}
-    </span>
-  </li>
-{/snippet}
 
 <style>
   .skillmap { margin-top: 16px; --empty: #7d848b; --planned: var(--accent, #58a6ff); --started: var(--warm, #e58520); --done: #3fb950; }
@@ -134,13 +269,19 @@
   .chip:focus-visible, button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .area-chip { font-style: italic; }
   .unmapped { margin-top: 10px; border: 1px dashed var(--edge, #757a80); border-radius: 6px; padding: 8px 10px; } .unmapped code { font-size: 11px; }
-  .picked { margin-top: 16px; border: 1px solid var(--line, #383838); border-radius: 6px; padding: 10px 12px; }
-  .phead { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .phead h3 { margin: 0; }
-  ul { list-style: none; margin: 6px 0 0; padding: 0; }
-  .ex { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line, #383838); }
-  .ex .state { text-align: center; color: var(--dim, #a0a0a0); } .ex.done .state { color: var(--done); } .ex.attempted .state { color: var(--started); }
-  .exname { min-width: 0; overflow-wrap: anywhere; } .exname .muted { font-size: 12px; }
-  .acts { display: flex; gap: 6px; }
   button:not(.chip), .btn { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
-  .small { font-size: 12px; padding: 1px 8px; }
+  .top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+  .intro { margin: 0; max-width: 70ch; font-size: 13px; }
+  .modes { display: flex; gap: 4px; } .modes button[aria-pressed=true] { border-color: var(--accent, #58a6ff); }
+  .next { margin: 12px 0; border: 1px solid var(--accent, #58a6ff); border-radius: 8px; padding: 10px 12px; } .next h3 { margin: 0 0 4px; } .next p { margin: 0 0 6px; font-size: 12px; }
+  .link { background: none !important; border: 0 !important; padding: 0 !important; color: inherit; cursor: pointer; font: inherit; text-align: left; } .link:hover { color: var(--accent, #58a6ff); text-decoration: underline; }
+  .about { margin: 2px 0 4px; font-size: 12px; line-height: 1.4; }
+  .chip.dim { opacity: 0.25; }
+  .graph { margin-top: 8px; min-width: 0; }
+  .picked { margin-top: 16px; min-width: 0; container-type: inline-size; }
+  .split > :global(*) { min-width: 0; }
+  @container (min-width: 720px) {
+    .split.open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 12px; align-items: start; }
+    .split.open .picked { position: sticky; top: 8px; margin-top: 8px; max-height: calc(100vh - 100px); overflow-y: auto; }
+  }
 </style>

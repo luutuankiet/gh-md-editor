@@ -6,13 +6,17 @@
 //   GET  /api/roadmaps/:id                → {roadmap, progress, nodes: [{id, state, readiness, review, links}]}
 //   PUT  /api/roadmaps/:id                {…Roadmap, version} → {roadmap}; 409 when version is not the stored one
 //   PATCH /api/roadmaps/:id               {version, by?, force?, ops: [add|set|tailor|move|remove]} → {ok, version, changed}
-//   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}
+//   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}; state null clears;
+//        id `skills` is the built-in skill map (server/skill-map.json, never stored, listed by every route)
+//   GET  /api/roadmaps/:id/progress       → {roadmap, progress} (works for `skills` too)
 //   GET  /api/nodes/:nodeId/exercises     → {node, exercises: [ExerciseLink]} oldest first
 //   POST /api/links                       {nodes, host?, exId, result, tries?} → {links}  (never sets progress)
 //   GET  /api/checkins/:date              → {date, checkin | null}
 //   PUT  /api/checkins/:date              {energy, minutesPlanned, minutesDone?, note?, plan?, summary?} → {date, checkin}
 //   GET  /api/today[?roadmap=]            → {date, checkin, streak, suggested: [{roadmap, id, why, open: [ExerciseLink]}]}
 //   GET  /api/learner?roadmap=[&near=][&include=origin] → the learner view (src/lib/roadmap-fill.ts)
+//   GET  /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=] → the `brief` text;
+//        format=json → its JSON; node=<id>&prompt=1 → the exercise-build prompt (text); 404 for an unknown node
 //
 // Local store: <config>/roadmaps/ with roadmap-<id>.json, progress-<id>.json,
 // links.json (key `node~host~exId` → link) and checkins.json (date → check-in).
@@ -22,7 +26,7 @@
 // The computation below is a twin of src/lib/roadmap-fill.ts (the server
 // ships unbundled and cannot import TypeScript): change both.
 // index.mjs passes in what it owns; this file never imports it.
-import { promises as fs } from 'node:fs';
+import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -32,6 +36,7 @@ const ROADMAP_ID_RE = /^[a-z0-9-]{1,40}$/;
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const EX_ID_RE = /^[a-f0-9]{16}$/; // exercise ids, same rule as the sync service
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TAG_RE = /^[a-z0-9-]{1,32}$/; // same rule as lesson.json tags
 const MAX_ROADMAP_BYTES = 512 * 1024;
 const KINDS = ['milestone', 'topic', 'skill'];
 const STATES = ['done', 'learning', 'skip'];
@@ -67,6 +72,8 @@ export function roadmapProblems(r) {
     if (typeof n.title !== 'string' || !n.title.trim()) out.push(`${n.id} has no title`);
     if (!KINDS.includes(n.kind)) out.push(`${n.id} kind must be milestone, topic or skill`);
     if (typeof n.blurb === 'string' && n.blurb.length > 280) out.push(`${n.id} blurb is over 280 chars`);
+    if (n.about !== undefined && (typeof n.about !== 'string' || n.about.length > 600)) out.push(`${n.id} about must be text of at most 600 chars`);
+    if (n.tags !== undefined && (!Array.isArray(n.tags) || n.tags.length > 12 || !n.tags.every((t) => typeof t === 'string' && TAG_RE.test(t)))) out.push(`${n.id} tags must be up to 12 of [a-z0-9-]{1,32}`);
     for (const a of n.aliases ?? []) if (!ID_RE.test(a)) out.push(`${n.id} alias ${JSON.stringify(a)} is not a skill id`);
   }
   for (const n of r.nodes) {
@@ -159,7 +166,28 @@ function outcomes(roadmap, exercises, links) {
     const pass = l.result === "pass" && !!l.at;
     merge({ key: `${l.host}~${l.exId}`, nodes: [l.node], tries: l.tries, at: l.at, passes: pass ? [l.at] : [], firstTry: pass && l.tries <= 1, assisted: false, level: "core", skills: [] });
   }
-  return [...byKey.values()];
+  return foldCopies([...byKey.values()], new Map(exercises.map((ex) => [ex.key, ex.same ?? ex.key])));
+}
+function foldCopies(list, same) {
+  const out = /* @__PURE__ */ new Map();
+  for (const o of list) {
+    const id = same.get(o.key) ?? o.key;
+    const prev = out.get(id);
+    if (!prev) {
+      out.set(id, o);
+      continue;
+    }
+    const first = !prev.passes.length || o.passes.length && o.passes[0] < prev.passes[0] ? o : prev;
+    out.set(id, {
+      ...first,
+      tries: prev.tries + o.tries,
+      at: later(prev.at, o.at),
+      nodes: [.../* @__PURE__ */ new Set([...prev.nodes, ...o.nodes])],
+      skills: [.../* @__PURE__ */ new Set([...prev.skills, ...o.skills])],
+      passes: [.../* @__PURE__ */ new Set([...prev.passes, ...o.passes])].sort()
+    });
+  }
+  return [...out.values()];
 }
 function boxOf(passes, masteredOn) {
   if (!masteredOn) return null;
@@ -414,6 +442,55 @@ export {
   treeOrder
 };
 
+// ---------- the built-in skill map ----------
+
+// The skill tree (server/skill-map.json, which the page imports too) as the
+// read-only roadmap `skills`: one node `skills.<skill id>` per skill, aliasing
+// its own skill id, so lessons that name the skill count as evidence. Twin of
+// skillMapRoadmap() in src/lib/roadmap.ts: change both. Read once; a missing
+// or broken file means no `skills` roadmap rather than a crash.
+const SKILLS_ID = 'skills';
+let skillsCache;
+function skillsRoadmap() {
+  if (skillsCache !== undefined) return skillsCache;
+  try {
+    const tree = JSON.parse(readFileSync(new URL('./skill-map.json', import.meta.url), 'utf8'));
+    const nodes = [];
+    const walk = (list, parent, depth) => {
+      (Array.isArray(list) ? list : []).forEach((s, order) => {
+        const id = `${SKILLS_ID}.${s.id}`;
+        nodes.push({
+          id, title: s.title, kind: KINDS[Math.min(depth, 2)], order,
+          ...(parent ? { parent } : {}), ...(s.blurb ? { blurb: s.blurb } : {}), ...(s.about ? { about: s.about } : {}),
+          ...(s.prereqs?.length ? { prereqs: s.prereqs.map((p) => `${SKILLS_ID}.${p}`) } : {}), aliases: [s.id],
+        });
+        walk(s.children, id, depth + 1);
+      });
+    };
+    walk(tree.nodes, undefined, 0);
+    skillsCache = {
+      id: SKILLS_ID, title: 'Skill map', summary: 'The skill map exercises name in their lesson card.',
+      version: tree.version, updatedAt: '1970-01-01T00:00:00.000Z', source: 'builtin', nodes,
+    };
+  } catch (e) {
+    console.log(`[roadmaps] no skills roadmap: skill-map.json did not load (${e?.message ?? e})`);
+    skillsCache = null;
+  }
+  return skillsCache;
+}
+
+// A store that also lists and serves `skills`. Writes pass through: progress
+// and links for `skills` are stored like any roadmap's; PUT and PATCH refuse it.
+function withSkills(store) {
+  const skills = skillsRoadmap();
+  if (!skills) return store;
+  return {
+    ...store,
+    listRoadmaps: async () => [...(await store.listRoadmaps()).filter((r) => r.id !== SKILLS_ID), structuredClone(skills)],
+    getRoadmap: async (id) => (id === SKILLS_ID ? structuredClone(skills) : store.getRoadmap(id)),
+  };
+}
+
 // ---------- stores ----------
 
 // A folder of JSON files. Writes go through one queue and land by rename, so
@@ -457,7 +534,8 @@ function localStore(dir) {
     getProgress: (rid) => read(`progress-${rid}.json`, {}),
     setProgress: (rid, node, entry) => serial(async () => {
       const p = await read(`progress-${rid}.json`, {});
-      p[node] = entry;
+      if (entry) p[node] = entry;
+      else delete p[node];
       await write(`progress-${rid}.json`, p);
       return entry;
     }),
@@ -535,7 +613,7 @@ function cloudStore(c) {
       return { ...r, nodeCount: d.nodeCount, version: d.version, updatedAt: d.updatedAt };
     },
     getProgress: async (rid) => (await call('GET', `/v1/progress/${enc(rid)}`))?.nodes ?? {},
-    setProgress: async (rid, node, entry) => { await call('POST', `/v1/progress/${enc(rid)}`, { node, ...entry }); return entry; },
+    setProgress: async (rid, node, entry) => { await call('POST', `/v1/progress/${enc(rid)}`, entry ? { node, ...entry } : { node, state: null }); return entry; },
     listLinks: (filter = {}) => links(filter),
     // One exercise per call: every link here shares host, exId, result, tries and at.
     upsertLinks: async (list) => {
@@ -591,7 +669,7 @@ export function createRoadmaps(deps) {
   // the service has roadmap routes; the local folder otherwise.
   async function storeFor(conf) {
     const c = syncConfig(conf);
-    if (!c.enabled || !c.endpoint || !c.username || !c.password || !usableEndpoint(c.endpoint)) return { store: local(), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
+    if (!c.enabled || !c.endpoint || !c.username || !c.password || !usableEndpoint(c.endpoint)) return { store: withSkills(local()), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
     const key = `${c.endpoint}|${c.username}`;
     const cloud = cloudStore(c);
     if (!probed.has(key)) {
@@ -605,7 +683,7 @@ export function createRoadmaps(deps) {
         note('the sync service has no roadmap routes (older version); the local store serves roadmaps until restart');
       }
     }
-    return { store: probed.get(key) === 'ok' ? cloud : local(), host: c.host };
+    return { store: withSkills(probed.get(key) === 'ok' ? cloud : local()), host: c.host };
   }
 
   // This host's exercises as evidence: key, state, tries, last activity, the
@@ -613,7 +691,7 @@ export function createRoadmaps(deps) {
   async function localEvidence(host) {
     const items = await snapshotItems().catch(() => []);
     return items.map((i) => ({
-      key: `${host}~${i.id}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
+      key: `${host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
       finishedDates: i.finishedDates ?? [],
       passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
     }));
@@ -672,7 +750,7 @@ export function createRoadmaps(deps) {
   // Apply an op list to a copy of the roadmap. → {nodes, changed, failed}.
   // Each op checks its own precondition: add needs the id absent; set,
   // tailor, move and remove need it present. List fields in set take `+`
-  // and `-` suffixes (prereqs+, aliases-). An owner tailoring stays unless force.
+  // and `-` suffixes (prereqs+, aliases-, tags+). An owner tailoring stays unless force.
   function applyOps(roadmap, ops, by, force) {
     const nodes = roadmap.nodes.map((n) => ({ ...n }));
     const changed = new Set();
@@ -695,7 +773,7 @@ export function createRoadmaps(deps) {
         for (const [key, v] of Object.entries(o)) {
           if (key === 'op' || key === 'id') continue;
           const base = key.replace(/[+-]$/, '');
-          if (!['title', 'kind', 'blurb', 'prereqs', 'aliases', 'order', 'parent'].includes(base)) return fail(`set cannot change ${key}`);
+          if (!['title', 'kind', 'blurb', 'about', 'tags', 'prereqs', 'aliases', 'order', 'parent'].includes(base)) return fail(`set cannot change ${key}`);
           if (key.endsWith('+')) n[base] = [...new Set([...(n[base] ?? []), ...(Array.isArray(v) ? v : [v])])];
           else if (key.endsWith('-')) n[base] = (n[base] ?? []).filter((x) => !(Array.isArray(v) ? v : [v]).includes(x));
           else n[base] = v;
@@ -752,9 +830,12 @@ export function createRoadmaps(deps) {
   }
 
   async function apiProgress({ store }, id, body) {
+    // `skills` comes from withSkills(), so its nodes are checked like any other.
     const roadmap = await getOr404(store, id);
     need(typeof body?.node === 'string' && roadmap.nodes.some((n) => n.id === body.node), `node must be a node of ${id}`);
-    need(STATES.includes(body.state), 'state must be done, learning or skip');
+    // state null clears the node, as the sync service does.
+    if (body.state === null) { await store.setProgress(id, body.node, null); return { node: body.node, entry: null }; }
+    need(STATES.includes(body.state), 'state must be done, learning, skip or null (clear)');
     const source = body.source ?? 'manual';
     need(SOURCES.includes(source), 'source must be exercise, manual or agent');
     const entry = { state: body.state, at: new Date().toISOString(), source };
@@ -855,6 +936,38 @@ export function createRoadmaps(deps) {
     return nearNodes(view, q.get('near'));
   }
 
+  // The `brief` command's output from this server's own data: plain text by
+  // default, the JSON form with format=json, the exercise-build prompt for one
+  // node with node=<id>&prompt=1. null when node= names no node. The modules
+  // are loaded here, not at the top: learner-cli.mjs imports this one.
+  async function apiBrief({ store, host }, q) {
+    const [{ cleanArgs, briefOutput }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
+    const raw = {};
+    for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
+    const args = cleanArgs({ ...raw, json: q.get('format') === 'json', prompt: q.get('prompt') === '1' });
+    const checkin = await store.getCheckin(localDay());
+    const items = [];
+    for (const r of await store.listRoadmaps()) {
+      const roadmap = r.nodes ? r : await store.getRoadmap(r.id);
+      if (!roadmap) continue;
+      items.push({ roadmap, view: (await viewOf(store, host, roadmap, checkin)).view });
+    }
+    const snap = await snapshotItems().catch(() => []);
+    const cards = await Promise.all(snap.map(async (i) => ({
+      id: i.id, ref: `${i.topic}/${i.name ?? path.basename(i.path)}`, topic: i.topic, lesson: i.lesson ?? null,
+      dir: i.path, host, readme: await readmeOf(i.path, i.entry), archived: false,
+    })));
+    const checkins = await store.listCheckins().catch(() => ({}));
+    const activity = await buildActivity({
+      exercises: cards.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
+      checkins, days: args.days,
+    });
+    return briefOutput({ src: 'server', root: null, items }, cards, activity, args);
+  }
+
+  // Marks a handler result to be sent as plain text.
+  const PLAIN = Symbol('plain text');
+
   const json = async (req) => {
     const raw = (await readBody(req)).toString('utf8');
     if (!raw.trim()) return {};
@@ -873,26 +986,39 @@ export function createRoadmaps(deps) {
     else if (seg && m === 'PUT') handler = async (ctx) => apiPut(ctx, decodeURIComponent(seg[1]), await json(req));
     else if (seg && m === 'PATCH') handler = async (ctx) => apiPatch(ctx, decodeURIComponent(seg[1]), await json(req));
     else if ((seg = /^\/api\/roadmaps\/([^/]+)\/progress$/.exec(p)) && m === 'POST') handler = async (ctx) => apiProgress(ctx, decodeURIComponent(seg[1]), await json(req));
+    else if (seg && m === 'GET') handler = async ({ store }) => { const id = decodeURIComponent(seg[1]); need(ROADMAP_ID_RE.test(id), 'bad roadmap id'); return { roadmap: id, progress: await store.getProgress(id) }; };
     else if ((seg = /^\/api\/nodes\/([^/]+)\/exercises$/.exec(p)) && m === 'GET') handler = (ctx) => apiNodeExercises(ctx, decodeURIComponent(seg[1]));
     else if (p === '/api/links' && m === 'POST') handler = async (ctx) => apiLink(ctx, await json(req));
     else if ((seg = /^\/api\/checkins\/([^/]+)$/.exec(p)) && m === 'GET') handler = (ctx) => apiCheckinGet(ctx, decodeURIComponent(seg[1]));
     else if (seg && m === 'PUT') handler = async (ctx) => apiCheckinPut(ctx, decodeURIComponent(seg[1]), await json(req));
     else if (p === '/api/today' && m === 'GET') handler = (ctx) => apiToday(ctx, url.searchParams);
+    else if (p === '/api/learner/brief' && m === 'GET') handler = async (ctx) => {
+      const out = await apiBrief(ctx, url.searchParams);
+      if (!out) throw new HttpError(404, `no node ${url.searchParams.get('node')}`);
+      return out.type === 'json' ? out.body : { [PLAIN]: out.body };
+    };
     else if (p === '/api/learner' && m === 'GET') handler = (ctx) => apiLearner(ctx, url.searchParams);
     if (!handler) return false;
     try {
       const conf = await settings();
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));
-      sendJson(res, 200, await handler(await storeFor(conf)));
+      const body = await handler(await storeFor(conf));
+      // The brief's text forms go out as plain text, everything else as JSON.
+      if (body && typeof body[PLAIN] === 'string') {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(body[PLAIN]);
+        return true;
+      }
+      sendJson(res, 200, body);
     } catch (e) {
       sendJson(res, e instanceof HttpError ? e.code : 500, { error: String(e?.message ?? e) });
     }
     return true;
   }
 
-  return { route };
+  return { route, learnerStore: async () => storeFor(await settings()) };
 }
 
 // For the `gh-md-editor brief` command (learner-cli.mjs), which reads the same
 // stores without a running server.
-export { localStore, cloudStore, syncConfig, usableEndpoint, defaultHost };
+export { localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost };

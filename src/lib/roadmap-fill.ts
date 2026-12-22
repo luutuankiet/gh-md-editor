@@ -103,7 +103,25 @@ export function outcomes(roadmap: Roadmap, exercises: ExerciseEvidence[], links:
     const pass = l.result === 'pass' && !!l.at;
     merge({ key: `${l.host}~${l.exId}`, nodes: [l.node], tries: l.tries, at: l.at, passes: pass ? [l.at] : [], firstTry: pass && l.tries <= 1, assisted: false, level: 'core', skills: [] });
   }
-  return [...byKey.values()];
+  return foldCopies([...byKey.values()], new Map(exercises.map((ex) => [ex.key, ex.same ?? ex.key])));
+}
+
+// Copies of one exercise in several workspaces become one outcome: the copy
+// passed first speaks for level and first try, passes and tries add up.
+function foldCopies(list: Outcome[], same: Map<string, string>): Outcome[] {
+  const out = new Map<string, Outcome>();
+  for (const o of list) {
+    const id = same.get(o.key) ?? o.key;
+    const prev = out.get(id);
+    if (!prev) { out.set(id, o); continue; }
+    const first = !prev.passes.length || (o.passes.length && o.passes[0] < prev.passes[0]) ? o : prev;
+    out.set(id, {
+      ...first, tries: prev.tries + o.tries, at: later(prev.at, o.at),
+      nodes: [...new Set([...prev.nodes, ...o.nodes])], skills: [...new Set([...prev.skills, ...o.skills])],
+      passes: [...new Set([...prev.passes, ...o.passes])].sort(),
+    });
+  }
+  return [...out.values()];
 }
 
 // Leitner box from every grader pass toward a node, oldest first: box 2 once

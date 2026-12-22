@@ -4,9 +4,13 @@
 
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
-import { asLesson, type Lesson } from './lesson';
+import { asLesson, asTopicMeta, type Lesson, type TopicMeta } from './lesson';
+import { emptyFilter, type LearnFilter } from './learn-filter';
 
 export type HomeExercise = {
+  // Absolute folder, the form /api/activity uses (`path` is relative inside the workspace).
+  // Absent from an older server.
+  dir?: string;
   path: string; name: string; topic: string; topicPath: string;
   project: string; projectName: string; inWorkspace: boolean; missing: boolean;
   exFile: string | null; state: 'new' | 'attempted' | 'done' | null; opened: boolean;
@@ -16,6 +20,8 @@ export type HomeExercise = {
   openFiles: string[]; chats: { sessionId: string }[];
   // From .grade/lesson.json; null when there is none or the server is older.
   lesson: Lesson | null;
+  // From <topic>/topic.json when the server sends it per item.
+  topicMeta?: TopicMeta | null;
 };
 export type Grader = { ok: boolean; command: string; reason: string | null };
 export type PreviewItem = {
@@ -28,13 +34,43 @@ export type DeleteResult = { path: string; ok: boolean; reason: string | null; f
 export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
-  query: string; show: 'all' | 'progress' | 'new' | 'done'; sort: 'recent' | 'name'; hereOnly: boolean;
+  // Shared by By topic, By state, Skill map and Roadmaps (learn-filter.ts).
+  filter: LearnFilter; sort: 'recent' | 'name'; hereOnly: boolean;
   view: 'topic' | 'state' | 'host' | 'skills' | 'roadmaps'; toggled: Record<string, boolean>;
+  // Lesson cards: compact shows the essentials, full opens every `More`.
+  cardDetail: 'compact' | 'full';
+  // topic.json per topic folder (`topicPath`), cleaned; absent topics fall back to topicFallback().
+  topicMeta: Record<string, TopicMeta>;
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
-  query: '', show: 'all', sort: 'recent', hereOnly: false,
-  view: 'topic', toggled: {},
+  filter: emptyFilter(), sort: 'recent', hereOnly: false,
+  view: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
+
+function storedDetail(): 'compact' | 'full' {
+  try { return localStorage.getItem('gmd.learn.cardDetail') === 'full' ? 'full' : 'compact'; } catch { return 'compact'; }
+}
+export function setCardDetail(d: 'compact' | 'full') {
+  home.cardDetail = d;
+  try { localStorage.setItem('gmd.learn.cardDetail', d); } catch { /* private mode */ }
+}
+
+// The server may send topic.json as a field on each item or as a map keyed by
+// topic folder; either is accepted and cleaned.
+function topicMetaOf(items: HomeExercise[], map: unknown): Record<string, TopicMeta> {
+  const out: Record<string, TopicMeta> = {};
+  if (map && typeof map === 'object') {
+    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
+      const m = asTopicMeta(v);
+      if (m) out[k] = m;
+    }
+  }
+  for (const i of items) {
+    const m = i.topicMeta ? asTopicMeta(i.topicMeta) : null;
+    if (m && !out[i.topicPath]) out[i.topicPath] = m;
+  }
+  return out;
+}
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? undefined : {
@@ -63,9 +99,10 @@ async function load(folder: string, fresh: boolean) {
   home.loading = true;
   try {
     const q = `workspace=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}`;
-    const body = await call<{ items: HomeExercise[]; pastWins?: Win[]; partial: boolean; grader: Grader }>(`/api/exercises/home?${q}`);
+    const body = await call<{ items: HomeExercise[]; pastWins?: Win[]; partial: boolean; grader: Grader; topicMeta?: unknown }>(`/api/exercises/home?${q}`);
     if (mine !== seq) return;
-    Object.assign(home, { items: body.items.map(withLesson), pastWins: body.pastWins ?? [], partial: body.partial, grader: body.grader, error: null });
+    const items = body.items.map(withLesson);
+    Object.assign(home, { items, topicMeta: topicMetaOf(items, body.topicMeta), pastWins: body.pastWins ?? [], partial: body.partial, grader: body.grader, error: null });
   } catch (e) {
     if (mine === seq) home.error = String((e as Error)?.message ?? e);
   } finally {
@@ -99,6 +136,9 @@ export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';
 
 // `05-wrap-up-new-object` reads as `Wrap up new object`, numbered 5.
+// This server's exercises whose lesson card names a roadmap topic.
+export const exercisesOfNode = (id: string): HomeExercise[] =>
+  home.items.filter((i) => !i.missing && (i.lesson as { nodes?: string[] } | null)?.nodes?.includes(id));
 export const titleOf = (name: string) => {
   const words = name.replace(/^\d+[-_. ]+/, '').replace(/[-_]+/g, ' ').trim() || name;
   return words[0].toUpperCase() + words.slice(1);

@@ -1,6 +1,6 @@
 ---
 title: Personal roadmaps (server mode)
-covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; the local folder store versus the sync service store; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and its offline limit; known gaps
+covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; skill map marks (the `skills` progress route, null to clear, reading them back); the local folder store versus the sync service store; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and route, its flags and its offline limit; the activity route; topic.json; the shared agent prompts and which skill each names; known gaps
 verified: 2026-12-22
 ---
 
@@ -20,7 +20,9 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `server/roadmaps.mjs` | the routes, both stores, and a JS twin of the validator and of every function in `roadmap-fill.ts` |
 | `server/index.mjs` | imports `createRoadmaps`, mounts its `route()` on the `/api/(roadmaps|nodes|links|checkins|today|learner)` prefix, passes the config home as a getter |
 | `server/learner-cli.mjs` | `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
-| `server/package.json` | lists `roadmaps.mjs` and `learner-cli.mjs` in `files`, so they ship |
+| `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
+| `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `SKILL_GUIDE`; plain JS with no imports, shared by the page, the brief route and the CLI |
+| `server/package.json` | lists `roadmaps.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
 
 **The fill exists twice.** `server/index.mjs` and its siblings ship to npm
 unbundled and cannot import TypeScript, so `server/roadmaps.mjs` carries a hand
@@ -40,12 +42,15 @@ same fixture to both, compare JSON) is the only guard; there is no test runner.
 | `GET /api/roadmaps/:id` | | `{roadmap, progress, nodes: [{id, state, readiness, review, links}]}`; 404 if absent |
 | `PUT /api/roadmaps/:id` | roadmap plus `version` (the one read, 0 for new) | `{roadmap}` with `version + 1`; 409 on a stale version; 400 on validator problems or id `skills`; 413 over 512 KB |
 | `PATCH /api/roadmaps/:id` | `{version, by?: owner\|agent, force?, ops: [1..100]}` | `{ok, version, changed, replayed?}`; see below |
-| `POST /api/roadmaps/:id/progress` | `{node, state: done\|learning\|skip, source?}` | `{node, entry}` |
+| `POST /api/roadmaps/:id/progress` | `{node, state: done\|learning\|skip\|null, source?}` | `{node, entry}`; `state: null` deletes the node's entry and answers `entry: null`; id `skills` takes any node `skills.<skill id>` (see below) |
+| `GET /api/roadmaps/:id/progress` | | `{roadmap, progress}`, the raw progress map; an unknown roadmap gives `{}`, not 404 |
 | `GET /api/nodes/:nodeId/exercises` | | `{node, exercises: [ExerciseLink]}` oldest first |
 | `POST /api/links` | `{nodes, host?, exId (16 hex), result: pass\|fail\|open, tries?}` | `{links}` |
 | `GET`/`PUT /api/checkins/:date` | `{energy 1..5, minutesPlanned, minutesDone?, note?, plan?, summary?}` | `{date, checkin}` (`null` when none) |
 | `GET /api/today[?roadmap=]` | | `{date, checkin, streak, suggested}`, at most 3, planned nodes first, then one per roadmap in turn |
 | `GET /api/learner?roadmap=[&near=]` | | the full learner view, cut to the subtree under `near` when given |
+| `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node. Built from this server's own exercises and grader passes |
+| `GET /api/activity[?days=1..366][&roadmap=]` | | `{from, to, days: [{d, tries, passes, minutes}], exercises: [{key, topic, tags, nodes, skills, host, path, readme, archived, byDay: {date: [tries, passes]}}]}`; only active days are listed (the page fills gaps); default 84 days; `roadmap` keeps exercises joined to that roadmap, 404 for an unknown one |
 
 Validator rules (both copies): roadmap id 1 to 40 of `[a-z0-9-]`; every node id
 starts with `<roadmap id>.`; `order` is a finite number; `kind` is milestone,
@@ -69,6 +74,24 @@ a node still listed as a prereq fails the validator (400). A stale `version`
 replays the ops once on the fresh read (`replayed: true`); if a precondition
 then fails the answer is 409 naming both versions, else 400. A lost race
 between the read and the put also retries once.
+
+**Skill map marks.** The skill map on the exercises home tab lets the owner mark
+a skill Learning, Done or Skip, or clear it. `saveSkillMark()` in
+`src/lib/skill-map.ts` posts `{node: "skills.<skill id>", state, source:
+"manual"}` to `POST /api/roadmaps/skills/progress`, and `loadSkillMarks()` reads
+them back with `GET /api/roadmaps/skills/progress`. The id `skills` is never
+stored as a roadmap (PUT and PATCH refuse it). The tree lives in
+`server/skill-map.json`, which ships in the npm package and which
+`src/lib/skill-map.ts`, `src/lib/roadmap.ts` and `src/lib/lesson.ts` import.
+`withSkills()` in `server/roadmaps.mjs` wraps every store so `listRoadmaps()`
+and `getRoadmap('skills')` return it, built by `skillsRoadmap()` (twin of
+`skillMapRoadmap()`: node `skills.<skill id>`, aliasing the skill id). So
+`apiProgress()` checks a `skills` node against the real tree like any other
+roadmap: an unknown or bare skill id such as `de.sql.joins` is a 400. `state: null` clears in both stores: the
+local store deletes the key from `progress-<id>.json`, the cloud store posts
+`{node, state: null}` to `/v1/progress/:rid`. A mark outranks the exercise
+fill on the map: done shows done, learning shows at least started. The same
+marks go into `fillSkillMap(exercises, marks)`, so the area counters move too.
 
 ## Stores
 
@@ -96,7 +119,10 @@ and each exercise carries its grader `passes` timestamps.
 Only grader passes count as evidence: a local exercise by its `passes`
 timestamps (a by-hand finish has none), a link by result `pass`. A row with
 neither is an attempt only. One exercise counts once even when its lesson card
-and a link both name it.
+and a link both name it. Copies of one exercise in several workspaces also count
+once: `foldCopies()` (both twins) groups rows by `same`, which is
+`{topic}/{name}`, adds up their tries and merges their passes. Two different
+exercises that share both folder names are therefore read as copies.
 
 - **evidence**: an exercise counts toward a node through its lesson's `nodes`
   directly, or through `skills` matched against node `aliases`. A skill no node
@@ -139,7 +165,7 @@ and a link both name it.
 
 ## The brief CLI
 
-`gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--budget N]`
+`gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--tag a,b] [--node id] [--days N] [--json] [--prompt] [--budget N]`
 prints a plain-text brief for an agent about to write an exercise: a header,
 an `aim:` line, then SUGGEST, GAPS (prereqs of an in-scope frontier or
 struggle node that are not done or skipped and have no pass, so claimed counts
@@ -148,6 +174,17 @@ and IDS (node and skill ids to put in `lesson.json`). `--budget` (default 1500)
 counts tokens as chars / 3.6, the same ratio as the design doc's size script;
 sections drop from the bottom, SUGGEST never below 3 rows, and the last line
 always says what was cut. Exit 3 means no learner data.
+
+Further sections and flags: FOCUS lists topic, tag and node rows from graded
+attempts over the last `--days` (default 14), ranked by tries + 2 x passes; a
+node row appears only when the exercise's `lesson.json` names a node id that
+exists in a roadmap (an unknown id still counts toward its topic and tag rows).
+TAGS lists the tags already in use, so new cards reuse them. `--tag` keeps nodes
+and exercises carrying every listed tag. `--node <id>` adds a NODE section (the
+node, its prerequisites, what it leads to, its exercises and the folder to write
+in); exit 2 when no roadmap has that id. `--json` prints the same data as JSON;
+`--node <id> --prompt` prints `exercisePrompt` for it. The route
+`GET /api/learner/brief` answers the same three forms from a running server.
 
 **Data, first that answers:** a live server on this host (the daemon registry
 under `$GH_MD_EDITOR_HOME`, else `~/.cache/gh-md-editor`), then the sync
@@ -160,14 +197,53 @@ exercises with state new and no passes, so mastery, struggles and aim come from
 manual progress only; the header then carries a `note: offline` line.
 
 `gh-md-editor brief --check <exercise folder>` validates `.grade/lesson.json`:
-JSON, fields the cleaner drops, and node ids against the known roadmaps. Skill
-ids are checked for format only; there is no skill map to look them up in.
+JSON, fields the cleaner drops, and node ids against the known roadmaps.
+`skills.<skill id>` nodes are checked against the built-in tree even without
+learner data; other nodes only with it. The built-in roadmap alone, with no
+marks or links, does not count as learner data.
+It also reads the topic folder's optional `topic.json` (one folder up from the
+exercise, at most 8 KB, cleaned by `readTopicMeta` in `server/exercise-lesson.mjs`
+and served as `topicMeta` on each topic of the exercises list) and fails with
+`topic.json: not JSON` when it does not parse.
+
+## Agent prompts
+
+`server/exercise-prompt.mjs` renders the text the page copies for an agent.
+Each prompt's first line names the skill to invoke. `exercisePrompt(node)` is
+for practice: "Use the teach-ide skill to build exercises for <title> (<id>).",
+then the node, its neighbours, existing exercises and where to write.
+`coachPrompt(node)` is for planning: "Use the roadmap-coach skill." then "Where
+do I stand on <title> (<id>), and what should I do next?"; `coachPrompt(null)`
+asks "What should I learn next today?". `SKILL_GUIDE` is the
+`[{skill, when}]` list the page shows beside the buttons. Input is the `node`
+block of `GET /api/learner/brief?node=<id>&format=json`. `src/lib/roadmap.ts`
+re-exports the types.
+
+## The page
+
+`src/lib/roadmap-graph.ts` lays the graph out; nothing about the layout is stored
+and boxes cannot be dragged. Milestones form the spine, their children sit left and
+right. A prerequisite line that is not on the spine goes through `gutterPath()`,
+which keeps it in the gaps between columns so it never crosses a label.
+
+`reveal(id)` in `RoadmapGraph.svelte` pans to a box when it is selected or is the first
+search hit (`match`). It centres on the part of the map that is on screen, because the
+page around the map scrolls. Both effects run it untracked: following the pan offsets
+would pull a drag back to the selected box.
+
+The topic panel (`.side` in `RoadmapsView.svelte`, `.picked` in `SkillMap.svelte`)
+sits beside the map when the view is wide enough. Both are size containers, because
+the exercise rows inside stack by the panel's width, not the window's. `whyWords()`
+in `src/lib/roadmaps.svelte.ts` turns the server's `why` text into the state words
+the rest of the page uses.
 
 ## Known gaps
 
-- The built-in `skills` roadmap is not served by the local server
-  (`skill-map.json` is not in the npm package); the page builds it with
-  `skillMapRoadmap()`, and the sync service owns it in cloud mode.
+- The skills tree is built twice from the one JSON: `skillMapRoadmap()` in
+  `src/lib/roadmap.ts` and `skillsRoadmap()` in `server/roadmaps.mjs` (the server
+  ships unbundled and cannot import TypeScript); change both.
+- `skills` in the lesson card is not checked against the tree, since the map
+  shows skills it does not know as unmapped.
 - In cloud mode the streak sees at most 400 days of check-ins (one page).
 - The cloud accepts a check-in with `energy` null; the local route requires 1 to 5.
 - The Roadmaps view on the exercises home tab (`src/components/server/roadmaps/`) calls these routes; agents and the brief CLI call them too.

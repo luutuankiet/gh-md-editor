@@ -1,7 +1,7 @@
-// The one filter shared by the learning views (By topic, By state, Skill map,
-// Roadmaps): search words, picked tags and a state. It lives in
-// `home.filter` (exercises-home.svelte.ts), so a slice picked in one view stays
-// picked in the next. Pure functions only; the bar that edits it is
+// The filter of the learning views: search words, picked tags and a state. The
+// Exercises page keeps its own in `home.filter` (exercises-home.svelte.ts), so it
+// survives a visit to another page; the skill map and the roadmaps each keep a
+// local one. Pure functions only; the bar that edits a filter is
 // components/server/learn/FilterBar.svelte.
 
 export type LearnState = 'all' | 'new' | 'learning' | 'done' | 'due' | 'skip';

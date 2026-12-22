@@ -3,8 +3,6 @@
   // from /api/today, with due reviews listed apart from new steps.
   import { rm, loadToday, saveCheckin, today, nodeName, roadmapName, whyWords, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
   import InfoTip from '../learn/InfoTip.svelte';
-  import PromptButtons from './PromptButtons.svelte';
-  import { activity, learnStreak } from '../../../lib/activity.svelte';
 
   const ENERGY_WORDS = ['', 'very low', 'low', 'okay', 'good', 'high'];
 
@@ -61,8 +59,6 @@
     <strong><i class="codicon codicon-calendar" aria-hidden="true"></i> Today's study plan</strong>
     <InfoTip label="Today's study plan" text="Plan how much you will study today. Your plan decides which topics are suggested below." />
     {#if t}<span class="muted">{t.date}</span>{/if}
-    {#if t && learnStreak(t, activity.data).streak > 0}<span class="muted"><i class="codicon codicon-flame" aria-hidden="true"></i> {learnStreak(t, activity.data).streak}-day streak</span>
-      <InfoTip label="streak" text="Days in a row on which you checked in or passed an exercise. Miss a day and it starts again from zero." />{/if}
     <button type="button" class="icon-btn" title="Reload today's plan" aria-label="Reload today's plan" disabled={rm.today.loading} onclick={() => void loadToday()}>
       <i class="codicon codicon-refresh" class:codicon-modifier-spin={rm.today.loading} aria-hidden="true"></i>
     </button>
@@ -111,19 +107,22 @@
       <ul class="steps">{#each reviews as s (s.roadmap + s.id)}{@render step(s)}{/each}</ul>
     {/if}
   {/if}
-  <!-- No node: the coach answers "what should I learn next today". -->
-  <PromptButtons coach={null} node={null} />
 </section>
 
 <style>
-  .today { display: flex; flex-direction: column; gap: 6px; }
+  .today { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line, #383838); border-radius: 6px; padding: 14px; margin: 16px 0; }
+  .muted, .empty { color: var(--dim, #a0a0a0); } p { margin: 4px 0; }
+  button, select { font: inherit; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent, #3794ff); } button:disabled { opacity: 0.6; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent, #3794ff); outline-offset: 1px; }
+  .icon-btn { padding: 3px 6px; }
   .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .head .icon-btn { margin-left: auto; }
   .checkin { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   fieldset { border: 0; padding: 0; margin: 0; display: flex; align-items: center; gap: 6px; }
   legend { float: left; margin-right: 6px; padding: 0; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .step { width: 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; text-align: left; }
+  .step { width: 100%; padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; text-align: left; }
   .step .title { font-weight: 600; overflow-wrap: anywhere; }
   .sub { margin-top: 4px; }
   .pill { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border, #8884); }

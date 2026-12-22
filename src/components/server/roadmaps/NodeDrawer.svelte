@@ -191,6 +191,10 @@
 </aside>
 
 <style>
+  button { font: inherit; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent, #3794ff); } button:disabled { opacity: 0.6; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent, #3794ff); outline-offset: 1px; }
+  .icon-btn { padding: 3px 6px; }
   .drawer { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border, #8884); border-radius: 6px; background: var(--panel-bg, transparent); }
   .head { display: flex; align-items: center; gap: 8px; }
   .head h2 { font-size: 14px; margin: 0; flex: 1; overflow-wrap: anywhere; }

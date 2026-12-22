@@ -1,18 +1,31 @@
+<script module lang="ts">
+  import type { HomePage } from '../../lib/exercises-home.svelte';
+  // Kept while the window lives: the home unmounts whenever another tab is shown.
+  const places: Partial<Record<HomePage, number>> = {};
+  // The list row an exercise was opened from, and how far below the top edge it was.
+  let left: { path: string; top: number } | null = null;
+  // A day picked on Progress limits the Exercises list to what was practised that day.
+  let day = $state<string | null>(null);
+</script>
+
 <script lang="ts">
-  // Home tab: every exercise on this server, whichever workspace holds it.
+  // Home tab: a menu of pages over every exercise on this server, whichever
+  // workspace holds it.
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
-  import { home, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, numberOf, progress, type Topic, forgetExercise, fleet, loadFleet, saveSync, testSync, remoteCounts, remoteUrl, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, goPage, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
   import LessonCard, { type PrereqLink } from './LessonCard.svelte';
   import SkillMap from './SkillMap.svelte';
   import RoadmapsView from './roadmaps/RoadmapsView.svelte';
+  import TodayPanel from './roadmaps/TodayPanel.svelte';
+  import SyncSettings from './SyncSettings.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
-  import { emptyFilter, isFiltering, matches, tagCounts, toggleTag } from '../../lib/learn-filter';
+  import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
   import LeadsTo from './learn/LeadsTo.svelte';
   import { linksOf, refreshMaps, roadmapOf, type Link } from '../../lib/leads-to.svelte';
@@ -23,7 +36,7 @@
   import FocusReport from './learn/FocusReport.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak } from '../../lib/activity.svelte';
-  import { rm, loadToday, openRoadmap, openNode, refreshOpen, whyWords, nodeName, roadmapName } from '../../lib/roadmaps.svelte';
+  import { rm, loadToday, openRoadmap, openNode, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
 
   import InlineCode from './learn/InlineCode.svelte';
 
@@ -36,36 +49,62 @@
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
-  // Each sub-view is a history entry (#view=<name>), so Back and Forward walk them.
-  function setView(v: typeof home.view) {
-    if (home.view === v) return;
-    home.view = v;
-    history.pushState(history.state, '', `${location.pathname}${location.search}#view=${v}`);
+  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill map'], ['progress', 'Progress'], ['sync', 'Sync']];
+  // Without sync there are no other hosts to group by.
+  const group = $derived(home.group === 'host' && !fleet.enabled ? 'topic' : home.group);
+
+  // Each page keeps its scroll place. A skill link scrolls to its own panel, so it starts from the top.
+  $effect(() => {
+    const y = /[#&]skill=/.test(location.hash) ? 0 : places[home.page] ?? 0;
+    if (root) root.scrollTop = y;
+    untrack(backToRow);
+  });
+  // An open exercise can narrow the home and moves its row up the list, so the old
+  // scroll shows other rows. The row itself goes back to its place on screen.
+  const rowTop = (path: string) => {
+    const row = root?.querySelector(`.row[data-path="${CSS.escape(path)}"]`);
+    return root && row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : null;
+  };
+  function backToRow() {
+    const now = left && home.page === 'exercises' ? rowTop(left.path) : null;
+    if (root && left && now !== null) root.scrollTop += now - left.top;
   }
+  // Marks made on a roadmap count as soon as these pages show; the old answer stays up while it loads.
+  $effect(() => { if (home.page === 'today' || home.page === 'progress') untrack(() => void loadToday()); });
 
   onMount(() => {
     // A grader run changes the rows, the squares and the open topic's numbers together.
     const on = () => { void loadHome(folder); void loadFleet(); void activity.load(84); void refreshOpen(); refreshMaps(); };
     void loadFleet();
     void activity.load(84);
-    if (rm.openId) void refreshOpen(); else void loadToday();
-    // Deep links: the skill map and roadmaps read their own hash once their tab is showing.
+    if (rm.openId) void refreshOpen();
+    // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
-      if (/[#&]skill=/.test(location.hash)) home.view = 'skills';
-      else if (/[#&]roadmap=/.test(location.hash)) home.view = 'roadmaps';
-      else {
-        const v = /^#view=(topic|state|host|skills|roadmaps)$/.exec(location.hash)?.[1];
-        if (v) home.view = v as typeof home.view; else if (!location.hash && ev) home.view = 'topic';
-      }
+      const to = pageOfHash(location.hash);
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; }
+      else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
+    // Closing the home cleared its address; Back and a reload need it again.
+    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', `#view=${home.page}`);
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
+    const leaving = (e: Event) => {
+      const path = (e as CustomEvent<{ path: string }>).detail.path;
+      const top = home.page === 'exercises' ? rowTop(path) : null;
+      left = top === null ? null : { path, top };
+    };
+    window.addEventListener('gmd:open-exercise', leaving);
+    // Once the reader moves the page, a late answer must not move it back.
+    const moved = () => { left = null; };
+    const moves = ['wheel', 'pointerdown', 'keydown'];
+    for (const m of moves) root?.addEventListener(m, moved, { passive: true });
     void loadHome(folder).then(tick).then(() => {
+      backToRow();
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
-      root.querySelector<HTMLElement>('.nextup .go, input[type=search], h1')?.focus();
+      root.querySelector<HTMLElement>('.nextup .go, input[type=search], h1')?.focus({ preventScroll: true });
     });
-    return () => { window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
+    return () => { window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
   });
 
   const counts = $derived.by(() => {
@@ -74,20 +113,17 @@
     return n;
   });
   const remote = $derived(remoteCounts());
-  const stats = $derived([
-    counts.progress && `${counts.progress} in progress`,
-    counts.new && `${counts.new} not started`,
-    counts.done && `${counts.done} done`,
-    counts.missing && `${counts.missing} not available`,
-    remote.total && `${remote.total} on other hosts`,
-  ].filter(Boolean).join(', '));
   // The server sends newest activity first.
   const resume = $derived(home.items.find((i) => groupOf(i) === 'progress'));
-  // With only a few rows the tools are noise, and a filter left on would hide rows with no way back.
-  const tools = $derived(home.items.length > 8 || fleet.enabled);
+  // With only a few rows the tools are noise, unless something already narrows the list.
+  const needTools = $derived(home.items.length > 8 || fleet.enabled || isFiltering(home.filter) || !!day);
+  // Once shown they stay until the page changes, so emptying the search box does not remove it.
+  let keepTools = $state(false);
+  $effect(() => { if (home.page !== 'exercises') keepTools = false; else if (needTools) keepTools = true; });
+  const tools = $derived(needTools || keepTools);
   const mixed = $derived(home.items.some((i) => i.inWorkspace) && home.items.some((i) => !i.inWorkspace));
   const shown = $derived.by(() => {
-    const onDay = dayPaths?.size ? home.items.filter((i) => dayPaths.has(i.dir ?? i.path)) : home.items;
+    const onDay = dayPaths ? home.items.filter((i) => dayPaths.has(i.dir ?? i.path)) : home.items;
     if (!tools) return onDay;
     const rows = onDay.filter((i) => (!home.hereOnly || !mixed || i.inWorkspace) && matches(home.filter, learnItem(i)));
     return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
@@ -106,8 +142,39 @@
     const fb = topicFallback(t.rows.map((r) => r.lesson));
     return { about: own?.about, tags: own?.tags?.length ? own.tags : fb.tags, origin: own?.origin ?? fb.origin };
   }
-  const pickTopic = (topic: string) => (home.filter = { ...home.filter, q: topic });
   const pickTag = (t: string) => (home.filter = { ...home.filter, tags: toggleTag(home.filter.tags, t) });
+  // The pressed control went away with its page: the focus moves to the new heading.
+  async function focusPage() {
+    await tick();
+    if (!document.activeElement || document.activeElement === document.body) root?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+  }
+  // A pick on Progress replaces every other filter, so nothing hides rows unseen.
+  function showPicked(filter: LearnFilter, onDay: string | null = null) {
+    home.filter = filter;
+    home.hereOnly = false;
+    day = onDay;
+    places.exercises = 0;
+    goPage('exercises', 'topic');
+    said = `${shown.length} ${shown.length === 1 ? 'exercise' : 'exercises'}${onDay ? ` practised on ${onDay}` : ' listed'}`;
+    void focusPage();
+  }
+  const pathsOn = (d: string) => new Set((activity.data?.exercises ?? []).filter((e) => e.byDay[d]).map((e) => e.path));
+  // The day picked on Progress that the list has nothing for.
+  let emptyDay = $state<string | null>(null);
+  // The topic or tag picked there that no listed exercise matches.
+  let emptyPick = $state('');
+  $effect(() => { if (home.page !== 'progress') { emptyDay = null; emptyPick = ''; } });
+  function pickName(name: string, filter: LearnFilter) {
+    emptyDay = null; emptyPick = '';
+    if (home.items.some((i) => matches(filter, learnItem(i)))) showPicked(filter);
+    else emptyPick = name;
+  }
+  function pickDay(d: string) {
+    emptyPick = '';
+    const paths = pathsOn(d);
+    if (home.items.some((i) => paths.has(i.dir ?? i.path))) showPicked(emptyFilter(), d);
+    else emptyDay = d;
+  }
   const GROUPS = [['progress', 'In progress'], ['new', 'Not started'], ['done', 'Done'], ['missing', 'Not available']] as const;
   const STATE = { progress: 'in progress', new: 'not started', done: 'done', missing: 'not available' } as const;
   // The streak is the Today panel's (check-in saved or exercise passed), once /api/today answered.
@@ -121,39 +188,41 @@
   const next = $derived(rm.today.data?.suggested[0] ?? null);
   const nextExercise = $derived(next ? exercisesOfNode(next.id).find((i) => i.state !== 'done' || next.why.startsWith('review')) : undefined);
   const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
-  async function startNext() {
-    if (!next) return;
-    await openRoadmap(next.roadmap);
-    void openNode(next.id);
-    setView('roadmaps');
+  async function openStep(s: TodaySuggestion) {
+    await openRoadmap(s.roadmap);
+    void openNode(s.id);
+    places.roadmaps = 0;
+    goPage('roadmaps');
+    void focusPage();
   }
   // A chip under an exercise or topic opens the thing it names on its own map.
   async function jumpTo(l: Link) {
     if (l.kind === 'skill') {
       // The skill map reads this hash when it mounts.
-      history.pushState(history.state, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(l.id)}`);
-      home.view = 'skills';
+      history.pushState(null, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(l.id)}`);
+      home.page = 'skills';
+      void focusPage();
       return;
     }
     await openRoadmap(roadmapOf(l.id));
     void openNode(l.id);
-    setView('roadmaps');
+    places.roadmaps = 0;
+    goPage('roadmaps');
+    void focusPage();
   }
   const linksOfTopic = (t: Topic) => linksOf(home.items.filter((i) => i.topicPath === t.path && !i.missing).map((i) => i.lesson), home.topicMeta[t.path]?.nodes);
-  const listView = $derived(home.view === 'topic' || home.view === 'state');
   // A mark set on a map shows on the chips when the list comes back.
-  $effect(() => { if (listView || home.view === 'host') untrack(refreshMaps); });
-  // Leaving the list for Roadmaps or the skill map drops its filter and picked day, so they never hide rows unseen.
-  $effect(() => {
-    if (home.view === 'roadmaps' || home.view === 'skills') { home.filter = emptyFilter(); day = null; }
+  $effect(() => { if (home.page === 'exercises') untrack(refreshMaps); });
+  const dayPaths = $derived(day && activity.data ? pathsOn(day) : null);
+  // A filter hides rows, never progress: order, count and trophy are the whole topic's.
+  const topics = $derived.by(() => {
+    const listed = new Map(topicsOf(shown).map((t) => [t.path, t]));
+    return topicsOf(home.items).flatMap(({ path, done, total }) => {
+      const t = listed.get(path);
+      return t ? [{ ...t, done, total }] : [];
+    });
   });
-  // A heatmap day picked narrows the list to the exercises practised that day.
-  let day = $state<string | null>(null);
-  const dayPaths = $derived(day && activity.data ? new Set(activity.data.exercises.filter((e) => e.byDay[day!]).map((e) => e.path)) : null);
-  // A day without practice keeps the list as it is; the pill says so.
-  const emptyDay = $derived(!!dayPaths && !dayPaths.size);
-  const topics = $derived(topicsOf(shown));
-  const filtering = $derived((tools && isFiltering(home.filter)) || !!dayPaths?.size);
+  const filtering = $derived(isFiltering(home.filter) || !!dayPaths);
   // Topics start collapsed, so the list reads as an overview; a search opens
   // every topic that has a match.
   const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? false);
@@ -176,8 +245,7 @@
     return m;
   });
 
-  const openHere = (item: HomeExercise) =>
-    window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: item.path } }));
+  const openHere = (item: HomeExercise) => openFromHome(item.path);
 
   // A prerequisite naming `NN-slug` looks in the same topic folder; `topic/NN-slug`
   // looks for that topic in the same project, the same dated folder first.
@@ -245,15 +313,16 @@
 
   // By host: this host's rows (Local) and every other host's, from the sync store.
   type HostRow = FleetRow & { local: boolean; hostName: string };
+  const HOST_LEARN = { new: 'new', attempted: 'learning', done: 'done' } as const;
+  const hostAll = $derived<HostRow[]>([
+    ...fleet.local.map((e) => ({ ...e, local: true, hostName: fleet.host })),
+    ...fleet.exercises.map((e) => ({ ...e, local: false, hostName: e.host ?? '?' })),
+  ]);
+  const hostTags = $derived(tagCounts(hostAll.map((e) => ({ tags: e.lesson?.tags ?? [] }))));
   const hostRows = $derived.by(() => {
-    const words = home.filter.q.toLowerCase().split(/\s+/).filter(Boolean);
     const key = fleet.hostSort === 'created' ? 'createdAt' : 'updatedAt';
-    const rows: HostRow[] = [
-      ...fleet.local.map((e) => ({ ...e, local: true, hostName: fleet.host })),
-      ...fleet.exercises.map((e) => ({ ...e, local: false, hostName: e.host ?? '?' })),
-    ];
-    return rows
-      .filter((e) => words.every((w) => `${e.name} ${e.topic} ${e.hostName} ${e.summary} ${lessonText(e.lesson)}`.toLowerCase().includes(w)))
+    return hostAll
+      .filter((e) => matches(home.filter, { text: `${e.name} ${e.topic} ${e.hostName} ${e.summary} ${lessonText(e.lesson)}`, tags: e.lesson?.tags ?? [], state: HOST_LEARN[e.state] }))
       .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
   });
   const hostGroups = $derived.by(() => {
@@ -262,32 +331,6 @@
     for (const r of hostRows) m.set(r.local ? '' : r.hostName, [...(m.get(r.local ? '' : r.hostName) ?? []), r]);
     return [...m].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
   });
-  const HOST_STATE = { new: 'not started', attempted: 'in progress', done: 'done' } as const;
-
-  // The sync form. The password field starts empty; an empty password keeps the saved one.
-  let form = $state({ enabled: false, endpoint: '', username: '', password: '', host: '', openUrl: '' });
-  let formNote = $state('');
-  let formBusy = $state(false);
-  $effect(() => {
-    const s = fleet.settings;
-    if (s) form = { enabled: s.enabled, endpoint: s.endpoint ?? '', username: s.username ?? '', password: '', host: s.host ?? '', openUrl: s.openUrl ?? '' };
-  });
-  async function syncDo(what: 'save' | 'test') {
-    formBusy = true; formNote = '';
-    try {
-      if (what === 'save') {
-        const { password, ...rest } = form;
-        await saveSync(password ? form : rest);
-        formNote = 'Saved.';
-        await loadFleet();
-      } else {
-        const r = await testSync();
-        formNote = r.ok ? 'Connected: health and sign-in both work.' : `Failed: ${r.error ?? 'unknown error'}`;
-      }
-    } catch (e) {
-      formNote = `Failed: ${(e as Error)?.message ?? e}`;
-    } finally { formBusy = false; }
-  }
 </script>
 
 {#snippet hostView()}
@@ -312,27 +355,7 @@
       </ul>
     </section>
   {/each}
-  {#if !hostRows.length}<p class="empty">Nothing here yet.</p>{/if}
-{/snippet}
-
-{#snippet syncForm()}
-  <details class="sync">
-    <summary>Cloud sync{fleet.enabled ? ` (on, as ${fleet.host})` : ' (off)'}</summary>
-    <p class="muted">Shares exercise progress between your hosts through your own sync service. The password stays on this server.</p>
-    <form onsubmit={(ev) => { ev.preventDefault(); void syncDo('save'); }}>
-      <label class="wide"><input type="checkbox" bind:checked={form.enabled} /> Sync this host</label>
-      <label>Endpoint<input type="url" bind:value={form.endpoint} placeholder="https://…" /></label>
-      <label>Username<input bind:value={form.username} autocomplete="username" /></label>
-      <label>Password<input type="password" bind:value={form.password} autocomplete="new-password" placeholder={fleet.settings?.passwordSet ? 'saved' : ''} /></label>
-      <label>Host name<input bind:value={form.host} placeholder={fleet.settings?.defaultHost ?? ''} /></label>
-      <label>Open URL<input type="url" bind:value={form.openUrl} placeholder="http://thishost:3457" /></label>
-      <div class="wide acts left">
-        <button type="submit" disabled={formBusy}>Save</button>
-        <button type="button" disabled={formBusy} onclick={() => void syncDo('test')}>Test</button>
-        <span class="muted" role="status">{formNote}{#if !formNote && fleet.settings?.lastPush} Last push {ago(fleet.settings.lastPush.at)}: {fleet.settings.lastPush.ok ? 'ok' : fleet.settings.lastPush.error}{/if}</span>
-      </div>
-    </form>
-  </details>
+  {#if !hostAll.length}<p class="empty">Nothing here yet.</p>{/if}
 {/snippet}
 
 {#snippet open(i: HomeExercise, label: string, cls: string)}
@@ -360,51 +383,47 @@
   </li>
 {/snippet}
 
-<div class="home" bind:this={root}>
-  <main class:wide={!listView}>
+<div class="home" bind:this={root} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
+  <nav aria-label="Learning pages">
+    {#each PAGES as [page, label] (page)}
+      <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
+    {/each}
+  </nav>
+  <main class:wide={home.page === 'roadmaps' || home.page === 'skills' || (home.page === 'exercises' && group === 'host')}>
     <header>
-      <div>
-        <h1 tabindex="-1">Exercises</h1>
-        <p class="purpose">Practise with small graded exercises. Roadmaps track what you know; do one step a day.</p>
-        {#if stats}<div class="muted stats">{stats}</div>{/if}
-      </div>
-      <button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>
+      <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1]}</h1>
+      <button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>
     </header>
 
-    {#if home.error}
+    {#if home.error && (home.page === 'today' || home.page === 'exercises' || home.page === 'progress')}
       <p class="notice bad" role="alert">Could not load the list: {home.error} <button type="button" onclick={() => void loadHome(folder)}>Try again</button></p>
     {/if}
-    {#if home.grader && !home.grader.ok && home.items.length}
+    {#if home.grader && !home.grader.ok && home.items.length && (home.page === 'today' || home.page === 'exercises')}
       <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises complete. <button type="button" onclick={onOpenSettings}>Open setting</button></p>
     {/if}
-    {#if home.partial}
+    {#if home.partial && home.page === 'exercises'}
       <p class="notice">The search stopped early to keep the server responsive. Open a smaller workspace to see the rest.</p>
     {/if}
+    <div class="sr" aria-live="polite">{said}</div>
 
-    {#if home.loaded && !home.error && !home.items.length && home.view !== 'roadmaps' && home.view !== 'skills'}
-      <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
-    {/if}
-
-    <!-- The practice heatmap below is the one day grid on this page, so the strip's own grid is hidden. -->
-    {#if (home.items.length || remote.total) && home.view !== 'roadmaps' && home.view !== 'skills'}<div class="progwrap" class:nodays={listView && !!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>{/if}
-
-    {#if listView && rm.today.data}
+    {#if home.page === 'today'}
+      <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
+      {#if rm.today.data}
       <section class="nextup" aria-label="Do this next">
         <div class="muted">Do this next</div>
         {#if next}
           <div><strong class="big">{nodeName(next.roadmap, next.id)}</strong> <span class="muted">in {roadmapName(next.roadmap)}{next.why ? `, ${whyWords(next.why).join(', ')}` : ''}</span></div>
           {#if nextExercise}<ExerciseRow item={nextExercise} primary />{/if}
-          <button type="button" class:go={!nextExercise} onclick={() => void startNext()}>{nextExercise ? 'See topic on its roadmap' : 'Open topic'}</button>
+          <button type="button" class:go={!nextExercise} onclick={() => void openStep(next)}>{nextExercise ? 'See topic on its roadmap' : 'Open topic'}</button>
           {#if !nextExercise && unstarted}<div class="muted alt">No open exercise for this topic. Or practise one you already have:</div><ExerciseRow item={unstarted} />{/if}
         {:else}
           <p>Nothing suggested yet.</p>
-          <button type="button" onclick={() => setView('roadmaps')}>Open Roadmaps</button>
+          <button type="button" onclick={() => { goPage('roadmaps'); void focusPage(); }}>Open Roadmaps</button>
         {/if}
       </section>
-    {/if}
-
+      {/if}
     <!-- Waits for the suggestion above it, so the page does not jump and the filled button does not move. -->
-    {#if resume && listView && (rm.today.data || rm.today.error) && resume.path !== nextExercise?.path}
+    {#if resume && (rm.today.data || rm.today.error) && resume.path !== nextExercise?.path}
       <section class="card" aria-label="Pick back up">
         <div class="muted">Pick back up</div>
         <div><strong class="big">{titleOf(resume.name)}</strong> <span class="muted">{resume.topic}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
@@ -414,53 +433,37 @@
         {@render open(resume, 'Continue', next ? '' : 'go')}
       </section>
     {/if}
+      <TodayPanel onPick={(s) => void openStep(s)} />
     <!-- The prompt names the suggested roadmap step; with none, the agent picks a weak topic itself. -->
-    {#if listView}<AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />{/if}
-
-    <!-- The view switch is always there, since the skill map needs no sync and no long list; the filters only with many rows. -->
-    <!-- Shown once loaded even with no exercises: roadmaps and the skill map are reachable before the first exercise exists. -->
-    {#if tools || home.items.length || home.loaded}
+    <AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />
+    {:else if home.page === 'exercises'}
+      {#if home.loaded && !home.error && !home.items.length && group !== 'host'}
+      <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
+    {/if}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
-          <button type="button" aria-pressed={home.view === 'topic'} onclick={() => setView('topic')}>By topic</button>
-          <button type="button" aria-pressed={home.view === 'state'} onclick={() => setView('state')}>By state</button>
-          {#if fleet.enabled}<button type="button" aria-pressed={home.view === 'host'} onclick={() => setView('host')}>By host</button>{/if}
-          <button type="button" aria-pressed={home.view === 'skills'} onclick={() => setView('skills')}>Skill map</button>
-          <button type="button" aria-pressed={home.view === 'roadmaps'} onclick={() => setView('roadmaps')}>Roadmaps</button>
+          <button type="button" aria-pressed={group === 'topic'} onclick={() => goPage('exercises', 'topic')}>By topic</button>
+          <button type="button" aria-pressed={group === 'state'} onclick={() => goPage('exercises', 'state')}>By state</button>
+          {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => goPage('exercises', 'host')}>By host</button>{/if}
         </span>
-        {#if tools && home.view !== 'skills' && home.view !== 'roadmaps'}
+        {#if tools}
           <span class="seg" role="group" aria-label="Cards">
             <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} onclick={() => setCardDetail('compact')}>Compact</button>
             <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} onclick={() => setCardDetail('full')}>Full</button>
           </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />
-          <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
-          {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
-        {/if}
-        {#if tools && (home.view === 'topic' || home.view === 'state')}
-          <div class="fwrap"><FilterBar bind:filter={home.filter} tags={tagList} matchCount={shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" /></div>
+          {#if group !== 'host'}
+            <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
+            {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
+          {/if}
+          <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" /></div>
         {/if}
       </div>
-      {#if tools && (home.view === 'topic' || home.view === 'state') && home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
-    {/if}
-    <!-- FilterBar already announces its own "N matches"; this region only speaks for the day pick and row actions. -->
-    <div class="sr" aria-live="polite">{listView && day && !emptyDay ? `${shown.length} ${shown.length === 1 ? 'match' : 'matches'}` : ''} {said}</div>
+      {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
+      {#if group === 'host' ? hostAll.length && !hostRows.length : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
-    {#if listView && activity.data}
-      <section class="activity" aria-label="Practice activity">
-        <div class="head"><h2>Practice, last 12 weeks <InfoTip label="Practice" text="One square per day. The darker the square, the more checks you ran and passed that day. Click a day to list the exercises you practised on it." /></h2></div>
-        <ActivityHeatmap days={activity.data.days} selected={day} onPick={(d) => (day = day === d ? null : d)} />
-        {#if day}<p class="daypill">{#if emptyDay}No practice on {day}. The list below is not limited to that day.{:else}Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day}{/if} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
-        <FocusReport data={activity.data} onTopic={pickTopic} onTag={pickTag} activeTags={home.filter.tags} />
-      </section>
-    {/if}
-
-    {#if home.view === 'roadmaps'}
-      <RoadmapsView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
-    {:else if home.view === 'skills'}
-      <SkillMap />
-    {:else if home.view === 'host' && fleet.enabled}
-      {@render hostView()}
-    {:else if home.view !== 'state'}
+      {#if group === 'host'}
+        {@render hostView()}
+      {:else if group === 'topic'}
       {#if topics.length > 1}
         <div class="head"><h2>Topics ({topics.length})</h2>
           <button type="button" class="small" disabled={filtering} title={filtering ? 'A filter opens every topic with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
@@ -504,7 +507,7 @@
           <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>
         </section>
       {/if}
-    {:else}
+      {:else}
     {#each GROUPS as [key, title] (key)}
       {@const rows = shown.filter((i) => groupOf(i) === key)}
       {#if rows.length}
@@ -522,17 +525,41 @@
       {/if}
     {/each}
     {/if}
-    {#if home.view === 'topic' || home.view === 'state' || (home.view === 'host' && !fleet.enabled)}<ArchivedExercises />{/if}
-    {@render syncForm()}
+      {#if group !== 'host'}<ArchivedExercises />{/if}
+    {:else if home.page === 'roadmaps'}
+      <RoadmapsView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
+    {:else if home.page === 'skills'}
+      <SkillMap />
+    {:else if home.page === 'progress'}
+      {#if home.items.length || remote.total}<div class="progwrap" class:nodays={!!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>
+      {:else if home.loaded && !home.error}<p class="empty">No progress yet. It fills in after you check your first exercise.</p>{/if}
+      {#if activity.data}
+        <section class="activity" aria-label="Practice activity">
+          <div class="head"><h2>Practice, last 12 weeks <InfoTip label="Practice" text="One square per day. The darker the square, the more checks you ran and passed that day. Click a day to list the exercises you practised on it." /></h2></div>
+          <ActivityHeatmap days={activity.data.days} selected={emptyDay} onPick={pickDay} />
+          {#if emptyDay}<p class="daynote" role="status">{pathsOn(emptyDay).size ? `The exercises you practised on ${emptyDay} are no longer in the list.` : `No exercise practised on this host on ${emptyDay}. Practice on another host does not show here.`}</p>{/if}
+          {#if emptyPick}<p class="daynote" role="status">The exercises you practised for {emptyPick} are no longer in the list.</p>{/if}
+          <FocusReport data={activity.data} onTopic={(topic) => pickName(topic, { ...emptyFilter(), q: topic })} onTag={(tag) => pickName(tag, { ...emptyFilter(), tags: [tag] })} />
+        </section>
+      {:else if activity.error}<p class="notice bad" role="alert">Could not load your practice: {activity.error} <button type="button" onclick={() => void activity.load(84)}>Try again</button></p>{/if}
+    {/if}
+    <!-- Hidden, not removed, so half-typed settings survive a look at another page. -->
+    <div hidden={home.page !== 'sync'}><SyncSettings /></div>
   </main>
 </div>
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
 
 <style>
   .home {
+    --menu-h: 40px; scroll-padding-top: calc(var(--menu-h) + 8px);
     --bg: #1e1e1e; --fg: #d0d0d0; --dim: #a0a0a0; --line: #383838; --ctl: #2a2c2e; --edge: #757a80; --hover: #272a2c; --accent: #58a6ff; --warm: #e58520; --bad: #f48771;
     position: relative; height: 100%; overflow: auto; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.5; color-scheme: dark; container-type: inline-size;
   }
+  /* Above the row menus and the graph card, below the narrow roadmap drawer. */
+  nav { position: sticky; top: 0; z-index: 6; display: flex; gap: 4px; align-items: stretch; box-sizing: border-box; height: var(--menu-h); padding: 0 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 0 12px; }
+  nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+  nav .quiet { margin-left: auto; font-size: 12px; } nav button:focus-visible { outline-offset: -2px; }
   main { max-width: 900px; margin: 0 auto; padding: 24px; } main.wide { max-width: 1200px; }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   h1 { font-size: 20px; margin: 0; } h1:focus, h2:focus { outline: none; }
@@ -540,23 +567,18 @@
   .head { display: flex; justify-content: space-between; align-items: flex-end; margin: 22px 0 4px; } .head h2 { margin: 0; } .small { font-size: 12px; padding: 1px 8px; }
   p { margin: 8px 0; } ul { list-style: none; margin: 0; padding: 0; }
   .muted { color: var(--dim); } .big { font-size: 16px; }
-  .purpose { margin: 2px 0 0; color: var(--dim); }
   .nodays :global(.tile.days) { display: none; }
   .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup .go { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
+  .streakline:not(.failed) { min-height: 1.5em; } .daynote { color: var(--dim); }
   .daypill { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
   .card { border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; } .bar label { display: flex; gap: 5px; align-items: center; }
   .bar select { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
-  .bar input::placeholder { color: var(--dim); opacity: 1; }
   .fwrap { flex-basis: 100%; min-width: 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .notice { border: 1px solid var(--line); border-left: 3px solid var(--warm); border-radius: 4px; padding: 8px 10px; } .notice.bad { border-left-color: var(--bad); }
   .empty { text-align: center; padding: 48px 0; color: var(--dim); }
-  .row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 150px 122px; gap: 12px; align-items: center; padding: 7px 6px 7px 9px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
-  .row:hover { background: var(--hover); } .row.here { border-left-color: var(--accent); }
-  .name, .where { min-width: 0; overflow-wrap: anywhere; } .where { font-size: 12px; }
-  .sum { display: block; } .concept { font-size: 12px; color: var(--dim); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
-  .dot { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--edge); border-radius: 50%; font-size: 11px; color: var(--dim); }
+  .concept { font-size: 12px; color: var(--dim); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
   .topicbox { margin-top: 10px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; } .topicbox.here { border-left-color: var(--accent); } .topicbox.won { border-left-color: #3fb950; }
   .thead h2 { display: flex; flex: 1; min-width: 0; margin: 0; font: inherit; color: inherit; text-transform: none; letter-spacing: 0; } .thead { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 4px; } .fold { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; border: 0; background: none; text-align: left; white-space: normal; padding: 2px 6px; }
   .tname { min-width: 0; overflow-wrap: anywhere; } .tname b { font-size: 14px; } .tname small { display: block; color: var(--dim); font-size: 12px; } .chev { color: var(--dim); width: 10px; }
@@ -567,14 +589,10 @@
   .tleads { padding: 0 12px 8px 28px; }
   .tmeta a { color: var(--accent); } .activity { margin-top: 8px; } .activity h2 { display: flex; gap: 6px; align-items: center; }
   .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:not(:first-child) { margin-left: -1px; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }
-  .acts { display: flex; gap: 6px; justify-content: flex-end; }
   button, .btn { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @container (max-width: 640px) { .row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 2px 12px; } .where { grid-column: 2; } .acts { grid-column: 3; grid-row: 1; } .meter { display: none; } }
-  .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); } .hbadge.archived { color: var(--dim); border-style: dashed; }
-  .sync { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 10px; } .sync summary { cursor: pointer; color: var(--dim); }
-  .sync form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 8px; } .sync label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); } .sync .wide { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 8px; }
-  .sync input:not([type=checkbox]) { font: inherit; background: var(--ctl); color: var(--fg); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; } .acts.left { justify-content: flex-start; align-items: center; }
+  @container (max-width: 640px) { .meter { display: none; } nav { padding: 0 8px; gap: 0; } nav button { padding: 0 7px; } }
+  .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); }
 </style>

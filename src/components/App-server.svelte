@@ -390,13 +390,18 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'gmd.panel.grow', label: 'Grow Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH + 40, 80, window.innerHeight * 0.8); } },
     { id: 'gmd.panel.shrink', label: 'Shrink Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH - 40, 80, window.innerHeight * 0.8); } },
   ]);
+  // Listed in the palette and registered for key bindings, while exercises are on.
+  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
+  const EXERCISE_COMMANDS: { id: string; label: string; hint?: string; run: () => void }[] = [
+    { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
+    // The page is set first: the home reads the address when it mounts.
+    ...HOME_PAGES.map(([page, name]) => ({ id: `gmd.exercises.${page}`, label: `Exercises: ${name}`, run: () => { goPage(page); openExercisesHome(); } })),
+    { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
+  ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
     ...COMMANDS,
-    ...(teach.settings['exercises.enabled'] ? [
-      { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
-      { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
-    ] : []),
+    ...(teach.settings['exercises.enabled'] ? EXERCISE_COMMANDS : []),
     ...LSP_KINDS.map((k) => {
       // A never-downloaded server missing from PATH: say how to install it
       // instead of asking for a folder it cannot start in.
@@ -1133,7 +1138,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
-  import { loadHome, winLine } from '../lib/exercises-home.svelte';
+  import { followHistory, goPage, loadHome, pageOfHash, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
@@ -2385,6 +2390,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const at = (file && exerciseDirFor(file)) ?? exerciseDirFor(folder || '.') ?? file ?? (folder || '.');
     void copyExerciseLink(at);
   }
+  // Closing the home drops its page from the address, or a reload would open it again.
+  let hadHome = false;
+  $effect(() => {
+    const has = groups.some((g) => g.tabs.some((t) => t.kind === 'exercises'));
+    if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    hadHome = has;
+  });
   function openExercisesHome() {
     const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
     const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);
@@ -2392,6 +2404,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     g.activePath = EXERCISES_TAB;
     activeGroupId = g.id;
   }
+  $effect(() => followHistory(openExercisesHome));
   // A deleted exercise takes its tabs with it. An unsaved one stays, unless
   // this window is where the delete was confirmed.
   function closeTabsUnder(dirs: string[], force: boolean) {
@@ -2409,15 +2422,17 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     if (homeLinked || !teach.settings['exercises.enabled']) return;
     homeLinked = true;
-    registerCommands([
-      { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: openExercisesHome },
-      { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: copyCurrentExerciseLink },
-    ]);
+    registerCommands(EXERCISE_COMMANDS);
     void sessionReady.then(() => {
       const q = new URLSearchParams(location.search);
-      // A cold #skill= or #roadmap= link lands on the home; ExercisesHome picks the sub-tab.
+      // A cold #skill=, #roadmap= or #view=<page> link lands on the home, which picks the page.
+      // #view= stays in the address, so on a reload with the home already open it does nothing.
       if (q.get('view') !== 'exercises') {
-        if (/[#&](skill|roadmap)=/.test(location.hash)) openExercisesHome();
+        const hasHome = groups.some((g) => g.tabs.some((t) => t.kind === 'exercises'));
+        // A reload keeps the tab the reader was in, whatever page the home left in the address.
+        const reloaded = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+        const deep = /[#&](skill|roadmap)=/.test(location.hash);
+        if (pageOfHash(location.hash) && (!hasHome || (deep && !reloaded))) openExercisesHome();
         return;
       }
       q.delete('view');

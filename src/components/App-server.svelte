@@ -771,6 +771,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     try {
       const r = await fetch(`/api/git/refs?repo=${encodeURIComponent(repo)}`);
       const d = await r.json();
+      if (qoRefRepo !== repo) return;
       if (!r.ok) { qoError = d.error ?? `HTTP ${r.status}`; return; }
       qoRefs = d.details ?? [];
       qoRefHead = d.head ?? '';
@@ -1956,12 +1957,15 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   const POLL_MS = 3000;
   let lastGitStatus = '';
   let lastGitRepo = '';
+  // A slow answer for the repository just left must not replace the baseline of
+  // the one now open: the next real change there would then go unnoticed.
   async function pollGit() {
     const repo = gitBlocked ? '' : gitAnchor;
     if (!repo) { lastGitStatus = ''; lastGitRepo = ''; return; }
     try {
       const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
       const text = r.ok ? await r.text() : `HTTP ${r.status}`;
+      if (repo !== (gitBlocked ? '' : gitAnchor)) return;
       // A repository switch already refreshes everything on its own; the
       // first answer for a repository is a baseline, not a change.
       const changed = repo === lastGitRepo && lastGitStatus !== '' && text !== lastGitStatus;

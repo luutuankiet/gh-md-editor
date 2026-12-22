@@ -140,9 +140,11 @@ try {
   if (rgPath && await ensureExec(rgPath)) rgBin = rgPath;
 } catch { /* no prebuilt for this platform — fall back below */ }
 if (!rgBin && onPath('rg')) rgBin = 'rg';
-import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, existsSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { accessSync, existsSync, constants as fsConstants, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
+import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -353,8 +355,8 @@ async function apiTree(res, params) {
   );
   // ws= is the open workspace. Older clients omit it and keep the old answer.
   const wsAbs = params.has('ws') ? resolveSafe(params.get('ws') || '.') : null;
-  const bounded = wsAbs && (abs === wsAbs || abs.startsWith(wsAbs + path.sep)) && wsIgnoredByParent(wsAbs);
-  const ignored = ignoredNames(abs, out, bounded ? path.dirname(wsAbs) : '');
+  const bounded = wsAbs && (abs === wsAbs || abs.startsWith(wsAbs + path.sep)) && await wsIgnoredByParent(wsAbs);
+  const ignored = await ignoredNames(abs, out, bounded ? path.dirname(wsAbs) : '');
   for (const e of out) if (ignored.has(e.name)) e.ignored = true;
   sendJson(res, 200, { entries: out });
 }
@@ -365,11 +367,11 @@ async function apiTree(res, params) {
 // a work tree) are both silent no-ops — a folder outside any repo simply has
 // nothing to dim. `ceiling` stops git looking for a repository above it, so
 // an enclosing repo's rules cannot reach below it (wsIgnoredByParent).
-function ignoredNames(dir, entries, ceiling) {
+async function ignoredNames(dir, entries, ceiling) {
   const set = new Set();
   if (!entries.length) return set;
   const input = entries.map((e) => e.name).join('\0') + '\0';
-  const r = git(['check-ignore', '--stdin', '-z'], dir, input, ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : undefined);
+  const r = await git(['check-ignore', '--stdin', '-z'], dir, input, ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : undefined);
   if (r.code !== 0) return set;
   for (const name of r.out.split('\0')) if (name) set.add(name);
   return set;
@@ -387,13 +389,15 @@ function ignoredNames(dir, entries, ceiling) {
 // false and behaves exactly as before. Cached briefly: the tree asks on every
 // listing.
 const wsIgnoredCache = new Map(); // wsAbs → {at, v}
-function wsIgnoredByParent(wsAbs) {
+async function wsIgnoredByParent(wsAbs) {
   if (!wsAbs) return false;
   const hit = wsIgnoredCache.get(wsAbs);
   if (hit && Date.now() - hit.at < 10_000) return hit.v;
   const up = path.dirname(wsAbs);
   // Exit 0 is ignored; 1 is not; 128 is "not inside a work tree".
-  const v = up !== wsAbs && git(['check-ignore', '-q', '--', path.basename(wsAbs)], up).code === 0;
+  // Cached as a promise so a burst of listings shares one probe, and run
+  // outside gitReader so one client leaving cannot answer for the others.
+  const v = up !== wsAbs && gitReader.exit(() => git(['check-ignore', '-q', '--', path.basename(wsAbs)], up)).then((r) => r.code === 0);
   wsIgnoredCache.set(wsAbs, { at: Date.now(), v });
   return v;
 }
@@ -442,6 +446,40 @@ async function apiBrowse(res, params) {
   sendJson(res, 200, { path: abs, parent: parent === abs ? null : parent, sep: path.sep, entries: out });
 }
 
+const FILE_CHUNK = 256 * 1024;
+
+// The first `size` bytes of an open file, one chunk in memory at a time.
+async function* fileChunks(fh, size) {
+  for (let at = 0; at < size;) {
+    const buf = Buffer.allocUnsafe(Math.min(FILE_CHUNK, size - at));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+    if (!bytesRead) return; // the file shrank
+    at += bytesRead;
+    yield buf.subarray(0, bytesRead);
+  }
+}
+
+// Send an open file as the body. The caller owns the handle. A file that shrank
+// cannot fill its content-length, so the connection is cut: the client sees a
+// failed download instead of waiting for bytes that never come.
+async function sendFileBody(res, fh, size) {
+  const body = async function* () {
+    let sent = 0;
+    for await (const chunk of fileChunks(fh, size)) { sent += chunk.length; yield chunk; }
+    if (sent < size) throw new Error('file shrank while it was being sent');
+  };
+  await pipeline(body, res).catch(() => { res.destroy(); });
+}
+
+// The same JSON sendJson would write for {content, mtimeMs, size}, in pieces.
+async function* fileJson(fh, st) {
+  const decoder = new StringDecoder('utf8');
+  const escaped = (s) => JSON.stringify(s).slice(1, -1);
+  yield '{"content":"';
+  for await (const chunk of fileChunks(fh, st.size)) yield escaped(decoder.write(chunk));
+  yield `${escaped(decoder.end())}","mtimeMs":${st.mtimeMs},"size":${st.size}}`;
+}
+
 async function apiFileGet(res, params) {
   const abs = resolveSafe(params.get('path'));
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
@@ -453,6 +491,18 @@ async function apiFileGet(res, params) {
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
   if (st.size > MAX_FILE) return sendJson(res, 413, { error: `file too large (${st.size} bytes, cap ${MAX_FILE})`, size: st.size });
+  if (st.size > FILE_CHUNK) {
+    const fh = await fs.open(abs, 'r');
+    try {
+      const head = Buffer.alloc(8192);
+      await fh.read(head, 0, head.length, 0);
+      if (looksBinary(head)) return sendJson(res, 200, { binary: true, size: st.size, mtimeMs: st.mtimeMs });
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      await pipeline(fileJson(fh, st), res).catch(() => { res.destroy(); });
+    } finally { await fh.close(); }
+    return;
+  }
+  // Read whole: small, and a /proc file reports size 0 but has content.
   const buf = await fs.readFile(abs);
   if (looksBinary(buf)) return sendJson(res, 200, { binary: true, size: st.size, mtimeMs: st.mtimeMs });
   sendJson(res, 200, { content: buf.toString('utf8'), mtimeMs: st.mtimeMs, size: st.size });
@@ -473,24 +523,20 @@ async function apiFileStream(res, params) {
     return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
-  const head = Buffer.alloc(Math.min(st.size, 8192));
   const fh = await fs.open(abs, 'r');
-  try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
-  if (looksBinary(head)) return sendJson(res, 415, { error: 'binary file', binary: true, size: st.size });
-  res.writeHead(200, {
-    'content-type': 'text/plain; charset=utf-8',
-    'content-length': String(st.size),
-    'x-content-type-options': 'nosniff',
-    'x-mtime-ms': String(st.mtimeMs),
-    'cache-control': 'no-store',
-  });
-  await new Promise((resolve) => {
-    const s = createReadStream(abs, { highWaterMark: 1 << 20 });
-    s.on('error', () => { res.destroy(); resolve(); });
-    res.on('close', () => { s.destroy(); resolve(); });
-    s.on('end', resolve);
-    s.pipe(res);
-  });
+  try {
+    const head = Buffer.alloc(Math.min(st.size, 8192));
+    await fh.read(head, 0, head.length, 0);
+    if (looksBinary(head)) return sendJson(res, 415, { error: 'binary file', binary: true, size: st.size });
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-length': String(st.size),
+      'x-content-type-options': 'nosniff',
+      'x-mtime-ms': String(st.mtimeMs),
+      'cache-control': 'no-store',
+    });
+    await sendFileBody(res, fh, st.size);
+  } finally { await fh.close(); }
 }
 
 // Raw bytes with their real content type, so an <img> or <iframe> can show a
@@ -525,6 +571,7 @@ async function apiRaw(req, res, params) {
     return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
+  const fh = req.method === 'HEAD' ? null : await fs.open(abs, 'r');
   res.writeHead(200, {
     'content-type': type,
     'content-length': String(st.size),
@@ -535,13 +582,8 @@ async function apiRaw(req, res, params) {
     // re-rendered file from ever being answered out of the browser cache.
     'cache-control': 'no-store',
   });
-  if (req.method === 'HEAD') return res.end();
-  await new Promise((resolve) => {
-    const s = createReadStream(abs);
-    s.on('error', () => { res.destroy(); resolve(); });
-    s.on('end', resolve);
-    s.pipe(res);
-  });
+  if (!fh) return res.end();
+  try { await sendFileBody(res, fh, st.size); } finally { await fh.close(); }
 }
 
 // Copy-as-context: walk a file or directory and wrap every text file in
@@ -608,7 +650,11 @@ async function apiContext(res, params) {
 // directory-entry swap at all — a bind-mounted file, a target on another
 // filesystem — and there the destination inode has to survive the write, so
 // its bytes are overwritten in place instead.
+// The user settings file holds secrets, so every write leaves it owner-only.
 async function commitTemp(tmp, abs) {
+  const settings = userSettingsFile();
+  const secret = [settings, await fs.realpath(settings).catch(() => settings)].includes(abs);
+  if (secret) await fs.chmod(tmp, 0o600);
   // A symlinked destination is a pointer, and rename() replaces the pointer
   // rather than the bytes behind it: the edit lands on a path the user never
   // opened and the link is gone. Every writer publishes through here, so
@@ -622,6 +668,7 @@ async function commitTemp(tmp, abs) {
     if (!['EBUSY', 'EPERM', 'EXDEV'].includes(e?.code)) throw e;
   }
   await fs.copyFile(tmp, abs);
+  if (secret) await fs.chmod(abs, 0o600).catch(() => {});
   await fs.rm(tmp, { force: true }).catch(() => {});
 }
 
@@ -852,18 +899,14 @@ async function apiDownload(res, params) {
   // Zipping a lone file would only make the user unpack it again.
   if (targets.length === 1 && targets[0].st.isFile()) {
     const { abs, st, name } = targets[0];
+    const fh = await fs.open(abs, 'r');
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
       'content-length': String(st.size),
       'content-disposition': contentDisposition(name),
       'cache-control': 'no-store',
     });
-    await new Promise((resolve) => {
-      const s = createReadStream(abs);
-      s.on('error', () => { res.destroy(); resolve(); });
-      s.on('end', resolve);
-      s.pipe(res);
-    });
+    try { await sendFileBody(res, fh, st.size); } finally { await fh.close(); }
     return;
   }
 
@@ -983,16 +1026,17 @@ const fileListCache = new Map(); // baseAbs (+ '\0ignored') → {at, files, trun
 // too (tmp/ holding an agent's work is exactly what gets opened as a
 // workspace). Git rules are lifted as in search with ignored=1, and the same
 // heavy folders stay out so it costs about what the plain listing does.
-function listFiles(baseAbs, withIgnored = false) {
+async function listFiles(baseAbs, withIgnored = false) {
   const key = withIgnored ? baseAbs + '\0ignored' : baseAbs;
   const hit = fileListCache.get(key);
-  if (hit && Date.now() - hit.at < FILELIST_TTL) return Promise.resolve(hit);
+  if (hit && Date.now() - hit.at < FILELIST_TTL) return hit;
+  const ownRules = await wsIgnoredByParent(baseAbs);
   return new Promise((resolve) => {
     // --follow: a symlinked directory is part of the workspace the same way
     // the explorer now treats it as one, so quick open must see through it.
     const args = ['--files', '--follow'];
     // The workspace root is the ignore boundary (wsIgnoredByParent).
-    if (wsIgnoredByParent(baseAbs)) args.push('--no-ignore-parent');
+    if (ownRules) args.push('--no-ignore-parent');
     if (withIgnored) {
       args.push('--no-ignore-vcs');
       for (const d of IGNORED_HEAVY_DIRS) args.push('--glob', `!**/${d}/**`);
@@ -1533,24 +1577,24 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/raw' && (req.method === 'GET' || req.method === 'HEAD')) return await apiRaw(req, res, url.searchParams);
     if (url.pathname === '/api/exists' && req.method === 'GET') return await apiExists(res, url.searchParams);
     if (url.pathname === '/api/upload' && req.method === 'POST') return await apiUpload(req, res);
-    if (url.pathname === '/api/search' && req.method === 'GET') return apiSearch(req, res, url.searchParams);
+    if (url.pathname === '/api/search' && req.method === 'GET') return await apiSearch(req, res, url.searchParams);
     if (url.pathname === '/api/replace' && req.method === 'POST') return await apiReplace(req, res);
     if (url.pathname === '/api/edit-lines' && req.method === 'POST') return await apiEditLines(req, res);
-    if (url.pathname === '/api/defs' && req.method === 'GET') return apiDefs(req, res, url.searchParams);
+    if (url.pathname === '/api/defs' && req.method === 'GET') return await apiDefs(req, res, url.searchParams);
     if (url.pathname === '/api/resolveimport' && req.method === 'GET') return await apiResolveImport(res, url.searchParams);
     if (url.pathname === '/api/context' && req.method === 'GET') return await apiContext(res, url.searchParams);
     if (url.pathname === '/api/download' && req.method === 'GET') return await apiDownload(res, url.searchParams);
-    if (url.pathname === '/api/git/repos' && req.method === 'GET') return await apiGitRepos(res, url.searchParams);
-    if (url.pathname === '/api/git/status' && req.method === 'GET') return await apiGitStatus(res, url.searchParams);
-    if (url.pathname === '/api/git/diff' && req.method === 'GET') return await apiGitDiff(res, url.searchParams);
+    if (url.pathname === '/api/git/repos' && req.method === 'GET') return await gitReader.run(res, () => apiGitRepos(res, url.searchParams));
+    if (url.pathname === '/api/git/status' && req.method === 'GET') return await gitReader.run(res, () => apiGitStatus(res, url.searchParams));
+    if (url.pathname === '/api/git/diff' && req.method === 'GET') return await gitReader.run(res, () => apiGitDiff(res, url.searchParams));
     if (url.pathname === '/api/diff/compare' && req.method === 'POST') return await apiDiffCompare(req, res);
     if (url.pathname === '/api/diff/apply' && req.method === 'POST') return await apiDiffApply(req, res);
-    if (url.pathname === '/api/git/refs' && req.method === 'GET') return await apiGitRefs(res, url.searchParams);
-    if (url.pathname === '/api/git/log' && req.method === 'GET') return await apiGitLog(res, url.searchParams);
-    if (url.pathname === '/api/git/commit' && req.method === 'GET') return await apiGitCommit(res, url.searchParams);
-    if (url.pathname === '/api/git/compare' && req.method === 'GET') return await apiGitCompare(res, url.searchParams);
-    if (url.pathname === '/api/git/show' && req.method === 'GET') return await apiGitShow(res, url.searchParams);
-    if (url.pathname === '/api/git/blame' && req.method === 'GET') return await apiGitBlame(res, url.searchParams);
+    if (url.pathname === '/api/git/refs' && req.method === 'GET') return await gitReader.run(res, () => apiGitRefs(res, url.searchParams));
+    if (url.pathname === '/api/git/log' && req.method === 'GET') return await gitReader.run(res, () => apiGitLog(res, url.searchParams));
+    if (url.pathname === '/api/git/commit' && req.method === 'GET') return await gitReader.run(res, () => apiGitCommit(res, url.searchParams));
+    if (url.pathname === '/api/git/compare' && req.method === 'GET') return await gitReader.run(res, () => apiGitCompare(res, url.searchParams));
+    if (url.pathname === '/api/git/show' && req.method === 'GET') return await gitReader.run(res, () => apiGitShow(res, url.searchParams));
+    if (url.pathname === '/api/git/blame' && req.method === 'GET') return await gitReader.run(res, () => apiGitBlame(res, url.searchParams));
     if (url.pathname === '/api/git/action' && req.method === 'POST') return await apiGitAction(req, res);
     if (url.pathname === '/api/terminals' && req.method === 'GET') {
       // Chat terminals live in their own namespace so the Terminal tab never lists them.
@@ -1780,7 +1824,7 @@ const JINJA_DEF = /\{%-?\s*(?:macro|test|materialization)\s/;
 
 // Buffered rather than streamed like /api/search: the cap is 50 lines, and the
 // caller is a click that has to decide between jumping and showing a list.
-function apiDefs(req, res, params) {
+async function apiDefs(req, res, params) {
   const name = params.get('name') ?? '';
   // Anything that is not a bare identifier came from a mis-click, and would be
   // spliced straight into a regex below.
@@ -1788,6 +1832,8 @@ function apiDefs(req, res, params) {
   const dir = resolveSafe(params.get('path') ?? '.');
   if (dir === null) return sendJson(res, 400, { error: 'path escapes root' });
 
+  const ownRules = await wsIgnoredByParent(dir);
+  if (res.destroyed) return; // the 'close' handler below would come too late
   const rg = spawn(rgBin || 'rg', [
     '--json',
     '--no-messages',
@@ -1799,7 +1845,7 @@ function apiDefs(req, res, params) {
     '--max-count', '4',
     '--max-columns', '400',
     // The workspace root is the ignore boundary (wsIgnoredByParent).
-    ...(wsIgnoredByParent(dir) ? ['--no-ignore-parent'] : []),
+    ...(ownRules ? ['--no-ignore-parent'] : []),
     '-e', definitionPattern(name),
     '--', dir || '.',
   ], { cwd: ROOT });
@@ -1970,7 +2016,7 @@ async function apiResolveImport(res, params) {
   return sendJson(res, 200, { path: null });
 }
 
-function apiSearch(req, res, params) {
+async function apiSearch(req, res, params) {
   const query = params.get('q') ?? '';
   if (!query) return sendJson(res, 400, { error: 'empty query' });
   const dir = resolveSafe(params.get('path') ?? '.');
@@ -2020,12 +2066,13 @@ function apiSearch(req, res, params) {
   args.push('--glob', '!**/.git/**', '--glob', '!.git');
   // The workspace root is the ignore boundary (wsIgnoredByParent): a folder the
   // enclosing repo ignores is searched by its own rules only.
-  if (wsIgnoredByParent(dir)) args.push('--no-ignore-parent');
+  if (await wsIgnoredByParent(dir)) args.push('--no-ignore-parent');
   // rg anchors a glob with a slash at its working directory, so it runs inside
   // the searched folder: Airflow/dags then means that folder of the workspace,
   // as in VS Code, rather than a path from the server root that never matches.
   args.push('--', query, '.');
 
+  if (res.destroyed) return; // left during the await: 'close' has already fired
   const rg = spawn(rgBin || 'rg', args, { cwd: dir });
 
   res.writeHead(200, {
@@ -2393,45 +2440,104 @@ async function apiEditLines(req, res) {
 const GIT_MAX = 16 * 1024 * 1024;
 const GIT_SKIP = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', '__pycache__']);
 
+// The response a git read is being run for, so git() can stop the process when
+// that client goes away. Set only for GET /api/git/*: a write always finishes.
+const gitReader = new AsyncLocalStorage();
+
+// Resolves, never rejects, for anything git or the OS says: {code, out, err}.
+// Async so a slow status or log holds up nobody else. `over` marks output past
+// GIT_MAX. Always await it: a forgotten one raises no error, the caller just
+// sees `code` as undefined.
 function git(args, cwd, input, env) {
-  // --no-pager matters even for plumbing: a configured pager would otherwise
-  // swallow stdout the moment someone sets core.pager globally.
-  const r = spawnSync('git', ['--no-pager', ...args], {
-    cwd, encoding: 'utf8', maxBuffer: GIT_MAX, input, env: env ? { ...process.env, ...env } : undefined,
+  const res = gitReader.getStore();
+  if (res?.destroyed) return Promise.resolve({ code: -1, out: '', err: 'client disconnected' });
+  // status and diff take index.lock just to save refreshed file times. Running
+  // beside a stage or commit, that would make the write fail. gitStatus lifts
+  // this when no write is waiting.
+  const noLock = args[0] === 'status' || args[0] === 'diff' ? { GIT_OPTIONAL_LOCKS: '0' } : null;
+  return new Promise((resolve, reject) => {
+    const failed = (e) => ({ code: -1, out: '', err: e.code === 'ENOENT' ? 'git not found on PATH' : `spawnSync git ${e.code}` });
+    let p;
+    try {
+      // --no-pager matters even for plumbing: a configured pager would otherwise
+      // swallow stdout the moment someone sets core.pager globally.
+      p = spawn('git', ['--no-pager', ...args], { cwd, env: { ...process.env, ...noLock, ...env } });
+    } catch (e) {
+      // Some spawn errors (ENOTDIR, E2BIG) are thrown rather than emitted.
+      if (e.syscall?.startsWith('spawn')) return resolve(failed(e));
+      return reject(e);
+    }
+    // Out of file handles, node gives a child with no streams and emits the
+    // error later. Unheard, that error would stop the server.
+    if (!p.stdout) return p.on('error', (e) => resolve(failed(e)));
+    const out = [];
+    const err = [];
+    let over = false;
+    let exited = null; // the timer that ends the wait for a hook's leftovers
+    const collect = (stream, into) => {
+      let size = 0;
+      stream.on('data', (d) => {
+        size += d.length;
+        exited?.refresh();
+        if (size > GIT_MAX) { over = true; p.kill(); } else into.push(d);
+      });
+    };
+    collect(p.stdout, out);
+    collect(p.stderr, err);
+    const stop = () => p.kill();
+    res?.once('close', stop);
+    const done = (r) => { res?.off('close', stop); resolve(r); };
+    p.on('error', (e) => done(failed(e)));
+    const finish = (code) => {
+      clearTimeout(exited);
+      if (over) return done({ ...failed({ code: 'ENOBUFS' }), over });
+      done({ code: code ?? -1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() });
+    };
+    p.on('close', finish);
+    // A hook may start a program that keeps running and holds git's output open,
+    // so 'close' would not come until that program ends. git itself is done.
+    if (args[0] === 'commit' || args[0] === 'checkout') {
+      p.on('exit', (code) => { exited = setTimeout(finish, 1000, code); });
+    }
+    // git may exit without reading its input; its exit code says why.
+    p.stdin.on('error', () => {});
+    p.stdin.end(input);
   });
-  if (r.error) {
-    const msg = r.error.code === 'ENOENT' ? 'git not found on PATH' : String(r.error.message ?? r.error);
-    return { code: -1, out: '', err: msg };
-  }
-  return { code: r.status ?? -1, out: r.stdout ?? '', err: (r.stderr ?? '').trim() };
 }
 
-// Blame is the one git call here that is routinely slow — a long-lived file
-// with a deep history takes on the order of a second — so it is the one that
-// cannot use the helper above: a spawnSync would hold the event loop for that
-// whole second and stall every other request the window has in flight.
-function gitAsync(args, cwd) {
-  return new Promise((resolve) => {
-    const p = spawn('git', ['--no-pager', ...args], { cwd });
-    let out = '';
-    let err = '';
-    let over = false;
-    p.stdout.setEncoding('utf8');
-    p.stderr.setEncoding('utf8');
-    p.stdout.on('data', (d) => {
-      if (over) return;
-      if (out.length + d.length > GIT_MAX) { over = true; p.kill(); return; }
-      out += d;
-    });
-    p.stderr.on('data', (d) => { err += d; });
-    p.on('error', (e) => {
-      resolve({ code: -1, out: '', err: e.code === 'ENOENT' ? 'git not found on PATH' : String(e.message ?? e) });
-    });
-    p.on('close', (code) => {
-      if (over) return resolve({ code: -1, out: '', err: 'blame output too large' });
-      resolve({ code: code ?? -1, out, err: err.trim() });
-    });
+// Writes to one repository run one at a time, in the order they arrived, since
+// two at once would collide on index.lock. Reads do not queue. The key is the
+// common git dir, so linked worktrees and subfolders share one queue. Fetch and
+// push stay out: they never touch the index and can take minutes. With
+// `ifBusy`, a call that would have to wait runs that instead, at once.
+const gitQueues = new Map(); // git dir → the last write queued
+let gitKeyTurn = Promise.resolve();
+async function gitExclusive(abs, fn, ifBusy) {
+  // Looked up in turn as well, or a slow lookup would let a later write pass.
+  const lookup = gitKeyTurn.then(async () => {
+    const r = await git(['rev-parse', '--git-common-dir'], abs);
+    const key = r.code === 0 ? path.resolve(abs, r.out.trim()) : abs;
+    return fs.realpath(key).catch(() => key);
   });
+  const started = lookup.then((key) => {
+    if (ifBusy && gitQueues.has(key)) return { run: ifBusy() };
+    const run = (gitQueues.get(key) ?? Promise.resolve()).then(fn);
+    const settled = run.then(() => {}, () => {});
+    gitQueues.set(key, settled);
+    settled.then(() => { if (gitQueues.get(key) === settled) gitQueues.delete(key); });
+    return { run };
+  });
+  gitKeyTurn = started.then(() => {}, () => {});
+  return (await started).run;
+}
+
+// Status takes a turn in the queue when it is free, so git can save the file
+// times it refreshed. Unsaved, every later status reads each touched file again.
+// Behind a write it must not wait (a pull can hold the queue for two minutes),
+// so then it runs beside it and saves nothing.
+function gitStatus(abs) {
+  const status = (env) => git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs, undefined, env);
+  return gitExclusive(abs, () => status({ GIT_OPTIONAL_LOCKS: process.env.GIT_OPTIONAL_LOCKS ?? '1' }), () => status());
 }
 
 // Git commands that may wait on something other than the disk: the network
@@ -2441,22 +2547,32 @@ function gitAsync(args, cwd) {
 // keeps the message git prepared, a new session so ssh has no terminal to read
 // a passphrase or host key answer from, and BatchMode when no ssh command is
 // configured. A credential helper or ssh agent still works, since neither
-// prompts. Async because a push can take seconds, and a spawnSync would stall
-// every other request for that long. The timeout is the backstop for whatever
-// still finds a way to wait.
-function gitRun(args, cwd, timeoutMs = 120_000) {
+// prompts. The timeout is the backstop for whatever still finds a way to wait.
+// It stops the whole process group: a pull's own fetch or ssh child would hold
+// the output open, so 'close' would never come and the write queue would stay
+// shut. SIGTERM goes first so git removes its lock files.
+async function gitRun(args, cwd, timeoutMs = 120_000) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' };
-  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH && git(['config', 'core.sshCommand'], cwd).code !== 0) {
+  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH && (await git(['config', 'core.sshCommand'], cwd)).code !== 0) {
     env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
   }
   return new Promise((resolve) => {
     const p = spawn('git', ['--no-pager', ...args], {
       cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32',
     });
+    if (!p.stdout) return p.on('error', (e) => resolve({ code: -1, out: '', err: String(e.message ?? e) })); // see git()
     let out = '';
     let err = '';
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, timeoutMs);
+    const signal = (name) => {
+      try { if (process.platform === 'win32') p.kill(name); else process.kill(-p.pid, name); } catch {}
+    };
+    const stopped = () => resolve({ code: -1, out, err: `git ${args[0]} gave no answer in ${timeoutMs / 1000} s and was stopped` });
+    let timer = setTimeout(() => {
+      timedOut = true;
+      signal('SIGTERM');
+      timer = setTimeout(() => { signal('SIGKILL'); stopped(); }, 3000);
+    }, timeoutMs);
     p.stdout.setEncoding('utf8');
     p.stderr.setEncoding('utf8');
     p.stdout.on('data', (d) => { if (out.length < GIT_MAX) out += d; });
@@ -2467,7 +2583,7 @@ function gitRun(args, cwd, timeoutMs = 120_000) {
     });
     p.on('close', (code) => {
       clearTimeout(timer);
-      if (timedOut) return resolve({ code: -1, out, err: `git ${args[0]} gave no answer in ${timeoutMs / 1000} s and was stopped` });
+      if (timedOut) return stopped();
       resolve({ code: code ?? -1, out, err: err.trim() });
     });
   });
@@ -2491,17 +2607,17 @@ function gitError(r) {
 // --git-path is asked rather than assuming .git/, so a worktree or a submodule
 // answers correctly.
 async function gitOperation(abs) {
-  const gitPath = (name) => {
-    const r = git(['rev-parse', '--git-path', name], abs);
+  const gitPath = async (name) => {
+    const r = await git(['rev-parse', '--git-path', name], abs);
     const rel = r.code === 0 ? r.out.trim() : '';
     return rel ? path.resolve(abs, rel) : null;
   };
   const exists = async (name) => {
-    const p = gitPath(name);
+    const p = await gitPath(name);
     return p ? fs.stat(p).then(() => true, () => false) : false;
   };
   const read = async (name) => {
-    const p = gitPath(name);
+    const p = await gitPath(name);
     return p ? (await fs.readFile(p, 'utf8').catch(() => '')).trim() : '';
   };
   if (await exists('rebase-merge')) {
@@ -2710,10 +2826,10 @@ async function findWorktreeOwner(wtAbs, name, staleOwner) {
 
 // `worktree list --porcelain` from the owner: the authoritative roster of a
 // repository's worktrees, including ones that live nowhere near the workspace.
-function listWorktrees(ownerAbs) {
+async function listWorktrees(ownerAbs) {
   // `-z` because a path is bytes rather than a line: without it git cannot
   // represent a checkout whose directory name contains a newline, and says so.
-  const r = git(['worktree', 'list', '--porcelain', '-z'], ownerAbs);
+  const r = await git(['worktree', 'list', '--porcelain', '-z'], ownerAbs);
   if (r.code !== 0) return [];
   const out = [];
   let cur = null;
@@ -2902,41 +3018,41 @@ function buildPatch(relPath, hunk, sel, reverse) {
   return `--- a/${relPath}\n+++ b/${relPath}\n${header}\n${body.join('\n')}\n`;
 }
 
-function rawDiff(repoAbs, rel, staged, untracked, base, head, from) {
+async function rawDiff(repoAbs, rel, staged, untracked, base, head, from) {
   const common = ['--no-color', '--no-ext-diff', '-U3'];
   // An untracked file has nothing to diff against, so compare it to /dev/null
   // rather than synthesising a hunk by hand — this also gets binary detection
   // and the missing-trailing-newline marker for free. It exits 1 by design.
   // This wins over `base` on purpose: a file absent from the base tree has
   // the same whole-file-add shape whichever view asked for it.
-  if (untracked) return git(['diff', '--no-index', ...common, '--', '/dev/null', rel], repoAbs);
+  if (untracked) return await git(['diff', '--no-index', ...common, '--', '/dev/null', rel], repoAbs);
   // Both sides pinned: the working tree is out of the picture entirely, which
   // is why every mutation refuses this shape (nothing on disk to patch).
   // `from` is the old path of a rename the compare view detected: both paths
   // go in the pathspec and -M pairs them, so the hunks are the edit made on
   // top of the move rather than a whole-file delete plus a whole-file add.
   const paths = from && from !== rel ? ['-M', '--', from, rel] : ['--', rel];
-  if (base && head) return git(['diff', ...common, base, head, ...paths], repoAbs);
+  if (base && head) return await git(['diff', ...common, base, head, ...paths], repoAbs);
   // A base ref pins the old side to that commit's tree instead of the index:
   // exactly what the tree-compare view shows.
-  if (base) return git(['diff', ...common, base, ...paths], repoAbs);
-  return git(['diff', ...common, ...(staged ? ['--cached'] : []), '--', rel], repoAbs);
+  if (base) return await git(['diff', ...common, base, ...paths], repoAbs);
+  return await git(['diff', ...common, ...(staged ? ['--cached'] : []), '--', rel], repoAbs);
 }
 
 // A ref is trusted only after git itself confirms it names a commit. The
 // leading-dash rejection is not redundant with --end-of-options: the resolved
 // ref is later spliced into OTHER argv positions (`git diff <ref>`) where a
 // dash-shaped name could read as a flag.
-function resolveRef(repoAbs, ref) {
+async function resolveRef(repoAbs, ref) {
   if (typeof ref !== 'string' || !ref || ref.startsWith('-')) return null;
-  const r = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], repoAbs);
+  const r = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], repoAbs);
   if (r.code === 0) return r.out.trim();
   // A commit with no parent has nothing to diff against, so the graph sends
   // git's own empty tree as the base. That object peels to a tree and never to
   // a commit, which turned every first-commit diff into an unknown ref. Every
   // consumer of this function feeds the result to `git diff` or `git show`,
   // both of which take a tree-ish, so accepting one costs nothing.
-  const t = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{tree}`], repoAbs);
+  const t = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{tree}`], repoAbs);
   return t.code === 0 ? t.out.trim() : null;
 }
 
@@ -2971,7 +3087,7 @@ async function apiGitLog(res, params) {
   const filtered = !!(grep || author || pathspec);
   const SEP = '\x1f';
   const FORMAT = `--format=%H${SEP}%P${SEP}%an${SEP}%ad${SEP}%D${SEP}%s`;
-  const r = git(
+  const r = await git(
     [
       'log',
       '--all',
@@ -2993,7 +3109,7 @@ async function apiGitLog(res, params) {
     abs,
   );
   // A path outside the repository is the user's typo, not a server fault.
-  if (r.code !== 0 && filtered && git(['rev-parse', '--verify', '-q', 'HEAD'], abs).code === 0) {
+  if (r.code !== 0 && filtered && (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code === 0) {
     return sendJson(res, 400, { error: (r.err || 'git log failed').trim() });
   }
   // An empty repository is not an error — it is a graph with nothing in it.
@@ -3002,10 +3118,10 @@ async function apiGitLog(res, params) {
     // git log's exit code, and telling a user their history is empty when they
     // are simply pointed at the wrong folder sends them looking for the wrong
     // problem.
-    if (git(['rev-parse', '--git-dir'], abs).code !== 0) {
+    if ((await git(['rev-parse', '--git-dir'], abs)).code !== 0) {
       return sendJson(res, 400, { error: 'not a git repository' });
     }
-    const empty = git(['rev-parse', '--verify', '-q', 'HEAD'], abs).code !== 0;
+    const empty = (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code !== 0;
     if (!empty) return sendJson(res, 500, { error: r.err || 'git log failed' });
     return sendJson(res, 200, { commits: [], head: '', truncated: false });
   }
@@ -3030,10 +3146,10 @@ async function apiGitLog(res, params) {
   let shaMatch = null;
   const shaQ = params.get('sha') ?? '';
   if (!skip && /^[0-9a-f]{4,40}$/i.test(shaQ)) {
-    const one = git(['log', '-1', '--date=short', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
+    const one = await git(['log', '-1', '--date=short', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
     if (one.code === 0 && one.out.trim()) shaMatch = parse(one.out.trim());
   }
-  const head = git(['rev-parse', 'HEAD'], abs);
+  const head = await git(['rev-parse', 'HEAD'], abs);
   return sendJson(res, 200, {
     commits,
     head: head.code === 0 ? head.out.trim() : '',
@@ -3055,12 +3171,12 @@ async function apiGitCommit(res, params) {
   // rev-expression must never survive validation.
   if (!/^[0-9a-f]{4,40}$/i.test(sha)) return sendJson(res, 400, { error: 'bad sha' });
   const SEP = '\x1f';
-  const meta = git(['show', '-s', '--date=iso', `--format=%H${SEP}%an${SEP}%ae${SEP}%ad${SEP}%P${SEP}%s${SEP}%b`, sha], abs);
+  const meta = await git(['show', '-s', '--date=iso', `--format=%H${SEP}%an${SEP}%ae${SEP}%ad${SEP}%P${SEP}%s${SEP}%b`, sha], abs);
   if (meta.code !== 0) return sendJson(res, 500, { error: meta.err || 'git show failed' });
   const [full, author, email, date, parents, subject, body] = meta.out.split(SEP);
   // --first-parent keeps a merge commit from listing every file on the branch
   // it absorbed; what a merge "changed" is what it changed relative to trunk.
-  const ns = git(['show', '--name-status', '--first-parent', '--format=', sha], abs);
+  const ns = await git(['show', '--name-status', '--first-parent', '--format=', sha], abs);
   const files = [];
   for (const line of ns.out.split('\n')) {
     if (!line) continue;
@@ -3091,7 +3207,7 @@ async function apiGitRefs(res, params) {
   // One spawn, six NUL-separated fields per ref: the picker wants the same
   // subtitle a log view would show — who moved it, when, and what its tip says.
   const FIELDS = ['refname:short', 'refname', 'objectname:short', 'authorname', 'committerdate:relative', 'contents:subject', 'symref:short'];
-  const r = git(
+  const r = await git(
     [
       'for-each-ref',
       '--sort=-committerdate',
@@ -3121,8 +3237,8 @@ async function apiGitRefs(res, params) {
   }
   // Kept beside `details` because the compare picker wants nothing but names.
   const refs = details.map((d) => d.name);
-  const head = git(['rev-parse', '--abbrev-ref', 'HEAD'], abs);
-  const u = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs);
+  const head = await git(['rev-parse', '--abbrev-ref', 'HEAD'], abs);
+  const u = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs);
   const upstream = u.code === 0 ? u.out.trim() : '';
   // The default compare base is the repo's mainline, never "whichever other
   // ref moved last": that picks a scratch branch as often as not. Order:
@@ -3151,13 +3267,13 @@ async function apiGitRefs(res, params) {
 async function apiGitCompare(res, params) {
   const abs = resolveSafe(params.get('repo') ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
-  const baseSha = resolveRef(abs, params.get('base'));
+  const baseSha = await resolveRef(abs, params.get('base'));
   if (!baseSha) return sendJson(res, 400, { error: 'unknown ref' });
   // The incoming side. Absent means the working tree — the historical shape,
   // and the only one where restoring a file from the base is coherent.
   let headSha = '';
   if (params.get('head')) {
-    headSha = resolveRef(abs, params.get('head'));
+    headSha = await resolveRef(abs, params.get('head'));
     if (!headSha) return sendJson(res, 400, { error: 'unknown incoming ref' });
   }
   // Merge-base by default mirrors a PR review: only this branch's own work
@@ -3166,10 +3282,10 @@ async function apiGitCompare(res, params) {
   // call (per-file diff, restore) pins to the SAME tree even if HEAD moves.
   let base = baseSha;
   if (params.get('mode') !== 'direct') {
-    const mb = git(['merge-base', baseSha, headSha || 'HEAD'], abs);
+    const mb = await git(['merge-base', baseSha, headSha || 'HEAD'], abs);
     if (mb.code === 0) base = mb.out.trim();
   }
-  const d = git(
+  const d = await git(
     ['diff', '--no-color', '-M', '--name-status', '-z', base, ...(headSha ? [headSha] : []), '--'],
     abs,
   );
@@ -3193,11 +3309,11 @@ async function apiGitCompare(res, params) {
   const tip = headSha || 'HEAD';
   let ahead = 0;
   let behind = 0;
-  const lr = git(['rev-list', '--left-right', '--count', `${baseSha}...${tip}`], abs);
+  const lr = await git(['rev-list', '--left-right', '--count', `${baseSha}...${tip}`], abs);
   if (lr.code === 0) [behind, ahead] = lr.out.trim().split(/\s+/).map(Number);
   const MAX_COMMITS = 200;
   const commits = [];
-  const lg = git(
+  const lg = await git(
     ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%h%x1f%an%x1f%ar%x1f%s', `${baseSha}..${tip}`],
     abs,
   );
@@ -3212,7 +3328,7 @@ async function apiGitCompare(res, params) {
   // base", so they are appended with the panel's usual U badge. With an
   // incoming ref pinned they are not part of the comparison at all.
   if (!headSha) {
-    const u = git(['ls-files', '--others', '--exclude-standard', '-z'], abs);
+    const u = await git(['ls-files', '--others', '--exclude-standard', '-z'], abs);
     if (u.code === 0) {
       for (const p of u.out.split('\0')) if (p) files.push({ status: 'U', path: p });
     }
@@ -3238,7 +3354,7 @@ async function apiGitCompare(res, params) {
 async function apiGitShow(res, params) {
   const abs = resolveSafe(params.get('path'));
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
-  const top = git(['rev-parse', '--show-toplevel'], path.dirname(abs));
+  const top = await git(['rev-parse', '--show-toplevel'], path.dirname(abs));
   if (top.code !== 0) return sendJson(res, 200, { tracked: false, reason: 'not a git repository' });
   const repoAbs = top.out.trim();
   const rel = path.relative(repoAbs, abs);
@@ -3256,7 +3372,7 @@ async function apiGitShow(res, params) {
     if (!/^[0-3]$/.test(stage)) return sendJson(res, 400, { error: 'bad stage' });
     specs = [[`:${stage}:${rel}`, `stage${stage}`]];
   } else if (ref) {
-    const sha = resolveRef(repoAbs, ref);
+    const sha = await resolveRef(repoAbs, ref);
     if (!sha) return sendJson(res, 400, { error: 'unknown ref' });
     specs = [[`${sha}:${rel}`, ref]];
   } else {
@@ -3264,7 +3380,7 @@ async function apiGitShow(res, params) {
   }
 
   for (const [spec, source] of specs) {
-    const r = git(['show', spec], repoAbs);
+    const r = await git(['show', spec], repoAbs);
     if (r.code !== 0) continue;
     // A NUL byte is git's own binary heuristic, and the only test that matters
     // here: neither the gutter nor the merge view can display bytes.
@@ -3331,7 +3447,7 @@ function parseBlameIncremental(out) {
 async function apiGitBlame(res, params) {
   const abs = resolveSafe(params.get('path'));
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
-  const top = git(['rev-parse', '--show-toplevel'], path.dirname(abs));
+  const top = await git(['rev-parse', '--show-toplevel'], path.dirname(abs));
   if (top.code !== 0) return sendJson(res, 200, { tracked: false, reason: 'not a git repository' });
   const repoAbs = top.out.trim();
   const rel = path.relative(repoAbs, abs);
@@ -3339,10 +3455,10 @@ async function apiGitBlame(res, params) {
 
   // --root so the first commit is reported like any other rather than as a
   // boundary with its metadata suppressed.
-  const r = await gitAsync(['blame', '--incremental', '--root', '--', rel], repoAbs);
+  const r = await git(['blame', '--incremental', '--root', '--', rel], repoAbs);
   // A file git has never seen is the ordinary case here, not an error: the
   // gutter simply stays empty for it.
-  if (r.code !== 0) return sendJson(res, 200, { tracked: false, reason: r.err || 'no blame for this path' });
+  if (r.code !== 0) return sendJson(res, 200, { tracked: false, reason: r.over ? 'blame output too large' : r.err || 'no blame for this path' });
   const { commits, lines } = parseBlameIncremental(r.out);
   return sendJson(res, 200, { tracked: true, path: rel, commits, lines });
 }
@@ -3370,10 +3486,10 @@ async function apiGitRepos(res, params) {
   const listed = new Set();
   const owners = new Set();
 
-  const describe = (abs, extra) => {
+  const describe = async (abs, extra) => {
     listed.add(abs);
     const rel = toClientPath(abs);
-    const st = git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs);
+    const st = await gitStatus(abs);
     if (st.code !== 0 && !st.out) {
       // Every row carries the same fields whether or not git would answer, so
       // a client can read `branch` or `changes` off any of them without first
@@ -3401,7 +3517,7 @@ async function apiGitRepos(res, params) {
   // A workspace its enclosing repo ignores is not part of that repo's work
   // (wsIgnoredByParent): no climb, so the panel shows the repos inside it, or
   // "no repository", rather than the enclosing repo's whole status.
-  for (const hit of await findRepos(baseAbs, depth, !wsIgnoredByParent(baseAbs))) {
+  for (const hit of await findRepos(baseAbs, depth, !await wsIgnoredByParent(baseAbs))) {
     const { abs, kind, name, gitdir, owner } = hit;
     // A submodule whose git directory is absent is not a repository this
     // server can do anything with, and it is emphatically not a worktree to be
@@ -3454,7 +3570,7 @@ async function apiGitRepos(res, params) {
       continue;
     }
     if (kind === 'worktree' && owner) owners.add(owner);
-    describe(abs, {
+    await describe(abs, {
       kind,
       ...(kind === 'worktree' && owner ? { worktree: name, group: toClientPath(owner) } : {}),
     });
@@ -3469,10 +3585,10 @@ async function apiGitRepos(res, params) {
   for (const ownerAbs of owners) {
     if (!insideRoot(ownerAbs)) continue;
     const group = toClientPath(ownerAbs);
-    if (!listed.has(ownerAbs)) describe(ownerAbs, { kind: 'repo', group, related: true });
-    for (const wt of listWorktrees(ownerAbs)) {
+    if (!listed.has(ownerAbs)) await describe(ownerAbs, { kind: 'repo', group, related: true });
+    for (const wt of await listWorktrees(ownerAbs)) {
       if (wt.prunable || wt.abs === ownerAbs || listed.has(wt.abs) || !insideRoot(wt.abs)) continue;
-      describe(wt.abs, { kind: 'worktree', worktree: path.basename(wt.abs), group, related: true });
+      await describe(wt.abs, { kind: 'worktree', worktree: path.basename(wt.abs), group, related: true });
     }
   }
 
@@ -3489,7 +3605,7 @@ async function apiGitStatus(res, params) {
   const repoRel = params.get('repo') ?? '.';
   const abs = resolveSafe(repoRel);
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
-  const st = git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs);
+  const st = await gitStatus(abs);
   if (st.code !== 0 && !st.out) return sendJson(res, 400, { error: st.err || 'not a git repository' });
   const s = parseStatus(st.out);
 
@@ -3522,7 +3638,7 @@ async function apiGitStatus(res, params) {
   const merging = operation === 'merge';
   let mergeMessage = '';
   if (merging) {
-    const msgPath = gitPath('MERGE_MSG');
+    const msgPath = await gitPath('MERGE_MSG');
     // The message git would have opened an editor with, which is exactly the
     // default the commit box should offer. Its trailing comment block is the
     // conflict advice, not part of the message.
@@ -3535,16 +3651,19 @@ async function apiGitStatus(res, params) {
   // left the conflict: a merge, a cherry-pick, a revert or a rebase step.
   let conflictShas = null;
   if (conflicts.length) {
-    const short = (ref) => {
-      const r = git(['rev-parse', '--short', '--verify', '--quiet', ref], abs);
+    const short = async (ref) => {
+      const r = await git(['rev-parse', '--short', '--verify', '--quiet', ref], abs);
       return r.code === 0 ? r.out.trim() : '';
     };
-    const incomingRef = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD'].find((r) => short(r));
-    const mb = incomingRef ? git(['merge-base', 'HEAD', incomingRef], abs) : null;
+    let incomingRef;
+    for (const r of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
+      if (await short(r)) { incomingRef = r; break; }
+    }
+    const mb = incomingRef ? await git(['merge-base', 'HEAD', incomingRef], abs) : null;
     conflictShas = {
-      current: short('HEAD'),
-      incoming: incomingRef ? short(incomingRef) : '',
-      base: mb && mb.code === 0 ? short(mb.out.trim()) : '',
+      current: await short('HEAD'),
+      incoming: incomingRef ? await short(incomingRef) : '',
+      base: mb && mb.code === 0 ? await short(mb.out.trim()) : '',
     };
   }
   return sendJson(res, 200, {
@@ -3575,7 +3694,7 @@ async function apiGitDiff(res, params) {
   const untracked = params.get('untracked') === '1';
   let base;
   if (params.get('base')) {
-    base = resolveRef(abs, params.get('base'));
+    base = await resolveRef(abs, params.get('base'));
     if (!base) return sendJson(res, 400, { error: 'unknown ref' });
   }
   // `to` pins the new side as well. Only meaningful alongside a base: on its
@@ -3583,7 +3702,7 @@ async function apiGitDiff(res, params) {
   let to;
   if (params.get('to')) {
     if (!base) return sendJson(res, 400, { error: 'to requires base' });
-    to = resolveRef(abs, params.get('to'));
+    to = await resolveRef(abs, params.get('to'));
     if (!to) return sendJson(res, 400, { error: 'unknown ref' });
   }
 
@@ -3594,7 +3713,7 @@ async function apiGitDiff(res, params) {
     from = cleanRepoPath(params.get('from'));
     if (!from) return sendJson(res, 400, { error: 'bad from path' });
   }
-  const d = rawDiff(abs, rel, staged, untracked, base, to, from);
+  const d = await rawDiff(abs, rel, staged, untracked, base, to, from);
   if (d.code === -1) return sendJson(res, 500, { error: d.err });
   if (/^Binary files /m.test(d.out) || /^GIT binary patch/m.test(d.out)) {
     return sendJson(res, 200, { path: rel, staged, binary: true, hunks: [] });
@@ -3661,7 +3780,7 @@ async function apiDiffCompare(req, res) {
   const subject = body.leftPath ?? body.rightPath ?? '';
 
   try {
-    const d = git(
+    const d = await git(
       ['diff', '--no-index', '--no-color', '--no-ext-diff', '-U3', '--', s.leftAbs, s.rightAbs],
       s.cwd,
     );
@@ -3693,14 +3812,19 @@ async function apiDiffApply(req, res) {
   const s = await compareSides(body);
   if (s.error) return sendJson(res, 400, { error: s.error });
   const target = body.target === 'right' ? 'right' : 'left';
+  // Queued with the repository's writes: the diff and the apply must see the
+  // same file, or a second click patches lines the first one moved.
+  return gitExclusive(s.cwd, () => diffApply(res, body, s, target));
+}
 
+async function diffApply(res, body, s, target) {
   try {
     // A side held in the browser has no file behind it to rewrite. The editor
     // owns that text and applies the change to itself instead.
     if (typeof (target === 'right' ? body.rightText : body.leftText) === 'string') {
       return sendJson(res, 400, { error: 'that side is not a file on disk' });
     }
-    const d = git(
+    const d = await git(
       ['diff', '--no-index', '--no-color', '--no-ext-diff', '-U3', '--', s.leftAbs, s.rightAbs],
       s.cwd,
     );
@@ -3728,7 +3852,7 @@ async function apiDiffApply(req, res) {
     args.push('-');
     // cwd = the target's directory + headers naming its basename: git's
     // default -p1 strip lands on the right file with no repo involved.
-    const r = git(args, path.dirname(targetAbs), patch);
+    const r = await git(args, path.dirname(targetAbs), patch);
     return r.code === 0
       ? sendJson(res, 200, { ok: true })
       : sendJson(res, 409, { error: r.err || 'patch does not apply — refresh' });
@@ -3746,6 +3870,12 @@ async function apiGitAction(req, res) {
   }
   const abs = resolveSafe(body.repo ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
+  // These queue only their pull and the reads that choose the branch (below).
+  if (['fetch', 'pull', 'push', 'sync'].includes(body.op)) return gitAction(res, body, abs);
+  return gitExclusive(abs, () => gitAction(res, body, abs));
+}
+
+async function gitAction(res, body, abs) {
   const paths = (body.paths ?? []).map(cleanRepoPath).filter(Boolean);
   const fail = (r) => sendJson(res, 400, { error: r.err || `git exited ${r.code}` });
 
@@ -3757,37 +3887,37 @@ async function apiGitAction(req, res) {
       // what picking a remote branch is meant to do. Create the local tracking
       // branch instead — unless one already exists under that name.
       const m = /^([^/]+)\/(.+)$/.exec(ref);
-      const isRemote = !!m && git(['rev-parse', '--verify', '-q', `refs/remotes/${ref}`], abs).code === 0;
-      const localExists = !!m && git(['rev-parse', '--verify', '-q', `refs/heads/${m[2]}`], abs).code === 0;
-      const r = git(isRemote && !localExists ? ['checkout', '-b', m[2], '--track', ref] : ['checkout', ref], abs);
+      const isRemote = !!m && (await git(['rev-parse', '--verify', '-q', `refs/remotes/${ref}`], abs)).code === 0;
+      const localExists = !!m && (await git(['rev-parse', '--verify', '-q', `refs/heads/${m[2]}`], abs)).code === 0;
+      const r = await git(isRemote && !localExists ? ['checkout', '-b', m[2], '--track', ref] : ['checkout', ref], abs);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'branch': {
       const name = String(body.name ?? '').trim();
       if (!name) return sendJson(res, 400, { error: 'no branch name' });
       const from = String(body.from ?? '').trim();
-      const r = git(from ? ['checkout', '-b', name, from] : ['checkout', '-b', name], abs);
+      const r = await git(from ? ['checkout', '-b', name, from] : ['checkout', '-b', name], abs);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'detach': {
       const ref = String(body.ref ?? '').trim();
       if (!ref) return sendJson(res, 400, { error: 'no ref' });
-      const r = git(['checkout', '--detach', ref], abs);
+      const r = await git(['checkout', '--detach', ref], abs);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'stage': {
       if (!paths.length) return sendJson(res, 400, { error: 'no paths' });
-      const r = git(['add', '-A', '--', ...paths], abs);
+      const r = await git(['add', '-A', '--', ...paths], abs);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'unstage': {
       if (!paths.length) return sendJson(res, 400, { error: 'no paths' });
       // `reset HEAD` is the universal form, but it needs a HEAD to exist — in a
       // repo with no commits yet the only way to unstage is rm --cached.
-      const hasHead = git(['rev-parse', '--verify', '-q', 'HEAD'], abs).code === 0;
+      const hasHead = (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code === 0;
       const r = hasHead
-        ? git(['reset', '-q', 'HEAD', '--', ...paths], abs)
-        : git(['rm', '--cached', '-q', '-r', '--', ...paths], abs);
+        ? await git(['reset', '-q', 'HEAD', '--', ...paths], abs)
+        : await git(['rm', '--cached', '-q', '-r', '--', ...paths], abs);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'discard': {
@@ -3795,9 +3925,9 @@ async function apiGitAction(req, res) {
       for (const p of paths) {
         // A file git has never seen cannot be checked out; discarding it means
         // deleting it, which is what VS Code does too.
-        const tracked = git(['ls-files', '--error-unmatch', '--', p], abs).code === 0;
+        const tracked = (await git(['ls-files', '--error-unmatch', '--', p], abs)).code === 0;
         if (tracked) {
-          const r = git(['checkout', '-q', '--', p], abs);
+          const r = await git(['checkout', '-q', '--', p], abs);
           if (r.code !== 0) return fail(r);
         } else {
           await fs.rm(path.join(abs, p), { recursive: true, force: true });
@@ -3820,11 +3950,11 @@ async function apiGitAction(req, res) {
         // Stage/unstage are index-relative and meaningless against a pinned
         // tree; only restore-to-base (a reverse apply) is coherent here.
         if (mode !== 'revert') return sendJson(res, 400, { error: 'base diffs only support revert' });
-        base = resolveRef(abs, body.base);
+        base = await resolveRef(abs, body.base);
         if (!base) return sendJson(res, 400, { error: 'unknown ref' });
       }
       const fromIndex = mode === 'unstage';
-      const d = rawDiff(abs, rel, fromIndex, !!body.untracked, base);
+      const d = await rawDiff(abs, rel, fromIndex, !!body.untracked, base);
       if (d.code === -1) return sendJson(res, 500, { error: d.err });
       const hunks = parseDiff(d.out);
       const hunk = hunks[body.hunk ?? -1];
@@ -3845,7 +3975,7 @@ async function apiGitAction(req, res) {
       if (mode === 'unstage') args.push('--cached', '--reverse');
       if (mode === 'revert') args.push('--reverse');
       args.push('-');
-      const r = git(args, abs, patch);
+      const r = await git(args, abs, patch);
       return r.code === 0 ? sendJson(res, 200, { ok: true }) : fail(r);
     }
     case 'commit': {
@@ -3859,7 +3989,7 @@ async function apiGitAction(req, res) {
       // With paths, only those go into the commit and anything else already
       // staged stays staged, which is what committing from one file's diff means.
       if (paths.length) args.push('--only', '--', ...paths);
-      const r = git(args, abs);
+      const r = await git(args, abs);
       if (r.code !== 0) return sendJson(res, 400, { error: (r.err || r.out || 'commit failed').split('\n')[0] });
       return sendJson(res, 200, { ok: true, detail: r.out.split('\n')[0] });
     }
@@ -3883,17 +4013,24 @@ async function apiGitAction(req, res) {
     case 'pull':
     case 'push':
     case 'sync': {
-      const head = git(['symbolic-ref', '--short', '-q', 'HEAD'], abs);
-      const branch = head.code === 0 ? head.out.trim() : '';
+      // Read in turn: a checkout still running is about to change the branch.
+      const { branch, hasUpstream, pulled, ahead } = await gitExclusive(abs, async () => {
+        const head = await git(['symbolic-ref', '--short', '-q', 'HEAD'], abs);
+        const branch = head.code === 0 ? head.out.trim() : '';
+        const hasUpstream = !!branch && (await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs)).code === 0;
+        if (!hasUpstream || body.op === 'push') return { branch, hasUpstream };
+        const pulled = await gitRun(['pull'], abs);
+        const ahead = pulled.code === 0 && body.op === 'sync' ? await git(['rev-list', '--count', '@{u}..HEAD'], abs) : null;
+        return { branch, hasUpstream, pulled, ahead };
+      });
       if (!branch) return sendJson(res, 400, { error: 'HEAD is detached; check out a branch first' });
-      const hasUpstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs).code === 0;
       const push = async () => {
         if (hasUpstream) return gitRun(['push'], abs);
         // A branch nobody has pushed yet. With exactly one remote there is only
         // one place it can go, so publish it there and remember the upstream,
         // as VS Code's Publish Branch does. With several, picking one would be
         // a guess about where someone's work belongs.
-        const remotes = git(['remote'], abs).out.split('\n').filter(Boolean);
+        const remotes = (await git(['remote'], abs)).out.split('\n').filter(Boolean);
         if (remotes.length === 1) return gitRun(['push', '-u', remotes[0], branch], abs);
         return {
           code: 1,
@@ -3910,11 +4047,9 @@ async function apiGitAction(req, res) {
       if (!hasUpstream && body.op === 'pull') return sendJson(res, 400, { error: `${branch} has no upstream to pull from` });
       // Sync is pull then push, the order VS Code uses: the push only goes out
       // once the branch holds everything the remote already has.
-      if (hasUpstream) {
-        const r = await gitRun(['pull'], abs);
-        if (r.code !== 0) return sendJson(res, 400, { error: gitError(r) });
+      if (pulled) {
+        if (pulled.code !== 0) return sendJson(res, 400, { error: gitError(pulled) });
         if (body.op === 'pull') return sendJson(res, 200, { ok: true });
-        const ahead = git(['rev-list', '--count', '@{u}..HEAD'], abs);
         if (ahead.code === 0 && ahead.out.trim() === '0') return sendJson(res, 200, { ok: true });
       }
       const r = await push();
@@ -4180,10 +4315,15 @@ function sessionInfo(s) {
 // negative-pid signal reaches the shell plus its foreground job — but under
 // job control every background job gets its own process group, so those need
 // the session-wide sweep to avoid becoming strays.
-function signalTree(s, name) {
+// `wait` is for shutdown, where nothing async would get to run.
+function signalTree(s, name, wait = true) {
   try { process.kill(-s.pid, `SIG${name}`); } catch {}
   try { s.pty.kill(`SIG${name}`); } catch {}
-  try { spawnSync('pkill', [`-${name}`, '-s', String(s.pid)], { timeout: 2000 }); } catch {}
+  const sweep = [`-${name}`, '-s', String(s.pid)];
+  try {
+    if (wait) spawnSync('pkill', sweep, { timeout: 2000 });
+    else spawn('pkill', sweep, { stdio: 'ignore', timeout: 2000 }).on('error', () => {});
+  } catch {}
 }
 
 // Hang up first, as a closing terminal window does, and force only what is
@@ -4200,9 +4340,9 @@ function killSession(id) {
   if (!s) return false;
   sessions.delete(id);
   ending.add(s);
-  signalTree(s, 'HUP');
+  signalTree(s, 'HUP', false);
   setTimeout(() => {
-    signalTree(s, 'KILL');
+    signalTree(s, 'KILL', false);
     ending.delete(s);
   }, HANGUP_GRACE_MS);
   return true;
@@ -4408,7 +4548,7 @@ async function patchUserSettings(body) {
     if (out === text) return;
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: 0o600 });
     await commitTemp(tmp, file);
   });
   settingsChains.set(file, write);
@@ -5385,6 +5525,8 @@ function langAssocFiles(wsAbs) {
 
 // settings.json is JSONC: comments and trailing commas are allowed. Strings
 // are skipped whole so a `//` inside a glob or URL survives.
+const SECRET_KEYS = new Set(['sync.password']);
+
 function parseJsonc(text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -5402,7 +5544,14 @@ function parseJsonc(text) {
       i = end === -1 ? text.length : end + 1;
     } else out += c;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  try {
+    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  } catch (e) {
+    // JSON.parse quotes the text around the mistake, which can be a password or
+    // a key, and callers show this message on the page: keep only the place.
+    const line = /\(line (\d+) column \d+\)/.exec(e.message)?.[1];
+    throw new SyntaxError(line ? `check the commas and quotes near line ${line}` : 'check the commas and quotes');
+  }
 }
 
 // The same files also carry VS Code's scrollbar width, which the overview
@@ -5439,7 +5588,7 @@ const SETTING_VALUE_MAX = 64 * 1024;
 function settingsKeysIn(obj) {
   const out = {};
   if (!isPlainObj(obj)) return out;
-  for (const [k, v] of Object.entries(obj)) if (SETTING_KEY_RE.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(obj)) if (SETTING_KEY_RE.test(k) && !SECRET_KEYS.has(k)) out[k] = v;
   return out;
 }
 
@@ -5478,7 +5627,8 @@ async function collectSettings(wsAbs) {
       }
       // Every plain top-level key, so the Settings UI and the browser see the
       // whole layer and not only the keys this server knows by name.
-      if (!langs.length && SETTING_KEY_RE.test(key)) {
+      if (!langs.length && SECRET_KEYS.has(key)) values[`${key}Set`] = !!doc[key];
+      else if (!langs.length && SETTING_KEY_RE.test(key)) {
         values[key] = doc[key];
         // Shortcuts add up across files instead of replacing: an entry synced
         // in VS Code's settings and a host-local one both apply, in file order.
@@ -5599,7 +5749,7 @@ async function apiSettingsPut(req, res) {
     if (out === text) return { changed: false };
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: file === userSettingsFile() ? 0o600 : 0o666 });
     await commitTemp(tmp, file);
     return { changed: true };
   });
@@ -5627,7 +5777,7 @@ async function apiSettingsFile(req, res) {
   } catch {
     await fs.mkdir(path.dirname(t.file), { recursive: true });
     // 'wx' so a file that appeared in the meantime is never truncated.
-    await fs.writeFile(t.file, '{}\n', { flag: 'wx' }).then(() => { created = true; }, () => {});
+    await fs.writeFile(t.file, '{}\n', { flag: 'wx', mode: t.file === userSettingsFile() ? 0o600 : 0o666 }).then(() => { created = true; }, () => {});
   }
   return sendJson(res, 200, { path: toClientPath(t.file), created });
 }
@@ -6856,16 +7006,18 @@ function lspStop(s) {
   return s.stopping;
 }
 
+// A command's stdout, or '' when it fails.
+const commandOutput = (bin, args) => new Promise((resolve) => {
+  execFile(bin, args, { encoding: 'utf8', maxBuffer: GIT_MAX }, (e, out) => resolve(e ? '' : out));
+});
+
 // Resident memory of the server and everything under it (npx → node → tsc).
 async function lspRssTree(pids) {
   const wanted = new Set(pids);
   const out = new Map(pids.map((p) => [p, 0]));
   let rows = [];
   if (process.platform === 'linux') {
-    const pageKB = (lspRssTree.pageKB ??= (() => {
-      const r = spawnSync('getconf', ['PAGESIZE'], { encoding: 'utf8' });
-      return Number(r.stdout) / 1024 || 4;
-    })());
+    const pageKB = await (lspRssTree.pageKB ??= commandOutput('getconf', ['PAGESIZE']).then((s) => Number(s) / 1024 || 4));
     let names = [];
     try { names = await fs.readdir('/proc'); } catch {}
     await Promise.all(names.filter((n) => /^\d+$/.test(n)).map(async (n) => {
@@ -6876,8 +7028,7 @@ async function lspRssTree(pids) {
       } catch {}
     }));
   } else {
-    const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,rss='], { encoding: 'utf8' });
-    rows = (r.stdout ?? '').trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+    rows = (await commandOutput('ps', ['-A', '-o', 'pid=,ppid=,rss='])).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
   }
   const kids = new Map();
   const rss = new Map();

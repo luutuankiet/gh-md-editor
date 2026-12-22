@@ -57,7 +57,14 @@
   // actually say whether it names a commit.
   const isSha = (s: string) => /^[0-9a-f]{7,40}$/i.test(s);
 
+  // Replies can arrive out of order (a slow repository, then a switch to a
+  // quick one), so only the newest request may change what is shown.
+  let refsTurn = 0;
+  let compareTurn = 0;
   async function loadRefs() {
+    const turn = ++refsTurn;
+    compareTurn++;
+    loading = false;
     // One scan, one choice, one owner — the status bar's. Nothing anchored
     // means nothing to compare, and every field below has to be emptied so no
     // stale ref pair survives into a workspace it does not belong to.
@@ -73,6 +80,7 @@
     try {
       const r = await fetch(`/api/git/refs?repo=${encodeURIComponent(repo)}`);
       const d = await r.json();
+      if (turn !== refsTurn) return;
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; return; }
       refs = d.refs ?? [];
       details = d.details ?? [];
@@ -94,17 +102,20 @@
       incoming = savedIn && (refs.includes(savedIn) || isSha(savedIn)) ? savedIn : '';
       await refresh();
     } catch (e) {
+      if (turn !== refsTurn) return;
       error = e instanceof Error ? e.message : String(e);
     }
   }
 
   async function refresh() {
+    const turn = ++compareTurn;
     if (!repo || !base) { files = []; resolved = ''; return; }
     loading = true;
     try {
       const qs = new URLSearchParams({ repo, base, ...(incoming ? { head: incoming } : {}), ...(direct ? { mode: 'direct' } : {}) });
       const r = await fetch(`/api/git/compare?${qs}`);
       const d = await r.json();
+      if (turn !== compareTurn) return;
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; files = []; commits = []; ahead = behind = 0; }
       else {
         error = '';
@@ -117,6 +128,7 @@
         commitsTruncated = !!d.commitsTruncated;
       }
     } catch (e) {
+      if (turn !== compareTurn) return;
       error = e instanceof Error ? e.message : String(e);
     }
     loading = false;

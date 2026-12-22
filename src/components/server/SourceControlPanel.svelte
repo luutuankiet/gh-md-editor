@@ -56,7 +56,11 @@
     });
   });
 
+  // Replies can arrive out of order (a slow repository, then a switch to a
+  // quick one), so only the newest request may change what is shown.
+  let refreshTurn = 0;
   async function refresh() {
+    const turn = ++refreshTurn;
     // One scan, one choice, one owner — the status bar's. With nothing
     // anchored this panel says so and does nothing else; it must not go
     // looking for a repository of its own to fill the silence, which is
@@ -69,10 +73,12 @@
     try {
       const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
       const d = await r.json();
+      if (turn !== refreshTurn) return;
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; status = null; return; }
       error = '';
       status = d;
     } catch (e) {
+      if (turn !== refreshTurn) return;
       error = e instanceof Error ? e.message : String(e);
     }
   }

@@ -325,12 +325,16 @@
     return { text: r, kind: 'local' };
   }
 
+  // Two quick clicks can be answered in the other order; the last click wins.
+  let detailTurn = 0;
   async function loadDetail(sha: string): Promise<boolean> {
+    const turn = ++detailTurn;
     detail = null;
     detailError = '';
     try {
       const res = await fetch(`/api/git/commit?repo=${encodeURIComponent(repo)}&sha=${sha}`);
       const d = await res.json();
+      if (turn !== detailTurn) return true;
       if (!res.ok) {
         detailError = d.error ?? `HTTP ${res.status}`;
         return false;
@@ -338,6 +342,7 @@
       detail = d;
       return true;
     } catch (e) {
+      if (turn !== detailTurn) return true;
       detailError = e instanceof Error ? e.message : String(e);
       return false;
     }

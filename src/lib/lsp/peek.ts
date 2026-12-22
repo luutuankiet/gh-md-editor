@@ -55,6 +55,16 @@ const HEAD = 24;
 const GRIP = 5;
 const HEIGHT_KEY = 'gmd:peek-height';
 const MIN_BODY = 80;
+// The list beside the code: 'show' or 'hide' once the user has toggled it with
+// the header button, else shown only on a peek at least NARROW pixels wide.
+// One hit always starts with the list hidden; the header names it already.
+const LIST_KEY = 'gmd:peek-list';
+const NARROW = 700;
+
+function listPref(): boolean | null {
+  const v = localStorage.getItem(LIST_KEY);
+  return v === 'show' ? true : v === 'hide' ? false : null;
+}
 
 function maxBody() { return Math.max(MIN_BODY, Math.round(window.innerHeight * 0.8)); }
 
@@ -191,6 +201,10 @@ class Peek {
   private innerPath: string | null = null;
   private seq = 0;
   private groups: Group[];
+  private body: HTMLElement;
+  private width = 0;
+  private listShown = false;
+  private sizeWatch: ResizeObserver | null = null;
 
   constructor(readonly spec: PeekSpec, readonly st: UiState, readonly outer: EditorView) {
     const box = el('div', 'cm-peekW');
@@ -198,6 +212,7 @@ class Peek {
     box.style.height = `${CHROME + bodyHeight(outer.defaultLineHeight)}px`;
     this.head = el('div', 'cm-peekHead');
     const body = el('div', 'cm-peekBody');
+    this.body = body;
     const left = el('div', 'cm-peekCode');
     body.append(left);
 
@@ -247,7 +262,49 @@ class Peek {
     });
     this.followWrap();
     this.renderList();
+    // The width decides whether the list shows by default, so follow it as the
+    // window or the panes around the editor resize.
+    this.width = parseFloat(outer.dom.style.getPropertyValue('--gmd-peek-w')) || outer.scrollDOM.clientWidth;
+    this.applyList();
+    this.sizeWatch = new ResizeObserver((es) => {
+      const w = es[0]?.contentRect.width;
+      if (!w || w === this.width) return;
+      this.width = w;
+      this.applyList();
+    });
+    this.sizeWatch.observe(box);
     void this.select(st.sel, false);
+  }
+
+  // Whether the location list shows beside the code; see LIST_KEY.
+  private wantList(): boolean {
+    if (!this.list) return false;
+    if (this.st.list != null) return this.st.list;
+    if (this.spec.hits.length <= 1) return false;
+    return listPref() ?? this.width >= NARROW;
+  }
+
+  private applyList() {
+    const on = this.wantList();
+    if (on === this.listShown && this.head.childElementCount) return;
+    const hadFocus = !!this.list && this.list.contains(document.activeElement);
+    this.listShown = on;
+    this.body.classList.toggle('cm-peekNoList', !on);
+    this.renderHead();
+    if (on) this.list?.querySelector('.cm-peekHit.sel')?.scrollIntoView({ block: 'nearest' });
+    else if (hadFocus) this.inner?.focus();
+  }
+
+  // The header button: remembered for this peek, and for every later peek with
+  // more than one location.
+  private toggleList() {
+    const on = !this.listShown;
+    this.st.list = on;
+    if (this.spec.hits.length > 1) {
+      try { localStorage.setItem(LIST_KEY, on ? 'show' : 'hide'); } catch { /* quota */ }
+    }
+    this.applyList();
+    if (on) this.list?.focus();
   }
 
   get estimatedHeight() {
@@ -402,7 +459,7 @@ class Peek {
   // Go to Next / Previous Reference. Walks the rows on screen; a folded group
   // is skipped, and a peek with no list walks every hit.
   step(dir: 1 | -1) {
-    const vis = this.list ? this.visible() : this.spec.hits.map((_, i) => i);
+    const vis = this.listShown ? this.visible() : this.spec.hits.map((_, i) => i);
     if (!vis.length) return;
     const at = vis.indexOf(this.st.sel);
     const next = at < 0 ? 0 : (at + dir + vis.length) % vis.length;
@@ -439,7 +496,7 @@ class Peek {
   }
 
   focus() {
-    if (this.list) this.list.focus();
+    if (this.list && this.listShown) this.list.focus();
     else this.inner?.focus();
   }
 
@@ -457,10 +514,42 @@ class Peek {
     title.append(el('span', 'cm-peekKind', this.spec.kind === 'refs'
       ? ` - References (${n}${this.spec.truncated ? '+' : ''})`
       : n > 1 ? ` - Definitions (${n})` : ' - Definition'));
+    h.append(title);
+    // With the list hidden, the header carries the way between locations.
+    if (!this.listShown && n > 1) {
+      const nav = el('span', 'cm-peekNav');
+      const prev = el('span', 'cm-peekBtn', '‹');
+      prev.title = 'Previous location (Shift+F4)';
+      prev.onclick = () => this.step(-1);
+      const next = el('span', 'cm-peekBtn', '›');
+      next.title = 'Next location (F4)';
+      next.onclick = () => this.step(1);
+      const pick = el('select', 'cm-peekPick');
+      pick.title = 'Go to a location';
+      this.spec.hits.forEach((x, i) => {
+        const o = el('option', '', `${splitPath(x.path).base}:${x.line}  ${x.text.trim()}`);
+        o.value = String(i);
+        pick.append(o);
+      });
+      pick.value = String(this.st.sel);
+      pick.onchange = () => void this.select(Number(pick.value));
+      // The picker shows only the position; the open menu lists every row.
+      const pos = el('span', 'cm-peekPos', `${this.st.sel + 1}/${n}`);
+      const wrap = el('span', 'cm-peekPickWrap');
+      wrap.append(pos, pick);
+      nav.append(prev, wrap, next);
+      h.append(nav);
+    }
+    if (this.list) {
+      const tog = el('span', this.listShown ? 'cm-peekBtn cm-peekTog on' : 'cm-peekBtn cm-peekTog', '☰');
+      tog.title = this.listShown ? 'Hide the location list' : 'Show the location list';
+      tog.onclick = () => this.toggleList();
+      h.append(tog);
+    }
     const close = el('span', 'cm-peekClose', '✕');
     close.title = 'Close (Escape)';
     close.onclick = () => this.close();
-    h.append(title, close);
+    h.append(close);
   }
 
   private renderList() {
@@ -713,6 +802,8 @@ class Peek {
     this.lspSeq++;
     this.wrapWatch?.disconnect();
     this.wrapWatch = null;
+    this.sizeWatch?.disconnect();
+    this.sizeWatch = null;
     this.inner?.destroy();
     this.inner = null;
   }
@@ -728,6 +819,7 @@ interface UiState {
   cache: Map<string, string>;
   mtime: Map<string, number>;
   dirty: Set<string>;
+  list?: boolean; // the header button's choice for this peek
 }
 const ui = new WeakMap<PeekSpec, UiState>();
 
@@ -850,10 +942,22 @@ const theme = EditorView.baseTheme({
   '.cm-peekGrip': { flex: `0 0 ${GRIP}px`, cursor: 'ns-resize', touchAction: 'none' },
   '&dark .cm-peekGrip:hover': { backgroundColor: accent },
   '&light .cm-peekGrip:hover': { backgroundColor: accent },
+  // Header buttons: list toggle, and previous / position / next with it hidden.
+  '.cm-peekNav': { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '2px' },
+  '.cm-peekBtn': { flex: '0 0 auto', cursor: 'pointer', padding: '0 5px', borderRadius: '3px', opacity: '0.8', lineHeight: '18px' },
+  '.cm-peekBtn:hover': { opacity: '1' },
+  '&dark .cm-peekBtn:hover, &dark .cm-peekTog.on': { backgroundColor: 'rgba(255, 255, 255, 0.12)' },
+  '&light .cm-peekBtn:hover, &light .cm-peekTog.on': { backgroundColor: 'rgba(0, 0, 0, 0.10)' },
+  // A native select laid invisibly over `n/N ▾`, so the closed picker stays
+  // narrow and its open menu lists every location.
+  '.cm-peekPickWrap': { position: 'relative', display: 'inline-block', padding: '0 4px', fontVariantNumeric: 'tabular-nums' },
+  '.cm-peekPos::after': { content: '" ▾"', opacity: '0.7' },
+  '.cm-peekPick': { position: 'absolute', inset: '0', width: '100%', opacity: '0', cursor: 'pointer', font: 'inherit' },
+  '.cm-peekNoList .cm-peekList': { display: 'none' },
   '.cm-peekList': {
-    flex: '0 0 35%',
-    maxWidth: '480px',
-    minWidth: '200px',
+    flex: '0 0 30%',
+    maxWidth: '360px',
+    minWidth: '160px',
     overflow: 'auto',
     padding: '2px 0',
     outline: 'none',

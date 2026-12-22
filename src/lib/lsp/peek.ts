@@ -12,7 +12,7 @@
 
 import { StateField, StateEffect, Prec, EditorState, Text, Compartment, type Extension } from '@codemirror/state';
 import {
-  EditorView, Decoration, WidgetType, keymap, ViewPlugin,
+  EditorView, Decoration, WidgetType, keymap, ViewPlugin, tooltips,
   type DecorationSet, type ViewUpdate,
 } from '@codemirror/view';
 import { history } from '@codemirror/commands';
@@ -23,6 +23,7 @@ import { gutterExtensions, prefsExtensions, indentExtensions } from '../editor-p
 import { shareDoc, liveText, tabOwns, saveViaTab, fromShare } from './doc-share';
 import { isAbsPath, lspFor, languageIdFor, referenceOnly, type Conn } from './client';
 import { referencesLens } from './lens';
+import { setCardHost } from './card-host';
 import { lspDefinition, lspReferences, PATIENT_MS, type LspLoc } from './actions';
 import { overviewRuler, wordSource, RULER_COLORS, type RulerSource } from '../cm-overview-ruler';
 import { dotenvCloakArmed } from '../dotenv-cloak';
@@ -198,6 +199,9 @@ class Peek {
   private head: HTMLElement;
   private list: HTMLElement | null = null;
   private inner: EditorView | null = null;
+  // Holds the inner editor's cards, beside the outer editor: inside the box
+  // the outer editor's later lines are painted over them.
+  private cards = el('div', 'cm-peekCards');
   private innerPath: string | null = null;
   private seq = 0;
   private groups: Group[];
@@ -215,6 +219,9 @@ class Peek {
     this.body = body;
     const left = el('div', 'cm-peekCode');
     body.append(left);
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      left.addEventListener(type, () => { this.held = null; }, { capture: true, passive: true });
+    }
 
     const by = new Map<string, number[]>();
     spec.hits.forEach((h, i) => {
@@ -260,6 +267,8 @@ class Peek {
       parent: left,
       state: EditorState.create({ doc: '' }),
     });
+    (outer.dom.parentElement ?? document.body).append(this.cards);
+    setCardHost(this.inner, this.cards);
     this.followWrap();
     this.renderList();
     // The width decides whether the list shows by default, so follow it as the
@@ -701,6 +710,7 @@ class Peek {
       this.spec.theme,
       editingTheme,
       innerTheme,
+      tooltips({ parent: this.cards }),
       lang,
       // .env values covered, as in the main editor; the file name decides.
       dotenvCloakArmed(isDotenvFile(path.slice(path.lastIndexOf('/') + 1))),
@@ -726,6 +736,9 @@ class Peek {
       editingKeymap(),
       // A file with no open tab keeps its edits here until saved or discarded.
       EditorView.updateListener.of((u) => {
+        if (u.heightChanged && !u.docChanged && this.held != null && this.held <= u.state.doc.lines) {
+          u.view.dispatch({ effects: this.reveal(u.view, u.state.doc.line(this.held).from) });
+        }
         if (!u.docChanged || tabOwns(path)) return;
         this.st.cache.set(path, withEol(u.state.doc, eols.get(path) ?? '\n'));
         if (!u.transactions.some((tr) => tr.annotation(fromShare))) this.st.dirty.add(path);
@@ -790,12 +803,23 @@ class Peek {
     inner.dispatch({
       effects: [
         setMark.of({ line: n, cols }),
-        // A few lines of context above the target, as VS Code leaves.
-        EditorView.scrollIntoView(ln.from, { y: 'start', yMargin: 4 * inner.defaultLineHeight }),
+        this.reveal(inner, ln.from),
       ],
       selection: { anchor: ln.from + (cols?.[0] ?? 0) },
     });
+    this.held = n;
   }
+
+  // A few lines of context above the target, as VS Code leaves.
+  private reveal(inner: EditorView, pos: number) {
+    return EditorView.scrollIntoView(pos, { y: 'start', yMargin: 4 * inner.defaultLineHeight });
+  }
+
+  // The line kept in place until the reader scrolls, clicks or types in the
+  // code. The `N references` rows arrive after the first reveal, one above
+  // every declaration in the file, and pushed a target far down a file out of
+  // the pane.
+  private held: number | null = null;
 
   destroy() {
     this.seq++;
@@ -806,6 +830,7 @@ class Peek {
     this.sizeWatch = null;
     this.inner?.destroy();
     this.inner = null;
+    this.cards.remove();
   }
 }
 

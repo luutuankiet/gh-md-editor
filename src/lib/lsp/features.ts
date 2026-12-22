@@ -29,6 +29,7 @@ import { diagnosticsFor, onDiagnostics, publish, type LspDiagnostic, type LspRan
 import { lineHasDiagnostic } from './error-lens';
 import { liveText, setTabText, tabOwns } from './doc-share';
 import { inlayHints } from './inlay';
+import { cardHost } from './card-host';
 import { typingLeft, typingPause } from './typing-pause';
 import { definitionPreview, PREVIEW_MAX_LINES, type DefPreview } from './def-preview';
 
@@ -435,7 +436,8 @@ const overPeek = (view: EditorView) => !!view.dom.querySelector('.cm-peekW:hover
 // True while the pointer is over an inlay hint that opens its own card (a cut
 // hint's full label, or the server's tooltip; see inlay.ts), or over that
 // card. A symbol card on top of it would hide it.
-const overHintTitle = (view: EditorView) => !!view.dom.querySelector('.cm-inlay-more:hover, .gmd-hint-card:hover');
+const overHintTitle = (view: EditorView) => !!view.dom.querySelector('.cm-inlay-more:hover')
+  || !!cardHost(view).querySelector('.gmd-hint-card:hover');
 
 const hoverCard = hoverTooltip(async (view, pos) => {
   const plugin = LSPPlugin.get(view);
@@ -533,7 +535,7 @@ const hoverCorridor = ViewPlugin.fromClass(class {
   onMove: (e: MouseEvent) => void;
   constructor(readonly view: EditorView) {
     this.onMove = (e) => {
-      const card = view.dom.querySelector('.cm-tooltip-hover');
+      const card = cardHost(view).querySelector('.cm-tooltip-hover');
       const anchor = hoverAnchor.get(view);
       if (!card || !anchor || card.contains(e.target as Node)) return;
       const a1 = view.coordsAtPos(anchor.from, 1), a2 = view.coordsAtPos(anchor.to, -1);

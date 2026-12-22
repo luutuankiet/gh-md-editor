@@ -4,6 +4,7 @@
   import ScreenTextDialog from './ScreenTextDialog.svelte';
   import { note, offerCopy } from '../../lib/clip-card';
   import { labelSuffix } from '../../lib/keybindings.svelte';
+  import { setting, writeUserSetting } from '../../lib/settings-schema.svelte';
 
   // Multi-terminal container, VS Code integrated-terminal model: the server
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
@@ -173,6 +174,28 @@
   // A press on these must not take the keyboard from the prompt.
   const keepFocus = (e: MouseEvent) => e.preventDefault();
 
+  // The chat's own font size, so wide output fits by zooming the chat out
+  // instead of widening the panel. Unset follows the terminal font size; the
+  // buttons write the key, so the size persists and a settings.json edit
+  // applies the same way. Bounds match the schema row.
+  const CHAT_FONT_KEY = 'gh-md-editor.chat.fontSize';
+  const CHAT_FONT_MIN = 8;
+  const CHAT_FONT_MAX = 24;
+  // An unset key reads back as undefined; null keeps the checks below simple.
+  const chatFont = $derived(ns === 'chat' ? (setting<number | null>(CHAT_FONT_KEY) ?? null) : null);
+  const termFont = $derived(setting<number>('terminal.integrated.fontSize'));
+  const chatSize = $derived(chatFont ?? termFont);
+  const chatPct = $derived(Math.round((chatSize / termFont) * 100));
+
+  function saveChatFont(value: number | null) {
+    writeUserSetting(CHAT_FONT_KEY, value).catch((e) => note(`Chat zoom not saved: ${(e as Error)?.message ?? e}`));
+  }
+
+  function zoomChat(step: 1 | -1) {
+    const next = Math.min(CHAT_FONT_MAX, Math.max(CHAT_FONT_MIN, Math.round(chatSize) + step));
+    if (next !== chatSize) saveChatFont(next);
+  }
+
   async function copyPrompt() {
     if (!activeId || copyingPrompt) return;
     copyingPrompt = true;
@@ -298,7 +321,11 @@
     {#if ns === 'chat' && activeId}
       <!-- Beside the prompt, where the pointer already is. A column, not an
            overlay, so it never covers the conversation. -->
-      <div class="crail" role="group" aria-label="Scroll the chat">
+      <div class="crail" role="group" aria-label="Zoom and scroll the chat">
+        <button type="button" class="tbar-btn crail-btn" title="Zoom in the chat" aria-label="Zoom in the chat" disabled={chatSize >= CHAT_FONT_MAX} onmousedown={keepFocus} onclick={() => zoomChat(1)}><i class="codicon codicon-zoom-in" aria-hidden="true"></i></button>
+        <button type="button" class="tbar-btn crail-btn crail-pct" title={chatFont === null ? `Chat font ${chatSize}px, same as the terminal` : `Chat font ${chatSize}px. Click to reset to the terminal size`} aria-label="Reset chat zoom" disabled={chatFont === null} onmousedown={keepFocus} onclick={() => saveChatFont(null)}>{chatPct}%</button>
+        <button type="button" class="tbar-btn crail-btn" title="Zoom out the chat (more columns)" aria-label="Zoom out the chat" disabled={chatSize <= CHAT_FONT_MIN} onmousedown={keepFocus} onclick={() => zoomChat(-1)}><i class="codicon codicon-zoom-out" aria-hidden="true"></i></button>
+        <span class="crail-gap"></span>
         <button type="button" class="tbar-btn crail-btn" title="Scroll up (PageUp)" aria-label="Scroll up" onmousedown={keepFocus} onclick={() => view?.scrollChat('up')}><i class="codicon codicon-fold-up" aria-hidden="true"></i></button>
         <button type="button" class="tbar-btn crail-btn" title="Scroll down (PageDown)" aria-label="Scroll down" onmousedown={keepFocus} onclick={() => view?.scrollChat('down')}><i class="codicon codicon-fold-down" aria-hidden="true"></i></button>
         <button type="button" class="tbar-btn crail-btn" title="Jump to the newest message (Ctrl+End)" aria-label="Jump to the newest message" onmousedown={keepFocus} onclick={() => view?.scrollChat('end')}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
@@ -311,7 +338,7 @@
              is only the last command's status. Anything else (a nonzero status
              with no input before it, a signal, a dropped socket) keeps the tab,
              so the failure and the output around it stay readable. -->
-        <TerminalView bind:this={views[t.id]} id={t.id} takesFocus={ns !== 'chat'} copies={ns === 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
+        <TerminalView bind:this={views[t.id]} id={t.id} fontSize={chatFont} takesFocus={ns !== 'chat'} copies={ns === 'chat'} visible={visible && t.id === activeId} onexit={(code, signal, byUser) => { if (code !== null && !signal && (code === 0 || byUser)) drop(t.id); }} />
       {/each}
       {#if booted && (terms.length === 0 || (ns === 'chat' && !activeId))}
         <div class="tempty">
@@ -459,6 +486,14 @@
     height: 28px;
     border: 1px solid #6e6e6e;
     background: #272727;
+  }
+  .crail-pct {
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    padding: 0;
+  }
+  .crail-gap {
+    flex: 0 0 4px;
   }
   .crail-btn:focus-visible {
     outline: 2px solid #c5c8c6;

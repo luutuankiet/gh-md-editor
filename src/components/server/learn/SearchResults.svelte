@@ -3,13 +3,14 @@
   // match is marked by splitting the string, never by writing HTML.
   import { onMount } from 'svelte';
   import { home, groupOf, exerciseUrl } from '../../../lib/exercises-home.svelte';
-  import { search, groupsOf, hashOfRow, itemOf, retry, retryMeaning, type SearchRow } from '../../../lib/learner-search.svelte';
+  import { search, groupsOf, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
   let { onOpen }: { onOpen: (row: SearchRow, e: MouseEvent) => void } = $props();
 
   const SHOWN = 3;
+  const NEEDS_SHOWN = 3;
   const FIELD: Record<string, string> = {
     title: 'Title', topic: 'Topic', summary: 'Summary', principle: 'Principle', pattern: 'Pattern', tags: 'Tag', readme: 'Instructions',
     code: 'Code', blurb: 'Description', about: 'About', aliases: 'Also called', roadmap: 'Roadmap',
@@ -30,14 +31,16 @@
   const names = (keys: string[]) => keys.map((k) => MISSING[k] ?? k).join(' and ');
 
   // The home's list is newer than an answer kept for Back.
-  function stateOf(row: SearchRow) {
+  function stateOf(row: Pick<SearchRow, 'open' | 'state'>) {
     const item = itemOf(row);
     return item ? ITEM_STATE[groupOf(item)] : ROW_STATE[row.state ?? ''] ?? '';
   }
-  // Odd parts are the matched ones. A match starts at the start of a word.
-  function parts(text: string, words: string[] = []) {
-    const any = words.filter(Boolean).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return any.length ? text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any.join('|')})`, 'giu')) : [text];
+  // Odd parts are the matched ones. `matched` holds whole words as the item spells
+  // them; the typed `words` can be only the start of one.
+  function parts(text: string, { matched, words = [] }: SearchWhy) {
+    const end = matched ? '(?![\\p{L}\\p{N}])' : '';
+    const any = (matched ?? words).filter(Boolean).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return any.length ? text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any.join('|')})${end}`, 'giu')) : [text];
   }
   function link(row: SearchRow) {
     const item = itemOf(row);
@@ -57,14 +60,14 @@
   });
 </script>
 
-{#snippet marked(text: string, words: string[] | undefined)}{#each parts(text, words) as part, i}{#if i % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{/snippet}
+{#snippet marked(text: string, w: SearchWhy)}{#each parts(text, w) as part, i}{#if i % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{/snippet}
 
 {#snippet why(row: SearchRow)}
   {@const w = row.why}
   {#if w.via}{(RELATION[w.via.relation] ?? ['Linked to', 'Linked from'])[w.via.forward ? 0 : 1]}: {w.via.title}
   {:else if w.how === 'meaning'}Related by meaning
   {:else}
-    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title'}: {@render marked(w.snippet, w.words)}{:else if w.how === 'exact' || w.how === 'prefix'} matches{/if}
+    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title'}: {@render marked(w.snippet, w)}{:else if w.how === 'exact' || w.how === 'prefix'} matches{/if}
   {/if}
 {/snippet}
 
@@ -73,8 +76,9 @@
   {@const state = stateOf(row)}
   <li>
     <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)}>
-      <span class="line"><span class="name">{@render marked(row.title, row.why.words)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>{#if state}<span class="state" class:done={state === 'Done'}>{state}</span>{/if}</span>
+      <span class="line"><span class="name">{@render marked(row.title, row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>{#if state}<span class="state" class:done={state === 'Done'}>{state}</span>{/if}</span>
       <span class="line sub"><span class="place">{row.place}</span><span class="why">{@render why(row)}</span></span>
+      {#if row.needs?.length}<span class="line sub needs">Needs: {row.needs.slice(0, NEEDS_SHOWN).map((n) => { const s = stateOf(n); return s ? `${n.title} (${s.toLowerCase()})` : n.title; }).join(', ')}{row.needs.length > NEEDS_SHOWN ? `, +${row.needs.length - NEEDS_SHOWN} more` : ''}</span>{/if}
     </a>
   </li>
 {/snippet}

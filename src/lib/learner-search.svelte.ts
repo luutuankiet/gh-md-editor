@@ -7,13 +7,14 @@ import { linkOfNode } from './leads-to.svelte';
 
 export type SearchKind = 'exercise' | 'roadmap' | 'milestone' | 'roadmap-topic' | 'skill';
 export type SearchWhy = {
-  field?: string; how?: 'exact' | 'prefix' | 'typo' | 'alias' | 'meaning'; words?: string[]; snippet?: string;
+  field?: string; how?: 'exact' | 'prefix' | 'typo' | 'alias' | 'meaning'; words?: string[]; matched?: string[]; snippet?: string;
   via?: { id: string; kind: SearchKind; title: string; relation: string; forward: boolean };
 };
-export type SearchRow = {
-  id: string; kind: SearchKind; title: string; place: string; state: string | null; why: SearchWhy;
+type SearchItem = {
+  id: string; kind: SearchKind; title: string; state: string | null;
   open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
+export type SearchRow = SearchItem & { place: string; needs?: SearchItem[]; why: SearchWhy };
 type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[] };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
@@ -44,7 +45,7 @@ export function hashOfRow({ open }: SearchRow): string {
   return link.kind === 'skill' ? `#skill=${encodeURIComponent(link.id)}` : `#roadmap=${encodeURIComponent(open.roadmap)}&node=${encodeURIComponent(open.node)}`;
 }
 // The home's own entry for an exercise row, once the list has loaded.
-export function itemOf({ open }: SearchRow): HomeExercise | undefined {
+export function itemOf({ open }: Pick<SearchRow, 'open'>): HomeExercise | undefined {
   return open.type === 'exercise' ? home.items.find((i) => i.path === open.path || i.dir === open.path) : undefined;
 }
 
@@ -99,10 +100,10 @@ async function freshenStates(words: string) {
   const mine = asked;
   const now = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`).catch(() => null);
   if (!now || mine !== asked) return;
-  const states = new Map(now.results.map((r) => [r.id, r.state]));
+  const fresh = new Map(now.results.map((r) => [r.id, r]));
   for (const row of [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])]) {
-    const state = states.get(row.id);
-    if (state !== undefined) row.state = state;
+    const to = fresh.get(row.id);
+    if (to) { row.state = to.state; row.needs = to.needs; }
   }
 }
 

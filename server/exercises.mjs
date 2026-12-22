@@ -18,6 +18,7 @@ import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
+import { readLesson } from './exercise-lesson.mjs';
 
 const MAX_ITEMS = 500;
 const MAX_OPEN_FILES = 20;
@@ -206,6 +207,7 @@ export function createExercises(deps) {
       opened: !!rec,
       lastActivity: activity ? new Date(activity).toISOString() : null,
       ...await taskText(real),
+      lesson: await readLesson(real),
       ...winOf(ex.attempts),
       lastVerdict: ex.last?.verdict ?? null,
       lastMessage: ex.last?.message ?? null,
@@ -252,7 +254,7 @@ export function createExercises(deps) {
       }
       return {
         ...place(real, workspace), missing: true, exFile: null, state: null, opened: true, lastActivity: rec.lastOpenedAt ?? null,
-        task: null, summary: null, doneAt: null, tries: 0, firstTry: false, byHand: false, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
+        task: null, summary: null, lesson: null, doneAt: null, tries: 0, firstTry: false, byHand: false, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
       };
     });
     const newestFirst = (a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? '') || a.path.localeCompare(b.path);

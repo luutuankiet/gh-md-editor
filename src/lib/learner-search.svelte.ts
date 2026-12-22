@@ -62,6 +62,9 @@ export function itemOf({ open }: Pick<SearchRow, 'open'>): HomeExercise | undefi
 const KEYWORD_WAIT = 120;
 const MEANING_WAIT = 400;
 const BUILDING_WAIT = 3000;
+// Rows by meaning may lead only this soon after the keyword rows; later, a reader would see rows move.
+const LEAD_WITHIN = 1500;
+let rowsCame = 0;
 
 // Every new question takes a number; an answer to an older one is dropped.
 let asked = 0;
@@ -146,6 +149,7 @@ function ask(wait: number) {
     try {
       const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`, signal);
       if (mine !== asked) return;
+      rowsCame = performance.now();
       Object.assign(search, { found, error: null, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
     } catch (e) {
       if (mine !== asked) return;
@@ -170,9 +174,10 @@ async function askMeaning(mine: number, words: string, signal: AbortSignal) {
     answer = { state: 'unavailable', reason: problem(e), results: [] };
   }
   if (mine !== asked) return;
-  // Weak keyword rows give way to rows by meaning, but only before the reader has begun.
+  // Weak keyword rows give way to rows by meaning, but only soon and before the reader has begun.
   // After that the new rows go below, so nothing moves and Enter opens the same row.
-  search.lead = !!search.found?.results.length && !search.found.exactMatch && answer.results.length > 0 && answer.state === 'ready' && !begun();
+  search.lead = !!search.found?.results.length && !search.found.exactMatch && answer.results.length > 0 && answer.state === 'ready'
+    && performance.now() - rowsCame <= LEAD_WITHIN && !begun();
   // Below, a row already in view above is not repeated. Decided once, so nothing moves later.
   const above = new Set(search.lead ? [] : [
     search.found?.results[0]?.id,

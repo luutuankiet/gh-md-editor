@@ -184,6 +184,13 @@ export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
   batches(items.map(({ path, token }) => ({ path, token })), (some) =>
     call<{ results: DeleteResult[] }>('/api/exercises/delete', { items: some, onlyDone }).then((r) => r.results));
 
+// How a state looks on every page: the icon, the word and the action it offers.
+export const STATE_LOOK = {
+  new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
+  progress: { icon: 'circle-large-filled', word: 'In progress', verb: 'Continue' },
+  done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
+  missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
+} as const;
 export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing' =>
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';
 

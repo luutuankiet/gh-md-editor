@@ -68,7 +68,7 @@
   import { defLink } from '../../lib/lsp/def-link';
   import { shareDoc } from '../../lib/lsp/doc-share';
   import { lineHasDiagnostic } from '../../lib/lsp/error-lens';
-  import { peekInline, showPeek, closePeek, hitsFromLocs, withDefinition, definitionInGrace } from '../../lib/lsp/peek';
+  import { PEEK_MENU, type PeekMenu, peekInline, showPeek, closePeek, hitsFromLocs, withDefinition, definitionInGrace } from '../../lib/lsp/peek';
   import { pathLinks } from '../../lib/cm-path-links';
   import { editingCore, editingKeymap, editingTheme } from '../../lib/editor-core';
   import { rebindableKeymap, matches as matchesKey, label as kbLabel, labelSuffix as kbLabelSuffix } from '../../lib/keybindings.svelte';
@@ -1304,14 +1304,34 @@
   // the click was regardless of how the tab is laid out.
   // `lsp` and `lines` decide which groups show: the language-server actions
   // need a server, the copy actions need a selection (and a saved file).
-  let ctxMenu = $state<{ x: number; y: number; pos: number; lsp: boolean; lines: [number, number] | null } | null>(null);
+  // `view` and `path` name the editor it was opened in: this tab's, or a peek's.
+  // `run` is set for a peek, which does the language-server actions itself.
+  let ctxMenu = $state<{
+    x: number; y: number; pos: number; lsp: boolean; lines: [number, number] | null;
+    view: EditorView; path: string; run?: PeekMenu['run'];
+  } | null>(null);
+
+  $effect(() => {
+    const el = host;
+    if (!el) return;
+    const on = (e: Event) => {
+      const m = (e as CustomEvent<PeekMenu>).detail;
+      if (!m.run && !m.inSel) return;
+      e.preventDefault();
+      const lines = m.inSel ? selectedLineSpan(m.view.state.doc, m.view.state.selection.ranges) : null;
+      ctxMenu = { x: m.x, y: m.y, pos: m.pos, lsp: !!m.run, lines, view: m.view, path: m.path, run: m.run };
+    };
+    el.addEventListener(PEEK_MENU, on);
+    return () => el.removeEventListener(PEEK_MENU, on);
+  });
 
   function ctxRun(act: 'def' | 'peek' | 'refs') {
     const m = ctxMenu;
-    const vw = view;
     ctxMenu = null;
-    if (!m || !vw) return;
-    if (act === 'def') void goToDefinition(vw, m.pos);
+    if (!m) return;
+    const vw = m.view;
+    if (m.run) m.run(act);
+    else if (act === 'def') void goToDefinition(vw, m.pos);
     else if (act === 'peek') void peekDefinition(vw, m.pos);
     else findReferences(vw, m.pos);
     vw.focus();
@@ -1323,9 +1343,10 @@
   // last. Whole lines always: a selection starting mid-line takes the line.
   async function copyLines(kind: 'text' | 'link' | 'context') {
     const m = ctxMenu;
-    const vw = view;
     ctxMenu = null;
-    if (!m || !vw) return;
+    if (!m) return;
+    const vw = m.view;
+    const path = m.path;
     vw.focus();
     const st = vw.state;
     if (kind === 'text') {
@@ -1333,9 +1354,9 @@
       return;
     }
     const span = m.lines;
-    if (!span || !gitPath) return;
+    if (!span || !path) return;
     const ws = folder.replace(/\/+$/, '');
-    const rel = ws && gitPath.startsWith(ws + '/') ? gitPath.slice(ws.length + 1) : gitPath;
+    const rel = ws && path.startsWith(ws + '/') ? path.slice(ws.length + 1) : path;
     const url = ideLink(ws, rel, { lines: span });
     const label = span[0] === span[1] ? `line ${span[0]}` : `lines ${span[0]}-${span[1]}`;
     if (kind === 'link') {
@@ -1344,7 +1365,7 @@
       return;
     }
     const body = st.sliceDoc(st.doc.line(span[0]).from, st.doc.line(span[1]).to);
-    const src = absPath(await serverRoot(), gitPath);
+    const src = absPath(await serverRoot(), path);
     await toClipboard(contextPayload(src, body, { lines: span[0] === span[1] ? `${span[0]}` : `${span[0]}-${span[1]}`, url }));
     info(`Copied ${label} as context.`, { key: 'editor-copy', timeout: 3000 });
   }
@@ -1354,6 +1375,8 @@
     const close = (e: Event) => {
       if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
       if (e.type === 'mousedown' && (e.target as Element | null)?.closest?.('.ctx-menu')) return;
+      // This Escape is for the menu: the peek under it stays open.
+      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
       ctxMenu = null;
     };
     window.addEventListener('mousedown', close, true);
@@ -1790,7 +1813,7 @@
             event.preventDefault();
             if (!inSel) vw.dispatch({ selection: EditorSelection.cursor(pos) });
             const lines = inSel ? selectedLineSpan(vw.state.doc, vw.state.selection.ranges) : null;
-            ctxMenu = { x: event.clientX, y: event.clientY, pos: inSel ? vw.state.selection.main.head : pos, lsp: !!lsp, lines };
+            ctxMenu = { x: event.clientX, y: event.clientY, pos: inSel ? vw.state.selection.main.head : pos, lsp: !!lsp, lines, view: vw, path: gitPath };
             return true;
           },
           dragover: (event) => {
@@ -2359,7 +2382,7 @@
         {#if ctxMenu.lines}
           {#if ctxMenu.lsp}<div class="ctx-sep" role="separator"></div>{/if}
           <button role="menuitem" onclick={() => void copyLines('text')}>Copy</button>
-          {#if gitPath}
+          {#if ctxMenu.path}
             <button role="menuitem" onclick={() => void copyLines('link')}>Copy Lines as Link</button>
             <button role="menuitem" onclick={() => void copyLines('context')}>Copy Lines as Context</button>
           {/if}

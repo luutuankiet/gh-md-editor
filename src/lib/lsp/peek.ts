@@ -45,6 +45,21 @@ export interface PeekSpec {
   theme: Extension; // the outer editor's theme bundle, so the colours match
 }
 
+// Right-click in the peeked code. The peek sends it as a bubbling, cancelable
+// `gmd:peek-menu` event; the tab it hangs in shows its own menu for it and
+// cancels the event. Nobody cancels: the browser's menu opens as usual.
+export interface PeekMenu {
+  x: number;
+  y: number;
+  view: EditorView;
+  path: string;
+  pos: number;
+  inSel: boolean;
+  // Null without a language server for the peeked file.
+  run: ((act: 'def' | 'peek' | 'refs') => void) | null;
+}
+export const PEEK_MENU = 'gmd:peek-menu';
+
 export const setPeek = StateEffect.define<PeekSpec | null>();
 
 // How many lines of code the left pane shows at once, until the user drags
@@ -753,6 +768,22 @@ class Peek {
           if (pos == null) return false;
           e.preventDefault();
           void this.gotoDef(v, pos);
+          return true;
+        },
+        contextmenu: (e, v) => {
+          const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos == null) return false;
+          const inSel = v.state.selection.ranges.some((r) => !r.empty && pos >= r.from && pos <= r.to);
+          const at = inSel ? v.state.selection.main.head : pos;
+          const run = !this.ls ? null : (act: 'def' | 'peek' | 'refs') => {
+            if (act === 'refs') void this.refsAt(v, at);
+            else void this.gotoDef(v, at, act === 'def');
+          };
+          const detail: PeekMenu = { x: e.clientX, y: e.clientY, view: v, path, pos: at, inSel, run };
+          const shown = !this.dom.dispatchEvent(new CustomEvent(PEEK_MENU, { detail, bubbles: true, cancelable: true }));
+          if (!shown) return false;
+          e.preventDefault();
+          if (!inSel) v.dispatch({ selection: { anchor: pos } });
           return true;
         },
         // As in VS Code, a double-click in the peeked file opens it in its own

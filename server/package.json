@@ -19,6 +19,7 @@
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
     "roadmaps.mjs",
+    "learner-cli.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "lsp-scripts.mjs",

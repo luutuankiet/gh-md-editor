@@ -26,7 +26,12 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
 // early because ESM evaluates every import in the file before any statement
 // in it, so daemon.mjs is already loaded here.
 {
-  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade'];
+  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade', 'brief'];
+  // The learner brief loads on demand: a plain server start never pays for it.
+  if (process.argv[2] === 'brief') {
+    const { runBrief } = await import('./learner-cli.mjs');
+    process.exit(await runBrief(process.argv.slice(3)));
+  }
   const sub = process.argv[2];
   if (SUBS.includes(sub)) {
     process.exit(await runDaemon(sub, process.argv.slice(3)));

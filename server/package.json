@@ -19,6 +19,8 @@
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
     "roadmaps.mjs",
+    "learner-search.mjs",
+    "learner-search-embed.mjs",
     "learner-search-rank.mjs",
     "skill-map.json",
     "activity.mjs",

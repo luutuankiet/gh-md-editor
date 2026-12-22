@@ -16,6 +16,7 @@ import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSIO
 import { createProgressSync } from './progress-sync.mjs';
 import { createRoadmaps } from './roadmaps.mjs';
 import { createActivity } from './activity.mjs';
+import { createLearnerSearch } from './learner-search.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -608,7 +609,11 @@ async function apiContext(res, params) {
 // directory-entry swap at all — a bind-mounted file, a target on another
 // filesystem — and there the destination inode has to survive the write, so
 // its bytes are overwritten in place instead.
+// The user settings file holds secrets, so every write leaves it owner-only.
 async function commitTemp(tmp, abs) {
+  const settings = userSettingsFile();
+  const secret = [settings, await fs.realpath(settings).catch(() => settings)].includes(abs);
+  if (secret) await fs.chmod(tmp, 0o600);
   // A symlinked destination is a pointer, and rename() replaces the pointer
   // rather than the bytes behind it: the edit lands on a path the user never
   // opened and the link is gone. Every writer publishes through here, so
@@ -622,6 +627,7 @@ async function commitTemp(tmp, abs) {
     if (!['EBUSY', 'EPERM', 'EXDEV'].includes(e?.code)) throw e;
   }
   await fs.copyFile(tmp, abs);
+  if (secret) await fs.chmod(abs, 0o600).catch(() => {});
   await fs.rm(tmp, { force: true }).catch(() => {});
 }
 
@@ -1604,6 +1610,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname.startsWith('/api/exercises/')) res.once('finish', () => progressSync.changed());
     if (url.pathname.startsWith('/api/sync/') && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
+    if (url.pathname.startsWith('/api/learner-search') && (await learnerSearch.route(req, res, url))) return;
     if (url.pathname === '/api/activity' && (await activity.route(req, res, url))) return;
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
@@ -4316,6 +4323,12 @@ const SETTINGS_DEFAULTS = {
   'sync.password': '',
   'sync.host': '',
   'sync.openUrl': '',
+  // Search by meaning, see server/learner-search.mjs. Live once the endpoint is
+  // filled in; `enabled` is only an off switch. User file only: the key is a secret.
+  'learnerSearch.enabled': true,
+  'learnerSearch.endpoint': '',
+  'learnerSearch.model': 'gemini-embedding-2',
+  'learnerSearch.apiKey': '',
 };
 
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
@@ -4481,10 +4494,10 @@ const exercises = createExercises({
   killTerminal: killSession,
 });
 
-// The password stays on this host: the page only learns whether one is set.
+// Secrets stay on this host: the page only learns whether each one is set.
 function redactSettings(settings) {
-  const { 'sync.password': password, ...rest } = settings;
-  return { ...rest, 'sync.passwordSet': !!password };
+  const { 'sync.password': password, 'learnerSearch.apiKey': apiKey, ...rest } = settings;
+  return { ...rest, 'sync.passwordSet': !!password, 'learnerSearch.apiKeySet': !!apiKey };
 }
 
 const progressSync = createProgressSync({
@@ -4500,6 +4513,7 @@ const progressSync = createProgressSync({
 });
 const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
+const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource() });
 
 async function readExerciseBody(req, res) {
   // Grading starts a program, so it must not answer while the feature is off,
@@ -5385,6 +5399,8 @@ function langAssocFiles(wsAbs) {
 
 // settings.json is JSONC: comments and trailing commas are allowed. Strings
 // are skipped whole so a `//` inside a glob or URL survives.
+const SECRET_KEYS = new Set(['sync.password', 'learnerSearch.apiKey']);
+
 function parseJsonc(text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -5402,7 +5418,14 @@ function parseJsonc(text) {
       i = end === -1 ? text.length : end + 1;
     } else out += c;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  try {
+    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  } catch (e) {
+    // JSON.parse quotes the text around the mistake, which can be a password or
+    // a key, and callers show this message on the page: keep only the place.
+    const line = /\(line (\d+) column \d+\)/.exec(e.message)?.[1];
+    throw new SyntaxError(line ? `check the commas and quotes near line ${line}` : 'check the commas and quotes');
+  }
 }
 
 // The same files also carry VS Code's scrollbar width, which the overview
@@ -5478,7 +5501,8 @@ async function collectSettings(wsAbs) {
       }
       // Every plain top-level key, so the Settings UI and the browser see the
       // whole layer and not only the keys this server knows by name.
-      if (!langs.length && SETTING_KEY_RE.test(key)) {
+      if (!langs.length && SECRET_KEYS.has(key)) values[`${key}Set`] = !!doc[key];
+      else if (!langs.length && SETTING_KEY_RE.test(key)) {
         values[key] = doc[key];
         // Shortcuts add up across files instead of replacing: an entry synced
         // in VS Code's settings and a host-local one both apply, in file order.
@@ -5627,7 +5651,7 @@ async function apiSettingsFile(req, res) {
   } catch {
     await fs.mkdir(path.dirname(t.file), { recursive: true });
     // 'wx' so a file that appeared in the meantime is never truncated.
-    await fs.writeFile(t.file, '{}\n', { flag: 'wx' }).then(() => { created = true; }, () => {});
+    await fs.writeFile(t.file, '{}\n', { flag: 'wx', mode: t.file === userSettingsFile() ? 0o600 : 0o666 }).then(() => { created = true; }, () => {});
   }
   return sendJson(res, 200, { path: toClientPath(t.file), created });
 }

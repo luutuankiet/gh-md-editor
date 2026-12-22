@@ -697,11 +697,13 @@ export function createRoadmaps(deps) {
   let lastNote = '';
   const note = (line) => { if (line !== lastNote) { lastNote = line; console.log(`[roadmaps] ${line}`); } };
 
+  const usesCloud = (c) => !!(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint));
+
   // The store for these settings: the cloud when sync is on and usable and
   // the service has roadmap routes; the local folder otherwise.
   async function storeFor(conf) {
     const c = syncConfig(conf);
-    if (!c.enabled || !c.endpoint || !c.username || !c.password || !usableEndpoint(c.endpoint)) return { store: withSkills(local()), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
+    if (!usesCloud(c)) return { store: withSkills(local()), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
     const key = `${c.endpoint}|${c.username}`;
     const cloud = cloudStore(c);
     if (!probed.has(key)) {
@@ -1050,7 +1052,26 @@ export function createRoadmaps(deps) {
     return true;
   }
 
-  return { route, learnerStore: async () => storeFor(await settings()) };
+  // For learner search. `remote` says that load() asks the sync service, so the
+  // caller must not make anyone wait for it.
+  async function roadmapSource() {
+    const conf = await settings();
+    const c = syncConfig(conf);
+    const load = async () => {
+      const { store, host } = await storeFor(conf);
+      const [listed, exercises] = await Promise.all([store.listRoadmaps(), localEvidence(host)]);
+      const views = await Promise.all(listed.map(async ({ id }) => {
+        const [roadmap, progress, links] = await Promise.all([store.getRoadmap(id), store.getProgress(id), store.listLinks({ roadmap: id })]);
+        if (!roadmap) return null;
+        const { nodes } = fillRoadmap({ roadmap, progress, exercises, links, checkin: null });
+        return { roadmap, states: Object.fromEntries(nodes.map((n) => [n.id, n.state])) };
+      }));
+      return views.filter(Boolean);
+    };
+    return { remote: usesCloud(c), key: `${c.endpoint}|${c.username}`, load };
+  }
+
+  return { route, roadmapSource, learnerStore: async () => storeFor(await settings()) };
 }
 
 // For the `gh-md-editor brief` command (learner-cli.mjs), which reads the same

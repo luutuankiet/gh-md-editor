@@ -5,6 +5,7 @@
 //   GET  /api/roadmaps                    → {roadmaps: [{id, title, source, version, nodes, progress: {done, learning, skip}}]}
 //   GET  /api/roadmaps/:id                → {roadmap, progress, nodes: [{id, state, readiness, review, links}]}
 //   PUT  /api/roadmaps/:id                {…Roadmap, version} → {roadmap}; 409 when version is not the stored one
+//   PATCH /api/roadmaps/:id               {version, by?, force?, ops: [add|set|tailor|move|remove]} → {ok, version, changed}
 //   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}
 //   GET  /api/nodes/:nodeId/exercises     → {node, exercises: [ExerciseLink]} oldest first
 //   POST /api/links                       {nodes, host?, exId, result, tries?} → {links}  (never sets progress)
@@ -668,6 +669,88 @@ export function createRoadmaps(deps) {
     return { roadmap: await store.putRoadmap(r, expected) };
   }
 
+  // Apply an op list to a copy of the roadmap. → {nodes, changed, failed}.
+  // Each op checks its own precondition: add needs the id absent; set,
+  // tailor, move and remove need it present. List fields in set take `+`
+  // and `-` suffixes (prereqs+, aliases-). An owner tailoring stays unless force.
+  function applyOps(roadmap, ops, by, force) {
+    const nodes = roadmap.nodes.map((n) => ({ ...n }));
+    const changed = new Set();
+    const failed = [];
+    const find = (id) => nodes.findIndex((n) => n.id === id);
+    const at = new Date().toISOString();
+    ops.forEach((o, i) => {
+      const fail = (reason) => failed.push({ op: i, reason });
+      if (!o || typeof o !== 'object') return fail('not an object');
+      const id = o.op === 'add' ? o.node?.id : o.id;
+      if (typeof id !== 'string' || !ID_RE.test(id)) return fail('bad node id');
+      const k = find(id);
+      if (o.op === 'add') {
+        if (k >= 0) return fail(`${id} already exists`);
+        nodes.push({ ...o.node });
+      } else if (k < 0) {
+        return fail(`${id} is not in the roadmap`);
+      } else if (o.op === 'set') {
+        const n = nodes[k];
+        for (const [key, v] of Object.entries(o)) {
+          if (key === 'op' || key === 'id') continue;
+          const base = key.replace(/[+-]$/, '');
+          if (!['title', 'kind', 'blurb', 'prereqs', 'aliases', 'order', 'parent'].includes(base)) return fail(`set cannot change ${key}`);
+          if (key.endsWith('+')) n[base] = [...new Set([...(n[base] ?? []), ...(Array.isArray(v) ? v : [v])])];
+          else if (key.endsWith('-')) n[base] = (n[base] ?? []).filter((x) => !(Array.isArray(v) ? v : [v]).includes(x));
+          else n[base] = v;
+        }
+      } else if (o.op === 'tailor') {
+        const n = nodes[k];
+        if (n.tailoring?.by === 'owner' && by !== 'owner' && !force) return fail(`${id} has an owner tailoring (send force to replace it)`);
+        if (o.priority === null) delete n.tailoring;
+        else {
+          if (!['core', 'optional', 'skip'].includes(o.priority)) return fail('priority must be core, optional or skip');
+          n.tailoring = { priority: o.priority, by, at, ...(o.note ? { note: String(o.note).slice(0, 280) } : {}) };
+        }
+      } else if (o.op === 'move') {
+        if (o.parent !== undefined) { if (o.parent === null) delete nodes[k].parent; else nodes[k].parent = o.parent; }
+        if (o.order !== undefined) nodes[k].order = o.order;
+      } else if (o.op === 'remove') {
+        // Progress and links stay in their files; a re-add restores them.
+        nodes.splice(k, 1);
+      } else return fail('op must be add, set, tailor, move or remove');
+      changed.add(id);
+    });
+    return { nodes, changed: [...changed], failed };
+  }
+
+  // Read, apply, put with the version read. On a stale version the ops are
+  // replayed once on a fresh read if every precondition still holds.
+  async function apiPatch({ store }, id, body) {
+    need(Array.isArray(body?.ops) && body.ops.length >= 1 && body.ops.length <= 100, 'ops must be 1 to 100 operations');
+    const by = body.by === 'owner' ? 'owner' : 'agent';
+    const sent = body.version;
+    need(Number.isInteger(sent) && sent >= 1, 'version must be the version you read');
+    // A stale version replays the ops on the fresh read; so does losing a
+    // race to another writer between the read and the put, once.
+    for (let round = 0; ; round++) {
+      const roadmap = await getOr404(store, id);
+      need(roadmap.source !== 'builtin' && id !== 'skills', 'builtin roadmaps (and the id skills) are read-only');
+      const stale = roadmap.version !== sent;
+      const { nodes, changed, failed } = applyOps(roadmap, body.ops, by, body.force === true);
+      if (failed.length) {
+        const lines = failed.slice(0, 5).map((f) => `op ${f.op}: ${f.reason}`).join('; ');
+        throw new HttpError(stale ? 409 : 400, stale ? `stale version: sent ${sent}, stored ${roadmap.version}; ${lines}` : lines);
+      }
+      const r = { id, title: roadmap.title, summary: roadmap.summary ?? '', source: roadmap.source, nodes };
+      const problems = roadmapProblems(r);
+      if (problems.length) throw new HttpError(400, problems.slice(0, 5).join('; '));
+      if (Buffer.byteLength(JSON.stringify(r)) > MAX_ROADMAP_BYTES) throw new HttpError(413, 'a roadmap is capped at 512 KB');
+      try {
+        const saved = await store.putRoadmap(r, roadmap.version);
+        return { ok: true, version: saved.version, changed, ...(stale ? { replayed: true } : {}) };
+      } catch (e) {
+        if (e?.code !== 409 || round > 0) throw e;
+      }
+    }
+  }
+
   async function apiProgress({ store }, id, body) {
     const roadmap = await getOr404(store, id);
     need(typeof body?.node === 'string' && roadmap.nodes.some((n) => n.id === body.node), `node must be a node of ${id}`);
@@ -788,6 +871,7 @@ export function createRoadmaps(deps) {
     if (p === '/api/roadmaps' && m === 'GET') handler = (ctx) => apiList(ctx);
     else if ((seg = /^\/api\/roadmaps\/([^/]+)$/.exec(p)) && m === 'GET') handler = (ctx) => apiGet(ctx, decodeURIComponent(seg[1]));
     else if (seg && m === 'PUT') handler = async (ctx) => apiPut(ctx, decodeURIComponent(seg[1]), await json(req));
+    else if (seg && m === 'PATCH') handler = async (ctx) => apiPatch(ctx, decodeURIComponent(seg[1]), await json(req));
     else if ((seg = /^\/api\/roadmaps\/([^/]+)\/progress$/.exec(p)) && m === 'POST') handler = async (ctx) => apiProgress(ctx, decodeURIComponent(seg[1]), await json(req));
     else if ((seg = /^\/api\/nodes\/([^/]+)\/exercises$/.exec(p)) && m === 'GET') handler = (ctx) => apiNodeExercises(ctx, decodeURIComponent(seg[1]));
     else if (p === '/api/links' && m === 'POST') handler = async (ctx) => apiLink(ctx, await json(req));
@@ -808,3 +892,7 @@ export function createRoadmaps(deps) {
 
   return { route };
 }
+
+// For the `gh-md-editor brief` command (learner-cli.mjs), which reads the same
+// stores without a running server.
+export { localStore, cloudStore, syncConfig, usableEndpoint, defaultHost };

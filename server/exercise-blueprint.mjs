@@ -141,6 +141,11 @@ export async function restoreBlueprint(targetAbs, blueprint, from, within = path
   const withinReal = await fs.realpath(within);
   const parent = path.dirname(targetAbs);
   if (!inside(path.resolve(parent), path.resolve(within))) throw unsafe('the target is outside the served folder');
+  // Check the deepest folder that exists before creating the rest, so a
+  // symlinked `tmp` pointing elsewhere never gets folders made through it.
+  let existing = path.resolve(parent);
+  while (!(await fs.lstat(existing).catch(() => null)) && existing !== path.dirname(existing)) existing = path.dirname(existing);
+  if (!inside(await fs.realpath(existing), withinReal)) throw unsafe('the target folder resolves outside the served folder');
   await fs.mkdir(parent, { recursive: true });
   const parentReal = await fs.realpath(parent);
   if (!inside(parentReal, withinReal)) throw unsafe('the target folder resolves outside the served folder');

@@ -60,7 +60,7 @@ export function cleanLesson(raw) {
     difficulty: DIFFICULTIES.has(raw.difficulty) ? raw.difficulty : undefined,
     minutes: Number.isInteger(raw.minutes) && raw.minutes >= 1 && raw.minutes <= 240 ? raw.minutes : undefined,
     tags: list(raw.tags, 8, (t) => (typeof t === 'string' && TAG_RE.test(t) ? t : undefined)),
-    skills: list(raw.skills, 4, (s) => (typeof s === 'string' && s.length <= 120 && SKILL_RE.test(s) ? s : undefined)),
+    skills: list(raw.skills, 4, (s) => (typeof s === 'string' && s.length <= 200 && SKILL_RE.test(s) ? s : undefined)),
   };
   for (const k of Object.keys(lesson)) if (lesson[k] === undefined) delete lesson[k];
   if (Object.keys(lesson).length === 0) return null;

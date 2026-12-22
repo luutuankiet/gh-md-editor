@@ -21,7 +21,7 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `server/index.mjs` | imports `createRoadmaps`, mounts its `route()` on the `/api/(roadmaps|nodes|links|checkins|today|learner)` prefix, passes the config home as a getter |
 | `server/learner-cli.mjs` | `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
 | `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
-| `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `SKILL_GUIDE`; plain JS with no imports, shared by the page, the brief route and the CLI |
+| `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `practicePrompt(topic)`, `reviewPrompt()`, `ASKS`; plain JS with no imports, shared by the page, the brief route and the CLI |
 | `server/package.json` | lists `roadmaps.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
 
 **The fill exists twice.** `server/index.mjs` and its siblings ship to npm
@@ -209,13 +209,15 @@ and served as `topicMeta` on each topic of the exercises list) and fails with
 ## Agent prompts
 
 `server/exercise-prompt.mjs` renders the text the page copies for an agent.
-Each prompt's first line names the skill to invoke. `exercisePrompt(node)` is
-for practice: "Use the teach-ide skill to build exercises for <title> (<id>).",
-then the node, its neighbours, existing exercises and where to write.
-`coachPrompt(node)` is for planning: "Use the roadmap-coach skill." then "Where
-do I stand on <title> (<id>), and what should I do next?"; `coachPrompt(null)`
-asks "What should I learn next today?". `SKILL_GUIDE` is the
-`[{skill, when}]` list the page shows beside the buttons. Input is the `node`
+One skill, `teach-ide` (`LEARNING_SKILL`), covers planning, practice and looking
+back, and every prompt's first line names it. `exercisePrompt(node)` is for
+practice: the node, its neighbours, existing exercises and where to write;
+`practicePrompt(topic)` is the short form when only a topic name is known, or
+none. `coachPrompt(node)` is for planning: "Where do I stand on <title> (<id>),
+and what should I do next?"; `coachPrompt(null)` asks "What should I learn next
+today?". `reviewPrompt()` is pasted into a session that already did some work and
+asks which fundamentals it turned on and where they sit on the roadmaps. `ASKS`
+is the `[{ask, label, when}]` list the page shows. Input is the `node`
 block of `GET /api/learner/brief?node=<id>&format=json`. `src/lib/roadmap.ts`
 re-exports the types.
 

@@ -8,7 +8,7 @@
 import type { Lesson } from './lesson';
 import skillTree from '../../server/skill-map.json';
 // The prompt renderer the server and the `brief` command share (server/exercise-prompt.mjs).
-export type { PromptNode, PromptExercise, PromptNeighbour, SkillGuideEntry } from '../../server/exercise-prompt.mjs';
+export type { PromptNode, PromptExercise, PromptNeighbour, Ask, AskKind } from '../../server/exercise-prompt.mjs';
 
 export type NodeKind = 'milestone' | 'topic' | 'skill';
 export type Priority = 'core' | 'optional' | 'skip';

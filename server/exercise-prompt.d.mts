@@ -19,9 +19,16 @@ export type PromptNode = PromptNeighbour & {
   exercises?: PromptExercise[];
   folder?: string;
 };
-export type SkillGuideEntry = { skill: 'roadmap-coach' | 'teach-ide'; when: string };
-export const SKILL_GUIDE: readonly SkillGuideEntry[];
-/** Practice: first line names the teach-ide skill. */
+/** The one skill every prompt names on its first line. */
+export const LEARNING_SKILL: string;
+export type AskKind = 'plan' | 'practice' | 'review';
+export type Ask = { ask: AskKind; label: string; when: string };
+export const ASKS: readonly Ask[];
+/** Practice: build exercises for one node. */
 export function exercisePrompt(node: PromptNode): string;
-/** Plan: first line names the roadmap-coach skill; null asks what to learn next today. */
+/** Plan: where I stand on a node; null asks what to learn next today. */
 export function coachPrompt(node: PromptNode | null): string;
+/** Practice by topic name; without one the agent picks a weak topic. */
+export function practicePrompt(topic?: string): string;
+/** Look back on the session it is pasted into. */
+export function reviewPrompt(): string;

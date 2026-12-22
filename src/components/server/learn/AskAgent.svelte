@@ -1,45 +1,43 @@
 <script lang="ts">
-  // "Ask your agent": which skill to invoke for what, with a Copy button per
-  // skill holding a ready prompt. Props: topic? (a topic name to put in the
-  // practice prompt; without it the prompt asks the learner to name one).
+  // "Ask your agent": the things you can ask the one learning skill for, each a
+  // button that copies a ready prompt. Props: topic? (a topic name to put in the
+  // practice prompt; without it the agent picks a weak topic).
   // Texts come from server/exercise-prompt.mjs so the page, the brief route and
   // the CLI say the same thing.
-  import { SKILL_GUIDE, coachPrompt } from '../../../../server/exercise-prompt.mjs';
+  import { ASKS, LEARNING_SKILL, coachPrompt, practicePrompt, reviewPrompt, type AskKind } from '../../../../server/exercise-prompt.mjs';
   import InfoTip from './InfoTip.svelte';
   import { toClipboard } from '../../../lib/clipboard';
 
   let { topic = undefined }: { topic?: string } = $props();
 
-  const practicePrompt = (t?: string) =>
-    ['Use the teach-ide skill.', t ? `Build new exercises for the topic "${t}".` : 'Pick one topic I am weak on (from my roadmaps and recent exercises), tell me which, then build new exercises for it.'].join('\n');
-  const promptOf = (skill: string) => (skill === 'roadmap-coach' ? coachPrompt(null) : practicePrompt(topic));
-  const tip = SKILL_GUIDE.map((g) => `${g.skill}: ${g.when}`).join(' ');
+  const promptOf = (ask: AskKind) => (ask === 'plan' ? coachPrompt(null) : ask === 'practice' ? practicePrompt(topic) : reviewPrompt());
+  const tip = `One skill, ${LEARNING_SKILL}, does all of these. ${ASKS.map((a) => `${a.label}: ${a.when}`).join(' ')}`;
 
-  let copied = $state('');
-  async function copy(skill: string) {
-    if (!(await toClipboard(promptOf(skill)))) return;
-    copied = skill;
-    setTimeout(() => (copied = ''), 1500);
+  let copied = $state<AskKind | ''>('');
+  let failed = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function copy(ask: AskKind) {
+    failed = !(await toClipboard(promptOf(ask)));
+    copied = failed ? '' : ask;
+    clearTimeout(timer);
+    timer = setTimeout(() => { copied = ''; failed = false; }, 4000);
   }
 </script>
 
 <div class="ask" role="group" aria-label="Ask your agent">
   <span class="lead">Ask your agent <InfoTip label="Ask your agent" text={tip} /></span>
-  {#each SKILL_GUIDE as g (g.skill)}
-    <span class="skill"><code>{g.skill}</code> <span class="muted why">{g.when}</span>
-      <button type="button" class="copy" aria-label="Copy a {g.skill} prompt" title={promptOf(g.skill)} onclick={() => copy(g.skill)}>
-        <span class="codicon codicon-{copied === g.skill ? 'check' : 'copy'}"></span> {copied === g.skill ? 'Copied' : g.skill === 'roadmap-coach' ? 'Copy coach prompt' : 'Copy practice prompt'}</button></span>
+  {#each ASKS as a (a.ask)}
+    <button type="button" class="copy" aria-label="Copy prompt: {a.label}" title={promptOf(a.ask)} onclick={() => void copy(a.ask)}>
+      <span class="codicon codicon-{copied === a.ask ? 'check' : 'copy'}" aria-hidden="true"></span> {a.label}</button>
   {/each}
-  <span class="sr" aria-live="polite">{copied ? 'Prompt copied' : ''}</span>
+  <span class="muted" role="status" aria-live="polite">{failed ? 'Could not copy: the browser blocked the clipboard.' : copied === 'review' ? 'Copied. Paste it into the session you want to look back on.' : copied ? 'Copied. Paste it into Claude Code.' : 'Each button copies a prompt.'}</span>
 </div>
 
 <style>
-  .ask { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 12px 0 4px; font-size: 12px; }
+  .ask { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 12px 0 4px; font-size: 12px; }
   .lead { display: inline-flex; gap: 4px; align-items: center; font-weight: 600; }
-  .why { flex: 1 1 14em; } .skill { flex: 1 1 100%; display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  code { font-size: 12px; } .muted { color: var(--dim, #a0a0a0); }
+  .muted { color: var(--dim, #a0a0a0); }
   .copy { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
   .copy:hover { border-color: var(--accent, #58a6ff); } .copy:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .codicon { font-size: 12px; vertical-align: -1px; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
-verified: 2026-12-18
+verified: 2026-12-22
 ---
 
 # Exercises, grading and chat (server mode)
@@ -190,6 +190,7 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
 | button or event | what happens |
 |---|---|
 | text selected in Claude Code | it sends the text as an OSC 52 sequence; the page copies it, or shows a card to tap when the browser wants a click first. Only the visible chat, never replayed output |
+| Zoom in, the percentage, Zoom out (top of the same column) | write `gh-md-editor.chat.fontSize` (8 to 24 px) to the user settings file, so the chat alone gets a smaller or bigger font and refits to more or fewer columns at the same panel width; the pty is told the new size. Clicking the percentage removes the key, and the chat follows `terminal.integrated.fontSize` again. A hand edit of the key applies the same way |
 | Scroll up, Scroll down, Jump to newest (the column left of the prompt) | a full-screen program gets PageUp, PageDown and Ctrl+End; otherwise the terminal's own scrollback moves |
 | Show screen text | `ScreenTextDialog.svelte` shows the screen as plain text to select by hand |
 | Copy my prompt | `copyPrompt` opens the prompt in Claude Code's external editor, reads the file, closes the editor and leaves the draft as it was |

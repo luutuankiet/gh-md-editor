@@ -25,7 +25,7 @@
   function termLook() {
     return {
       fontFamily: setting<string>('terminal.integrated.fontFamily') || TERM_FONT,
-      fontSize: Math.round(setting<number>('terminal.integrated.fontSize') * appZoom * 10) / 10,
+      fontSize: Math.round((fontSize ?? setting<number>('terminal.integrated.fontSize')) * appZoom * 10) / 10,
       lineHeight: setting<number>('terminal.integrated.lineHeight'),
       cursorBlink: setting<boolean>('terminal.integrated.cursorBlinking'),
       cursorStyle: setting<'block' | 'line' | 'underline'>('terminal.integrated.cursorStyle') === 'line' ? 'bar' as const : setting<'block' | 'underline'>('terminal.integrated.cursorStyle'),
@@ -40,10 +40,14 @@
     visible = true,
     takesFocus = true,
     copies = false,
+    fontSize = null,
     onexit,
   }: {
     id: string;
     visible?: boolean;
+    // Font size in px for this terminal alone (the chat's zoom); null follows
+    // terminal.integrated.fontSize.
+    fontSize?: number | null;
     // Answers "Focus Terminal"; off for chat, which can be on screen beside it.
     takesFocus?: boolean;
     // Whether the program inside may put text on the clipboard; on for chat.
@@ -424,6 +428,10 @@
     const send = (msg: object) => {
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
+    // Every refit that changes the grid tells the pty, whatever caused it: a
+    // panel drag, or a font change (settings, the chat zoom) that keeps the
+    // panel size but changes how many cells fit in it.
+    t.onResize(({ cols, rows }) => send({ t: 'r', cols, rows }));
     const connect = () => {
       const sock = new WebSocket(url);
       ws = sock;
@@ -558,12 +566,11 @@
       return false;
     });
 
-    // Any geometry change (panel drag, hotkey nudge, reveal) → refit + tell
-    // the pty its new size so full-screen TUIs redraw correctly.
+    // Any geometry change (panel drag, hotkey nudge, reveal) → refit; the
+    // onResize above tells the pty so full-screen TUIs redraw correctly.
     const ro = new ResizeObserver(() => {
       if (!root || root.clientHeight === 0) return; // hidden — refit on reveal
       f.fit();
-      send({ t: 'r', cols: t.cols, rows: t.rows });
     });
     ro.observe(root);
 

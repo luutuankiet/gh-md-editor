@@ -624,6 +624,16 @@ export const SETTINGS: SettingDef[] = [
     desc: 'Terminal: Line Height for this editor only. Wins over terminal.integrated.lineHeight and leaves VS Code alone.',
   },
   {
+    key: 'gh-md-editor.chat.fontSize',
+    cat: 'Gh-md-editor › Chat',
+    title: 'Font Size',
+    type: 'number',
+    min: 8,
+    max: 24,
+    default: null,
+    desc: 'Font size in pixels of the Chat view, separate from the terminal, so a smaller font fits wider output without widening the panel. Empty follows the terminal font size. The zoom buttons beside the chat write this key; clicking the percentage between them clears it.',
+  },
+  {
     key: 'terminal.integrated.cursorBlinking',
     cat: 'Terminal',
     title: 'Cursor Blinking',

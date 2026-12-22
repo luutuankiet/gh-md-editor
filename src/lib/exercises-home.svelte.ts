@@ -29,7 +29,7 @@ export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
   query: string; show: 'all' | 'progress' | 'new' | 'done'; sort: 'recent' | 'name'; hereOnly: boolean;
-  view: 'topic' | 'state' | 'host' | 'skills'; toggled: Record<string, boolean>;
+  view: 'topic' | 'state' | 'host' | 'skills' | 'roadmaps'; toggled: Record<string, boolean>;
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   query: '', show: 'all', sort: 'recent', hereOnly: false,

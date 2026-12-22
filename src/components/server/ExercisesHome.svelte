@@ -9,6 +9,7 @@
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
   import LessonCard, { type PrereqLink } from './LessonCard.svelte';
   import SkillMap from './SkillMap.svelte';
+  import RoadmapsView from './roadmaps/RoadmapsView.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { exerciseRef, lessonText } from '../../lib/lesson';
@@ -328,19 +329,22 @@
           <button type="button" aria-pressed={home.view === 'state'} onclick={() => (home.view = 'state')}>By state</button>
           {#if fleet.enabled}<button type="button" aria-pressed={home.view === 'host'} onclick={() => (home.view = 'host')}>By host</button>{/if}
           <button type="button" aria-pressed={home.view === 'skills'} onclick={() => (home.view = 'skills')}>Skill map</button>
+          <button type="button" aria-pressed={home.view === 'roadmaps'} onclick={() => (home.view = 'roadmaps')}>Roadmaps</button>
         </span>
-        {#if tools && home.view !== 'skills'}
+        {#if tools && home.view !== 'skills' && home.view !== 'roadmaps'}
           <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
           <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
           <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
           {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
         {/if}
       </div>
-      {#if tools && home.view !== 'skills' && !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
+      {#if tools && home.view !== 'skills' && home.view !== 'roadmaps' && !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
     {/if}
     <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''} {said}</div>
 
-    {#if home.view === 'skills'}
+    {#if home.view === 'roadmaps'}
+      <RoadmapsView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
+    {:else if home.view === 'skills'}
       <SkillMap />
     {:else if home.view === 'host' && fleet.enabled}
       {@render hostView()}

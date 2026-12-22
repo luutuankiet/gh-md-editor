@@ -293,6 +293,8 @@ beside it, and the box and its keys in `ExercisesHome.svelte`.
 - A 403 means `exercises.enabled` is off: the page says "Search is switched off." with the
   server's reason, has no Try again, and does not ask for meaning rows. With the setting off,
   opening `?view=exercises` gives the plain editor and no reason, because the home never opens.
+  Switching it off while the home is open empties the tab at once: it stays, blank, with no
+  search box and no reason. So the 403 text shows only when an answer beats that settings event.
 - Search again and Try again keep unfolded groups. A space after the words asks nothing.
 - A click in the empty box, or `/`, opens a list with "Do this next" and up to three recent
   exercises. It lies over the page and closes when typing starts or the focus leaves. The page

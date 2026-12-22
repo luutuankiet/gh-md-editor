@@ -137,11 +137,11 @@
   const emptyDay = $derived(!!dayPaths && !dayPaths.size);
   const topics = $derived(topicsOf(shown));
   const filtering = $derived((tools && isFiltering(home.filter)) || !!dayPaths?.size);
-  // Open by default: every topic touched in the last 14 days plus the first
-  // unfinished one; a search opens every topic that has a match.
-  const recentSince = new Date(Date.now() - 14 * 86400000).toISOString();
-  const firstOpen = $derived(topics.find((t) => t.done < t.total)?.path);
-  const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? (t.path === firstOpen || (!!t.lastActivity && t.lastActivity >= recentSince)));
+  // Topics start collapsed, so the list reads as an overview; a search opens
+  // every topic that has a match.
+  const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? false);
+  const allOpen = $derived(topics.length > 0 && topics.every(isOpen));
+  const toggleAll = () => { const on = !allOpen; for (const t of topics) home.toggled[t.path] = on; };
   const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
   // task.md opens with "Concept: ..."; the label on every line says nothing.
   const concept = (i: HomeExercise) => i.task?.replace(/^Concept:\s*/i, '') ?? '';
@@ -442,6 +442,10 @@
     {:else if home.view === 'host' && fleet.enabled}
       {@render hostView()}
     {:else if home.view !== 'state'}
+      {#if topics.length > 1}
+        <div class="head"><h2>Topics ({topics.length})</h2>
+          <button type="button" class="small" disabled={filtering} title={filtering ? 'A filter opens every topic with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
+      {/if}
       {#each topics as t (t.path)}
         {@const open_ = isOpen(t)}
         {@const meta = metaOf(t)}

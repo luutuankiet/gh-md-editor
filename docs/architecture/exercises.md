@@ -146,8 +146,8 @@ the home tab shows those as archived, and their finish dates still count.
 The page never talks to the service. It calls `/api/sync/fleet` (cached 30 s on the
 server), `/api/sync/settings` and `/api/sync/test`. The password is never sent to the
 page: the settings reply carries `passwordSet` instead, and an empty password on
-save keeps the saved one. The Settings tab and `settings.json` itself still show it,
-because that file is the user's own.
+save keeps the saved one. Only opening `settings.json` itself shows it, see
+[settings secrets](server-http-surface.md#secrets-in-settingsjson).
 
 A remote row links to `<openUrl>/?folder=<project>&exercise=<path>` in a new tab. No
 token is ever uploaded. On a host started with `--auth`, the link works when the

@@ -650,7 +650,11 @@ async function apiContext(res, params) {
 // directory-entry swap at all — a bind-mounted file, a target on another
 // filesystem — and there the destination inode has to survive the write, so
 // its bytes are overwritten in place instead.
+// The user settings file holds secrets, so every write leaves it owner-only.
 async function commitTemp(tmp, abs) {
+  const settings = userSettingsFile();
+  const secret = [settings, await fs.realpath(settings).catch(() => settings)].includes(abs);
+  if (secret) await fs.chmod(tmp, 0o600);
   // A symlinked destination is a pointer, and rename() replaces the pointer
   // rather than the bytes behind it: the edit lands on a path the user never
   // opened and the link is gone. Every writer publishes through here, so
@@ -664,6 +668,7 @@ async function commitTemp(tmp, abs) {
     if (!['EBUSY', 'EPERM', 'EXDEV'].includes(e?.code)) throw e;
   }
   await fs.copyFile(tmp, abs);
+  if (secret) await fs.chmod(abs, 0o600).catch(() => {});
   await fs.rm(tmp, { force: true }).catch(() => {});
 }
 
@@ -4543,7 +4548,7 @@ async function patchUserSettings(body) {
     if (out === text) return;
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: 0o600 });
     await commitTemp(tmp, file);
   });
   settingsChains.set(file, write);
@@ -5520,6 +5525,8 @@ function langAssocFiles(wsAbs) {
 
 // settings.json is JSONC: comments and trailing commas are allowed. Strings
 // are skipped whole so a `//` inside a glob or URL survives.
+const SECRET_KEYS = new Set(['sync.password']);
+
 function parseJsonc(text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -5537,7 +5544,14 @@ function parseJsonc(text) {
       i = end === -1 ? text.length : end + 1;
     } else out += c;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  try {
+    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  } catch (e) {
+    // JSON.parse quotes the text around the mistake, which can be a password or
+    // a key, and callers show this message on the page: keep only the place.
+    const line = /\(line (\d+) column \d+\)/.exec(e.message)?.[1];
+    throw new SyntaxError(line ? `check the commas and quotes near line ${line}` : 'check the commas and quotes');
+  }
 }
 
 // The same files also carry VS Code's scrollbar width, which the overview
@@ -5574,7 +5588,7 @@ const SETTING_VALUE_MAX = 64 * 1024;
 function settingsKeysIn(obj) {
   const out = {};
   if (!isPlainObj(obj)) return out;
-  for (const [k, v] of Object.entries(obj)) if (SETTING_KEY_RE.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(obj)) if (SETTING_KEY_RE.test(k) && !SECRET_KEYS.has(k)) out[k] = v;
   return out;
 }
 
@@ -5613,7 +5627,8 @@ async function collectSettings(wsAbs) {
       }
       // Every plain top-level key, so the Settings UI and the browser see the
       // whole layer and not only the keys this server knows by name.
-      if (!langs.length && SETTING_KEY_RE.test(key)) {
+      if (!langs.length && SECRET_KEYS.has(key)) values[`${key}Set`] = !!doc[key];
+      else if (!langs.length && SETTING_KEY_RE.test(key)) {
         values[key] = doc[key];
         // Shortcuts add up across files instead of replacing: an entry synced
         // in VS Code's settings and a host-local one both apply, in file order.
@@ -5734,7 +5749,7 @@ async function apiSettingsPut(req, res) {
     if (out === text) return { changed: false };
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: file === userSettingsFile() ? 0o600 : 0o666 });
     await commitTemp(tmp, file);
     return { changed: true };
   });
@@ -5762,7 +5777,7 @@ async function apiSettingsFile(req, res) {
   } catch {
     await fs.mkdir(path.dirname(t.file), { recursive: true });
     // 'wx' so a file that appeared in the meantime is never truncated.
-    await fs.writeFile(t.file, '{}\n', { flag: 'wx' }).then(() => { created = true; }, () => {});
+    await fs.writeFile(t.file, '{}\n', { flag: 'wx', mode: t.file === userSettingsFile() ? 0o600 : 0o666 }).then(() => { created = true; }, () => {});
   }
   return sendJson(res, 200, { path: toClientPath(t.file), created });
 }

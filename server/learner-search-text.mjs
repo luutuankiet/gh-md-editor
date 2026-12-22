@@ -62,7 +62,7 @@ function meaningNote({ state, reason, done, total }) {
   return state === 'off' && /endpoint|enabled/.test(reason) ? 'meaning search: off' : `meaning search: ${state}, ${reason}`;
 }
 
-export function renderSearch({ keyword, meaning }, { limit, budget }, root = '') {
+export function renderSearch({ keyword, meaning }, { limit, budget }, root = '', elsewhere = false) {
   const query = oneLine(keyword.query, 60);
   const wordHits = keyword.results;
   const render = (words, close) => {
@@ -71,7 +71,7 @@ export function renderSearch({ keyword, meaning }, { limit, budget }, root = '')
     const first = !wordHits.length ? `no word match for "${query}"`
       : `"${query}": ${keyword.exactMatch ? 'best first' : 'weak, no item has every word; closest first'}`;
     return [
-      root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
+      elsewhere ? `${first} | no server for this folder, searched ${root}` : root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
       ...words.map(rowOf),
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
       ...(left > 0 ? [`${left}${wordHits.length >= 30 ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),

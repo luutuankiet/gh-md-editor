@@ -85,7 +85,9 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
 `milestone`, `roadmap` and `skill`. A folder called `search` is served with
 `gh-md-editor ./search`.
 
-- **Same ranking:** it asks a running server's two routes. With none, it runs the
+- **Which server:** the one whose folder holds the working folder, nearest first.
+  If none does, any running server answers and the first line names its folder.
+- **Same ranking:** it asks that server's two routes. With none, it runs the
   same modules over the working folder; meaning search then uses saved vectors
   only and never sends the items.
 - **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`

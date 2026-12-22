@@ -465,18 +465,22 @@ export async function runBrief(argv) {
 const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--limit N] [--budget N] [--json]';
 
 // A running server's two answers, else null. 403 is final: every server on this
-// host reads the same settings.
+// host reads the same settings. Only servers whose folder holds this one count,
+// nearest first; when there is none, any server does and the text says so.
 async function searchServer(query, args) {
-  for (const e of listServers()) {
+  const servers = listServers();
+  const around = servers.filter((e) => path.relative(e.root, process.cwd()).split(path.sep)[0] !== '..').sort((a, b) => b.root.length - a.root.length);
+  for (const e of around.length ? around : servers) {
+    const host = ['0.0.0.0', '::', '', undefined].includes(e.host) ? '127.0.0.1' : e.host.includes(':') ? `[${e.host}]` : e.host;
     const params = new URLSearchParams({ q: query, kind: args.kind ?? '', ...(e.auth && { token: e.auth }) });
     const get = async (route) => {
-      const res = await fetch(`http://127.0.0.1:${e.port}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`http://${host}:${e.port}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
       const body = await res.json();
       if (!res.ok) throw Object.assign(new Error(body.error), { status: res.status });
       return body;
     };
     try {
-      return { root: e.root, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
+      return { root: e.root, elsewhere: !around.length, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
     } catch (err) {
       if (err.status === 403) throw err;
     }
@@ -520,7 +524,7 @@ export async function runSearch(argv) {
   try {
     const answer = await searchServer(query, args) ?? await searchHere(query, args);
     const cut = ({ results, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
-    console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root));
+    console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
     return 0;
   } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
 }

@@ -1,6 +1,6 @@
 ---
 title: Exercises, grading and chat (server mode)
-covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
 verified: 2026-12-22
 ---
 
@@ -151,6 +151,61 @@ browser has opened that host once before: the `gmd_token_<port>` cookie is
 `SameSite=Lax` so a top-level link from another host carries it.
 
 With sync off, `/api/sync/fleet` answers `{enabled:false}` and the tab is unchanged.
+
+## Lesson cards and the skill map
+
+An exercise may carry `.grade/lesson.json`: principle, pattern, origin (project,
+repo, client, date, story), prerequisites, difficulty (`intro`, `core`, `stretch`),
+minutes, tags and up to 4 skill ids. `cleanLesson` in `server/exercise-lesson.mjs`
+reads it (8 KB cap) and keeps only the fields that pass; a file with none comes
+out as `lesson: null`. The page runs the result through `asLesson` in
+`src/lib/lesson.ts` again, so a row from an older server or another host is safe.
+`LessonCard.svelte` draws the card under the exercise name on the home tab, in the
+topic, state and host views. The search also looks in the principle, pattern,
+project and tags (`lessonText`).
+
+The snapshot carries each row's lesson, and the cloud service cleans it with the
+same rules (`cloud/progress-sync/index.mjs`, no shared code). The service does not
+store the lesson `version`; a lesson it cannot read is stored as null.
+
+The **Skill map** view of the home tab (`SkillMap.svelte`) is a hand-written tree,
+domain then area then skill, in `src/lib/skill-map.json`. `fillSkillMap` in
+`src/lib/skill-map.ts` fills it on every render from the skill ids the exercises
+name, local and remote, archived ones included; it is never stored. An id the tree
+does not know is listed under its own name. Ids are permanent: rename a title
+freely, never rename or reuse an id.
+
+## Archived copies, restore and forget
+
+After each snapshot the server uploads a full text copy (a *blueprint*) of every
+exercise whose copy changed. `collectBlueprint` in `server/exercise-blueprint.mjs`
+walks the folder, `.grade/` included, and leaves out `.grade/attempts.jsonl`,
+symlinks, hidden and build folders, binary files and files over 64 KB, within 256 KB,
+200 files and 6 levels; each left-out path is listed in `skipped` with a reason.
+The hash is sha1 over the files sorted by path, each fed as `path + "\0" + text +
+"\0"`; the service computes the same and refuses a body whose hash does not match,
+a path with an empty, `.` or `..` segment, and a body over 2 MB (413).
+
+The server asks `POST /v1/hosts/<host>/blueprints/status` once which copies the
+service lacks, then `PUT /v1/blueprints/<host>/<id>` for those. A service without
+the blueprint routes answers 404 to the status call; the server logs it once and
+uploads no copies until restart, and snapshots go on as before.
+
+`ArchivedExercises.svelte` lists the archived rows under the topic and state views,
+and the host view shows its Read and Restore buttons on each archived row. Read
+opens `BlueprintDialog.svelte`, through `GET /api/sync/blueprint`. The service's
+`GET /v1/exercises/<host>/<id>` always has `legacy`; `files` and `skipped` are
+absent when no copy was ever uploaded, and the server then rebuilds `README.md` and
+`.grade/task.md` from the old inline copy, marked partial.
+
+Restore (`POST /api/sync/restore`) re-creates the copy under the served folder at
+`tmp/<today>/teaching-exercises/<topic>/<name>/`, never at its old path.
+`restoreBlueprint` checks every path first, refuses a target that resolves outside
+the served folder (a symlinked `tmp/` included), creates files with `wx` so nothing
+is overwritten, and writes `.grade/restored.json`. A row that some exercise was
+restored from is hidden from the archive and not counted twice on the skill map.
+Forget (`POST /api/sync/forget`) deletes an archived row and its copy from the
+service; the service answers 409 for a row still live on its host.
 
 ## Grading
 

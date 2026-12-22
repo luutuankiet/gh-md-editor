@@ -111,7 +111,9 @@
 
   // Each page keeps its scroll place. A skill link scrolls to its own panel, so it starts from the top.
   $effect(() => {
-    const y = /[#&]skill=/.test(location.hash) ? 0 : places[home.page] ?? 0;
+    // Read first: an effect that skipped home.page would not run again on Back from a skill.
+    const place = places[home.page] ?? 0;
+    const y = /[#&]skill=/.test(location.hash) ? 0 : place;
     if (root) root.scrollTop = y;
     untrack(backToRow);
   });
@@ -621,7 +623,7 @@
   }
   /* Above the row menus and the graph card, below the narrow roadmap drawer. */
   .top { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; padding: 0 24px; gap: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
-  nav { display: flex; flex: 1 1 auto; gap: 4px; align-items: stretch; height: 39px; }
+  nav { display: flex; flex: 1 1 auto; gap: 4px; align-items: stretch; height: 39px; background: var(--bg); }
   .find { flex: 0 1 220px; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 8px; }
   .find input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 0 12px; }

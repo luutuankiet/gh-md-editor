@@ -94,7 +94,7 @@
     {#if search.found?.missing.length}
       <p class="notice">{names(search.found.missing)} could not be searched yet. <button type="button" onclick={retry}>Search again</button></p>
     {:else if search.found?.stale.length}
-      <p class="muted">{names(search.found.stale)} come from the last saved copy.</p>
+      <p class="notice">{names(search.found.stale)} come from the last saved copy.</p>
     {/if}
 
     {#if best}

@@ -4424,7 +4424,7 @@ async function patchUserSettings(body) {
     if (out === text) return;
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: 0o600 });
     await commitTemp(tmp, file);
   });
   settingsChains.set(file, write);
@@ -5626,7 +5626,7 @@ async function apiSettingsPut(req, res) {
     if (out === text) return { changed: false };
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, out, 'utf8');
+    await fs.writeFile(tmp, out, { mode: file === userSettingsFile() ? 0o600 : 0o666 });
     await commitTemp(tmp, file);
     return { changed: true };
   });

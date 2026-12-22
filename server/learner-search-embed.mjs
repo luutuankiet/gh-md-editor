@@ -142,7 +142,7 @@ function createSpace(file) {
     return null;
   }
 
-  async function run(conf, texts) {
+  async function run(conf, texts, live) {
     let waits = 0;
     const queue = [...texts];
     while (queue.length) {
@@ -158,7 +158,7 @@ function createSpace(file) {
         await sleep(Math.min(MAX_WAIT_MS, e.waitMs || 1000 * 2 ** (waits - 1)));
       }
     }
-    await prune(new Set(texts.map(([h]) => h)));
+    await prune(live);
   }
 
   // → { state, ... }; starts a build in the background when vectors are missing.
@@ -169,7 +169,7 @@ function createSpace(file) {
     if (!missing.length) return { state: 'ready' };
     if (failure && failure.key === conf.apiKey && Date.now() < failure.until) return { state: 'unavailable', reason: failure.reason };
     failure = null;
-    build ??= run(conf, missing)
+    build ??= run(conf, missing, new Set(wanted.map(([h]) => h)))
       .catch((e) => { failure = { key: conf.apiKey, reason: e instanceof EmbedError ? e.message : 'the vectors could not be saved', until: Date.now() + RETRY_AFTER_FAILURE_MS }; })
       .finally(() => { build = null; });
     return { state: 'building', done: wanted.length - wanted.filter(([h]) => !vectors.has(h)).length, total: wanted.length };

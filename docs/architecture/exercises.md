@@ -264,8 +264,8 @@ no longer in the list.
 The box in the menu searches exercises, roadmap topics and skills from every page of the
 home. `/` focuses it, also on an open roadmap, unless the reader is in a field, an editor or
 a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows in
-`src/components/server/learn/SearchResults.svelte`, and the box and its keys in
-`ExercisesHome.svelte`.
+`src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
+beside it, and the box and its keys in `ExercisesHome.svelte`.
 
 - Typing replaces the address and adds no history entry, so one Back leaves the search. The
   answer stays in memory: Back from a result shows the same rows, unfolded groups, scroll and
@@ -274,12 +274,20 @@ a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows
 - Keyword rows (`/api/learner-search`) never wait for the meaning rows
   (`/api/learner-search/meaning`), which arrive later in their own group, normally below.
   While the server builds its index the page asks every 3 s.
+- The state of the meaning search is one line of fixed height above all rows, always there, so
+  its text can change without moving a row.
 - On a weak match (`exactMatch: false`) the meaning group goes above the keyword rows, but
-  only if the reader has not begun. `askMeaning` decides this once, when the answer arrives.
+  only within 1.5 s of them (`LEAD_WITHIN`) and if the reader has not begun. `askMeaning` decides this once, when the answer arrives.
   A key, a click, the wheel, a pointer movement, the focus in the results or an opened row
   counts as begun; a pointer that only rests on the rows does not. Otherwise the group goes
   below and nothing on screen moves. The lower of the two leaves out what the upper shows.
 - Search again and Try again keep unfolded groups. A space after the words asks nothing.
+- A click in the empty box, or `/`, opens a list with "Do this next" and up to three recent
+  exercises. It lies over the page and closes when typing starts or the focus leaves. The page
+  focusing the box on load does not open it. Escape closes it before it does anything else.
+- A row starts with its state, drawn from `STATE_LOOK` like the rest of the home. Under it,
+  "Do first" names open prerequisites and "Ready" says none is left. A skipped one counts as
+  done, and a finished row has no such line.
 - Rows are links, not a listbox. Arrows move the focus, Enter in the box opens the first row,
   Escape clears the words and a second Escape returns to the page before. If typing made
   the entry (`history.state.gmdSearch` names the page before) that is a Back, not a new entry.

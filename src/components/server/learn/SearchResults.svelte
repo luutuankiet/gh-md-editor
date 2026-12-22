@@ -129,7 +129,7 @@
     {:else if meaning.state === 'building'}<span>Preparing search by meaning{meaning.total ? `: ${meaning.done ?? 0} of ${meaning.total}` : ''}…</span>
     {:else if meaning.state === 'unavailable'}<span>Search by meaning is unavailable. Word matches only.</span> <button type="button" title={meaning.reason} onclick={retryMeaning}>Retry</button>
     {:else if meaning.results.length}<span>{meaning.results.length} related by meaning, {search.lead ? 'shown first' : 'below the word matches'}.</span>
-    {:else}<span>Nothing more is related by meaning.</span>{/if}
+    {:else}<span>Nothing {best ? 'more ' : ''}is related by meaning.</span>{/if}
   </p>
   {#if search.words.trim()}
     {#if search.error}

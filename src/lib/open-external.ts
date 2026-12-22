@@ -2,21 +2,36 @@
 // the mermaid "open in mermaid.live" button, and (through the click listener in
 // App-server.svelte) every external anchor in the preview, hovers and panels.
 //
-// A page cannot ask for a normal browser window. The closest it gets is a
-// popup window (`popup` in the feature string): a separate OS window with an
-// address bar and no tab strip. `gh-md-editor.links.openIn: "tab"` goes back
-// to a plain new tab. Firefox with browser.link.open_newwindow.restriction=0
-// turns every window.open into a tab whatever we ask for.
+// The URL leaves through a real anchor clicked with the modifier a person would
+// use: Shift for a window, Cmd (Ctrl off the Mac) for a tab. The browser then
+// opens it exactly as it opens a link on any web page, so whatever the browser
+// or its user customised for new windows applies. window.open with a features
+// string takes another path: Firefox makes a popup window and sizes it from
+// the features, which a userChrome script that resizes new windows on load
+// does not win against.
 
 import { setting } from './settings-schema.svelte';
-import type { LinkHow } from './link-gestures';
+import { IS_MAC, type LinkHow } from './link-gestures';
 
-// A popup window about the size of the IDE window, so the link does not open
-// as a postage stamp. Also used for "Open workspace in new window".
-export function popupFeatures(): string {
-  const w = Math.min(screen.availWidth || 1280, window.outerWidth || 1280);
-  const h = Math.min(screen.availHeight || 900, window.outerHeight || 900);
-  return `popup,width=${Math.round(w)},height=${Math.round(h)}`;
+// Opens `url` the way a modified click on a link would. Must run inside a user
+// gesture (a click handler), like any script-made link click.
+export function openViaAnchor(url: string, how: LinkHow): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.hidden = true;
+  document.body.append(a);
+  const tab = how === 'tab';
+  a.dispatchEvent(new MouseEvent('click', {
+    bubbles: true,
+    cancelable: true,
+    view: window,
+    shiftKey: !tab,
+    metaKey: tab && IS_MAC,
+    ctrlKey: tab && !IS_MAC,
+  }));
+  a.remove();
 }
 
 // `how` is where the click itself asked to go (Cmd-click, Shift-click); without
@@ -30,7 +45,7 @@ export function openExternal(url: string, how?: LinkHow): void {
     return;
   }
   const where = how ?? setting<string>('gh-md-editor.links.openIn');
-  window.open(url, '_blank', where === 'tab' ? 'noopener' : `noopener,${popupFeatures()}`);
+  openViaAnchor(url, where === 'tab' ? 'tab' : 'window');
 }
 
 // Whether a click on this anchor should leave through openExternal: a primary

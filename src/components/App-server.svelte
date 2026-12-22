@@ -1,7 +1,7 @@
 <script lang="ts">
   import { toClipboard } from '../lib/clipboard';
   import { startHandoffResponder } from '../lib/link-handoff';
-  import { openExternal, externalHref, popupFeatures } from '../lib/open-external';
+  import { openExternal, externalHref, openViaAnchor } from '../lib/open-external';
   import { IS_MAC, setServedRoot } from '../lib/link-gestures';
   import { locOf, navBack, navForward, pushNav } from '../lib/nav-history';
   import { headingLineForAnchor } from '../lib/markdown';
@@ -951,7 +951,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   function openWorkspaceIn(path: string, how: 'same' | 'tab' | 'window') {
     const url = workspaceUrl(path);
     if (how === 'tab') window.open(url, '_blank');
-    else if (how === 'window') window.open(url, '_blank', popupFeatures());
+    else if (how === 'window') openViaAnchor(url, 'window');
     else location.href = url;
   }
 

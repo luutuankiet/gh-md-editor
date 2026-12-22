@@ -55,7 +55,7 @@ export const SETTINGS: SettingDef[] = [
     default: 'window',
     options: ['window', 'tab'],
     optionDesc: [
-      'A separate browser window, sized like this one. Browsers give it an address bar and no tab strip.',
+      'A new browser window, the same one a Shift-click on a link opens.',
       "A new tab, the browser's default.",
     ],
     desc: 'Where a plain click on an external link opens it: preview and hover links, and the mermaid.live button. A click that says where to go wins over this setting: Cmd-click (Ctrl-click off the Mac) always opens a new tab and Shift-click a new window, in terminals and editors too.',

@@ -88,24 +88,28 @@
       <button type="button" class="icon-btn" aria-label="Back to all roadmaps" title="All roadmaps" onclick={() => { void openRoadmap(null); void loadList(); }}>
         <i class="codicon codicon-arrow-left" aria-hidden="true"></i>
       </button>
-      <strong class="grow">{open?.roadmap.title ?? rm.openId}</strong>
+      <strong class="grow">{open?.roadmap.title ?? rm.list.data?.find((r) => r.id === rm.openId)?.title ?? rm.openId}</strong>
       <button type="button" class="icon-btn" aria-label="Refresh roadmap" title="Refresh roadmap" disabled={rm.open.loading} onclick={() => void openRoadmap(rm.openId)}>
         <i class="codicon codicon-refresh" class:codicon-modifier-spin={rm.open.loading} aria-hidden="true"></i>
       </button>
     </div>
     {#if rm.open.error}
-      <p class="notice bad" role="alert"><i class="codicon codicon-error" aria-hidden="true"></i> Could not load this roadmap: {rm.open.error} <button type="button" onclick={() => void openRoadmap(rm.openId)}>Try again</button></p>
+      {#if rm.open.error.startsWith('no roadmap ')}
+        <p class="notice bad" role="alert"><i class="codicon codicon-error" aria-hidden="true"></i> This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={() => { void openRoadmap(null); void loadList(); }}>Back to all roadmaps</button></p>
+      {:else}
+        <p class="notice bad" role="alert"><i class="codicon codicon-error" aria-hidden="true"></i> Could not load this roadmap: {rm.open.error} <button type="button" onclick={() => void openRoadmap(rm.openId)}>Try again</button></p>
+      {/if}
     {:else if !open}
       <p class="muted"><i class="codicon codicon-loading codicon-modifier-spin" aria-hidden="true"></i> Loading roadmap…</p>
     {:else}
       {#if open.roadmap.summary}<p class="muted">{open.roadmap.summary}</p>{/if}
-      <div class="legend" aria-label="Legend">
+      {#if sections.length}<div class="legend" aria-label="Legend">
         {#each Object.entries(counts) as [l, n] (l)}
           <span class="look-{l}"><i class="codicon codicon-{LOOKS[l as Look].icon}" aria-hidden="true"></i> {n} {LOOKS[l as Look].label}</span>
         {/each}
         {#if frontier.size}<span title="Prereqs are done: these are the nodes to work on next"><span class="swatch" aria-hidden="true"></span> {frontier.size} next up</span>{/if}
         <span class="muted" title="The difficulty your recent first-try passes suggest">suggested level: {open.view.aim.difficulty}</span>
-      </div>
+      </div>{/if}
       {#if !sections.length}<p class="empty">This roadmap has no nodes yet.</p>{/if}
       <!-- Wide panes: map and drawer side by side, the drawer sticky so it stays
            beside the clicked node on a long map. Narrow panes: stacked. -->

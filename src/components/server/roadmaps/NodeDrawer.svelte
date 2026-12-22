@@ -108,7 +108,7 @@
     {:else if look !== 'done' && look !== 'due' && look !== 'rusty'}
       <button type="button" disabled={busy} onclick={() => void mark('done')} title="Marks it claimed; proof still comes from grader passes">I already know this</button>
     {/if}
-    {#if look !== 'skip'}<button type="button" disabled={busy} onclick={() => void mark('skip')}>Skip</button>{/if}
+    {#if look === 'skip'}<button type="button" disabled={busy} onclick={() => void mark('learning')}>Undo skip</button>{:else}<button type="button" disabled={busy} onclick={() => void mark('skip')}>Skip</button>{/if}
     {#if actError}<span class="bad" role="alert">{actError}</span>{/if}
   </div>
 </aside>

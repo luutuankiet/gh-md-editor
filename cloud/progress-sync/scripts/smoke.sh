@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Does a deployed progress-sync service hold its API contract (lessons, blueprints, deletes)?
+#   SYNC_ENDPOINT=https://... SYNC_USERNAME=... SYNC_PASSWORD=... bash scripts/smoke.sh
+# Uses curl and coreutils only. Writes under a throwaway host smoke-<random> and deletes it at the
+# end, even on failure. Never prints the password. Exit 0 = every check passed.
+set -uo pipefail
+
+: "${SYNC_ENDPOINT:?set SYNC_ENDPOINT}" "${SYNC_USERNAME:?set SYNC_USERNAME}" "${SYNC_PASSWORD:?set SYNC_PASSWORD}"
+BASE="${SYNC_ENDPOINT%/}"
+HOST="smoke-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+A=aaaaaaaaaaaaaaaa # new-client exercise: lesson, blueprint collection
+B=bbbbbbbbbbbbbbbb # old-client exercise: inline blueprint, no lesson
+MARK="smoke principle $HOST"
+WORK="$(mktemp -d)"
+FAIL=0
+
+# ---------- helpers ----------
+
+cleanup() {
+  echo "--- cleanup: DELETE /v1/hosts/$HOST"
+  curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE "$BASE/v1/hosts/$HOST"
+  echo
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# call METHOD PATH [BODY_FILE] -> sets CODE and BODY
+call() {
+  local args=(-s -o "$WORK/out" -w '%{http_code}' -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X "$1")
+  [ $# -ge 3 ] && args+=(-H 'content-type: application/json' --data-binary "@$3")
+  CODE="$(curl "${args[@]}" "$BASE$2")"
+  BODY="$(cat "$WORK/out")"
+}
+
+check_code() { # name expected
+  if [ "$CODE" = "$2" ]; then echo "PASS $1 ($CODE)"; else echo "FAIL $1: expected $2, got $CODE: ${BODY:0:300}"; FAIL=1; fi
+}
+
+check_has() { # name needle
+  if [[ "$BODY" == *"$2"* ]]; then echo "PASS $1"; else echo "FAIL $1: missing $2 in ${BODY:0:300}"; FAIL=1; fi
+}
+
+check_lacks() { # name needle
+  if [[ "$BODY" != *"$2"* ]]; then echo "PASS $1"; else echo "FAIL $1: unexpected $2 in ${BODY:0:300}"; FAIL=1; fi
+}
+
+body() { printf '%s' "$1" > "$WORK/body.json"; echo "$WORK/body.json"; }
+
+exercise_a() { # tags_json
+  printf '{"id":"%s","path":"/x/demo/01-a","topic":"demo","name":"01-a","summary":"s","state":"attempted","createdAt":"2026-12-22T10:00:00Z","updatedAt":null,"lastOpenedAt":null,"finishedDates":[],"attempts":1,"restoredFrom":null,"lesson":{"version":1,"principle":"%s","difficulty":"core","minutes":10,%s"skills":["de.pipelines.idempotent-loads"],"origin":{"project":"smoke","createdAt":"2026-12-22"}}}' \
+    "$A" "$MARK" "$1"
+}
+exercise_b() {
+  printf '{"id":"%s","path":"/x/demo/02-b","topic":"demo","name":"02-b","summary":"s","state":"new","createdAt":"2026-12-22T10:00:00Z","updatedAt":null,"lastOpenedAt":null,"finishedDates":[],"attempts":0,"blueprint":{"readme":"# old readme","task":"# old task"}}' "$B"
+}
+snapshot() { # exercises_json
+  printf '{"host":"%s","openUrl":"http://%s:3457","serverVersion":"0.0.0-smoke","sentAt":"2026-12-22T10:00:00Z","exercises":[%s]}' "$HOST" "$HOST" "$1"
+}
+
+# sha1 over files sorted by path, each as path\0text\0 (callers pass paths already sorted)
+bp_hash() { # path text [path text ...]
+  while [ $# -gt 0 ]; do printf '%s\0%s\0' "$1" "$2"; shift 2; done | sha1sum | cut -d' ' -f1
+}
+
+echo "host: $HOST  endpoint: $BASE"
+
+# ---------- health ----------
+
+CODE="$(curl -s -o "$WORK/out" -w '%{http_code}' "$BASE/v1/health")"; BODY="$(cat "$WORK/out")"
+check_code health 200
+echo "    $BODY"
+
+# ---------- snapshot with a lesson, and an old-client exercise beside it ----------
+
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(snapshot "$(exercise_a '"tags":["gcs","smoke"],'),$(exercise_b)")")"
+check_code snapshot-with-lesson 200
+
+call GET "/v1/exercises/$HOST/$A"
+check_has lesson-stored "\"principle\":\"$MARK\""
+check_has lesson-tags-stored '"gcs"'
+check_lacks lesson-version-dropped '"version"'
+
+call GET "/v1/fleet"
+check_has fleet-carries-lesson "$MARK"
+check_lacks fleet-omits-inline-blueprint 'old readme'
+
+# lesson without tags must replace the stored lesson whole, not merge into it
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(snapshot "$(exercise_a ''),$(exercise_b)")")"
+check_code snapshot-lesson-changed 200
+call GET "/v1/exercises/$HOST/$A"
+check_lacks lesson-replaced-not-merged '"gcs"'
+
+call GET "/v1/exercises/$HOST/$B"
+check_has old-client-legacy '"legacy":true'
+check_has old-client-inline-blueprint 'old readme'
+
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(snapshot '{"id":"cccccccccccccccc","path":"/x","name":"c","state":"new","restoredFrom":"bad"}')")"
+check_code restoredFrom-invalid-400 400
+
+# ---------- blueprint status, upload, read ----------
+
+README='# Demo
+Entrypoint: ex.py'
+TASK='# 01-a: demo task'
+HASH="$(bp_hash .grade/task.md "$TASK" README.md "$README")"
+printf '{"hash":"%s","files":[{"path":"README.md","text":"# Demo\\nEntrypoint: ex.py"},{"path":".grade/task.md","text":"%s"}],"skipped":[{"path":".grade/attempts.jsonl","reason":"excluded"}]}' \
+  "$HASH" "$TASK" > "$WORK/bp.json"
+
+call POST "/v1/hosts/$HOST/blueprints/status" "$(body "{\"items\":[{\"id\":\"$A\",\"hash\":\"$HASH\"}]}")"
+check_code status-before 200
+check_has status-needs-it "\"need\":[\"$A\"]"
+
+call PUT "/v1/blueprints/$HOST/$A" "$WORK/bp.json"
+check_code blueprint-put 200
+check_has blueprint-put-files '"files":2'
+
+# a blueprint on B too, so the host delete at the end must cascade to it
+call PUT "/v1/blueprints/$HOST/$B" "$WORK/bp.json"
+check_code blueprint-put-b 200
+
+call POST "/v1/hosts/$HOST/blueprints/status" "$(body "{\"items\":[{\"id\":\"$A\",\"hash\":\"$HASH\"}]}")"
+check_has status-nothing-needed '"need":[]'
+
+call GET "/v1/exercises/$HOST/$A"
+check_has get-returns-files '"path":"README.md"'
+check_has get-returns-grade-file '"path":".grade/task.md"'
+check_has get-returns-skipped '"reason":"excluded"'
+check_has get-returns-hash "\"blueprintHash\":\"$HASH\""
+check_has get-not-legacy '"legacy":false'
+
+call GET "/v1/fleet"
+check_has fleet-blueprint-files '"blueprintFiles":2'
+check_lacks fleet-omits-file-text 'Entrypoint: ex.py'
+
+# ---------- blueprint validation ----------
+
+DOTDOT_HASH="$(bp_hash ../x y)"
+call PUT "/v1/blueprints/$HOST/$A" "$(body "{\"hash\":\"$DOTDOT_HASH\",\"files\":[{\"path\":\"../x\",\"text\":\"y\"}]}")"
+check_code path-dotdot-400 400
+
+call PUT "/v1/blueprints/$HOST/$A" "$(body "{\"hash\":\"$(bp_hash a b)\",\"files\":[{\"path\":\"a\",\"text\":\"c\"}]}")"
+check_code hash-mismatch-400 400
+
+call PUT "/v1/blueprints/$HOST/dddddddddddddddd" "$WORK/bp.json"
+check_code blueprint-without-exercise-404 404
+
+# 5 files of 60 KB = 300 KB, over the 256 KB total cap
+CHUNK="$(head -c 61440 /dev/zero | tr '\0' a)"
+{
+  printf '{"hash":"%s","files":[' "$(bp_hash f1 "$CHUNK" f2 "$CHUNK" f3 "$CHUNK" f4 "$CHUNK" f5 "$CHUNK")"
+  for n in 1 2 3 4 5; do [ "$n" = 1 ] || printf ','; printf '{"path":"f%s","text":"%s"}' "$n" "$CHUNK"; done
+  printf ']}'
+} > "$WORK/big.json"
+call PUT "/v1/blueprints/$HOST/$A" "$WORK/big.json"
+if [ "$CODE" = 400 ] || [ "$CODE" = 413 ]; then echo "PASS oversize-refused ($CODE)"; else echo "FAIL oversize-refused: got $CODE"; FAIL=1; fi
+
+# ---------- delete one exercise ----------
+
+call DELETE "/v1/exercises/$HOST/$A"
+check_code delete-live-409 409
+
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(snapshot "$(exercise_b)")")"
+check_code snapshot-without-it 200
+check_has marked-deleted '"markedDeleted":1'
+
+call GET "/v1/exercises/$HOST/$A"
+check_has archived-flag '"localDeleted":true'
+check_has archived-keeps-files '"path":"README.md"'
+
+call DELETE "/v1/exercises/$HOST/$A"
+check_code delete-archived-200 200
+
+call GET "/v1/exercises/$HOST/$A"
+check_code gone-after-delete 404
+
+call POST "/v1/hosts/$HOST/blueprints/status" "$(body "{\"items\":[{\"id\":\"$A\",\"hash\":\"$HASH\"}]}")"
+check_has blueprint-deleted-too "\"need\":[\"$A\"]"
+
+# ---------- delete the host: exercises and blueprints go with it ----------
+
+call DELETE "/v1/hosts/$HOST"
+check_code delete-host 200
+check_has host-delete-cascades-blueprints '"deletedBlueprints":1'
+
+# ---------- verdict (cleanup runs on exit) ----------
+
+[ "$FAIL" = 0 ] && echo "VERDICT: ALL PASS" || echo "VERDICT: FAILURES"
+exit "$FAIL"

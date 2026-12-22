@@ -4180,17 +4180,31 @@ function sessionInfo(s) {
 // negative-pid signal reaches the shell plus its foreground job — but under
 // job control every background job gets its own process group, so those need
 // the session-wide sweep to avoid becoming strays.
-function killTree(s) {
-  try { process.kill(-s.pid, 'SIGKILL'); } catch {}
-  try { s.pty.kill('SIGKILL'); } catch {}
-  try { spawnSync('pkill', ['-9', '-s', String(s.pid)], { timeout: 2000 }); } catch {}
+function signalTree(s, name) {
+  try { process.kill(-s.pid, `SIG${name}`); } catch {}
+  try { s.pty.kill(`SIG${name}`); } catch {}
+  try { spawnSync('pkill', [`-${name}`, '-s', String(s.pid)], { timeout: 2000 }); } catch {}
 }
+
+// Hang up first, as a closing terminal window does, and force only what is
+// still there after the grace. Claude Code notes each fullscreen start and
+// clears the note about 10 s later or on a clean exit. A chat SIGKILLed before
+// that counts as a failed start, and two of those make every later chat on the
+// host use the classic renderer, which takes no mouse. It needs about 0.8 s.
+// Stays under the 2 s stopChats (exercises.mjs) waits for a chat to be gone.
+const HANGUP_GRACE_MS = 1500;
+const ending = new Set(); // hung up on, not yet force-killed
 
 function killSession(id) {
   const s = sessions.get(id);
   if (!s) return false;
-  killTree(s);
   sessions.delete(id);
+  ending.add(s);
+  signalTree(s, 'HUP');
+  setTimeout(() => {
+    signalTree(s, 'KILL');
+    ending.delete(s);
+  }, HANGUP_GRACE_MS);
   return true;
 }
 
@@ -4202,8 +4216,19 @@ function killSession(id) {
 let shuttingDown = false;
 
 function killAllSessions() {
-  for (const s of sessions.values()) killTree(s);
+  for (const s of [...sessions.values(), ...ending]) signalTree(s, 'KILL');
   sessions.clear();
+}
+
+const treeAlive = (s) => sessions.has(s.id) || spawnSync('pgrep', ['-s', String(s.pid)], { timeout: 2000 }).status === 0;
+
+async function hangUpAllSessions() {
+  const all = [...sessions.values(), ...ending];
+  for (const s of all) signalTree(s, 'HUP');
+  const deadline = Date.now() + HANGUP_GRACE_MS;
+  while (Date.now() < deadline && all.some(treeAlive)) await new Promise((r) => setTimeout(r, 50));
+  // The exit hook drops exited shells from its list, so sweep them all here.
+  for (const s of all) signalTree(s, 'KILL');
 }
 
 process.on('exit', killAllSessions);
@@ -4211,10 +4236,10 @@ process.on('exit', killAllSessions);
 // leaves the file behind; the pid liveness check reaps it on the next read.
 process.on('exit', () => unregisterServer(port));
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) {
-  process.on(sig, () => {
+  process.on(sig, async () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    killAllSessions();
+    await hangUpAllSessions();
     process.exit(sig === 'SIGINT' ? 130 : 0);
   });
 }

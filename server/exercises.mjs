@@ -379,7 +379,8 @@ export function createExercises(deps) {
   async function stopChats(match) {
     const hit = chatTerminals().filter(match);
     for (const s of hit) killTerminal(s.id);
-    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    // The whole group: the login shell can be gone before the chat it ran.
+    const alive = (pid) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
     for (let i = 0; i < 40 && hit.some((s) => alive(s.pid)); i++) await new Promise((r) => setTimeout(r, 50));
   }
 

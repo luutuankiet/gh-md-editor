@@ -38,6 +38,7 @@ crashing.
 |---|---|---|---|
 | Option+Arrow rings the bell and inserts a stray D or C instead of moving by word | [ALT_ARROW_TYPES_A_LETTER_IN_THE_TERMINAL_INSTEAD_OF_MOVING_BY_WORD](traps/ALT_ARROW_TYPES_A_LETTER_IN_THE_TERMINAL_INSTEAD_OF_MOVING_BY_WORD.md) | terminal / xterm.js | 2026-08-20 |
 | the file is committed and on disk, but users report the command is not found | [A_FILE_IS_IN_GIT_BUT_MISSING_FROM_THE_NPM_TARBALL](traps/A_FILE_IS_IN_GIT_BUT_MISSING_FROM_THE_NPM_TARBALL.md) | npm packaging | 2026-08-20 |
+| The chat pane's scroll up, scroll down and jump-to-newest buttons do nothing, usually after a page reload on a long chat | [A_FULL_SCREEN_CHAT_IGNORES_THE_SCROLL_BUTTONS_AFTER_A_RELOAD](traps/A_FULL_SCREEN_CHAT_IGNORES_THE_SCROLL_BUTTONS_AFTER_A_RELOAD.md) | terminal / pty replay | 2026-12-22 |
 | I indexed a markdown file by heading and the list has entries that are not headings | [A_MARKDOWN_HEADING_INDEX_CONTAINS_LINES_THAT_ARE_NOT_HEADINGS](traps/A_MARKDOWN_HEADING_INDEX_CONTAINS_LINES_THAT_ARE_NOT_HEADINGS.md) | repository conventions / searching | 2026-08-20 |
 | my scroll handler is registered but never runs, and the saved position is always zero | [A_SCROLL_LISTENER_NEVER_FIRES_AT_ALL](traps/A_SCROLL_LISTENER_NEVER_FIRES_AT_ALL.md) | Svelte effects / diff view | 2026-08-20 |
 | driving the editor from a script, the caret lands one line below where I clicked | [A_SYNTHETIC_CLICK_PLACES_THE_CARET_ONE_LINE_OFF](traps/A_SYNTHETIC_CLICK_PLACES_THE_CARET_ONE_LINE_OFF.md) | browser verification | 2026-08-20 |

@@ -4029,6 +4029,30 @@ const wss = new WebSocketServer({ noServer: true });
 // after a reattach, small enough that N idle sessions stay cheap.
 const SCROLLBACK = 200_000;
 
+// Terminal modes a program switches on once, at start, and that the replay
+// must carry even after the 200k window has scrolled past the sequence that
+// set them. A full-screen chat that had left `\e[?1049h` behind replayed into
+// the normal buffer: the scroll buttons took the scrollback branch, found
+// none, and did nothing, and wheel and arrow keys reached it wrong too.
+// 1049/1047/47 alternate screen; 1 application cursor keys; 1000/1002/1003
+// mouse reporting with 1006/1015 encodings; 1004 focus events; 2004 paste.
+const STICKY_MODES = ['1049', '1047', '47', '1', '1000', '1002', '1003', '1004', '1006', '1015', '2004'];
+const MODE_SEQ = /\x1b\[\?([\d;]+)([hl])/g;
+
+// Fold the private-mode switches in `text` into `modes` (number → 'h' | 'l').
+function foldModes(modes, text) {
+  for (const m of text.matchAll(MODE_SEQ)) {
+    for (const n of m[1].split(';')) if (STICKY_MODES.includes(n)) modes[n] = m[2];
+  }
+}
+
+// What a fresh terminal must receive before the replay so it starts in the
+// modes the dropped output had left it in. Alternate screen goes first so the
+// rest lands on the screen the replay paints.
+function modePrefix(modes) {
+  return STICKY_MODES.filter((n) => modes[n] === 'h').map((n) => `\x1b[?${n}h`).join('');
+}
+
 const sessions = new Map();
 let termSeq = 0;
 // Ids carry a per-process prefix so a restarted server never hands out an id
@@ -4094,12 +4118,21 @@ function createSession(cwd, opts = {}) {
     pty: p,
     pid: p.pid,
     buf: '',
+    // Modes as of the first character of `buf`, i.e. set by output since dropped.
+    headModes: {},
     sockets: new Set(),
     ns: opts.ns ?? '',
     resume: opts.resume || null,
   };
   p.onData((d) => {
-    s.buf = (s.buf + d).slice(-SCROLLBACK);
+    const all = s.buf + d;
+    if (all.length > SCROLLBACK) {
+      // A sequence cut in half at the boundary is lost either way; scanning
+      // with a short overlap catches one that straddles it.
+      const cut = all.length - SCROLLBACK;
+      foldModes(s.headModes, all.slice(0, cut + 16).replace(/\x1b\[\?[\d;]*$/, ''));
+    }
+    s.buf = all.slice(-SCROLLBACK);
     const frame = JSON.stringify({ t: 'd', d });
     for (const ws of s.sockets) if (ws.readyState === ws.OPEN) ws.send(frame);
   });
@@ -4199,7 +4232,7 @@ wss.on('connection', (ws, req) => {
   s.sockets.add(ws);
   // `replay` marks old output: the page must not act on it again (a clipboard
   // request in it was answered when it was new).
-  if (s.buf) ws.send(JSON.stringify({ t: 'd', d: s.buf, replay: true }));
+  if (s.buf) ws.send(JSON.stringify({ t: 'd', d: modePrefix(s.headModes) + s.buf, replay: true }));
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }

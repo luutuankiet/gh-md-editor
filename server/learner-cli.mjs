@@ -8,12 +8,12 @@
 //   gh-md-editor brief --skills               every id on the skill map with its title, for `skills` in lesson.json
 //   gh-md-editor brief --check <exercise folder>
 //
-// Data: a live server on this host (registry), else the sync service, else the
+// Data: a live server on this host (serversToAsk), else the sync service, else the
 // local roadmap folder. Exercises near the scope come from lesson cards under
 // the working folder (a server's root when one runs). Exit 3: no learner data.
 // Offline (sync service or local folder) there are no grader passes: cards
 // count as new exercises, and the header says so.
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { listServers } from './daemon.mjs';
@@ -60,12 +60,24 @@ function parseArgs(argv) {
 
 // ---------- data sources ----------
 
+// The running servers to ask, in order, each with its `base` URL. Only servers
+// whose folder holds the working folder count, nearest first; when there is
+// none, any server does and `elsewhere` is true.
+function serversToAsk() {
+  const real = (dir) => { try { return realpathSync(dir); } catch { return dir; } };
+  const servers = listServers().map((e) => {
+    const host = ['0.0.0.0', '::', '', undefined].includes(e.host) ? '127.0.0.1' : e.host.includes(':') ? `[${e.host}]` : e.host;
+    return { ...e, real: real(e.root), base: `http://${host}:${e.port}` };
+  });
+  const around = servers.filter((e) => path.relative(e.real, process.cwd()).split(path.sep)[0] !== '..').sort((a, b) => b.real.length - a.real.length);
+  return { servers: around.length ? around : servers, elsewhere: !around.length };
+}
+
 async function fromServer(days) {
-  for (const e of listServers()) {
-    const base = `http://127.0.0.1:${e.port}`;
+  for (const e of serversToAsk().servers) {
     const q = e.auth ? `token=${encodeURIComponent(e.auth)}` : '';
     const get = async (p) => {
-      const res = await fetch(`${base}${p}${p.includes('?') ? '&' : '?'}${q}`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`${e.base}${p}${p.includes('?') ? '&' : '?'}${q}`, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`${p} answered ${res.status}`);
       return res.json();
     };
@@ -465,22 +477,19 @@ export async function runBrief(argv) {
 const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--limit N] [--budget N] [--json]';
 
 // A running server's two answers, else null. 403 is final: every server on this
-// host reads the same settings. Only servers whose folder holds this one count,
-// nearest first; when there is none, any server does and the text says so.
+// host reads the same settings.
 async function searchServer(query, args) {
-  const servers = listServers();
-  const around = servers.filter((e) => path.relative(e.root, process.cwd()).split(path.sep)[0] !== '..').sort((a, b) => b.root.length - a.root.length);
-  for (const e of around.length ? around : servers) {
-    const host = ['0.0.0.0', '::', '', undefined].includes(e.host) ? '127.0.0.1' : e.host.includes(':') ? `[${e.host}]` : e.host;
+  const { servers, elsewhere } = serversToAsk();
+  for (const e of servers) {
     const params = new URLSearchParams({ q: query, kind: args.kind ?? '', ...(e.auth && { token: e.auth }) });
     const get = async (route) => {
-      const res = await fetch(`http://${host}:${e.port}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`${e.base}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
       const body = await res.json();
       if (!res.ok) throw Object.assign(new Error(body.error), { status: res.status });
       return body;
     };
     try {
-      return { root: e.root, elsewhere: !around.length, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
+      return { root: e.root, elsewhere, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
     } catch (err) {
       if (err.status === 403) throw err;
     }

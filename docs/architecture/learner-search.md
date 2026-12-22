@@ -87,11 +87,13 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
 
 - **Which server:** the one whose folder holds the working folder, nearest first.
   If none does, any running server answers and the first line names its folder.
+  `serversToAsk()` decides, for `brief` too.
 - **Same ranking:** it asks that server's two routes. With none, it runs the
   same modules over the working folder; meaning search then uses saved vectors
   only and never sends the items.
 - **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
-  defaults to 10, and the text says how many hits were left out.
+  defaults to 10, and the text says how many hits were left out. Anything but a
+  whole number from 1 up is bad usage (400 on the route).
 - **Waiting:** meaning hits get 1.5 s, roadmaps still loading get 3 s.
 - **Exit codes:** 0 with or without hits, 2 bad usage, 3 `exercises.enabled` off.
 

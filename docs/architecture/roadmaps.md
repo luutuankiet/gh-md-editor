@@ -194,7 +194,9 @@ in); exit 2 when no roadmap has that id. `--json` prints the same data as JSON;
 
 **Data, first that answers:** a live server on this host (the daemon registry
 under `$GH_MD_EDITOR_HOME`, else `~/.cache/gh-md-editor`), then the sync
-service when sync is fully configured, then the local roadmap folder. NEAR
+service when sync is fully configured, then the local roadmap folder. The server is
+the one whose folder holds the working folder, nearest first; if none does, any
+running server. NEAR
 reads lesson cards under `teaching-exercises/<topic>/<NN-slug>/.grade/` below
 the working folder, or below the server's root when a server answered.
 

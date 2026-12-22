@@ -17,11 +17,15 @@ const oneLine = (text, max) => {
 };
 
 export function cleanSearchArgs(raw) {
-  const positive = (value, fallback) => (Number(value) >= 1 ? Math.floor(Number(value)) : fallback);
+  const positive = (name, fallback) => {
+    const value = raw[name] ?? fallback;
+    if (!/^0*[1-9]\d*$/.test(value)) throw new Error(`${name} must be a whole number, 1 or more; got "${oneLine(value, 30)}"`);
+    return Number(value);
+  };
   const names = String(raw.kind ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   const wrong = names.find((k) => !Object.hasOwn(KINDS, k));
   if (wrong) throw new Error(`unknown kind ${oneLine(wrong, 30)}; use ${Object.keys(KINDS).join(', ')}`);
-  return { kinds: names.map((k) => KINDS[k]), limit: positive(raw.limit, 10), budget: positive(raw.budget, 300) };
+  return { kinds: names.map((k) => KINDS[k]), limit: positive('limit', 10), budget: positive('budget', 300) };
 }
 
 // The two answers. Meaning hits get a short head start limit, never the 4 s the

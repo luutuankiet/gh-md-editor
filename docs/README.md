@@ -75,5 +75,6 @@ it with a new one rather than editing it.
 - [No VS Code extension host, for now](adr/0007-no-vscode-extension-host-for-now.md)
 - [ty is the only Python language server](adr/0008-ty-is-the-only-python-language-server.md)
 - [dbt runs in the project's own Python, started only on request](adr/0009-dbt-runs-in-the-projects-own-python.md)
+- [The skill map is learner data, with a starter copy in the package](adr/0010-the-skill-map-is-learner-data.md)
 
 <!-- END GENERATED INDEX -->

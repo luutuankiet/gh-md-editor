@@ -5,6 +5,7 @@
 //
 //   gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--tag a,b] [--days N] [--budget N] [--json]
 //   gh-md-editor brief --node <id> [--prompt]   one node's evidence, or the build-an-exercise prompt
+//   gh-md-editor brief --skills               every id on the skill map with its title, for `skills` in lesson.json
 //   gh-md-editor brief --check <exercise folder>
 //
 // Data: a live server on this host (registry), else the sync service, else the
@@ -33,11 +34,11 @@ function configHome() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'gh-md-editor');
 }
 
-const BOOL_FLAGS = new Set(['json', 'prompt']);
+const BOOL_FLAGS = new Set(['json', 'prompt', 'skills']);
 
 // Also used by GET /api/learner/brief with the query's values.
 export function cleanArgs(raw) {
-  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '', node: '', tag: '', days: 14, json: false, prompt: false, ...raw };
+  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '', node: '', tag: '', days: 14, json: false, prompt: false, skills: false, ...raw };
   out.budget = Number(out.budget) || 1500;
   const days = Number(out.days);
   out.days = Number.isInteger(days) && days >= 1 ? Math.min(days, MAX_DAYS) : 14;
@@ -86,7 +87,7 @@ async function fromServer(days) {
 async function fromStore(store, src, exercises) {
   const listed = await store.listRoadmaps();
   const items = [];
-  // The built-in `skills` roadmap is always listed; it alone, with no marks,
+  // The skill map is always listed; the starter copy alone, with no marks,
   // is not learner data.
   let learner = false;
   for (const r of listed) {
@@ -364,6 +365,23 @@ function fit(head, sections, budget) {
   }
   return text();
 }
+
+// ---------- --skills ----------
+
+// The learner's skill map (the starter without learner data) as indented lines, `<skill id>  <title>`.
+function skillLines(data) {
+  const { nodes = [] } = (data?.items ?? []).find((it) => it.roadmap.id === 'skills')?.roadmap ?? skillsRoadmap() ?? {};
+  const lines = [];
+  const walk = (parent, depth) => {
+    for (const n of nodes.filter((x) => (x.parent ?? '') === parent).sort((a, b) => a.order - b.order)) {
+      lines.push(`${'  '.repeat(depth)}${n.id.slice('skills.'.length)}  ${n.title}`);
+      walk(n.id, depth + 1);
+    }
+  };
+  walk('', 0);
+  return lines;
+}
+
 // ---------- --check ----------
 
 async function check(dir, data) {
@@ -373,9 +391,9 @@ async function check(dir, data) {
   }
   const lesson = cleanLesson(raw) ?? {};
   const known = new Set((data?.items ?? []).flatMap((it) => it.roadmap.nodes.map((n) => n.id)));
-  // `skills.<id>` nodes come from the built-in skill map, so they are checked
-  // even without learner data; other nodes only with it.
-  for (const n of skillsRoadmap()?.nodes ?? []) known.add(n.id);
+  // Without learner data `skills.<id>` nodes are checked against the starter
+  // skill map; other nodes only with it.
+  if (!data) for (const n of skillsRoadmap()?.nodes ?? []) known.add(n.id);
   const problems = [];
   for (const k of ['nodes', 'skills']) {
     const dropped = (Array.isArray(raw[k]) ? raw[k] : []).filter((x) => !(lesson[k] ?? []).includes(x));
@@ -410,7 +428,7 @@ export async function runBrief(argv) {
   let args;
   try { args = parseArgs(argv); } catch (e) { console.error(String(e.message)); return 2; }
   const root = process.cwd();
-  const cards = args.check ? [] : await scanCards(root);
+  const cards = args.check || args.skills ? [] : await scanCards(root);
   const data = await loadData(cards, args.days);
   if (args.check) {
     const dir = path.resolve(args.check);
@@ -419,6 +437,11 @@ export async function runBrief(argv) {
     console.log(r.line);
     if (t) console.log(t.line);
     return r.code || t?.code || 0;
+  }
+  if (args.skills) {
+    const lines = skillLines(data);
+    console.log(lines.join('\n') || 'no skill map');
+    return lines.length ? 0 : 3;
   }
   if (!data) { console.log('no learner data (no server, no sync, no local store)'); return 3; }
   // A running server's own root holds the exercises it already counts.

@@ -1,11 +1,12 @@
-// The skill map: a hand-written tree (domain > area > skill) in server/skill-map.json,
+// The skill map: the learner's own tree (domain > area > skill), read from the IDE
+// server as the roadmap `skills` (a starter copy until they first change it) and
 // filled from the exercises that name its ids in their lesson card. The fill is
 // worked out on every render and never stored, like the streak. Ids are
 // permanent: rename a title freely, never rename or reuse an id.
 
-import tree from '../../server/skill-map.json';
 import type { FleetRow, HomeExercise } from './exercises-home.svelte';
 import type { Lesson } from './lesson';
+import { SKILLS_ROADMAP_ID, type Roadmap } from './roadmap';
 
 // `about`: what it is and why it matters, in plain words. `prereqs`: skill ids worth knowing first.
 export type SkillNode = { id: string; title: string; blurb?: string; about?: string; prereqs?: string[]; children?: SkillNode[] };
@@ -25,17 +26,35 @@ export type FilledArea = {
 export type FilledDomain = { node: SkillNode; areas: FilledArea[]; done: number; total: number };
 export type SkillMapFill = { domains: FilledDomain[]; unmapped: FilledSkill[]; counted: number; linked: number };
 
-export const SKILL_MAP = tree as { version: number; nodes: SkillNode[] };
+const PREFIX = `${SKILLS_ROADMAP_ID}.`;
+const bare = (nodeId: string) => (nodeId.startsWith(PREFIX) ? nodeId.slice(PREFIX.length) : nodeId);
 
-// Every node by id, so a lookup is one step.
-const byId = new Map<string, SkillNode>();
-(function index(nodes: SkillNode[]) {
-  for (const n of nodes) { byId.set(n.id, n); if (n.children) index(n.children); }
-})(SKILL_MAP.nodes);
+// The loaded map; `roadmap` stays null until the first load answers.
+let loaded = $state.raw<{ roadmap: Roadmap | null; error: string }>({ roadmap: null, error: '' });
+export const skillMap = {
+  get roadmap() { return loaded.roadmap; },
+  get error() { return loaded.error; },
+};
 
-export const skillNode = (id: string): SkillNode | null => byId.get(id) ?? null;
+// The roadmap's flat nodes as a tree of bare skill ids, with every node and its parent by id.
+function treeOf(roadmap: Roadmap | null) {
+  const byId = new Map<string, SkillNode>();
+  const parentById = new Map<string, SkillNode>();
+  const tree: SkillNode[] = [];
+  const flat = [...(roadmap?.nodes ?? [])].sort((a, b) => a.order - b.order);
+  for (const n of flat) byId.set(bare(n.id), { id: bare(n.id), title: n.title, blurb: n.blurb, about: n.about, prereqs: n.prereqs?.map(bare) });
+  for (const n of flat) {
+    const node = byId.get(bare(n.id))!;
+    const parent = n.parent ? byId.get(bare(n.parent)) : undefined;
+    if (parent) { (parent.children ??= []).push(node); parentById.set(node.id, parent); } else tree.push(node);
+  }
+  return { tree, byId, parentById };
+}
+const index = $derived(treeOf(loaded.roadmap));
+
+export const skillNode = (id: string): SkillNode | null => index.byId.get(id) ?? null;
 // The title to show for an id; an id the map does not know shows as itself.
-export const skillTitle = (id: string): string => byId.get(id)?.title ?? id;
+export const skillTitle = (id: string): string => index.byId.get(id)?.title ?? id;
 
 // The skill ids a lesson card names; a row with no card names none.
 const skillsOf = (row: { lesson?: Lesson | null }): string[] => row.lesson?.skills ?? [];
@@ -88,7 +107,7 @@ export function fillSkillMap(exercises: MapExercise[], marks: SkillMarks = {}): 
   const used = new Set<string>();
   const take = (id: string) => { used.add(id); return pointing.get(id) ?? []; };
 
-  const domains = SKILL_MAP.nodes.map((d): FilledDomain => {
+  const domains = index.tree.map((d): FilledDomain => {
     const areas = (d.children ?? []).map((a): FilledArea => {
       const skills = (a.children ?? []).map((s): FilledSkill => {
         const list = take(s.id);
@@ -115,14 +134,10 @@ export function fillSkillMap(exercises: MapExercise[], marks: SkillMarks = {}): 
 }
 
 // The node above an id (area for a skill, domain for an area), or null at the top.
-const parentById = new Map<string, SkillNode>();
-(function link(nodes: SkillNode[], parent: SkillNode | null) {
-  for (const n of nodes) { if (parent) parentById.set(n.id, parent); if (n.children) link(n.children, n); }
-})(SKILL_MAP.nodes, null);
-export const skillParent = (id: string): SkillNode | null => parentById.get(id) ?? null;
+export const skillParent = (id: string): SkillNode | null => index.parentById.get(id) ?? null;
 
 // The skills that name this id as a prerequisite: what learning it unlocks.
-export const skillLeadsTo = (id: string): SkillNode[] => [...byId.values()].filter((n) => n.prereqs?.includes(id));
+export const skillLeadsTo = (id: string): SkillNode[] => [...index.byId.values()].filter((n) => n.prereqs?.includes(id));
 
 // Every filled skill in map order, so "next" and arrow keys walk the same line.
 export function skillsInOrder(fill: SkillMapFill): FilledSkill[] {
@@ -152,23 +167,28 @@ export function nextSkillStep(fill: SkillMapFill): NextStep | null {
 // exercise fill: done shows done, learning shows started, skip shows skip.
 export type SkillMark = 'learning' | 'done' | 'skip';
 export type SkillMarks = Record<string, SkillMark>;
-const MARK_URL = '/api/roadmaps/skills/progress';
+const MAP_URL = `/api/roadmaps/${SKILLS_ROADMAP_ID}`;
 
-async function markCall(init?: RequestInit): Promise<{ progress?: Record<string, { state: SkillMark }> }> {
-  const res = await fetch(MARK_URL, init);
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-  return data ?? {};
+  return data;
 }
 
-// Every mark, keyed by the bare skill id.
-export async function loadSkillMarks(): Promise<SkillMarks> {
-  const { progress = {} } = await markCall();
-  const out: SkillMarks = {};
-  for (const [node, e] of Object.entries(progress)) if (node.startsWith('skills.')) out[node.slice(7)] = e.state;
-  return out;
+// Loads the map and answers every mark, keyed by the bare skill id. A failed
+// reload keeps the map on screen.
+export async function loadSkillMap(): Promise<SkillMarks> {
+  try {
+    const { roadmap, progress } = await call<{ roadmap: Roadmap; progress: Record<string, { state: SkillMark }> }>(MAP_URL);
+    loaded = { roadmap, error: '' };
+    return Object.fromEntries(Object.entries(progress).map(([node, e]) => [bare(node), e.state]));
+  } catch (e) {
+    loaded = { ...loaded, error: (e as Error).message };
+    throw e;
+  }
 }
 
 // Set or clear (null) one skill's mark.
 export const saveSkillMark = (id: string, state: SkillMark | null) =>
-  markCall({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ node: `skills.${id}`, state, source: 'manual' }) });
+  call(`${MAP_URL}/progress`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ node: PREFIX + id, state, source: 'manual' }) });

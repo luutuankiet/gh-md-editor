@@ -183,6 +183,14 @@ check_code roadmap-unknown-prereq-400 400
 call GET "/v1/roadmaps"
 check_has roadmap-listed "\"id\":\"$RID\""
 
+# The skill map is one per user, so these checks never change it.
+call GET "/v1/skill-map"
+if [ "$CODE" = 200 ] || [[ "$CODE" = 404 && "$BODY" == *"no skill map saved yet"* ]]; then echo "PASS skill-map-get ($CODE)"; else echo "FAIL skill-map-get: got $CODE: ${BODY:0:300}"; FAIL=1; fi
+call PUT "/v1/skill-map" "$(body '{"title":"t","version":0,"nodes":[{"id":"other.x","title":"x","kind":"topic","order":1}]}')"
+check_code skill-map-foreign-node-400 400
+call PUT "/v1/skill-map" "$(body '{"title":"t","version":999999,"nodes":[{"id":"skills.x","title":"x","kind":"milestone","order":1}]}')"
+check_code skill-map-stale-409 409
+
 call POST "/v1/progress/$RID" "$(body "{\"node\":\"$RID.m.a\",\"state\":\"done\",\"source\":\"manual\"}")"
 check_code progress-set 200
 call GET "/v1/progress/$RID"

@@ -4,7 +4,7 @@
   // copies a prompt for an agent to build one more.
   import ExerciseRow from '../learn/ExerciseRow.svelte';
   import BuildPrompt from './BuildPrompt.svelte';
-  import { skillNode, skillParent, skillLeadsTo, type MapExercise, type SkillNode, type SkillState, type SkillMark } from '../../../lib/skill-map';
+  import { skillNode, skillParent, skillLeadsTo, type MapExercise, type SkillNode, type SkillState, type SkillMark } from '../../../lib/skill-map.svelte';
   import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
   import type { PromptNode } from '../../../../server/exercise-prompt.mjs';
 

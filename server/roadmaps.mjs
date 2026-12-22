@@ -7,7 +7,8 @@
 //   PUT  /api/roadmaps/:id                {…Roadmap, version} → {roadmap}; 409 when version is not the stored one
 //   PATCH /api/roadmaps/:id               {version, by?, force?, ops: [add|set|tailor|move|remove]} → {ok, version, changed}
 //   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}; state null clears;
-//        id `skills` is the built-in skill map (server/skill-map.json, never stored, listed by every route)
+//        id `skills` is the learner's skill map: a starter copy (server/skill-map.json, version 0) until the
+//        first PUT or PATCH saves their own; every route lists and serves it like a roadmap
 //   GET  /api/roadmaps/:id/progress       → {roadmap, progress} (works for `skills` too)
 //   GET  /api/nodes/:nodeId/exercises     → {node, exercises: [ExerciseLink]} oldest first
 //   POST /api/links                       {nodes, host?, exId, result, tries?} → {links}  (never sets progress)
@@ -442,13 +443,13 @@ export {
   treeOrder
 };
 
-// ---------- the built-in skill map ----------
+// ---------- the skill map ----------
 
-// The skill tree (server/skill-map.json, which the page imports too) as the
-// read-only roadmap `skills`: one node `skills.<skill id>` per skill, aliasing
-// its own skill id, so lessons that name the skill count as evidence. Twin of
-// skillMapRoadmap() in src/lib/roadmap.ts: change both. Read once; a missing
-// or broken file means no `skills` roadmap rather than a crash.
+// The starter skill tree (server/skill-map.json) as the roadmap `skills`: one
+// node `skills.<skill id>` per skill, aliasing its own skill id, so lessons
+// that name the skill count as evidence. Version 0 = the learner has not saved
+// a map of their own. Read once; a missing or broken file means no starter
+// rather than a crash.
 const SKILLS_ID = 'skills';
 let skillsCache;
 function skillsRoadmap() {
@@ -470,7 +471,7 @@ function skillsRoadmap() {
     walk(tree.nodes, undefined, 0);
     skillsCache = {
       id: SKILLS_ID, title: 'Skill map', summary: 'The skill map exercises name in their lesson card.',
-      version: tree.version, updatedAt: '1970-01-01T00:00:00.000Z', source: 'builtin', nodes,
+      version: 0, updatedAt: '1970-01-01T00:00:00.000Z', source: 'builtin', nodes,
     };
   } catch (e) {
     console.log(`[roadmaps] no skills roadmap: skill-map.json did not load (${e?.message ?? e})`);
@@ -479,16 +480,37 @@ function skillsRoadmap() {
   return skillsCache;
 }
 
-// A store that also lists and serves `skills`. Writes pass through: progress
-// and links for `skills` are stored like any roadmap's; PUT and PATCH refuse it.
+// A store that also lists, serves and saves `skills`: the learner's own map, or
+// the starter while they have none. Progress and links pass through.
 function withSkills(store) {
-  const skills = skillsRoadmap();
-  if (!skills) return store;
+  const skills = async () => (await store.getSkillMap()) ?? structuredClone(skillsRoadmap());
   return {
     ...store,
-    listRoadmaps: async () => [...(await store.listRoadmaps()).filter((r) => r.id !== SKILLS_ID), structuredClone(skills)],
-    getRoadmap: async (id) => (id === SKILLS_ID ? structuredClone(skills) : store.getRoadmap(id)),
+    listRoadmaps: async () => {
+      const [listed, map] = await Promise.all([store.listRoadmaps(), skills()]);
+      return [...listed.filter((r) => r.id !== SKILLS_ID), ...(map ? [map] : [])];
+    },
+    getRoadmap: (id) => (id === SKILLS_ID ? skills() : store.getRoadmap(id)),
+    putRoadmap: (r, expected) => (r.id === SKILLS_ID ? store.putSkillMap(r, expected) : store.putRoadmap(r, expected)),
   };
+}
+
+// The map is drawn as domain > area > skill, so a node's kind is its depth, and
+// every node aliases its own bare id, or lessons naming it would not count.
+// Fixes both on `r` and returns what it cannot fix.
+function shapeSkillMap(r) {
+  if (!Array.isArray(r.nodes)) return [];
+  const byId = new Map(r.nodes.map((n) => [n?.id, n]));
+  const problems = [];
+  r.nodes = r.nodes.map((n) => {
+    if (typeof n?.id !== 'string') return n;
+    let depth = 0;
+    for (let up = byId.get(n.parent); up && depth < KINDS.length; up = byId.get(up.parent)) depth++;
+    if (depth >= KINDS.length) { problems.push(`${n.id} is deeper than domain > area > skill`); return n; }
+    const own = n.id.slice(SKILLS_ID.length + 1);
+    return { ...n, kind: KINDS[depth], aliases: [...new Set([own, ...(Array.isArray(n.aliases) ? n.aliases : [])])] };
+  });
+  return problems;
 }
 
 // ---------- stores ----------
@@ -511,6 +533,14 @@ function localStore(dir) {
     await fs.writeFile(tmp, JSON.stringify(value, null, 2) + '\n');
     await fs.rename(tmp, file(name));
   };
+  // One versioned document in its own file: a write must send the version it read.
+  const putFile = (name, r, expected) => serial(async () => {
+    const have = (await read(name, null))?.version ?? 0;
+    if (expected !== have) throw new HttpError(409, `stale version: sent ${expected}, stored ${have}`);
+    const next = { ...r, version: have + 1, updatedAt: new Date().toISOString() };
+    await write(name, next);
+    return next;
+  });
   return {
     kind: 'local',
     async listRoadmaps() {
@@ -523,14 +553,9 @@ function localStore(dir) {
       return out;
     },
     getRoadmap: (id) => read(`roadmap-${id}.json`, null),
-    putRoadmap: (r, expected) => serial(async () => {
-      const cur = await read(`roadmap-${r.id}.json`, null);
-      const have = cur?.version ?? 0;
-      if (expected !== have) throw new HttpError(409, `stale version: sent ${expected}, stored ${have}`);
-      const next = { ...r, version: have + 1, updatedAt: new Date().toISOString() };
-      await write(`roadmap-${r.id}.json`, next);
-      return next;
-    }),
+    putRoadmap: (r, expected) => putFile(`roadmap-${r.id}.json`, r, expected),
+    getSkillMap: () => read('skill-map.json', null),
+    putSkillMap: (r, expected) => putFile('skill-map.json', r, expected),
     getProgress: (rid) => read(`progress-${rid}.json`, {}),
     setProgress: (rid, node, entry) => serial(async () => {
       const p = await read(`progress-${rid}.json`, {});
@@ -610,6 +635,13 @@ function cloudStore(c) {
     // The service answers {ok, id, nodeCount, version, updatedAt}, not the roadmap.
     putRoadmap: async (r, expected) => {
       const d = await call('PUT', `/v1/roadmaps/${enc(r.id)}`, { ...r, version: expected });
+      return { ...r, nodeCount: d.nodeCount, version: d.version, updatedAt: d.updatedAt };
+    },
+    // A 404 is a user with no map yet, or a service from before the route: the starter shows for both.
+    getSkillMap: () => orNull(call('GET', '/v1/skill-map')),
+    putSkillMap: async (r, expected) => {
+      const d = await orNull(call('PUT', '/v1/skill-map', { ...r, version: expected }));
+      if (!d) throw new HttpError(502, 'the sync service is too old to store a skill map: deploy cloud/progress-sync 1.3.0 or newer');
       return { ...r, nodeCount: d.nodeCount, version: d.version, updatedAt: d.updatedAt };
     },
     getProgress: async (rid) => (await call('GET', `/v1/progress/${enc(rid)}`))?.nodes ?? {},
@@ -739,9 +771,10 @@ export function createRoadmaps(deps) {
     const expected = body.version ?? 0;
     need(Number.isInteger(expected) && expected >= 0, 'version must be the version you read (0 for a new roadmap)');
     const r = { id, title: body.title, summary: String(body.summary ?? ''), source: ['builtin', 'agent', 'owner'].includes(body.source) ? body.source : 'agent', nodes: body.nodes };
-    need(r.source !== 'builtin' && id !== 'skills', 'builtin roadmaps (and the id skills) are read-only');
+    if (id === SKILLS_ID) r.source = body.source === 'owner' ? 'owner' : 'agent';
+    need(r.source !== 'builtin', 'builtin roadmaps are read-only');
     if (body.id !== undefined && body.id !== id) throw new HttpError(400, `body id ${body.id} is not ${id}`);
-    const problems = roadmapProblems(r);
+    const problems = [...(id === SKILLS_ID ? shapeSkillMap(r) : []), ...roadmapProblems(r)];
     if (problems.length) throw new HttpError(400, problems.slice(0, 20).join('; '));
     if (Buffer.byteLength(JSON.stringify(r)) > MAX_ROADMAP_BYTES) throw new HttpError(413, 'a roadmap is capped at 512 KB');
     return { roadmap: await store.putRoadmap(r, expected) };
@@ -804,20 +837,21 @@ export function createRoadmaps(deps) {
     need(Array.isArray(body?.ops) && body.ops.length >= 1 && body.ops.length <= 100, 'ops must be 1 to 100 operations');
     const by = body.by === 'owner' ? 'owner' : 'agent';
     const sent = body.version;
-    need(Number.isInteger(sent) && sent >= 1, 'version must be the version you read');
+    // Only the starter skill map is read at version 0.
+    need(Number.isInteger(sent) && sent >= (id === SKILLS_ID ? 0 : 1), 'version must be the version you read');
     // A stale version replays the ops on the fresh read; so does losing a
     // race to another writer between the read and the put, once.
     for (let round = 0; ; round++) {
       const roadmap = await getOr404(store, id);
-      need(roadmap.source !== 'builtin' && id !== 'skills', 'builtin roadmaps (and the id skills) are read-only');
+      need(roadmap.source !== 'builtin' || id === SKILLS_ID, 'builtin roadmaps are read-only');
       const stale = roadmap.version !== sent;
       const { nodes, changed, failed } = applyOps(roadmap, body.ops, by, body.force === true);
       if (failed.length) {
         const lines = failed.slice(0, 5).map((f) => `op ${f.op}: ${f.reason}`).join('; ');
         throw new HttpError(stale ? 409 : 400, stale ? `stale version: sent ${sent}, stored ${roadmap.version}; ${lines}` : lines);
       }
-      const r = { id, title: roadmap.title, summary: roadmap.summary ?? '', source: roadmap.source, nodes };
-      const problems = roadmapProblems(r);
+      const r = { id, title: roadmap.title, summary: roadmap.summary ?? '', source: roadmap.source === 'builtin' ? by : roadmap.source, nodes };
+      const problems = [...(id === SKILLS_ID ? shapeSkillMap(r) : []), ...roadmapProblems(r)];
       if (problems.length) throw new HttpError(400, problems.slice(0, 5).join('; '));
       if (Buffer.byteLength(JSON.stringify(r)) > MAX_ROADMAP_BYTES) throw new HttpError(413, 'a roadmap is capped at 512 KB');
       try {

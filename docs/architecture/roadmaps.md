@@ -15,7 +15,9 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 
 | file | owns |
 |---|---|
-| `src/lib/roadmap.ts` | types (`Roadmap`, `RoadmapNode`, `ProgressMap`, `ExerciseLink`, `CheckIn`, `ExerciseEvidence`), `roadmapProblems()` validator, `skillMapRoadmap()` which turns `skill-map.json` into the built-in roadmap `skills` (node `skills.<skill id>` aliasing that skill id) |
+| `src/lib/roadmap.ts` | types (`Roadmap`, `RoadmapNode`, `ProgressMap`, `ExerciseLink`, `CheckIn`, `ExerciseEvidence`), `roadmapProblems()` validator |
+| `src/lib/skill-map.svelte.ts` | the page's copy of the skill map: `loadSkillMap()`, `saveSkillMark()`, lookups by skill id, `fillSkillMap()` |
+| `server/skill-map.json` | the starter skill map, shown until the learner saves their own |
 | `src/lib/roadmap-fill.ts` | the learner view: `aliasIndex`, `nodesOfLesson`, `evidenceByNode`, `treeOrder`, `fillRoadmap`, `nearNodes`, `streak` |
 | `server/roadmaps.mjs` | the routes, both stores, and a JS twin of the validator and of every function in `roadmap-fill.ts` |
 | `server/index.mjs` | imports `createRoadmaps`, mounts its `route()` on the `/api/(roadmaps|nodes|links|checkins|today|learner)` prefix, passes the config home as a getter |
@@ -40,7 +42,7 @@ same fixture to both, compare JSON) is the only guard; there is no test runner.
 |---|---|---|
 | `GET /api/roadmaps` | | `{roadmaps: [{id, title, source, version, updatedAt, nodes, progress: {done, learning, skip}}]}` |
 | `GET /api/roadmaps/:id` | | `{roadmap, progress, nodes: [{id, state, readiness, review, links}]}`; 404 if absent |
-| `PUT /api/roadmaps/:id` | roadmap plus `version` (the one read, 0 for new) | `{roadmap}` with `version + 1`; 409 on a stale version; 400 on validator problems or id `skills`; 413 over 512 KB |
+| `PUT /api/roadmaps/:id` | roadmap plus `version` (the one read, 0 for new) | `{roadmap}` with `version + 1`; 409 on a stale version; 400 on validator problems; 413 over 512 KB; id `skills` saves the learner's skill map |
 | `PATCH /api/roadmaps/:id` | `{version, by?: owner\|agent, force?, ops: [1..100]}` | `{ok, version, changed, replayed?}`; see below |
 | `POST /api/roadmaps/:id/progress` | `{node, state: done\|learning\|skip\|null, source?}` | `{node, entry}`; `state: null` deletes the node's entry and answers `entry: null`; id `skills` takes any node `skills.<skill id>` (see below) |
 | `GET /api/roadmaps/:id/progress` | | `{roadmap, progress}`, the raw progress map; an unknown roadmap gives `{}`, not 404 |
@@ -75,19 +77,23 @@ replays the ops once on the fresh read (`replayed: true`); if a precondition
 then fails the answer is 409 naming both versions, else 400. A lost race
 between the read and the put also retries once.
 
-**Skill map marks.** The skill map on the exercises home tab lets the owner mark
-a skill Learning, Done or Skip, or clear it. `saveSkillMark()` in
-`src/lib/skill-map.ts` posts `{node: "skills.<skill id>", state, source:
-"manual"}` to `POST /api/roadmaps/skills/progress`, and `loadSkillMarks()` reads
-them back with `GET /api/roadmaps/skills/progress`. The id `skills` is never
-stored as a roadmap (PUT and PATCH refuse it). The tree lives in
-`server/skill-map.json`, which ships in the npm package and which
-`src/lib/skill-map.ts`, `src/lib/roadmap.ts` and `src/lib/lesson.ts` import.
-`withSkills()` in `server/roadmaps.mjs` wraps every store so `listRoadmaps()`
-and `getRoadmap('skills')` return it, built by `skillsRoadmap()` (twin of
-`skillMapRoadmap()`: node `skills.<skill id>`, aliasing the skill id). So
-`apiProgress()` checks a `skills` node against the real tree like any other
-roadmap: an unknown or bare skill id such as `de.sql.joins` is a 400. `state: null` clears in both stores: the
+**The skill map** is the roadmap `skills`, one per learner
+([why](../adr/0010-the-skill-map-is-learner-data.md)). `withSkills()` in
+`server/roadmaps.mjs` wraps every store so the list, read, PUT and PATCH routes
+all take the id `skills`. Until the first save they answer with the starter,
+built by `skillsRoadmap()` from `server/skill-map.json`, at version 0; the first
+PUT or PATCH at version 0 saves the learner's own copy at version 1. Nodes are
+`skills.<skill id>`. `shapeSkillMap()` sets each node's kind from its depth
+(domain, area, skill), adds the bare skill id as an alias so lessons naming it
+count, and refuses a fourth level. A service without `/v1/skill-map` shows the
+starter, and a save answers 502 asking to update the service.
+
+**Skill map marks.** The page lets the owner mark a skill Learning, Done or
+Skip, or clear it. `saveSkillMark()` in `src/lib/skill-map.svelte.ts` posts
+`{node: "skills.<skill id>", state, source: "manual"}` to `POST
+/api/roadmaps/skills/progress`; `loadSkillMap()` reads the map and the marks in
+one `GET /api/roadmaps/skills`. `apiProgress()` checks the node against the
+learner's map: an unknown or bare skill id such as `de.sql.joins` is a 400. `state: null` clears in both stores: the
 local store deletes the key from `progress-<id>.json`, the cloud store posts
 `{node, state: null}` to `/v1/progress/:rid`. A mark outranks the exercise
 fill on the map: done shows done, learning shows at least started. The same
@@ -100,11 +106,11 @@ marks go into `fillSkillMap(exercises, marks)`, so the area counters move too.
 - **Local** when sync is off or not fully configured: the folder
   `<config home>/roadmaps/` (`$GH_MD_EDITOR_HOME/config/roadmaps/`, else
   `~/.config/gh-md-editor/roadmaps/`) holding `roadmap-<id>.json`,
-  `progress-<id>.json`, `links.json` (key `node~host~exId`) and
+  `progress-<id>.json`, `skill-map.json` (once saved), `links.json` (key `node~host~exId`) and
   `checkins.json` (date to check-in). Writes go through one queue and land by
   rename.
 - **Cloud** when sync is on: the sync service's `/v1/roadmaps`,
-  `/v1/roadmaps/:id`, `/v1/progress/:rid`, `/v1/links`, `/v1/checkins[/:date]`.
+  `/v1/roadmaps/:id`, `/v1/skill-map`, `/v1/progress/:rid`, `/v1/links`, `/v1/checkins[/:date]`.
   The first request probes `GET /v1/roadmaps`; a 404 there means an older
   service without roadmap routes, and the local store serves until restart.
 
@@ -196,11 +202,14 @@ the working folder, or below the server's root when a server answered.
 exercises with state new and no passes, so mastery, struggles and aim come from
 manual progress only; the header then carries a `note: offline` line.
 
+`gh-md-editor brief --skills` prints every id on the learner's skill map with its
+title, indented by level; without learner data it prints the starter.
+
 `gh-md-editor brief --check <exercise folder>` validates `.grade/lesson.json`:
 JSON, fields the cleaner drops, and node ids against the known roadmaps.
-`skills.<skill id>` nodes are checked against the built-in tree even without
-learner data; other nodes only with it. The built-in roadmap alone, with no
-marks or links, does not count as learner data.
+`skills.<skill id>` nodes are checked against the learner's skill map, or the
+starter when there is no learner data; other nodes only with learner data. The
+starter alone, with no marks or links, does not count as learner data.
 It also reads the topic folder's optional `topic.json` (one folder up from the
 exercise, at most 8 KB, cleaned by `readTopicMeta` in `server/exercise-lesson.mjs`
 and served as `topicMeta` on each topic of the exercises list) and fails with
@@ -241,9 +250,6 @@ the rest of the page uses.
 
 ## Known gaps
 
-- The skills tree is built twice from the one JSON: `skillMapRoadmap()` in
-  `src/lib/roadmap.ts` and `skillsRoadmap()` in `server/roadmaps.mjs` (the server
-  ships unbundled and cannot import TypeScript); change both.
 - `skills` in the lesson card is not checked against the tree, since the map
   shows skills it does not know as unmapped.
 - In cloud mode the streak sees at most 400 days of check-ins (one page).

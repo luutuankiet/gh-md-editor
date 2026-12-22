@@ -168,10 +168,11 @@ The snapshot carries each row's lesson, and the cloud service cleans it with the
 same rules (`cloud/progress-sync/index.mjs`, no shared code). The service does not
 store the lesson `version`; a lesson it cannot read is stored as null.
 
-The **Skill map** view of the home tab (`SkillMap.svelte`) is a hand-written tree,
-domain then area then skill, in `server/skill-map.json` (shipped in the npm package so the server serves it as the `skills` roadmap). `fillSkillMap` in
-`src/lib/skill-map.ts` fills it on every render from the skill ids the exercises
-name, local and remote, archived ones included; it is never stored. An id the tree
+The **Skill map** view of the home tab (`SkillMap.svelte`) is a tree, domain then
+area then skill, that belongs to the learner: the roadmap `skills`, a starter copy
+until they change it ([roadmaps](roadmaps.md)). `fillSkillMap` in
+`src/lib/skill-map.svelte.ts` fills it on every render from the skill ids the exercises
+name, local and remote, archived ones included; the fill is never stored. An id the tree
 does not know is listed under its own name. Ids are permanent: rename a title
 freely, never rename or reuse an id.
 

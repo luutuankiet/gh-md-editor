@@ -21,6 +21,8 @@ HTTP Basic auth. Not part of the npm package.
 | `GET /v1/roadmaps/{rid}` | one roadmap with its nodes; 404 when absent |
 | `PUT /v1/roadmaps/{rid}` | body is a roadmap whose `version` is the version you read (0 to create) → `{ ok, id, nodeCount, version, updatedAt }`; 409 `{ error, version }` when stale |
 | `DELETE /v1/roadmaps/{rid}` | removes the roadmap (progress stays until `DELETE /v1/progress/{rid}`) |
+| `GET /v1/skill-map` | the user's skill map, same shape as a roadmap with id `skills`; 404 until one is saved |
+| `PUT /v1/skill-map` | same body, version rule and answer as `PUT /v1/roadmaps/{rid}`; node ids start with `skills.` |
 | `GET /v1/progress` | progress of every roadmap |
 | `GET /v1/progress/{rid}` | `{ roadmap, nodes: { <nodeId>: { state, at, source } } }` |
 | `POST /v1/progress/{rid}` | `{ node, state, source, at? }` or `{ items: [...] }` (200 max); `state` is `done`, `learning`, `skip` or null to clear; `source` is `exercise`, `manual` or `agent` |
@@ -39,8 +41,8 @@ Errors are `401` with `WWW-Authenticate: Basic`, `400`/`404`/`409`/`413`/`429` w
 ### Roadmaps
 
 Storage only: the client computes frontier, readiness and suggestions from what these routes
-return. Roadmap ids match `[a-z0-9-]{1,40}`; `skills` is reserved for the built-in skill map
-(400). A roadmap is at most 512 KB as JSON (413) and 2000 nodes. Every node id is dotted
+return. Roadmap ids match `[a-z0-9-]{1,40}`; `skills` is reserved for the skill map
+(400), which has its own route because older clients add their own `skills` entry to the list. A roadmap is at most 512 KB as JSON (413) and 2000 nodes. Every node id is dotted
 lowercase and starts with `{rid}.`; `kind` is `milestone`, `topic` or `skill`; `parent` and
 `prereqs` must name nodes of the same roadmap; `aliases` may name ids anywhere (skill-map ids).
 `source` is `builtin`, `agent` (default) or `owner`.
@@ -80,7 +82,7 @@ Kept until the exercise is removed with `DELETE /v1/exercises/...` or its host i
 Data layout: `users/{user}/hosts/{host}`, `users/{user}/exercises/{host}~{exerciseId}` and
 `users/{user}/blueprints/{host}~{exerciseId}` = `{ host, id, hash, files, skipped, bytes, savedAt }`.
 A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles` on its exercise row.
-Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/progress/{rid}`,
+Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/maps/skills` (the skill map), `users/{user}/progress/{rid}`,
 `users/{user}/links/{nodeId}~{host}~{exerciseId}`, `users/{user}/checkins/{YYYY-MM-DD}` and the
 write counter `users/{user}/usage/{YYYY-MM-DD}`.
 

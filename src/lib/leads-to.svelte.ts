@@ -7,7 +7,7 @@ import type { Lesson } from './lesson';
 import type { Roadmap, RoadmapNode } from './roadmap';
 import type { LearnerView } from './roadmap-fill';
 import { lookOf, type Look } from './roadmaps.svelte';
-import { fillSkillMap, loadSkillMarks, mapExercises, skillNode, skillParent, skillsInOrder, type MapExercise, type SkillMarks } from './skill-map';
+import { fillSkillMap, loadSkillMap, mapExercises, skillMap, skillNode, skillParent, skillsInOrder, type MapExercise, type SkillMarks } from './skill-map.svelte';
 
 export type Link = { kind: 'node' | 'skill'; id: string };
 export const linkKey = (l: Link) => `${l.kind}:${l.id}`;
@@ -44,7 +44,7 @@ type Loaded = {
 };
 let byId = $state.raw<Record<string, Loaded>>({});
 let marks = $state.raw<SkillMarks>({});
-let marksAsked = false;
+let skillsAsked = false;
 const asked = new Set<string>();
 
 async function loadMap(id: string): Promise<Loaded> {
@@ -71,13 +71,13 @@ async function fetchInto(id: string) {
   if (next.status === 'error' && byId[id]?.status === 'ready') return;
   byId = { ...byId, [id]: next };
 }
-const fetchMarks = () => loadSkillMarks().then((m) => { marks = m; }, () => {});
+const fetchSkills = () => loadSkillMap().then((m) => { marks = m; }, () => {});
 
 // Loads the maps these links live on, each once.
 export function needMaps(links: Link[]) {
   for (const l of links) {
     if (l.kind === 'skill') {
-      if (!marksAsked) { marksAsked = true; void fetchMarks(); }
+      if (!skillsAsked) { skillsAsked = true; void fetchSkills(); }
       continue;
     }
     const id = roadmapOf(l.id);
@@ -85,7 +85,7 @@ export function needMaps(links: Link[]) {
   }
 }
 export function refreshMaps() {
-  if (marksAsked) void fetchMarks();
+  if (skillsAsked) void fetchSkills();
   for (const id of asked) void fetchInto(id);
 }
 
@@ -105,7 +105,7 @@ export type LinkInfo = {
 
 function skillInfo(id: string): LinkInfo {
   const node = skillNode(id);
-  if (!node) return { known: false, map: '', title: id, path: [], about: '', look: null };
+  if (!node) return { known: skillMap.roadmap ? false : null, map: '', title: id, path: [], about: '', look: null };
   const path = [node.title];
   for (let up = skillParent(id); up; up = skillParent(up.id)) path.unshift(up.title);
   const state = skillStates.get(id);

@@ -3,6 +3,7 @@
 //
 // Firestore layout under users/{user}/:
 //   roadmaps/{rid}                    one roadmap with its nodes inline (one read opens it)
+//   maps/skills                       the user's own skill map, same shape as a roadmap; absent until first saved
 //   progress/{rid}                    { roadmap, nodes: { <nodeId>: { state, at, source } } }
 //   links/{nodeId}~{host}~{exId}      { key, node, host, exId, blueprint, result, tries, at }
 //   checkins/{YYYY-MM-DD}             { date, energy, minutesPlanned, minutesDone, note, plan, summary, updatedAt }
@@ -13,14 +14,16 @@ const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const EX_ID_RE = /^[a-f0-9]{16}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REF_SLUG_RE = /^[a-z0-9-]{1,80}$/;
+const TAG_RE = /^[a-z0-9-]{1,32}$/;
 const REF_NODE_RE = /^[A-Za-z0-9_-]{1,120}$/;
 
-const RESERVED_IDS = new Set(['skills']); // the built-in skill map, served read-only by the npm server
+const RESERVED_IDS = new Set(['skills']); // the skill map has its own route: older clients add `skills` to the roadmap list themselves
 const MAX_ROADMAP_BYTES = 512 * 1024;
 const MAX_ROADMAP_BODY = 640 * 1024;
 const MAX_NODES = 2000;
 const MAX_NODE_ID = 200;
 const MAX_LIST = 20;
+const MAX_TAGS = 12;
 const MAX_PROGRESS_ITEMS = 200;
 const MAX_PROGRESS_NODES = 5000;
 const MAX_LINK_NODES = 20;
@@ -74,6 +77,14 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
     if (v == null) return undefined;
     if (!Array.isArray(v) || v.length > max) throw bad(`${name} must be an array of at most ${max} ids`);
     return v.map((item, i) => nodeId(item, `${name}[${i}]`));
+  };
+
+  const tagList = (v, name) => {
+    if (v == null) return undefined;
+    if (!Array.isArray(v) || v.length > MAX_TAGS || !v.every((t) => typeof t === 'string' && TAG_RE.test(t))) {
+      throw bad(`${name} must be up to ${MAX_TAGS} of [a-z0-9-]{1,32}`);
+    }
+    return v;
   };
 
   const isoTime = (v, name) => {
@@ -139,6 +150,8 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
       parent: raw.parent == null ? undefined : nodeId(raw.parent, `${name}.parent`),
       order: raw.order,
       blurb: text(raw.blurb, `${name}.blurb`, 280),
+      about: text(raw.about, `${name}.about`, 600),
+      tags: tagList(raw.tags, `${name}.tags`),
       prereqs: nodeList(raw.prereqs, `${name}.prereqs`),
       aliases: nodeList(raw.aliases, `${name}.aliases`),
       ref: cleanRef(raw.ref, `${name}.ref`),
@@ -182,6 +195,7 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
   }
 
   const roadmapsCol = (user) => userRef(user).collection('roadmaps');
+  const skillMapRef = (user) => userRef(user).collection('maps').doc('skills');
   const progressCol = (user) => userRef(user).collection('progress');
   const linksCol = (user) => userRef(user).collection('links');
   const checkinsCol = (user) => userRef(user).collection('checkins');
@@ -197,11 +211,22 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
     return snap.data();
   }
 
-  // Optimistic lock: the body carries the version it read; anything else is a 409 with the current one.
   async function putRoadmap(user, rid, body) {
-    if (RESERVED_IDS.has(rid)) throw bad(`roadmap id "${rid}" is reserved for the built-in skill map`);
-    const { roadmap, readVersion } = cleanRoadmap(rid, body);
-    const ref = roadmapsCol(user).doc(rid);
+    if (RESERVED_IDS.has(rid)) throw bad(`roadmap id "${rid}" is reserved: use /v1/skill-map`);
+    return putVersioned(user, roadmapsCol(user).doc(rid), cleanRoadmap(rid, body));
+  }
+
+  // 404 means the user has no map of their own yet; the client then shows its starter copy.
+  async function getSkillMap(user) {
+    const snap = await skillMapRef(user).get();
+    if (!snap.exists) throw new HttpError(404, 'no skill map saved yet');
+    return snap.data();
+  }
+
+  const putSkillMap = (user, body) => putVersioned(user, skillMapRef(user), cleanRoadmap('skills', body));
+
+  // Optimistic lock: the body carries the version it read; anything else is a 409 with the current one.
+  async function putVersioned(user, ref, { roadmap, readVersion }) {
     const result = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const current = snap.exists ? snap.get('version') ?? 0 : 0;
@@ -214,7 +239,7 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
       return { status: 409, body: { error: `stale version: you sent ${readVersion}, stored is ${result.conflict}`, version: result.conflict } };
     }
     await charge(user, 1);
-    return { status: 200, body: { ok: true, id: rid, nodeCount: roadmap.nodeCount, ...result } };
+    return { status: 200, body: { ok: true, id: roadmap.id, nodeCount: roadmap.nodeCount, ...result } };
   }
 
   // Progress is a separate document, so deleting a roadmap (or a node from it) keeps progress.
@@ -420,6 +445,14 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
         return true;
       }
       if (m === 'DELETE' && n === 3) return reply(await deleteRoadmap(user, pathRid(a)));
+    }
+    if (area === 'skill-map' && n === 2) {
+      if (m === 'GET') return reply(await getSkillMap(user));
+      if (m === 'PUT') {
+        const out = await putSkillMap(user, await readJson(req, MAX_ROADMAP_BODY));
+        send(res, out.status, out.body);
+        return true;
+      }
     }
     if (area === 'progress') {
       if (m === 'GET' && n === 2) return reply(await listProgress(user));

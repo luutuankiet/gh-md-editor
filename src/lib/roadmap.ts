@@ -6,7 +6,6 @@
 // at a roadmap.sh page through `ref` (a slug and a node id).
 
 import type { Lesson } from './lesson';
-import skillTree from '../../server/skill-map.json';
 // The prompt renderer the server and the `brief` command share (server/exercise-prompt.mjs).
 export type { PromptNode, PromptExercise, PromptNeighbour, Ask, AskKind } from '../../server/exercise-prompt.mjs';
 
@@ -84,7 +83,7 @@ export const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 export const ROADMAP_ID_RE = /^[a-z0-9-]{1,40}$/;
 export const MAX_ROADMAP_BYTES = 512 * 1024;
 export const TAG_RE = /^[a-z0-9-]{1,32}$/;   // same rule as lesson.json tags
-export const SKILLS_ROADMAP_ID = 'skills';
+export const SKILLS_ROADMAP_ID = 'skills';   // the skill map, served as a roadmap
 const KINDS: NodeKind[] = ['milestone', 'topic', 'skill'];
 
 // Every problem with a roadmap a writer sent, empty when it is fine: bad ids,
@@ -147,29 +146,4 @@ function prereqCycle(nodes: RoadmapNode[]): string[] | null {
     if (found) return found;
   }
   return null;
-}
-
-// The shipped skill map (server/skill-map.json) as a read-only roadmap with id `skills`, so every
-// skill id is also a node and each node aliases its own id. Its version is
-// the skill map's version. Twin of skillsRoadmap() in server/roadmaps.mjs: change both.
-type SkillTreeNode = { id: string; title: string; blurb?: string; about?: string; prereqs?: string[]; children?: SkillTreeNode[] };
-export function skillMapRoadmap(): Roadmap {
-  const tree = skillTree as { version: number; nodes: SkillTreeNode[] };
-  const nodes: RoadmapNode[] = [];
-  const kindAt: NodeKind[] = ['milestone', 'topic', 'skill'];
-  const walk = (list: SkillTreeNode[] | undefined, parent: string | undefined, depth: number) => {
-    (list ?? []).forEach((s, order) => {
-      nodes.push({
-        id: `${SKILLS_ROADMAP_ID}.${s.id}`, title: s.title, kind: kindAt[Math.min(depth, 2)], order,
-        ...(parent ? { parent } : {}), ...(s.blurb ? { blurb: s.blurb } : {}), ...(s.about ? { about: s.about } : {}),
-        ...(s.prereqs?.length ? { prereqs: s.prereqs.map((p) => `${SKILLS_ROADMAP_ID}.${p}`) } : {}), aliases: [s.id],
-      });
-      walk(s.children, `${SKILLS_ROADMAP_ID}.${s.id}`, depth + 1);
-    });
-  };
-  walk(tree.nodes, undefined, 0);
-  return {
-    id: SKILLS_ROADMAP_ID, title: 'Skill map', summary: 'The skill map exercises name in their lesson card.',
-    version: tree.version, updatedAt: '1970-01-01T00:00:00.000Z', source: 'builtin', nodes,
-  };
 }

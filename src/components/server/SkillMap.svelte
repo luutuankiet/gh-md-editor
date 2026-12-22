@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Skill map view of the exercises home: the shipped skill tree filled from
+  // The Skill map view of the exercises home: the learner's skill tree filled from
   // the exercises that name its ids. Cards mode is one column per domain, a box
   // per area with an about line, a chip per skill; Graph mode draws the same tree
   // through RoadmapGraph. Search and state filters dim what does not match. A
@@ -8,8 +8,8 @@
   // Keys: "/" search, arrows move between skills, Enter opens, Esc closes.
   import { onMount, tick } from 'svelte';
   import { home, fleet } from '../../lib/exercises-home.svelte';
-  import { mapExercises, fillSkillMap, skillNode, skillsInOrder, nextSkillStep, loadSkillMarks, saveSkillMark, type FilledSkill, type MapExercise, type SkillState, type SkillMark, type SkillMarks } from '../../lib/skill-map';
-  import { skillMapRoadmap, SKILLS_ROADMAP_ID } from '../../lib/roadmap';
+  import { mapExercises, fillSkillMap, skillNode, skillsInOrder, nextSkillStep, skillMap, loadSkillMap, saveSkillMark, type FilledSkill, type MapExercise, type SkillState, type SkillMark, type SkillMarks } from '../../lib/skill-map.svelte';
+  import { SKILLS_ROADMAP_ID } from '../../lib/roadmap';
   import type { Look } from '../../lib/roadmaps.svelte';
   import { emptyFilter, matches, tagCounts, isFiltering, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
@@ -40,7 +40,9 @@
     return m;
   });
   // Marks set by hand outrank the fill: done shows done, learning at least started.
-  onMount(() => { loadSkillMarks().then((m) => (marks = m), () => {}); });
+  // The panel of a skill named in the address can only show once the map is here.
+  const load = () => loadSkillMap().then((m) => { marks = m; if (picked) showPanel(); }, () => {});
+  onMount(() => { void load(); });
   async function mark(id: string, to: SkillMark | null) {
     await saveSkillMark(id, to);
     const next = { ...marks };
@@ -74,7 +76,7 @@
     mode = kept === 'cards' || kept === 'graph' ? kept : window.innerWidth >= 700 ? 'graph' : 'cards';
   });
   const setMode = (to: 'cards' | 'graph') => { mode = to; localStorage.setItem(MODE_KEY, to); };
-  const roadmap = skillMapRoadmap();
+  const roadmap = $derived(skillMap.roadmap);
   const gid = (id: string) => `${SKILLS_ROADMAP_ID}.${id}`;
   const LOOK: Record<SkillState, Look> = { empty: 'todo', planned: 'todo', started: 'learning', done: 'done' };
   // Same rule as a roadmap: an untouched skill is locked until what it builds on is done.
@@ -82,7 +84,7 @@
     const look = LOOK[stateOf(id)];
     return look === 'todo' && (skillNode(id)?.prereqs ?? []).some((p) => stateOf(p) !== 'done') ? 'locked' : look;
   };
-  const looks = $derived(new Map(roadmap.nodes.map((n) => [n.id, lookOfSkill(n.id.slice(SKILLS_ROADMAP_ID.length + 1))])));
+  const looks = $derived(new Map((roadmap?.nodes ?? []).map((n) => [n.id, lookOfSkill(n.id.slice(SKILLS_ROADMAP_ID.length + 1))])));
   const dimmed = $derived(filtering ? new Set(items.filter((i) => !hits.has(i.id)).map((i) => gid(i.id))) : null);
   const firstHit = $derived(filtering ? items.find((i) => hits.has(i.id)) : undefined);
   const next = $derived(nextSkillStep(fill));
@@ -156,6 +158,8 @@
     </div>
   </div>
 
+  {#if skillMap.error}<p class="muted" role="alert">Could not read the skill map: {skillMap.error} <button type="button" class="link" onclick={load}>Try again</button></p>{/if}
+  {#if roadmap}
   {#if next}
     {@const nextEx = next.exercise}
     <section class="next" aria-labelledby="sm-next">
@@ -246,6 +250,7 @@
       </div>
     </section>
   {/if}
+  {:else if !skillMap.error}<p class="muted">Loading the skill map…</p>{/if}
 </div>
 
 

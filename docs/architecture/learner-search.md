@@ -42,6 +42,22 @@ also gets 0.3 of the score of its best linked neighbour, so a topic can appear
 because an exercise built on it matched; its `why` then holds `via`.
 `exactMatch: false` means no single item holds every meaningful typed word.
 
+A similar spelling counts only when the typed word is nowhere in the index.
+Singular and plural always find each other, reported as `how: prefix`.
+
+| field | meaning |
+|---|---|
+| `weaker` | another item holds every meaningful word; this one does not and is not linked to one that does. Such rows come last. Never true when `exactMatch` is false |
+| `groupOrder` | `exercises`, `topics`, `skills` by best row; exercises first on a tie |
+| `total` | matches before the cap of 30 |
+| `next` | when the best match is done or is not an exercise: one exercise that links directly to it, in progress first, never one still waiting on another prerequisite |
+| `displayTitle`, `summary` | on exercises, what the exercise home shows; `title` stays the folder name |
+| `why.snippet` | one line without markdown; a match in code says only "Found in the starter code" |
+
+`exerciseTitle()` in `server/exercise-prompt.mjs` makes the readable title. The
+home still has its own copy, `titleOf()` in `src/lib/exercises-home.svelte.ts`:
+change both together.
+
 ## Meaning search
 
 The endpoint must speak the OpenAI embeddings format: the server POSTs to
@@ -91,6 +107,8 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
 - **Same ranking:** it asks that server's two routes. With none, it runs the
   same modules over the working folder; meaning search then uses saved vectors
   only and never sends the items.
+- **Extra lines:** `weaker matches:` stands before the first weaker hit, and the
+  first line can end in `| next <path> <state>`.
 - **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
   defaults to 10, and the text says how many hits were left out. Anything but a
   whole number from 1 up is bad usage (400 on the route).

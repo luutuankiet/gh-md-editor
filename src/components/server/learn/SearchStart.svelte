@@ -21,7 +21,7 @@
 {#snippet exercise(i: HomeExercise)}
   {@const look = STATE_LOOK[groupOf(i)]}
   <a class="pick" href={exerciseUrl(i)} target={i.inWorkspace ? undefined : '_blank'} onclick={(e) => open(i, e)}>
-    <span class="codicon codicon-{look.icon}"></span>
+    <span class="codicon codicon-{look.icon}" class:done={look === STATE_LOOK.done}></span>
     <span><b>{titleOf(i.name)}{i.inWorkspace ? '' : ' ↗'}</b><small>{look.word} · {i.topic}</small></span>
   </a>
 {/snippet}
@@ -49,5 +49,5 @@
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 6px 12px 2px; }
   .pick { display: flex; gap: 8px; box-sizing: border-box; width: 100%; padding: 5px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
   .pick:hover { background: var(--hover); } .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover); }
-  .pick > span:last-child { min-width: 0; } b { font-weight: 600; } small { display: block; font-size: 12px; color: var(--dim); } .codicon { font-size: 14px; line-height: 20px; color: var(--dim); }
+  .pick > span:last-child { min-width: 0; } b { font-weight: 600; } small { display: block; font-size: 12px; color: var(--dim); } .codicon { font-size: 14px; line-height: 20px; color: var(--dim); } .codicon.done { color: #3fb950; }
 </style>

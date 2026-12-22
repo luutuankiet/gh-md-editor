@@ -5,20 +5,42 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const BATCH = 32;
-const BUILD_TIMEOUT_MS = 20_000;
+const BUILD_TIMEOUT_MS = 10_000;
 const QUERY_TIMEOUT_MS = 4_000;
 const RETRY_AFTER_FAILURE_MS = 30_000;
 const MAX_WAIT_MS = 60_000;
-const MAX_WAITS = 10;
+const RETRIES_LIMITED = 5;
+const RETRIES_BROKEN = 2;
 const QUERIES_KEPT = 100;
 const PRUNE_ABOVE = 2_000;
 
 const hashOf = (text) => createHash('sha256').update(text).digest('hex');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 
+// `retries` is how often an index build may try again; 0 when trying again is
+// useless, such as a refused key.
 class EmbedError extends Error {
-  constructor(reason, waitMs = null) { super(reason); this.waitMs = waitMs; }
+  constructor(reason, retries = 0, waitMs = 0) { super(reason); this.retries = retries; this.waitMs = waitMs; }
+}
+
+// What belongs to a model: how its texts are written, the vector size to ask
+// for, its cut-off and the most texts per call. The Gemini cut-off was chosen on
+// six no-answer queries, for this format and size only.
+const MODELS = {
+  'gemini-embedding-2': {
+    format: 'task-prefix', dimensions: 768, minScore: 0.68, batch: 100,
+    document: ({ title, text }) => `title: ${title} | text: ${text}`,
+    query: (query) => `task: search result | query: ${query}`,
+  },
+};
+const PLAIN = {
+  format: 'plain', dimensions: null, minScore: null, batch: 32,
+  document: ({ title, text }) => `${title}\n${text}`.trim(),
+  query: (query) => query,
+};
+export function modelProfile(model) {
+  const name = model.replace(/^models\//, '');
+  return Object.hasOwn(MODELS, name) ? MODELS[name] : PLAIN;
 }
 
 export function endpointProblem(endpoint) {
@@ -30,10 +52,6 @@ export function endpointProblem(endpoint) {
   return 'the endpoint must use https://';
 }
 
-const usesTaskPrefix = (model) => /(^|\/)gemini-embedding-2/.test(model);
-export const documentText = (model, { title, text }) => (usesTaskPrefix(model) ? `title: ${title} | text: ${text}` : `${title}\n${text}`);
-export const queryText = (model, query) => (usesTaskPrefix(model) ? `task: search result | query: ${query}` : query);
-
 function unit(vector) {
   const length = Math.hypot(...vector) || 1;
   return Float32Array.from(vector, (n) => n / length);
@@ -44,32 +62,38 @@ export const similarity = (a, b) => a.reduce((sum, n, i) => sum + n * b[i], 0);
 async function request(conf, input, timeoutMs) {
   let res;
   let data;
+  let refusedKey = false;
   try {
     res = await fetch(`${conf.endpoint}/embeddings`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', ...(conf.apiKey ? { authorization: `Bearer ${conf.apiKey}` } : {}) },
-      body: JSON.stringify({ model: conf.model, input }),
+      body: JSON.stringify({ model: conf.model, input, ...(conf.dimensions ? { dimensions: conf.dimensions } : {}) }),
     });
     if (res.ok) ({ data } = await res.json());
+    // Gemini answers a bad key with 400, so only its text tells. Read, never shown.
+    else if (res.status === 400) refusedKey = /api[ _]?key/i.test(await res.text());
     else await res.body?.cancel();
   } catch (e) {
-    throw new EmbedError(e?.name === 'TimeoutError' ? 'the service did not answer in time' : 'the service could not be reached or sent an unreadable answer');
+    throw new EmbedError(e?.name === 'TimeoutError' ? 'the service did not answer in time' : 'the service could not be reached or sent an unreadable answer', RETRIES_BROKEN);
   }
   if (res.status === 429) {
     const seconds = Number(res.headers.get('retry-after') || NaN);
-    throw new EmbedError('the service is limiting requests', Number.isFinite(seconds) ? seconds * 1000 : 0);
+    throw new EmbedError('the service is limiting requests', RETRIES_LIMITED, Number.isFinite(seconds) ? seconds * 1000 : 0);
   }
-  if (res.status === 401 || res.status === 403) throw new EmbedError('the service refused the key');
-  if (!res.ok) throw new EmbedError(`the service answered with status ${res.status}`);
+  if (refusedKey || res.status === 401 || res.status === 403) throw new EmbedError('the service refused the key');
+  if (res.status === 404) throw new EmbedError('the service does not know this model or address');
+  if (!res.ok) throw new EmbedError(`the service answered with status ${res.status}`, res.status >= 500 ? RETRIES_BROKEN : 0);
   if (!Array.isArray(data) || data.length !== input.length) return null;
-  const vectors = [...data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((d) => d.embedding);
-  if (!vectors.every((v) => Array.isArray(v) && v.length && v.every(Number.isFinite))) throw new EmbedError('the service sent something that is not a vector');
+  // Gemini leaves `index` out of the first item.
+  const vectors = Array(input.length).fill(null);
+  data.forEach((d, position) => { vectors[d?.index ?? position] = d?.embedding; });
+  if (vectors.length !== input.length || !vectors.every((v) => Array.isArray(v) && v.length && v.every(Number.isFinite))) throw new EmbedError('the service sent something that is not a vector');
   return vectors.map(unit);
 }
 
-// One endpoint and model: its saved vectors and the build that fills them.
+// One endpoint, model, size and format: its saved vectors and the build that fills them.
 function createSpace(file) {
   const vectors = new Map();
   const queries = new Map();
@@ -122,7 +146,7 @@ function createSpace(file) {
     let waits = 0;
     const queue = [...texts];
     while (queue.length) {
-      const batch = queue.slice(0, oneByOne ? 1 : BATCH);
+      const batch = queue.slice(0, oneByOne ? 1 : conf.batch);
       try {
         const got = await embedBatch(conf, batch.map(([, text]) => text));
         if (!got) continue;
@@ -130,7 +154,7 @@ function createSpace(file) {
         queue.splice(0, batch.length);
         waits = 0;
       } catch (e) {
-        if (!(e instanceof EmbedError) || e.waitMs === null || ++waits > MAX_WAITS) throw e;
+        if (!(e instanceof EmbedError) || ++waits > e.retries) throw e;
         await sleep(Math.min(MAX_WAIT_MS, e.waitMs || 1000 * 2 ** (waits - 1)));
       }
     }
@@ -186,7 +210,8 @@ function createSpace(file) {
 export function createEmbedder(folder) {
   const spaces = new Map();
   return (conf) => {
-    const id = hashOf(`${conf.endpoint}\n${conf.model}`).slice(0, 16);
+    // Everything that changes a vector; the text itself is hashed per item.
+    const id = hashOf([conf.endpoint, conf.model, conf.dimensions, conf.format].join('\n')).slice(0, 16);
     if (!spaces.has(id)) spaces.set(id, createSpace(path.join(folder(), `vectors-${id}.jsonl`)));
     return spaces.get(id);
   };

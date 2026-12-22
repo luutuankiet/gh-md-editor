@@ -117,12 +117,12 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
   return { items, fields, vocabulary, neighbours, groups };
 }
 
-// → ranked [{ item, score, words, reason, via }]. `words` are the typed words
-// the item itself holds; `reason` is its strongest field match, null when only
+// → ranked [{ item, score, words, matched, reason, via }]. `words` are the typed
+// words the item itself holds; `matched` are those words as the item spells them; `reason` is its strongest field match, null when only
 // a link brought it in; `via` is then the linked item that matched.
 export function rank(index, query) {
   const { items, fields, vocabulary, neighbours, groups } = index;
-  const own = items.map(() => ({ score: 0, words: new Set(), reason: null, best: 0 }));
+  const own = items.map(() => ({ score: 0, words: new Set(), matched: new Set(), reason: null, best: 0 }));
 
   const addTerm = (term, how, weight, typedWords) => {
     for (const field of fields) {
@@ -135,6 +135,7 @@ export function rank(index, query) {
         const row = own[doc];
         row.score += gain;
         for (const word of typedWords) row.words.add(word);
+        if (how !== 'alias' && !FILLER.has(term)) row.matched.add(term);
         if (gain > row.best) {
           row.best = gain;
           row.reason = { field: field.name, how, term, group: how === 'alias' ? Number(term.slice(1)) : null };
@@ -164,7 +165,7 @@ export function rank(index, query) {
     const score = row.score + LINK_WEIGHT * (link ? own[link.doc].score : 0);
     if (!score) return;
     const via = !row.score && link ? { item: items[link.doc], relation: link.relation, forward: link.forward } : null;
-    out.push({ item: items[doc], score, words: [...row.words], reason: row.reason, via });
+    out.push({ item: items[doc], score, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
   });
   return out.sort((x, y) => y.score - x.score || x.item.id.localeCompare(y.item.id));
 }

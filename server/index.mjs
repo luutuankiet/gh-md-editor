@@ -4329,6 +4329,9 @@ const SETTINGS_DEFAULTS = {
   'learnerSearch.endpoint': '',
   'learnerSearch.model': 'gemini-embedding-2',
   'learnerSearch.apiKey': '',
+  // null: the model's own cut-off and vector size.
+  'learnerSearch.minScore': null,
+  'learnerSearch.dimensions': null,
 };
 
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.

@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readmeOf } from './activity.mjs';
 import { ALIAS_GROUPS, buildIndex, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
-import { createEmbedder, documentText, endpointProblem, queryText } from './learner-search-embed.mjs';
+import { createEmbedder, endpointProblem, modelProfile } from './learner-search-embed.mjs';
 
 const REUSE_MS = 2_000;
 const REFRESH_MS = 60_000;
@@ -15,7 +15,7 @@ const MAX_FILE = 100_000;
 const MAX_QUERY = 300;
 const KEYWORD_LIMIT = 30;
 const MEANING_LIMIT = 10;
-// Provisional: no real model has been measured against these yet.
+// For a model with no measured cut-off: clearly above this query's other scores.
 const MIN_SCORE = 0.25;
 const STAND_OUT = 1.5;
 const STAND_OUT_FROM = 20;
@@ -38,6 +38,9 @@ function projectNames(root, exercises) {
   return [...names].filter((n) => n.length > 2 && !['tmp', 'home'].includes(n)).sort((a, b) => b.length - a.length);
 }
 
+// `Node.js` and `Three.js` are names of things, not files.
+const FILE_NAME = /(?<![\w/])(?![A-Z][a-z]+\.js\b)[\w.$-]*[\w$-]\.(?:svelte|mjs|cjs|jsx?|tsx?|py|sh|sql|ya?ml|jsonl?|md|lkml|css|html|toml|ipynb|csv|txt|env)(?::\d+(?:-\d+)?)?(?!\w)/g;
+
 function scrubber(names) {
   const patterns = names.map((name) => {
     const words = wordsOf(name).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -45,9 +48,13 @@ function scrubber(names) {
   }).filter(Boolean);
   return (text) => {
     let out = String(text ?? '')
-      .replace(/[a-z]+:\/\/\S+/gi, ' ')
+      .replace(/\s*Examples?:\s[^\s,;]*[/.]\S*:\d+(?:-\d+)?(?:,\s*\S*:\d+)*\.?/g, ' ')
+      .replace(/(?:[a-z][a-z+.-]*:\/\/|www\.)\S+/gi, ' ')
+      .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ')
+      .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, 'an address')
       .replace(/(?<![\w/])(?:~|\.{1,2}|[A-Za-z]:)?[\\/][\w.@-]+(?:[\\/][\w.@-]+)*/g, ' ')
-      .replace(/(?<![\w/])[\w.@-]+(?:\/[\w.@-]+)*\/[\w@-]+\.\w+/g, ' ');
+      .replace(/(?<![\w/])[\w.@$*-]+(?:\/[\w.@$*-]+)*\/[\w@$*-]+\.\w+(?::\d+(?:-\d+)?)?/g, 'a file')
+      .replace(FILE_NAME, 'a file');
     for (const pattern of patterns) out = out.replace(pattern, ' ');
     return out.replace(/\s+/g, ' ').trim();
   };
@@ -91,7 +98,7 @@ function roadmapItems({ roadmap, states }) {
 
 // A lesson names things loosely: a full node id, a bare skill id, or an exercise.
 function resolveLinks(items) {
-  const ids = new Set(items.map((i) => i.id));
+  const ids = new Map(items.map((i) => [i.id, i]));
   const loose = new Map();
   for (const item of items) {
     const names = item.kind === 'exercise' ? [item.title] : item.kind === 'skill' ? item.fields.aliases : [];
@@ -102,6 +109,10 @@ function resolveLinks(items) {
       const to = [`node:${ref}`, `node:skills.${ref}`, `exercise:${ref}`, `exercise:${item.place}/${ref}`].find((id) => ids.has(id)) ?? loose.get(ref);
       return to ? [{ to, relation }] : [];
     }));
+    item.needs = item.links.filter((l) => l.relation === 'prerequisite').map(({ to }) => {
+      const { id, kind, title, state, open } = ids.get(to);
+      return { id, kind, title, state, open };
+    });
   }
   return items;
 }
@@ -116,11 +127,11 @@ function snippetOf(item, reason) {
   return `${from ? '...' : ''}${text.slice(from, at + 100)}${text.length > at + 100 ? '...' : ''}`;
 }
 
-const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, place: item.place, state: item.state, why, open: item.open });
+const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, place: item.place, state: item.state, needs: item.needs, why, open: item.open });
 
-function whyKeyword({ item, words, reason, via }) {
+function whyKeyword({ item, words, matched, reason, via }) {
   if (!reason) return { via: { id: via.item.id, kind: via.item.kind, title: via.item.title, relation: via.relation, forward: via.forward } };
-  return { field: reason.field, how: reason.how, words, snippet: snippetOf(item, reason) };
+  return { field: reason.field, how: reason.how, words, matched, snippet: snippetOf(item, reason) };
 }
 
 // deps: root, cacheHome(), settings, offReason, sendJson, snapshotItems
@@ -198,9 +209,16 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function meaning(query, s) {
+    const model = String(s['learnerSearch.model'] || 'gemini-embedding-2').trim();
+    const profile = modelProfile(model);
+    const size = Number(s['learnerSearch.dimensions'] || NaN);
+    const cutOff = Number.parseFloat(s['learnerSearch.minScore']);
     const conf = {
       endpoint: String(s['learnerSearch.endpoint'] ?? '').trim().replace(/\/+$/, ''),
-      model: String(s['learnerSearch.model'] || 'gemini-embedding-2'),
+      model,
+      dimensions: Number.isInteger(size) && size > 0 ? size : profile.dimensions,
+      format: profile.format,
+      batch: profile.batch,
       apiKey: String(s['learnerSearch.apiKey'] ?? '').trim(),
     };
     const none = (status) => ({ query, ...status, results: [] });
@@ -210,18 +228,22 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     if (problem) return none({ state: 'unavailable', reason: problem });
 
     const { items, scrub } = await data();
+    // One empty text makes the service refuse its whole batch.
     const docs = items.map((item) => ({
-      text: documentText(conf.model, { title: scrub(item.title), text: SENT_FIELDS.flatMap((f) => item.fields[f] ?? []).map(scrub).filter(Boolean).join('. ') }),
-    }));
+      item,
+      title: scrub(item.title),
+      content: SENT_FIELDS.flatMap((f) => item.fields[f] ?? []).map(scrub).filter(Boolean).join('. '),
+    })).filter((d) => d.title || d.content).map((d) => ({ item: d.item, text: profile.document({ title: d.title, text: d.content }) }));
     const space = embedder(conf);
     const asked = scrub(query);
     if (!asked) return none(await space.ensure(conf, docs));
-    const { scores, ...status } = await space.search(conf, docs, queryText(conf.model, asked));
+    const { scores, ...status } = await space.search(conf, docs, profile.query(asked));
     if (!scores) return none(status);
     const mean = scores.reduce((sum, n) => sum + n, 0) / (scores.length || 1);
     const spread = Math.sqrt(scores.reduce((sum, n) => sum + (n - mean) ** 2, 0) / (scores.length || 1));
-    const least = scores.length < STAND_OUT_FROM ? MIN_SCORE : Math.max(MIN_SCORE, mean + STAND_OUT * spread);
-    const results = items.map((item, i) => ({ item, score: scores[i] })).filter((r) => r.score >= least)
+    const standOut = scores.length < STAND_OUT_FROM ? MIN_SCORE : Math.max(MIN_SCORE, mean + STAND_OUT * spread);
+    const least = Number.isFinite(cutOff) ? cutOff : profile.minScore ?? standOut;
+    const results = docs.map(({ item }, i) => ({ item, score: scores[i] })).filter((r) => r.score >= least)
       .sort((a, b) => b.score - a.score).slice(0, MEANING_LIMIT)
       .map(({ item, score }) => shown(item, { how: 'meaning', score: Math.round(score * 1000) / 1000 }));
     return { query, ...status, results };

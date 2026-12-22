@@ -28,6 +28,12 @@ const stateWord = (n) => `${n.state ?? 'new'}${n.passes ? `, ${n.passes} pass${n
 // node: {id, title, about, state, tags, roadmap: {id, title}, prereqs, leadsTo,
 // exercises: [{ref, host, path, readme, archived, pattern, difficulty, state}],
 // folder} → the prompt text.
+// `02-latest-answer-wins` reads as `Latest answer wins`.
+export function exerciseTitle(name) {
+  const words = name.replace(/^\d+[-_. ]+/, '').replace(/[-_]+/g, ' ').trim() || name;
+  return words[0].toUpperCase() + words.slice(1);
+}
+
 export function exercisePrompt(node) {
   const existing = (node.exercises ?? []).slice(0, MAX_EXISTING);
   const lines = [

@@ -69,16 +69,18 @@ function meaningNote({ state, reason, done, total }) {
 export function renderSearch({ keyword, meaning }, { limit, budget }, root = '', elsewhere = false) {
   const query = oneLine(keyword.query, 60);
   const wordHits = keyword.results;
+  const next = keyword.next ? ` | next ${keyword.next.open.path} ${keyword.next.state}` : '';
   const render = (words, close) => {
+    const firstWeaker = words.findIndex((r) => r.weaker);
     const total = new Set([...wordHits, ...meaning.results].map((r) => r.id)).size;
     const left = total - words.length - close.length;
     const first = !wordHits.length ? `no word match for "${query}"`
       : `"${query}": ${keyword.exactMatch ? 'best first' : 'weak, no item has every word; closest first'}`;
     return [
       elsewhere ? `${first} | no server for this folder, searched ${root}` : root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
-      ...words.map(rowOf),
+      ...words.flatMap((r, i) => [...(i === firstWeaker ? ['weaker matches:'] : []), `${rowOf(r)}${i ? '' : next}`]),
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
-      ...(left > 0 ? [`${left}${wordHits.length >= 30 ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),
+      ...(left > 0 ? [`${left}${keyword.total > wordHits.length ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),
       ...(keyword.missing.length ? [`could not search: ${keyword.missing.join(', ')}`] : []),
       ...(keyword.stale.length ? [`from a saved copy: ${keyword.stale.join(', ')}`] : []),
       meaningNote(meaning),

@@ -71,9 +71,12 @@ function editDistance(a, b) {
   return last[b.length];
 }
 
-function closeness(typed, word) {
+// `known`: the index holds the typed word itself, so a similar spelling is another word.
+function closeness(typed, word, known) {
   if (typed === word) return { how: 'exact', weight: 1 };
   if (word.startsWith(typed)) return { how: 'prefix', weight: PREFIX_WEIGHT * (typed.length / word.length) };
+  if (singular(typed) === singular(word)) return { how: 'prefix', weight: TYPO_WEIGHT * (1 - 1 / typed.length) };
+  if (known) return null;
   const allowed = typed.length < 3 ? 0 : typed.length < 6 ? 1 : 2;
   if (!allowed || Math.abs(typed.length - word.length) > allowed) return null;
   const edits = editDistance(typed, word);
@@ -102,6 +105,7 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
     return { name, weight, postings, lengths, average: lengths.reduce((sum, n) => sum + n, 0) / filled || 1 };
   });
   const vocabulary = [...new Set(fields.flatMap((f) => [...f.postings.keys()]))].filter((term) => term[0] !== '~');
+  const known = new Set(vocabulary);
 
   const at = new Map(items.map((item, doc) => [item.id, doc]));
   const neighbours = items.map(() => []);
@@ -113,14 +117,16 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
       neighbours[other].push({ doc, relation, forward: false });
     }
   });
-  return { items, fields, vocabulary, neighbours, groups };
+  return { items, fields, vocabulary, known, neighbours, groups };
 }
 
-// → ranked [{ item, score, words, matched, reason, via }]. `words` are the typed
+// → ranked [{ item, score, full, strong, words, matched, reason, via }]. `full`: the
+// item holds every typed word that carries meaning; `strong`: it is full or linked
+// to one that is. Strong rows come first, then the score decides. `words` are the typed
 // words the item itself holds; `matched` are those words as the item spells them; `reason` is its strongest field match, null when only
 // a link brought it in; `via` is then the linked item that matched.
 export function rank(index, query) {
-  const { items, fields, vocabulary, neighbours, groups } = index;
+  const { items, fields, vocabulary, known, neighbours, groups } = index;
   const own = items.map(() => ({ score: 0, words: new Set(), matched: new Set(), reason: null, best: 0 }));
 
   const addTerm = (term, how, weight, typedWords) => {
@@ -147,7 +153,7 @@ export function rank(index, query) {
   for (const typed of typedWords) {
     const share = FILLER.has(typed) ? FILLER_WEIGHT : 1;
     for (const word of vocabulary) {
-      const match = closeness(typed, word);
+      const match = closeness(typed, word, known.has(typed));
       if (match) addTerm(word, match.how, match.weight * share, [typed]);
     }
   }
@@ -155,6 +161,8 @@ export function rank(index, query) {
     addTerm(`~${group}`, 'alias', ALIAS_WEIGHT, typedWords.filter((w) => words.has(singular(w))));
   }
 
+  const content = typedWords.filter((word) => !FILLER.has(word));
+  const full = own.map((row) => content.length > 0 && content.every((word) => row.words.has(word)));
   const out = [];
   own.forEach((row, doc) => {
     let link = null;
@@ -164,13 +172,22 @@ export function rank(index, query) {
     const score = row.score + LINK_WEIGHT * (link ? own[link.doc].score : 0);
     if (!score) return;
     const via = !row.score && link ? { item: items[link.doc], relation: link.relation, forward: link.forward } : null;
-    out.push({ item: items[doc], score, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
+    const strong = full[doc] || neighbours[doc].some((near) => full[near.doc]);
+    out.push({ item: items[doc], score, full: full[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
   });
-  return out.sort((x, y) => y.score - x.score || x.item.id.localeCompare(y.item.id));
+  return out.sort((x, y) => y.strong - x.strong || y.score - x.score || x.item.id.localeCompare(y.item.id));
 }
 
 // True when one item holds every word that carries meaning.
-export function hasFullMatch(ranked, query) {
-  const content = wordsOf(query).filter((word) => !FILLER.has(word));
-  return content.length > 0 && ranked.some((row) => content.every((word) => row.words.includes(word)));
+export const hasFullMatch = (ranked) => ranked.some((row) => row.full);
+
+const GROUP_OF = { exercise: 'exercises', skill: 'skills' };
+const groupOf = (row) => GROUP_OF[row.item.kind] ?? 'topics';
+
+// The result groups by their best row; on a tie exercises go first.
+export function groupOrder(ranked) {
+  const best = new Map();
+  for (const row of ranked) if (!best.has(groupOf(row))) best.set(groupOf(row), row);
+  return [...best].sort(([a, x], [b, y]) => y.strong - x.strong || y.score - x.score || (b === 'exercises') - (a === 'exercises'))
+    .map(([group]) => group);
 }

@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readmeOf } from './activity.mjs';
-import { ALIAS_GROUPS, buildIndex, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
+import { exerciseTitle } from './exercise-prompt.mjs';
+import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
 import { createEmbedder, endpointProblem, modelProfile } from './learner-search-embed.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
@@ -71,7 +72,7 @@ async function exerciseItem(ex, id) {
   const code = ex.entry ? path.join(ex.path, ex.entry) : null;
   const readme = await readmeOf(ex.path, null);
   return {
-    id, title: ex.name, kind: 'exercise', place: ex.topic, state: ex.state,
+    id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, state: ex.state,
     open: { type: 'exercise', path: ex.clientPath, entry: ex.entry },
     fields: {
       topic: ex.topic, summary: ex.summary, principle: lesson.principle, pattern: lesson.pattern,
@@ -98,6 +99,8 @@ function roadmapItems({ roadmap, states }) {
   }))];
 }
 
+const brief = ({ id, kind, title, displayTitle, state, open }) => ({ id, kind, title, displayTitle, state, open });
+
 // A lesson names things loosely: a full node id, a bare skill id, or an exercise.
 function resolveLinks(items) {
   const ids = new Map(items.map((i) => [i.id, i]));
@@ -112,8 +115,7 @@ function resolveLinks(items) {
       return to ? [{ to, relation }] : [];
     }));
     item.needs = item.links.filter((l) => l.relation === 'prerequisite').map(({ to }) => {
-      const { id, kind, title, state, open } = ids.get(to);
-      return { id, kind, title, state, open };
+      return brief(ids.get(to));
     });
   }
   return items;
@@ -121,19 +123,59 @@ function resolveLinks(items) {
 
 // --- why a result matched ----------------------------------------------------
 
-function snippetOf(item, reason) {
-  const text = [reason.field === 'title' ? item.title : item.fields[reason.field] ?? ''].flat().join(', ').replace(/\s+/g, ' ');
-  const terms = reason.how === 'alias' ? ALIAS_GROUPS[reason.group] : [reason.term];
-  const at = Math.max(0, ...terms.map((t) => text.toLowerCase().indexOf(t)));
-  const from = Math.max(0, at - 50);
-  return `${from ? '...' : ''}${text.slice(from, at + 100)}${text.length > at + 100 ? '...' : ''}`;
+// Markdown as one line of plain words; fenced code is dropped.
+function plainText(markdown) {
+  return String(markdown ?? '')
+    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<\/?[a-z][^<>\n]*>/gi, ' ')
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/^[ \t|:-]*-{3,}[ \t|:-]*$/gm, ' ')
+    .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
+    .replace(/^[ \t]*>+[ \t]*/gm, '')
+    .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2')
+    .replace(/[`|]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
 }
 
-const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, place: item.place, state: item.state, needs: item.needs, why, open: item.open });
+// Where the matched word starts in the text, as a whole word, or -1.
+function placeOf(term, text) {
+  const words = wordsOf(term);
+  return text.search(new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}s?(?![\\p{L}\\p{N}])`, 'iu'));
+}
+
+// One plain line saying where the match is; never code, never half a word.
+function snippetOf(item, reason) {
+  if (reason.field === 'code') return 'Found in the starter code';
+  const text = [reason.field === 'title' ? item.title : item.fields[reason.field] ?? ''].flat().map(plainText).join(', ');
+  const terms = reason.how === 'alias' ? ALIAS_GROUPS[reason.group] : [reason.term];
+  const found = terms.map((term) => placeOf(term, text)).filter((at) => at >= 0);
+  if (!found.length && reason.field === 'readme') return 'Found in the instructions';
+  const at = found.length ? Math.min(...found) : 0;
+  const from = at > 50 ? text.indexOf(' ', at - 51) + 1 : 0;
+  const cut = text.length > at + 100 ? text.lastIndexOf(' ', at + 100) : -1;
+  const to = cut > at ? cut : text.length > at + 100 ? at + 100 : text.length;
+  return `${from ? '...' : ''}${text.slice(from, to)}${to < text.length ? '...' : ''}`;
+}
+
+const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, displayTitle: item.displayTitle, summary: item.summary, place: item.place, state: item.state, needs: item.needs, why, open: item.open });
 
 function whyKeyword({ item, words, matched, reason, via }) {
-  if (!reason) return { via: { id: via.item.id, kind: via.item.kind, title: via.item.title, relation: via.relation, forward: via.forward } };
+  if (!reason) return { via: { id: via.item.id, kind: via.item.kind, title: via.item.title, displayTitle: via.item.displayTitle, relation: via.relation, forward: via.forward } };
   return { field: reason.field, how: reason.how, words, matched, snippet: snippetOf(item, reason) };
+}
+
+const isOver = (item) => ['done', 'skip'].includes(item.state);
+
+// After a best match that is done or is no exercise: the exercise that names it in
+// its lesson card, in progress before new. One still waiting on something else is left out.
+function nextAfter({ item: best }, items) {
+  if (!best || (best.kind === 'exercise' && best.state !== 'done')) return null;
+  const ready = items.filter((item) => item.kind === 'exercise' && item !== best && !isOver(item)
+    && item.links.some((link) => link.to === best.id)
+    && item.needs.every((need) => need.id === best.id || isOver(need)));
+  ready.sort((a, b) => (b.state === 'attempted') - (a.state === 'attempted') || a.id.localeCompare(b.id));
+  return ready.length ? brief(ready[0]) : null;
 }
 
 // deps: root, cacheHome(), settings, offReason, sendJson, snapshotItems
@@ -205,9 +247,18 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function keyword(query, kinds = []) {
-    const { index, missing, stale } = await data();
+    const { items, index, missing, stale } = await data();
     const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
-    return { query, results: ranked.slice(0, KEYWORD_LIMIT).map((row) => shown(row.item, whyKeyword(row))), exactMatch: hasFullMatch(ranked, query), missing, stale };
+    const exactMatch = hasFullMatch(ranked);
+    const top = ranked.slice(0, KEYWORD_LIMIT);
+    return {
+      query,
+      results: top.map((row) => ({ ...shown(row.item, whyKeyword(row)), weaker: exactMatch && !row.strong })),
+      exactMatch, missing, stale,
+      total: ranked.length,
+      groupOrder: groupOrder(top),
+      next: top.length ? nextAfter(top[0], items) : null,
+    };
   }
 
   async function meaning(query, s, kinds = []) {

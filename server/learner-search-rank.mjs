@@ -74,15 +74,21 @@ function editDistance(a, b) {
   return last[b.length];
 }
 
-// `known`: the index holds the typed word itself, so a similar spelling is another word.
-function closeness(typed, word, known) {
+// The typed word itself, the start of a longer word, or its singular or plural.
+function closeness(typed, word) {
   if (typed === word) return { how: 'exact', weight: 1 };
   if (word.startsWith(typed)) return { how: 'prefix', weight: PREFIX_WEIGHT * (typed.length / word.length) };
   if (singular(typed) === singular(word)) return { how: 'prefix', weight: TYPO_WEIGHT * (1 - 1 / typed.length) };
-  if (known) return null;
-  const allowed = typed.length < 3 ? 0 : typed.length < 6 ? 1 : 2;
+  return null;
+}
+
+// A likely typing slip: one edit, two in a long word. People rarely get the first letter
+// wrong, so a different one counts as a further edit, unless the first two are swapped.
+function similarSpelling(typed, word) {
+  const allowed = typed.length < 3 ? 0 : typed.length < 7 ? 1 : 2;
   if (!allowed || Math.abs(typed.length - word.length) > allowed) return null;
-  const edits = editDistance(typed, word);
+  const swapped = typed[0] === word[1] && typed[1] === word[0];
+  const edits = editDistance(typed, word) + (typed[0] === word[0] || swapped ? 0 : 1);
   return edits <= allowed ? { how: 'typo', weight: TYPO_WEIGHT * (1 - edits / typed.length) } : null;
 }
 
@@ -149,7 +155,8 @@ export function buildIndex(items, aliasGroups = ALIAS_GROUPS) {
 const byRank = (x, y) => y.focused - x.focused || y.strong - x.strong || y.score - x.score;
 
 // → ranked [{ item, score, full, strong, words, matched, reason, via }]. `full`: the
-// item holds every typed word that carries meaning. A full item is focused when its
+// item holds every typed word that carries meaning, none of them only through a similar
+// spelling. An item that holds them all, similar spellings included, is focused when its
 // title, summary and other short fields hold them all, or one passage of a long field
 // does; words scattered through a long text say little. `strong`: focused, linked to a
 // focused item, or scored close to the best focused one; with no focused item every row
@@ -184,27 +191,34 @@ export function rank(index, query) {
   };
 
   const typedWords = [...new Set(wordsOf(query))];
+  const named = groupsIn(query, groups);
+  const hasAlias = (typed) => named.some(({ group, words }) => words.has(singular(typed)) && fields.some((f) => f.postings.has(`~${group}`)));
+  const guessed = new Set(); // typed words found only through a similar spelling
   const typedFor = new Map(); // word in the index → content words it stands for
   for (const typed of typedWords) {
     const share = FILLER.has(typed) ? FILLER_WEIGHT : 1;
+    // A similar spelling is a guess, so it is tried only when nothing else holds the word.
+    const guess = !known.has(typed) && !hasAlias(typed) && !vocabulary.some((word) => closeness(typed, word));
+    if (guess) guessed.add(typed);
     for (const word of vocabulary) {
-      const match = closeness(typed, word, known.has(typed));
+      const match = guess ? similarSpelling(typed, word) : closeness(typed, word);
       if (!match) continue;
       addTerm(word, match.how, match.weight * share, [typed]);
       if (!FILLER.has(typed)) typedFor.set(word, [...(typedFor.get(word) ?? []), typed]);
     }
   }
   const aliases = []; // phrases as word lists, with the typed words each one stands for
-  for (const { group, words } of groupsIn(query, groups)) {
-    const named = typedWords.filter((w) => words.has(singular(w)));
-    addTerm(`~${group}`, 'alias', ALIAS_WEIGHT, named);
-    for (const phrase of groups[group]) aliases.push({ phrase: phrase.trim().split(' '), typed: named.filter((w) => !FILLER.has(w)) });
+  for (const { group, words } of named) {
+    const naming = typedWords.filter((w) => words.has(singular(w)));
+    addTerm(`~${group}`, 'alias', ALIAS_WEIGHT, naming);
+    for (const phrase of groups[group]) aliases.push({ phrase: phrase.trim().split(' '), typed: naming.filter((w) => !FILLER.has(w)) });
   }
 
   const content = typedWords.filter((word) => !FILLER.has(word));
-  const full = own.map((row) => content.length > 0 && content.every((word) => row.words.has(word)));
+  const guesses = content.some((word) => guessed.has(word));
+  const holdsAll = own.map((row) => content.length > 0 && content.every((word) => row.words.has(word)));
   const focused = own.map((row, doc) => {
-    if (!full[doc]) return false;
+    if (!holdsAll[doc]) return false;
     if (content.every((word) => row.short.has(word))) return true;
     return fields.some(({ weight, texts }) => {
       if (weight > 1) return false;
@@ -226,14 +240,14 @@ export function rank(index, query) {
     if (!score) return;
     const via = !row.score && link ? { item: items[link.doc], relation: link.relation, forward: link.forward } : null;
     const strong = focused[doc] || neighbours[doc].some((near) => focused[near.doc]);
-    out.push({ item: items[doc], score, full: full[doc], focused: focused[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
+    out.push({ item: items[doc], score, full: holdsAll[doc] && !guesses, focused: focused[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
   });
   const best = Math.max(0, ...out.filter((row) => row.focused).map((row) => row.score));
   for (const row of out) row.strong ||= row.score >= CLOSE_SCORE * best;
   return out.sort((x, y) => byRank(x, y) || x.item.id.localeCompare(y.item.id));
 }
 
-// True when one item holds every word that carries meaning.
+// True when one item holds every word that carries meaning; a similar spelling does not count.
 export const hasFullMatch = (ranked) => ranked.some((row) => row.full);
 
 const GROUP_OF = { exercise: 'exercises', skill: 'skills' };

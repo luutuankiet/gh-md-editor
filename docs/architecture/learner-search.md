@@ -40,7 +40,9 @@ first 100,000 characters of each file).
 BM25 over weighted fields: the title counts most, readme and code least. An item
 also gets 0.3 of the score of its best linked neighbour, so a topic can appear
 because an exercise built on it matched; its `why` then holds `via`.
-`exactMatch: false` means no single item holds every meaningful typed word.
+`exactMatch: false` means no single item holds every meaningful typed word. A word
+found only through a similar spelling does not count as held, so a search with a
+typo is a weak match even when its first row is the right one.
 
 An item is **focused** when its short fields (title, aliases, tags, principle,
 pattern, summary, blurb, topic) together hold every meaningful typed word, or 30
@@ -50,7 +52,10 @@ Words scattered through a long text do not count.
 Order: focused rows, then other rows that are not `weaker`, then `weaker` rows,
 by score inside each. `byRank()` decides it for rows and for `groupOrder`.
 
-A similar spelling counts only when the typed word is nowhere in the index.
+A similar spelling (`similarSpelling()`) is tried only when nothing in the index holds
+the typed word, starts with it, or is an alias of it. It allows one edit, or two from
+seven letters up; a different first letter costs one more, unless the first two
+letters are swapped. It affects the order, never `exactMatch`.
 Singular and plural always find each other, reported as `how: prefix`.
 
 | field | meaning |

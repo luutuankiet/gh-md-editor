@@ -106,26 +106,37 @@
         <span class="muted" title="The difficulty your recent first-try passes suggest">suggested level: {open.view.aim.difficulty}</span>
       </div>
       {#if !sections.length}<p class="empty">This roadmap has no nodes yet.</p>{/if}
-      <div class="map">
-        {#each sections as s (s.head.id)}
-          <section class="sec" aria-label={s.head.title}>
-            {@render chip(s.head.id, s.head.title, looks.get(s.head.id) ?? 'todo', 0, s.head.kind)}
-            {#each s.rows as r (r.node.id)}
-              {@render chip(r.node.id, r.node.title, looks.get(r.node.id) ?? 'todo', r.depth + 1, r.node.kind)}
-            {/each}
-          </section>
-        {/each}
+      <!-- Wide panes: map and drawer side by side, the drawer sticky so it stays
+           beside the clicked node on a long map. Narrow panes: stacked. -->
+      <div class="body" class:with-drawer={!!drawerNode}>
+        <div class="map">
+          {#each sections as s (s.head.id)}
+            <section class="sec" aria-label={s.head.title}>
+              {@render chip(s.head.id, s.head.title, looks.get(s.head.id) ?? 'todo', 0, s.head.kind)}
+              {#each s.rows as r (r.node.id)}
+                {@render chip(r.node.id, r.node.title, looks.get(r.node.id) ?? 'todo', r.depth + 1, r.node.kind)}
+              {/each}
+            </section>
+          {/each}
+        </div>
+        {#if drawerNode}
+          <div class="side">
+            <NodeDrawer node={drawerNode} learner={learner.get(drawerNode.id)} look={looks.get(drawerNode.id) ?? 'todo'}
+              nodeTitle={(id) => titles.get(id) ?? id} {onOpenExercise} onClose={closeDrawer} />
+          </div>
+        {/if}
       </div>
-      {#if drawerNode}
-        <NodeDrawer node={drawerNode} learner={learner.get(drawerNode.id)} look={looks.get(drawerNode.id) ?? 'todo'}
-          nodeTitle={(id) => titles.get(id) ?? id} {onOpenExercise} onClose={closeDrawer} />
-      {/if}
     {/if}
   {/if}
 </div>
 
 <style>
-  .roadmaps { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .roadmaps { display: flex; flex-direction: column; gap: 10px; min-width: 0; container-type: inline-size; }
+  .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  @container (min-width: 640px) {
+    .body.with-drawer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); align-items: start; }
+    .side { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
+  }
   .bar { display: flex; align-items: center; gap: 8px; }
   .grow { flex: 1; overflow-wrap: anywhere; }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

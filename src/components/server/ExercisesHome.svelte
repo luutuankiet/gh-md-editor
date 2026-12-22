@@ -304,7 +304,7 @@
       <p class="notice">The search stopped early to keep the server responsive. Open a smaller workspace to see the rest.</p>
     {/if}
 
-    {#if home.loaded && !home.error && !home.items.length}
+    {#if home.loaded && !home.error && !home.items.length && home.view !== 'roadmaps' && home.view !== 'skills'}
       <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
     {/if}
 
@@ -322,7 +322,8 @@
     {/if}
 
     <!-- The view switch is always there, since the skill map needs no sync and no long list; the filters only with many rows. -->
-    {#if tools || home.items.length}
+    <!-- Shown once loaded even with no exercises: roadmaps and the skill map are reachable before the first exercise exists. -->
+    {#if tools || home.items.length || home.loaded}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
           <button type="button" aria-pressed={home.view === 'topic'} onclick={() => (home.view = 'topic')}>By topic</button>

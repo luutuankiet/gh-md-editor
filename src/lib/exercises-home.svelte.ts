@@ -4,6 +4,7 @@
 
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
+import { asLesson, type Lesson } from './lesson';
 
 export type HomeExercise = {
   path: string; name: string; topic: string; topicPath: string;
@@ -13,6 +14,8 @@ export type HomeExercise = {
   doneAt: string | null; tries: number; firstTry: boolean; byHand: boolean;
   lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;
   openFiles: string[]; chats: { sessionId: string }[];
+  // From .grade/lesson.json; null when there is none or the server is older.
+  lesson: Lesson | null;
 };
 export type Grader = { ok: boolean; command: string; reason: string | null };
 export type PreviewItem = {
@@ -26,7 +29,7 @@ export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
   query: string; show: 'all' | 'progress' | 'new' | 'done'; sort: 'recent' | 'name'; hereOnly: boolean;
-  view: 'topic' | 'state' | 'host'; toggled: Record<string, boolean>;
+  view: 'topic' | 'state' | 'host' | 'skills'; toggled: Record<string, boolean>;
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   query: '', show: 'all', sort: 'recent', hereOnly: false,
@@ -62,7 +65,7 @@ async function load(folder: string, fresh: boolean) {
     const q = `workspace=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}`;
     const body = await call<{ items: HomeExercise[]; pastWins?: Win[]; partial: boolean; grader: Grader }>(`/api/exercises/home?${q}`);
     if (mine !== seq) return;
-    Object.assign(home, { items: body.items, pastWins: body.pastWins ?? [], partial: body.partial, grader: body.grader, error: null });
+    Object.assign(home, { items: body.items.map(withLesson), pastWins: body.pastWins ?? [], partial: body.partial, grader: body.grader, error: null });
   } catch (e) {
     if (mine === seq) home.error = String((e as Error)?.message ?? e);
   } finally {
@@ -70,8 +73,11 @@ async function load(folder: string, fresh: boolean) {
   }
 }
 
+// An older server sends no `lesson`; a bad one is dropped field by field.
+const withLesson = <T extends { lesson?: Lesson | null }>(i: T): T => ({ ...i, lesson: asLesson(i.lesson) });
+
 export const fetchExercise = (path: string, folder: string) =>
-  call<{ item: HomeExercise }>(`/api/exercises/item?path=${encodeURIComponent(path)}&workspace=${encodeURIComponent(folder || '.')}`).then((r) => r.item);
+  call<{ item: HomeExercise }>(`/api/exercises/item?path=${encodeURIComponent(path)}&workspace=${encodeURIComponent(folder || '.')}`).then((r) => withLesson(r.item));
 export const reportOpened = (path: string, openFiles: string[]) => call('/api/exercises/opened', { path, openFiles });
 export const forgetExercise = (path: string) => call('/api/exercises/forget', { path });
 export const markExerciseComplete = (path: string) => call('/api/exercises/complete', { path });
@@ -168,6 +174,8 @@ export type FleetRow = {
   state: 'new' | 'attempted' | 'done'; createdAt: string | null; updatedAt: string | null;
   finishedDates: string[]; attempts: number;
   host?: string; localDeleted?: boolean; clientPath?: string; firstTry?: boolean;
+  lesson?: Lesson | null; restoredFrom?: string | null;
+  blueprintFiles?: number; blueprintBytes?: number;
 };
 export type FleetHost = { host: string; openUrl: string; serverVersion?: string; lastSeenAt?: string };
 export type SyncSettings = {
@@ -186,7 +194,7 @@ export async function loadFleet() {
       call<SyncSettings>('/api/sync/settings'),
     ]);
     Object.assign(fleet, {
-      enabled: f.enabled, host: f.host ?? '', local: f.local ?? [], hosts: f.hosts ?? [], exercises: f.exercises ?? [],
+      enabled: f.enabled, host: f.host ?? '', local: (f.local ?? []).map(withLesson), hosts: f.hosts ?? [], exercises: (f.exercises ?? []).map(withLesson),
       error: f.error ?? null, settings: s,
     });
   } catch {

@@ -1,0 +1,82 @@
+// The lesson card of one exercise: what `.grade/lesson.json` says it teaches,
+// where it came from and how big it is. The server cleans the file; the page
+// only reads the result, and every field may be missing.
+
+export type Difficulty = 'intro' | 'core' | 'stretch';
+export type Lesson = {
+  principle?: string; pattern?: string;
+  origin?: { project?: string; repo?: string; client?: string; createdAt?: string; story?: string };
+  prerequisites?: string[]; difficulty?: Difficulty; minutes?: number; tags?: string[]; skills?: string[];
+};
+
+export const DIFFICULTY: Record<Difficulty, string> = {
+  intro: 'One idea, guided',
+  core: 'One idea in real code',
+  stretch: 'Joins several ideas',
+};
+
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const texts = (v: unknown): string[] | undefined => {
+  const out = Array.isArray(v) ? v.map(text).filter((s): s is string => !!s) : [];
+  return out.length ? out : undefined;
+};
+
+// A row from an older server has no `lesson`, and a hand-made reply may carry
+// anything; both come out as null or as only the fields that hold up.
+export function asLesson(v: unknown): Lesson | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const src = o.origin && typeof o.origin === 'object' ? (o.origin as Record<string, unknown>) : {};
+  const origin = {
+    project: text(src.project), repo: text(src.repo), client: text(src.client),
+    createdAt: text(src.createdAt), story: text(src.story),
+  };
+  const l: Lesson = {
+    principle: text(o.principle), pattern: text(o.pattern),
+    origin: Object.values(origin).some(Boolean) ? origin : undefined,
+    prerequisites: texts(o.prerequisites), tags: texts(o.tags), skills: texts(o.skills),
+    difficulty: typeof o.difficulty === 'string' && o.difficulty in DIFFICULTY ? (o.difficulty as Difficulty) : undefined,
+    minutes: typeof o.minutes === 'number' && Number.isFinite(o.minutes) && o.minutes > 0 ? Math.round(o.minutes) : undefined,
+  };
+  return Object.values(l).some((x) => x !== undefined) ? l : null;
+}
+
+// The words the home tab search looks in.
+export function lessonText(l: Lesson | null | undefined): string {
+  if (!l) return '';
+  return [l.principle, l.pattern, l.origin?.project, ...(l.tags ?? [])].filter(Boolean).join(' ');
+}
+
+// `owner/name` goes to GitHub, an http(s) address to itself; anything else is plain text.
+export function repoHref(repo: string): string | null {
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return `https://github.com/${repo}`;
+  try {
+    const u = new URL(repo);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// A prerequisite naming another exercise: `NN-slug` in the same topic, or `topic/NN-slug`.
+export function exerciseRef(ref: string): { topic: string | null; name: string } | null {
+  const m = /^(?:([A-Za-z0-9][A-Za-z0-9._-]*)\/)?(\d+[-_.][A-Za-z0-9._-]+)$/.exec(ref);
+  return m ? { topic: m[1] ?? null, name: m[2] } : null;
+}
+
+// Skill titles come from the skill map. It is read through a glob so this file
+// builds before the map exists; an id the map does not know shows as itself.
+type SkillNode = { id: string; title: string; blurb?: string; children?: SkillNode[] };
+const maps = import.meta.glob<{ nodes?: SkillNode[] }>('./skill-map.json', { eager: true, import: 'default' });
+const skillIndex = new Map<string, SkillNode>();
+const walk = (nodes: SkillNode[] | undefined) => {
+  for (const n of nodes ?? []) {
+    skillIndex.set(n.id, n);
+    walk(n.children);
+  }
+};
+for (const m of Object.values(maps)) walk(m?.nodes);
+export const skillOf = (id: string): { title: string; blurb: string | null } => {
+  const n = skillIndex.get(id);
+  return { title: n?.title ?? id, blurb: n?.blurb ?? null };
+};

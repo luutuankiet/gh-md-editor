@@ -7,7 +7,11 @@
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
+  import LessonCard, { type PrereqLink } from './LessonCard.svelte';
+  import SkillMap from './SkillMap.svelte';
+  import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
+  import { exerciseRef, lessonText } from '../../lib/lesson';
 
   let { folder, dirtyPaths, onDeleted, onOpenSettings }: {
     folder: string;
@@ -52,7 +56,7 @@
     if (!tools) return home.items;
     const words = home.query.toLowerCase().split(/\s+/).filter(Boolean);
     const rows = home.items.filter((i) => {
-      const text = `${i.name} ${i.topic} ${i.projectName} ${i.project} ${i.task ?? ''}`.toLowerCase();
+      const text = `${i.name} ${i.topic} ${i.projectName} ${i.project} ${i.task ?? ''} ${lessonText(i.lesson)}`.toLowerCase();
       return (home.show === 'all' || groupOf(i) === home.show) && (!home.hereOnly || !mixed || i.inWorkspace) && words.every((w) => text.includes(w));
     });
     return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
@@ -85,6 +89,20 @@
 
   const openHere = (item: HomeExercise) =>
     window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: item.path } }));
+
+  // A prerequisite naming `NN-slug` looks in the same topic folder; `topic/NN-slug`
+  // looks for that topic in the same project, the same dated folder first.
+  function prereqOf(i: HomeExercise): (ref: string) => PrereqLink | null {
+    return (ref) => {
+      const r = exerciseRef(ref);
+      if (!r) return null;
+      const parent = i.topicPath.replace(/\/[^/]+$/, '');
+      const hits = home.items.filter((o) => !o.missing && o.name === r.name && (r.topic ? o.topic === r.topic && o.project === i.project : o.topicPath === i.topicPath));
+      const hit = hits.find((o) => o.topicPath.startsWith(`${parent}/`)) ?? hits[0];
+      if (!hit) return null;
+      return { title: ref, done: hit.state === 'done', ...(hit.inWorkspace ? { open: () => openHere(hit) } : { href: exerciseUrl(hit) }) };
+    };
+  }
 
   let asking = $state<DeleteRequest | null>(null);
   let said = $state('');
@@ -146,7 +164,7 @@
       ...fleet.exercises.map((e) => ({ ...e, local: false, hostName: e.host ?? '?' })),
     ];
     return rows
-      .filter((e) => words.every((w) => `${e.name} ${e.topic} ${e.hostName} ${e.summary}`.toLowerCase().includes(w)))
+      .filter((e) => words.every((w) => `${e.name} ${e.topic} ${e.hostName} ${e.summary} ${lessonText(e.lesson)}`.toLowerCase().includes(w)))
       .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
   });
   const hostGroups = $derived.by(() => {
@@ -199,7 +217,8 @@
           <li class="row {g}" class:archived={e.localDeleted}>
             <span class="dot" role="img" aria-label={HOST_STATE[e.state]} title={HOST_STATE[e.state]}>{e.state === 'done' ? '✓' : numberOf(e.name)}</span>
             <span class="name" title={e.path}><b>{titleOf(e.name)}</b>
-              {#if e.summary}<span class="sum">{e.summary}</span>{/if}</span>
+              {#if e.summary}<span class="sum">{e.summary}</span>{/if}
+              {#if e.lesson}<LessonCard lesson={e.lesson} created={e.createdAt} />{/if}</span>
             <span class="where muted"><span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span>{#if e.localDeleted} <span class="hbadge archived">archived</span>{/if}<br />{e.topic}<br />{ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}</span>
             <span class="acts">
               {#if e.local && e.clientPath}<button type="button" aria-label="Open {e.name}" onclick={() => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: e.clientPath } }))}>Open</button>
@@ -250,7 +269,8 @@
       {#if i.missing}<small>{i.path}</small>
       {:else}
         {#if i.summary}<span class="sum">{i.summary}</span>{/if}
-        {#if concept(i)}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
+        {#if i.lesson}<LessonCard lesson={i.lesson} fallback={concept(i)} prereq={prereqOf(i)} />
+        {:else if concept(i)}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
       {/if}
     </span>
     <span class="where muted">{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]}<br />{i.projectName}{i.inWorkspace ? ' (open now)' : ''}<br />{/if}{facts(i) || (withTopic ? ago(i.lastActivity) : '')}</span>
@@ -293,28 +313,35 @@
         <div class="muted">Pick back up</div>
         <div><strong class="big">{titleOf(resume.name)}</strong> <span class="muted">{resume.topic}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
         {#if resume.summary || resume.task}<p>{resume.summary ?? concept(resume)}</p>{/if}
+        {#if resume.lesson?.principle}<p class="muted principle">{resume.lesson.principle}</p>{/if}
         {#if resume.lastMessage}<p class="muted">Last hint: {resume.lastMessage}</p>{/if}
         {@render open(resume, 'Continue', 'go')}
       </section>
     {/if}
 
-    {#if tools}
+    <!-- The view switch is always there, since the skill map needs no sync and no long list; the filters only with many rows. -->
+    {#if tools || home.items.length}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
           <button type="button" aria-pressed={home.view === 'topic'} onclick={() => (home.view = 'topic')}>By topic</button>
           <button type="button" aria-pressed={home.view === 'state'} onclick={() => (home.view = 'state')}>By state</button>
           {#if fleet.enabled}<button type="button" aria-pressed={home.view === 'host'} onclick={() => (home.view = 'host')}>By host</button>{/if}
+          <button type="button" aria-pressed={home.view === 'skills'} onclick={() => (home.view = 'skills')}>Skill map</button>
         </span>
-        <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
-        <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
-        <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
-        {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
+        {#if tools && home.view !== 'skills'}
+          <input type="search" aria-label="Search exercises" placeholder="Search exercises" bind:value={home.query} />
+          <select aria-label="Show" bind:value={home.show}><option value="all">All states</option><option value="progress">In progress</option><option value="new">Not started</option><option value="done">Done</option></select>
+          <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
+          {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
+        {/if}
       </div>
-      {#if !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
+      {#if tools && home.view !== 'skills' && !shown.length}<p class="empty">Nothing matches. <button type="button" onclick={clear}>Clear</button></p>{/if}
     {/if}
     <div class="sr" aria-live="polite">{tools && shown.length < home.items.length ? `${shown.length} of ${home.items.length} exercises shown` : ''} {said}</div>
 
-    {#if home.view === 'host' && fleet.enabled}
+    {#if home.view === 'skills'}
+      <SkillMap />
+    {:else if home.view === 'host' && fleet.enabled}
       {@render hostView()}
     {:else if home.view !== 'state'}
       {#each topics as t (t.path)}
@@ -363,6 +390,7 @@
       {/if}
     {/each}
     {/if}
+    {#if home.view === 'topic' || home.view === 'state' || (home.view === 'host' && !fleet.enabled)}<ArchivedExercises />{/if}
     {@render syncForm()}
   </main>
 </div>
@@ -399,7 +427,7 @@
   .tname { min-width: 0; overflow-wrap: anywhere; } .tname b { font-size: 14px; } .tname small { display: block; color: var(--dim); font-size: 12px; } .chev { color: var(--dim); width: 10px; }
   .meter { display: flex; flex-wrap: wrap; gap: 3px; width: 150px; justify-content: flex-end; } .meter i { width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px #7d848b; } .meter :is(.done, .progress) { box-shadow: none; } .meter .done { background: #3fb950; } .meter .progress { background: var(--warm); }
   .count { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .seg { display: inline-flex; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }
+  .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:not(:first-child) { margin-left: -1px; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }
   .missing .name small { white-space: normal; }
   .acts { display: flex; gap: 6px; justify-content: flex-end; }
   button, .btn { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }

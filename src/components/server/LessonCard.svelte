@@ -7,12 +7,12 @@
   // The lesson part of one exercise row, open by default so the learner sees
   // where an exercise came from without a click:
   //   1. pattern (the memorable name), 2. principle, 3. origin line
-  //   (project, repo link, created date), 4. tag, skill and node chips.
+  //   (project, repo link, created date), 4. tag chips. Where it leads is a line of its own (learn/LeadsTo.svelte).
   // Story, prerequisites and the difficulty text sit behind a More toggle,
   // open from the start when `detail` is 'full'.
   //
   //   <LessonCard lesson={l} fallback="concept line" onTag={(t) => ...} activeTags={['sql']} />
-  import { DIFFICULTY, repoHref, skillOf, type Lesson } from '../../lib/lesson';
+  import { DIFFICULTY, repoHref, type Lesson } from '../../lib/lesson';
 
   let { lesson, fallback = '', shown = '', created = null, prereq, onTag, activeTags = [], detail = 'compact' }: {
     lesson: Lesson;
@@ -55,11 +55,6 @@
       {#if onTag}<button type="button" class="chip tag" aria-pressed={activeTags.includes(tag)} title="Show only exercises tagged {tag}" onclick={() => onTag(tag)}><i class="codicon codicon-tag" aria-hidden="true"></i>{tag}</button>
       {:else}<span class="chip tag"><i class="codicon codicon-tag" aria-hidden="true"></i>{tag}</span>{/if}
     {/each}
-    {#each lesson.skills ?? [] as id (id)}
-      {@const s = skillOf(id)}
-      <span class="chip skill" title={s.blurb ?? id}>{s.title}</span>
-    {/each}
-    {#each lesson.nodes ?? [] as id (id)}<span class="chip node" title="Roadmap topic this exercise counts toward">{id}</span>{/each}
     {#if more}
       <button type="button" class="moreBtn" aria-expanded={isOpen} onclick={() => (open = !isOpen)}>
         <i class="codicon codicon-chevron-{isOpen ? 'up' : 'down'}" aria-hidden="true"></i>{isOpen ? 'Less' : 'More'}

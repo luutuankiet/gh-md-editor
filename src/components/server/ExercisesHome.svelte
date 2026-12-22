@@ -2,7 +2,7 @@
   // Home tab: every exercise on this server, whichever workspace holds it.
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { home, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, numberOf, progress, type Topic, forgetExercise, fleet, loadFleet, saveSync, testSync, remoteCounts, remoteUrl, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
@@ -14,6 +14,8 @@
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
+  import LeadsTo from './learn/LeadsTo.svelte';
+  import { linksOf, refreshMaps, roadmapOf, type Link } from '../../lib/leads-to.svelte';
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
   import ExerciseRow from './learn/ExerciseRow.svelte';
@@ -43,7 +45,7 @@
 
   onMount(() => {
     // A grader run changes the rows, the squares and the open topic's numbers together.
-    const on = () => { void loadHome(folder); void loadFleet(); void activity.load(84); void refreshOpen(); };
+    const on = () => { void loadHome(folder); void loadFleet(); void activity.load(84); void refreshOpen(); refreshMaps(); };
     void loadFleet();
     void activity.load(84);
     if (rm.openId) void refreshOpen(); else void loadToday();
@@ -125,7 +127,22 @@
     void openNode(next.id);
     setView('roadmaps');
   }
+  // A chip under an exercise or topic opens the thing it names on its own map.
+  async function jumpTo(l: Link) {
+    if (l.kind === 'skill') {
+      // The skill map reads this hash when it mounts.
+      history.pushState(history.state, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(l.id)}`);
+      home.view = 'skills';
+      return;
+    }
+    await openRoadmap(roadmapOf(l.id));
+    void openNode(l.id);
+    setView('roadmaps');
+  }
+  const linksOfTopic = (t: Topic) => linksOf(home.items.filter((i) => i.topicPath === t.path && !i.missing).map((i) => i.lesson), home.topicMeta[t.path]?.nodes);
   const listView = $derived(home.view === 'topic' || home.view === 'state');
+  // A mark set on a map shows on the chips when the list comes back.
+  $effect(() => { if (listView || home.view === 'host') untrack(refreshMaps); });
   // Leaving the list for Roadmaps or the skill map drops its filter and picked day, so they never hide rows unseen.
   $effect(() => {
     if (home.view === 'roadmaps' || home.view === 'skills') { home.filter = emptyFilter(); day = null; }
@@ -288,6 +305,7 @@
             <ExerciseRow remote={e} local={e.local}>
               {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span> {e.topic} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
               {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
+              <LeadsTo links={linksOf([e.lesson])} onJump={(l) => void jumpTo(l)} />
             </ExerciseRow>
           </li>
         {/each}
@@ -337,6 +355,7 @@
       {#if !i.missing && i.lesson}
         <LessonCard lesson={i.lesson} fallback={concept(i)} shown={i.summary ?? ''} prereq={prereqOf(i)} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />
       {:else if !i.missing && concept(i) && concept(i) !== i.summary}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
+      {#if !i.missing}<LeadsTo links={linksOf([i.lesson])} onJump={(l) => void jumpTo(l)} />{/if}
     </ExerciseRow>
   </li>
 {/snippet}
@@ -471,6 +490,7 @@
               {/if}
             </div>
           {/if}
+          <div class="tleads"><LeadsTo links={linksOfTopic(t)} onJump={(l) => void jumpTo(l)} /></div>
           {#if !open_ && t.next}<div class="upnext muted">Next: {titleOf(t.next.name)}{t.next.summary ? `, ${t.next.summary}` : ''}</div>{/if}
           {#if open_}
             <ul>{#each sorted(t.rows) as i (i.path)}{@render row(i, false)}{/each}</ul>
@@ -544,6 +564,7 @@
   .count { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tmeta { padding: 0 12px 8px 28px; } .about { margin: 0 0 4px; font-size: 12px; color: var(--dim); }
   .tchips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; } .tchip { font-size: 11px; padding: 0 7px; border-radius: 9px; } .tchip[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .tleads { padding: 0 12px 8px 28px; }
   .tmeta a { color: var(--accent); } .activity { margin-top: 8px; } .activity h2 { display: flex; gap: 6px; align-items: center; }
   .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:not(:first-child) { margin-left: -1px; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }
   .acts { display: flex; gap: 6px; justify-content: flex-end; }

@@ -72,23 +72,6 @@ export function exerciseRef(ref: string): { topic: string | null; name: string }
   return m ? { topic: m[1] ?? null, name: m[2] } : null;
 }
 
-// Skill titles come from the skill map. It is read through a glob so this file
-// builds before the map exists; an id the map does not know shows as itself.
-type SkillNode = { id: string; title: string; blurb?: string; children?: SkillNode[] };
-const maps = import.meta.glob<{ nodes?: SkillNode[] }>('../../server/skill-map.json', { eager: true, import: 'default' });
-const skillIndex = new Map<string, SkillNode>();
-const walk = (nodes: SkillNode[] | undefined) => {
-  for (const n of nodes ?? []) {
-    skillIndex.set(n.id, n);
-    walk(n.children);
-  }
-};
-for (const m of Object.values(maps)) walk(m?.nodes);
-export const skillOf = (id: string): { title: string; blurb: string | null } => {
-  const n = skillIndex.get(id);
-  return { title: n?.title ?? id, blurb: n?.blurb ?? null };
-};
-
 // What `teaching-exercises/<topic>/topic.json` says about a whole topic. The
 // server cleans the file; every field may be missing. With no file the home
 // tab falls back to what the topic's exercises say (`topicFallback`).

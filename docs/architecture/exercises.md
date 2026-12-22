@@ -191,6 +191,12 @@ so a file name such as `main.py` is not a link.
 Topics on the home start collapsed (`isOpen` in `ExercisesHome.svelte`): a click is kept in
 `home.toggled` until reload, and an active filter opens every topic with a match.
 
+Every row and every topic carries a "Leads to" line (`learn/LeadsTo.svelte`): its roadmap
+topics and skills, each with a peek and a jump (`jumpTo` in `ExercisesHome.svelte`). All
+lookups on both maps go through `src/lib/leads-to.svelte.ts`, which loads each roadmap a
+visible link names once, and again after a grader run or when the list comes back into
+view. `skills.<id>` in a lesson's `nodes` and `<id>` in its `skills` are the same link.
+
 Clicking a day in the activity squares filters the list to the exercises tried that
 day. The match is on the real folder: `path` in `/api/activity` equals `dir` in the
 exercises list (`path` in that list is the form the page opens files with, which is

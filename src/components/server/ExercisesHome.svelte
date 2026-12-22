@@ -94,6 +94,7 @@
   function openHit(row: SearchRow, e: MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     search.opened = row.id;
+    search.touched = true;
     const item = itemOf(row);
     // Another workspace: the link itself opens the new tab.
     if (item && !item.inWorkspace) return;

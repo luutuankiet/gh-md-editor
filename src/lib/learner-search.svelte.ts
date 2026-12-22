@@ -22,10 +22,13 @@ export const search = $state<{
   words: string;
   // The words the rows below answer; null before the first answer.
   answered: string | null; found: Keyword | null; error: string | null;
-  meaning: Meaning | null; unfolded: Record<string, boolean>;
+  meaning: (Meaning & { none: boolean }) | null;
+  // Rows by meaning stand above the keyword rows. Set once per answer, never after the reader acted.
+  lead: boolean; touched: boolean;
+  unfolded: Record<string, boolean>;
   // The row last opened from here takes the focus again on Back.
   opened: string | null;
-}>({ words: '', answered: null, found: null, error: null, meaning: null, unfolded: {}, opened: null });
+}>({ words: '', answered: null, found: null, error: null, meaning: null, lead: false, touched: false, unfolded: {}, opened: null });
 
 // The first row is the best match and stands alone above these.
 const GROUPS: [string, string, SearchKind[]][] = [
@@ -37,6 +40,13 @@ const SHOWN = 3;
 export const groupsOf = (results: SearchRow[]) => GROUPS
   .map(([key, label, kinds]) => ({ key, label, rows: results.slice(1).filter((r) => kinds.includes(r.kind)) }))
   .filter((g) => g.rows.length);
+// The keyword rows on screen: an item that leads by meaning is not repeated below.
+export function keywordRows(): SearchRow[] {
+  const rows = search.found?.results ?? [];
+  if (!search.lead) return rows;
+  const above = new Set(search.meaning?.results.map((r) => r.id));
+  return rows.filter((r) => !above.has(r.id));
+}
 // The address of a roadmap, a topic or a skill.
 export function hashOfRow({ open }: SearchRow): string {
   if (open.type === 'exercise') return '';
@@ -74,8 +84,10 @@ export function typeWords(words: string) {
     if (!words) return;
     from = { page: home.page, group: home.group };
     goPage('search');
+    // Escape can then go back over this entry instead of adding one.
+    history.replaceState({ gmdSearch: true }, '');
     // Rows of an earlier search are not an answer to these words.
-    Object.assign(search, { answered: null, found: null, error: null, meaning: null, unfolded: {}, opened: null });
+    Object.assign(search, { answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
   }
   search.words = words;
   // Typing stays in one history entry, so one Back leaves the search.
@@ -108,6 +120,12 @@ async function freshenStates(words: string) {
 }
 
 export function leaveSearch() {
+  if (history.state?.gmdSearch) {
+    // Set now, because Back is not immediate and a second Escape must not go back twice.
+    home.page = from.page;
+    history.back();
+    return;
+  }
   goPage(from.page, from.page === 'exercises' ? from.group : undefined);
 }
 
@@ -119,21 +137,28 @@ function ask(wait: number) {
   const { signal } = stop;
   const words = search.words.trim();
   if (!words) {
-    Object.assign(search, { answered: null, found: null, error: null, meaning: null, unfolded: {}, opened: null });
+    Object.assign(search, { answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
     return;
   }
   timer = setTimeout(async () => {
     try {
       const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`, signal);
       if (mine !== asked) return;
-      Object.assign(search, { answered: words, found, error: null, meaning: null, unfolded: {}, opened: null });
+      Object.assign(search, { found, error: null, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
     } catch (e) {
       if (mine !== asked) return;
-      Object.assign(search, { answered: words, found: null, error: problem(e), meaning: null });
+      Object.assign(search, { found: null, error: problem(e), meaning: null, lead: false, ...keep(words) });
     }
     timer = setTimeout(() => void askMeaning(mine, words, signal), Math.max(0, MEANING_WAIT - wait));
   }, wait);
 }
+
+// Try again and Search again ask the same words, so the groups stay unfolded.
+const keep = (words: string) => ({ answered: words, unfolded: words === search.answered ? search.unfolded : {} });
+
+// The reader has begun: a key, a click or a pointer movement since the rows came, or a
+// pointer or the focus resting on them.
+const begun = () => search.touched || home.page !== 'search' || !!document.querySelector('.results:hover, .results:focus-within');
 
 async function askMeaning(mine: number, words: string, signal: AbortSignal) {
   let answer: Meaning;
@@ -143,12 +168,15 @@ async function askMeaning(mine: number, words: string, signal: AbortSignal) {
     answer = { state: 'unavailable', reason: problem(e), results: [] };
   }
   if (mine !== asked) return;
-  // A row already in view above is not repeated. Decided once, so nothing moves later.
-  const above = new Set([
+  // Weak keyword rows give way to rows by meaning, but only before the reader has begun.
+  // After that the new rows go below, so nothing moves and Enter opens the same row.
+  search.lead = !!search.found?.results.length && !search.found.exactMatch && answer.results.length > 0 && answer.state === 'ready' && !begun();
+  // Below, a row already in view above is not repeated. Decided once, so nothing moves later.
+  const above = new Set(search.lead ? [] : [
     search.found?.results[0]?.id,
     ...groupsOf(search.found?.results ?? []).flatMap((g) => (search.unfolded[g.key] ? g.rows : g.rows.slice(0, SHOWN)).map((r) => r.id)),
   ]);
-  search.meaning = { ...answer, results: answer.results.filter((r) => !above.has(r.id)) };
+  search.meaning = { ...answer, none: !answer.results.length, results: answer.results.filter((r) => !above.has(r.id)) };
   if (answer.state === 'building' && home.page === 'search') timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
 }
 

@@ -3,7 +3,7 @@
   // match is marked by splitting the string, never by writing HTML.
   import { onMount } from 'svelte';
   import { home, groupOf, exerciseUrl } from '../../../lib/exercises-home.svelte';
-  import { search, groupsOf, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
+  import { search, groupsOf, keywordRows, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
@@ -24,10 +24,12 @@
   const ROW_STATE: Record<string, string> = { new: 'Not started', attempted: 'In progress', learning: 'In progress', claimed: 'Done', done: 'Done', skip: 'Skipped' };
   const MISSING: Record<string, string> = { roadmaps: 'Roadmaps and skills', exercises: 'Exercises' };
 
-  const groups = $derived(search.found ? groupsOf(search.found.results) : []);
-  const best = $derived(search.found?.results[0]);
+  const rows = $derived(keywordRows());
+  const groups = $derived(groupsOf(rows));
+  const best = $derived(rows[0]);
   const meaning = $derived(search.meaning);
-  const count = $derived(search.found?.results.length ?? 0);
+  const count = $derived(rows.length + (search.lead ? meaning?.results.length ?? 0 : 0));
+  const title = $derived(search.found?.exactMatch ? 'Best match' : meaning?.none && meaning.state !== 'building' ? 'Nothing matched closely. Nearest results' : 'No exact match. Closest results');
   const names = (keys: string[]) => keys.map((k) => MISSING[k] ?? k).join(' and ');
 
   // The home's list is newer than an answer kept for Back.
@@ -54,9 +56,13 @@
   }
 
   let el = $state<HTMLElement | null>(null);
+  const ACTS = ['keydown', 'pointermove', 'pointerdown', 'wheel'];
+  const touch = () => { search.touched = true; };
   // Back lands on the row that was opened.
   onMount(() => {
+    for (const act of ACTS) window.addEventListener(act, touch, { capture: true, passive: true });
     if (search.opened) el?.querySelector<HTMLElement>(`.hit[data-id="${CSS.escape(search.opened)}"]`)?.focus({ preventScroll: true });
+    return () => { for (const act of ACTS) window.removeEventListener(act, touch, true); };
   });
 </script>
 
@@ -83,6 +89,21 @@
   </li>
 {/snippet}
 
+{#snippet near()}
+  <div class="meaning" data-meaning={meaning?.state ?? 'looking'}>
+    {#if !meaning}<p class="muted">Looking for related items…</p>
+    {:else if meaning.state === 'off'}<p class="muted">Word matches only. Search by meaning is not set up.</p>
+    {:else if meaning.state === 'building'}<p class="muted">Preparing search by meaning{meaning.total ? `: ${meaning.done ?? 0} of ${meaning.total}` : ''}…</p>
+    {:else if meaning.state === 'unavailable'}<p class="muted">Related search is unavailable. Showing word matches. <button type="button" title={meaning.reason} onclick={retryMeaning}>Retry</button></p>
+    {:else if meaning.results.length}
+      <section data-group="meaning">
+        <h2>Related by meaning ({meaning.results.length})</h2>
+        <ul>{#each meaning.results as row (row.id)}{@render hit(row)}{/each}</ul>
+      </section>
+    {:else}<p class="muted">Nothing more is related by meaning.</p>{/if}
+  </div>
+{/snippet}
+
 <div class="results" bind:this={el}>
   <div class="sr" role="status">{#if search.answered !== null && !search.error}{count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
   {#if !search.words.trim()}
@@ -97,9 +118,10 @@
       <p class="notice">{names(search.found.stale)} come from the last saved copy.</p>
     {/if}
 
+    {#if search.lead}{@render near()}{/if}
     {#if best}
       <section data-group="best">
-        <h2>{search.found?.exactMatch ? 'Best match' : 'No exact match. Closest results'}</h2>
+        <h2>{title}</h2>
         <ul>{@render hit(best)}</ul>
       </section>
       {#each groups as g (g.key)}
@@ -111,7 +133,7 @@
           {/if}
         </section>
       {/each}
-    {:else if search.found}
+    {:else if search.found && !search.lead}
       <div class="nothing">
         <p>Nothing matches "{search.answered}".</p>
         <button type="button" onclick={() => void copyPrompt()}>Copy a prompt to make an exercise about this</button>
@@ -119,20 +141,7 @@
       </div>
     {/if}
 
-    {#if search.answered !== null}
-      <div class="meaning" data-meaning={meaning?.state ?? 'looking'}>
-        {#if !meaning}<p class="muted">Looking for related items…</p>
-        {:else if meaning.state === 'off'}<p class="muted">Word matches only. Search by meaning is not set up.</p>
-        {:else if meaning.state === 'building'}<p class="muted">Preparing search by meaning{meaning.total ? `: ${meaning.done ?? 0} of ${meaning.total}` : ''}…</p>
-        {:else if meaning.state === 'unavailable'}<p class="muted">Related search is unavailable. Showing word matches. <button type="button" title={meaning.reason} onclick={retryMeaning}>Retry</button></p>
-        {:else if meaning.results.length}
-          <section data-group="meaning">
-            <h2>Related by meaning ({meaning.results.length})</h2>
-            <ul>{#each meaning.results as row (row.id)}{@render hit(row)}{/each}</ul>
-          </section>
-        {:else}<p class="muted">Nothing more is related by meaning.</p>{/if}
-      </div>
-    {/if}
+    {#if search.answered !== null && !search.lead}{@render near()}{/if}
   {/if}
 </div>
 

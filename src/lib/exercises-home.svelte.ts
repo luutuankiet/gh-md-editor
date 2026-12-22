@@ -71,7 +71,7 @@ export function openFromHome(path: string) {
   // Reached by its tab from an open exercise, the home already has the entry before this one.
   if (history.state?.gmdExercise) history.replaceState({ gmdExercise: path }, '');
   else {
-    history.replaceState({ gmdHome: home.page }, '');
+    history.replaceState({ ...history.state, gmdHome: home.page }, '');
     history.pushState({ gmdExercise: path }, '');
   }
   askOpen(path);

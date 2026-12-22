@@ -254,4 +254,17 @@ the rest of the page uses.
   shows skills it does not know as unmapped.
 - In cloud mode the streak sees at most 400 days of check-ins (one page).
 - The cloud accepts a check-in with `energy` null; the local route requires 1 to 5.
-- The Roadmaps view on the exercises home tab (`src/components/server/roadmaps/`) calls these routes; agents and the brief CLI call them too.
+
+## Who calls the routes
+
+- The Roadmaps page of the exercises home tab (`RoadmapsView.svelte` in
+  `src/components/server/roadmaps/`) shows the roadmap list or one roadmap. Its
+  addresses are `#view=roadmaps` and `#roadmap=<id>&node=<id>`.
+- The Today page reads `/api/today`. Its first suggestion is "Do this next", drawn by
+  `ExercisesHome.svelte` with a matching exercise when there is one and a button that
+  opens the topic on its roadmap. `TodayPanel.svelte`, in the same folder as
+  `RoadmapsView.svelte`, shows the check-in and the other suggestions: ready topics and
+  due reviews. An open roadmap shows only its own "Next on this roadmap".
+- Agents and the brief CLI call the routes too.
+
+The pages and their addresses are described in [exercises](exercises.md).

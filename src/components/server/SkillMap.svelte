@@ -110,7 +110,7 @@
     picked = id;
     // Each pick is a history entry; closing goes back to the bare map.
     const hash = id ? `#skill=${encodeURIComponent(id)}` : '#view=skills';
-    if (hash !== location.hash) history.pushState(history.state, '', `${location.pathname}${location.search}${hash}`);
+    if (hash !== location.hash) history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
     if (id) showPanel();
   }
   // Beside the map on wide panes; under it on narrow ones, where the page scrolls to it.
@@ -284,9 +284,12 @@
   .chip.dim { opacity: 0.25; }
   .graph { margin-top: 8px; min-width: 0; }
   .picked { margin-top: 16px; min-width: 0; container-type: inline-size; }
+  .picked :global(.marks button:not(.link)) { font: inherit; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  .picked :global(.marks button:not(.link):hover:not(:disabled)) { border-color: var(--accent, #3794ff); } .picked :global(.marks button:not(.link):disabled) { opacity: 0.6; cursor: default; }
+  .picked :global(.marks button:not(.link):focus-visible) { outline: 2px solid var(--accent, #3794ff); outline-offset: 1px; }
   .split > :global(*) { min-width: 0; }
   @container (min-width: 720px) {
     .split.open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 12px; align-items: start; }
-    .split.open .picked { position: sticky; top: 8px; margin-top: 8px; max-height: calc(100vh - 100px); overflow-y: auto; }
+    .split.open .picked { position: sticky; top: calc(var(--menu-h, 0px) + 8px); margin-top: 8px; max-height: calc(100vh - var(--menu-h, 0px) - 100px); overflow-y: auto; }
   }
 </style>

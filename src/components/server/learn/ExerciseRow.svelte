@@ -1,7 +1,7 @@
 <script lang="ts">
   // One exercise as one action. Pass exactly one of:
-  //   item    HomeExercise from this server. Same workspace: a click sends the
-  //           window event `gmd:open-exercise` {path} (ExercisesPanel opens it);
+  //   item    HomeExercise from this server. Same workspace: a click opens it
+  //           here with openFromHome, so Back returns to the page it was on;
   //           another workspace: opens exerciseUrl(item) in a new tab.
   //   remote  FleetRow from another host. Says "on host X", offers "Open on X"
   //           (remoteUrl) when that host's address is known, plus "Copy path".
@@ -15,7 +15,7 @@
   // primary fills the button: at most one row per screen, the suggested one.
   // State shows as icon plus word; the verb is Start, Continue or Review.
   import type { Snippet } from 'svelte';
-  import { exerciseUrl, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import type { Difficulty } from '../../../lib/lesson';
   import { DIFFICULTY } from '../../../lib/lesson';
   import ArchivedExercises from '../ArchivedExercises.svelte';
@@ -52,10 +52,10 @@
   function open() {
     if (item) {
       if (item.missing) return;
-      if (item.inWorkspace) window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: item.path } }));
+      if (item.inWorkspace) openFromHome(item.path);
       else window.open(exerciseUrl(item), '_blank', 'noopener');
     } else if (archived) showArchived = !showArchived;
-    else if (isLocal && remote?.clientPath) window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: remote.clientPath } }));
+    else if (isLocal && remote?.clientPath) openFromHome(remote.clientPath);
     else if (hostUrl) window.open(hostUrl, '_blank', 'noopener');
     else void copyPath();
   }

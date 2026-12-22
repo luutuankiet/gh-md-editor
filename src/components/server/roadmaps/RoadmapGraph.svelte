@@ -254,6 +254,9 @@
 <style>
   .graph { position: relative; min-width: 0; }
   .tools { display: flex; justify-content: flex-end; gap: 2px; margin-bottom: 4px; }
+  .tools button { font: inherit; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+  .tools button:hover:not(:disabled) { border-color: var(--accent, #3794ff); } .tools button:disabled { opacity: 0.6; cursor: default; }
+  .tools button:focus-visible { outline: 2px solid var(--accent, #3794ff); outline-offset: 1px; }
   .viewport { position: relative; overflow: hidden; height: min(72vh, 900px); min-height: 320px; border: 1px solid var(--border, #3c3c3c); border-radius: 6px; touch-action: none; cursor: grab; }
   .viewport.dragging { cursor: grabbing; }
   .plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The one filter bar for the learning views (By topic, By state, Skill map,
+  // The one filter bar for the learning views (Exercises, Skill map,
   // Roadmaps). Props:
   //   filter      bindable LearnFilter { q, tags, state } (learn-filter.ts)
   //   tags        [tag, count][] from tagCounts(), most used first; top 12 show as chips

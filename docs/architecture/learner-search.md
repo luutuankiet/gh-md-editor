@@ -42,12 +42,20 @@ also gets 0.3 of the score of its best linked neighbour, so a topic can appear
 because an exercise built on it matched; its `why` then holds `via`.
 `exactMatch: false` means no single item holds every meaningful typed word.
 
+An item is **focused** when its short fields (title, aliases, tags, principle,
+pattern, summary, blurb, topic) together hold every meaningful typed word, or 30
+neighbouring words of one long field (about, task, readme, code, roadmap) do.
+Words scattered through a long text do not count.
+
+Order: focused rows, then other rows that are not `weaker`, then `weaker` rows,
+by score inside each. `byRank()` decides it for rows and for `groupOrder`.
+
 A similar spelling counts only when the typed word is nowhere in the index.
 Singular and plural always find each other, reported as `how: prefix`.
 
 | field | meaning |
 |---|---|
-| `weaker` | another item holds every meaningful word; this one does not and is not linked to one that does. Such rows come last. Never true when `exactMatch` is false |
+| `weaker` | some item is focused; this one is not, is not linked to a focused one, and scores under half (`CLOSE_SCORE`) of the best focused score. Never true when no item is focused |
 | `groupOrder` | `exercises`, `topics`, `skills` by best row; exercises first on a tie |
 | `total` | matches before the cap of 30 |
 | `next` | when the best match is done or is not an exercise: one exercise that links directly to it, in progress first, never one still waiting on another prerequisite |

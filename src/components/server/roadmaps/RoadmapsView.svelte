@@ -19,9 +19,7 @@
   let mode = $state<'graph' | 'outline'>((localStorage.getItem(MODE_KEY) as 'graph' | 'outline' | null) ?? (window.innerWidth < 480 ? 'outline' : 'graph'));
   function setMode(m: 'graph' | 'outline') { mode = m; localStorage.setItem(MODE_KEY, m); }
 
-  // Find a topic: dims the rest; `/` focuses it.
-  let toolsEl = $state<HTMLElement | null>(null);
-  const findEl = $derived(toolsEl?.querySelector<HTMLInputElement>('input[type=search]') ?? null);
+  // Find a topic: dims the rest.
   const STATE_OF: Record<Look, string> = { locked: 'new', todo: 'new', learning: 'learning', claimed: 'done', done: 'done', due: 'due', rusty: 'due', skip: 'skip' };
   const headings = $derived(rm.open.data ? headingsOf(rm.open.data.roadmap) : new Set<string>());
   const nodeItems = $derived((rm.open.data?.roadmap.nodes ?? []).filter((n) => !headings.has(n.id)).map((n) => ({ id: n.id, text: `${n.title} ${n.id}`, tags: n.tags ?? [], state: STATE_OF[looks.get(n.id) ?? 'todo'] })));
@@ -34,7 +32,6 @@
   function nextMatch() { const hit = nodeItems.find((n) => !dimmed?.has(n.id)); if (hit) void openNode(hit.id); }
   function onGlobalKey(e: KeyboardEvent) {
     const typing = e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]');
-    if (e.key === '/' && !typing && rm.openId) { e.preventDefault(); findEl?.focus(); }
     if (e.key === 'Escape' && rm.nodeId && !typing) closeDrawer();
   }
 
@@ -259,7 +256,7 @@
             <button type="button" aria-pressed={mode === 'outline'} class:on={mode === 'outline'} onclick={() => setMode('outline')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Outline</button>
           </span>
         </div>
-        <div class="find" bind:this={toolsEl} aria-label="Find a topic (press /)">
+        <div class="find" aria-label="Find a topic">
           <FilterBar bind:filter={graphFilter} tags={nodeTags} matchCount={matchN} bind:colorBy onNext={nextMatch} states={['all', 'new', 'learning', 'done', 'due', 'skip']} searchLabel="Find a topic" placeholder="Find a topic by name or tag" />
           {#if isFiltering(graphFilter)}
             {#if matchN}<p class="muted fcount">{matchN} {matchN === 1 ? 'topic matches' : 'topics match'}; the rest are dimmed. Press Enter to open the first.</p>

@@ -2,7 +2,8 @@
 // results by meaning in their own group. The state lives here, so Back finds the
 // words, the rows and what was unfolded without asking the server again.
 
-import { home, goPage, type HomeGroup, type HomePage } from './exercises-home.svelte';
+import { home, goPage, type HomeExercise, type HomeGroup, type HomePage } from './exercises-home.svelte';
+import { linkOfNode } from './leads-to.svelte';
 
 export type SearchKind = 'exercise' | 'roadmap' | 'milestone' | 'roadmap-topic' | 'skill';
 export type SearchWhy = {
@@ -11,7 +12,7 @@ export type SearchWhy = {
 };
 export type SearchRow = {
   id: string; kind: SearchKind; title: string; place: string; state: string | null; why: SearchWhy;
-  open: { type: 'exercise'; path: string } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
+  open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
 type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[] };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
@@ -25,6 +26,28 @@ export const search = $state<{
   opened: string | null;
 }>({ words: '', answered: null, found: null, error: null, meaning: null, unfolded: {}, opened: null });
 
+// The first row is the best match and stands alone above these.
+const GROUPS: [string, string, SearchKind[]][] = [
+  ['exercise', 'Exercises', ['exercise']],
+  ['roadmap', 'Roadmap topics', ['roadmap', 'milestone', 'roadmap-topic']],
+  ['skill', 'Skills', ['skill']],
+];
+const SHOWN = 3;
+export const groupsOf = (results: SearchRow[]) => GROUPS
+  .map(([key, label, kinds]) => ({ key, label, rows: results.slice(1).filter((r) => kinds.includes(r.kind)) }))
+  .filter((g) => g.rows.length);
+// The address of a roadmap, a topic or a skill.
+export function hashOfRow({ open }: SearchRow): string {
+  if (open.type === 'exercise') return '';
+  if (open.type === 'roadmap') return `#roadmap=${encodeURIComponent(open.roadmap)}`;
+  const link = linkOfNode(open.node);
+  return link.kind === 'skill' ? `#skill=${encodeURIComponent(link.id)}` : `#roadmap=${encodeURIComponent(open.roadmap)}&node=${encodeURIComponent(open.node)}`;
+}
+// The home's own entry for an exercise row, once the list has loaded.
+export function itemOf({ open }: SearchRow): HomeExercise | undefined {
+  return open.type === 'exercise' ? home.items.find((i) => i.path === open.path || i.dir === open.path) : undefined;
+}
+
 const KEYWORD_WAIT = 120;
 const MEANING_WAIT = 400;
 const BUILDING_WAIT = 3000;
@@ -35,14 +58,14 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let stop: AbortController | undefined;
 let from: { page: HomePage; group: HomeGroup } = { page: 'today', group: 'topic' };
 
-async function get<T>(url: string, signal: AbortSignal): Promise<T> {
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
   return data as T;
 }
 const problem = (e: unknown) => String((e as Error)?.message ?? e);
-const hashOf = (words: string) => `#view=search${words ? `&q=${encodeURIComponent(words)}` : ''}`;
+export const hashOf = (words: string) => `#view=search${words ? `&q=${encodeURIComponent(words)}` : ''}`;
 const wordsOfHash = (hash: string) => new URLSearchParams(hash.slice(1)).get('q') ?? '';
 
 export function typeWords(words: string) {
@@ -50,6 +73,8 @@ export function typeWords(words: string) {
     if (!words) return;
     from = { page: home.page, group: home.group };
     goPage('search');
+    // Rows of an earlier search are not an answer to these words.
+    Object.assign(search, { answered: null, found: null, error: null, meaning: null, unfolded: {}, opened: null });
   }
   search.words = words;
   // Typing stays in one history entry, so one Back leaves the search.
@@ -60,9 +85,25 @@ export function typeWords(words: string) {
 // The address changed under the page: Back, Forward, a link or a reload.
 export function followAddress() {
   const words = wordsOfHash(location.hash);
-  if (words === search.words && search.answered === words.trim()) return;
+  if (words === search.words && search.answered === words.trim()) {
+    if (search.found) void freshenStates(words.trim());
+    if (search.meaning?.state === 'building') askMeaningAgain();
+    return;
+  }
   search.words = words;
   ask(0);
+}
+
+// Back shows the rows as they were; only what the learner did since may change on them.
+async function freshenStates(words: string) {
+  const mine = asked;
+  const now = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`).catch(() => null);
+  if (!now || mine !== asked) return;
+  const states = new Map(now.results.map((r) => [r.id, r.state]));
+  for (const row of [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])]) {
+    const state = states.get(row.id);
+    if (state !== undefined) row.state = state;
+  }
 }
 
 export function leaveSearch() {
@@ -101,10 +142,25 @@ async function askMeaning(mine: number, words: string, signal: AbortSignal) {
     answer = { state: 'unavailable', reason: problem(e), results: [] };
   }
   if (mine !== asked) return;
-  search.meaning = answer;
-  if (answer.state === 'building') timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
+  // A row already in view above is not repeated. Decided once, so nothing moves later.
+  const above = new Set([
+    search.found?.results[0]?.id,
+    ...groupsOf(search.found?.results ?? []).flatMap((g) => (search.unfolded[g.key] ? g.rows : g.rows.slice(0, SHOWN)).map((r) => r.id)),
+  ]);
+  search.meaning = { ...answer, results: answer.results.filter((r) => !above.has(r.id)) };
+  if (answer.state === 'building' && home.page === 'search') timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
 }
 
 export function retry() {
   ask(0);
+}
+
+function askMeaningAgain() {
+  clearTimeout(timer);
+  stop ??= new AbortController();
+  void askMeaning(asked, search.words.trim(), stop.signal);
+}
+export function retryMeaning() {
+  search.meaning = null;
+  askMeaningAgain();
 }

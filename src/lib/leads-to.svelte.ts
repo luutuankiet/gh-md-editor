@@ -14,7 +14,7 @@ export const linkKey = (l: Link) => `${l.kind}:${l.id}`;
 
 // A lesson may name a skill in `skills`, or in `nodes` as `skills.<id>`: both are the same skill.
 const SKILL_PREFIX = 'skills.';
-const linkOfNode = (id: string): Link => (id.startsWith(SKILL_PREFIX) ? { kind: 'skill', id: id.slice(SKILL_PREFIX.length) } : { kind: 'node', id });
+export const linkOfNode = (id: string): Link => (id.startsWith(SKILL_PREFIX) ? { kind: 'skill', id: id.slice(SKILL_PREFIX.length) } : { kind: 'node', id });
 const rawLinks = (l: Lesson | null | undefined): Link[] => [...(l?.nodes ?? []).map(linkOfNode), ...(l?.skills ?? []).map((id): Link => ({ kind: 'skill', id }))];
 
 // The links of one lesson, or of all lessons of a topic: most used first, each once.

@@ -198,10 +198,8 @@ export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing
 // This server's exercises whose lesson card names a roadmap topic.
 export const exercisesOfNode = (id: string): HomeExercise[] =>
   home.items.filter((i) => !i.missing && (i.lesson as { nodes?: string[] } | null)?.nodes?.includes(id));
-export const titleOf = (name: string) => {
-  const words = name.replace(/^\d+[-_. ]+/, '').replace(/[-_]+/g, ' ').trim() || name;
-  return words[0].toUpperCase() + words.slice(1);
-};
+// One title rule for the home, the search answers and the command.
+export { exerciseTitle as titleOf } from '../../server/exercise-prompt.mjs';
 export const numberOf = (name: string) => /^(\d+)[-_. ]/.exec(name)?.[1].replace(/^0+(?=\d)/, '') ?? '';
 
 export type Topic = { path: string; name: string; projectName: string; inWorkspace: boolean; rows: HomeExercise[]; done: number; total: number; next: HomeExercise | null; lastActivity: string };

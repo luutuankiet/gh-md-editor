@@ -25,6 +25,8 @@ export type AskKind = 'plan' | 'practice' | 'review';
 export type Ask = { ask: AskKind; label: string; when: string };
 export const ASKS: readonly Ask[];
 /** Practice: build exercises for one node. */
+export function exerciseTitle(name: string): string;
+
 export function exercisePrompt(node: PromptNode): string;
 /** Plan: where I stand on a node; null asks what to learn next today. */
 export function coachPrompt(node: PromptNode | null): string;

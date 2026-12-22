@@ -7,7 +7,7 @@
   import { toClipboard } from '../../../lib/clipboard';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
-  let { onOpen }: { onOpen: (row: SearchRow, e: MouseEvent) => void } = $props();
+  let { onOpen }: { onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
 
   const SHOWN = 3;
   const NEEDS_SHOWN = 3;
@@ -22,16 +22,23 @@
   };
   type Look = { icon: string; word: string };
   const SKIPPED: Look = { icon: 'circle-slash', word: 'Skipped' };
-  const { new: NEW, progress: PROGRESS, done: DONE } = STATE_LOOK;
-  const ROW_STATE: Record<string, Look> = { new: NEW, attempted: PROGRESS, learning: PROGRESS, claimed: DONE, done: DONE, skip: SKIPPED };
+  const { new: NEW, progress: PROGRESS, done: DONE, missing: GONE } = STATE_LOOK;
+  const ROW_STATE: Record<string, Look> = { new: NEW, attempted: PROGRESS, learning: PROGRESS, claimed: DONE, done: DONE, skip: SKIPPED, missing: GONE };
+  // The server's whole reason for a match in code; there are no matched words in it to mark.
+  const PLACE_ONLY = ['Found in the starter code', 'Found in the instructions'];
   const MISSING: Record<string, string> = { roadmaps: 'Roadmaps and skills', exercises: 'Exercises' };
 
   const rows = $derived(keywordRows());
   const groups = $derived(groupsOf(rows));
   const best = $derived(rows[0]);
+  const weaker = $derived(rows.filter((r) => r.weaker));
+  // It belongs to the server's first row, so it goes when that row stands elsewhere.
+  const next = $derived(best && best.id === search.found?.results[0].id ? search.found.next : null);
   const meaning = $derived(search.meaning);
   const count = $derived(rows.length + (search.lead ? meaning?.results.length ?? 0 : 0));
   const title = $derived(search.found?.exactMatch ? 'Best match' : meaning?.none && meaning.state !== 'building' ? 'Nothing matched closely. Nearest results' : 'No exact match. Closest results');
+  const capped = $derived((search.found?.total ?? 0) > (search.found?.results.length ?? 0));
+  const nameOf = (item: { title: string; displayTitle?: string }) => item.displayTitle ?? item.title;
   const names = (keys: string[]) => keys.map((k) => MISSING[k] ?? k).join(' and ');
 
   // The home's list is newer than an answer kept for Back.
@@ -41,8 +48,9 @@
   }
   // What to do before this item, or that nothing is left to do. A finished item needs neither.
   function readiness(row: SearchRow) {
-    if (!row.needs?.length || stateOf(row) === DONE) return '';
-    const open = row.needs.map((n) => ({ title: n.title, look: stateOf(n) })).filter((n) => n.look !== DONE && n.look !== SKIPPED);
+    const own = stateOf(row);
+    if (!row.needs?.length || own === DONE || own === SKIPPED) return '';
+    const open = row.needs.map((n) => ({ title: nameOf(n), look: stateOf(n) })).filter((n) => n.look !== DONE && n.look !== SKIPPED);
     if (!open.length) return 'Ready: prerequisites done';
     const more = open.length > NEEDS_SHOWN ? `, +${open.length - NEEDS_SHOWN} more` : '';
     return `Do first: ${open.slice(0, NEEDS_SHOWN).map((n) => (n.look ? `${n.title} (${n.look.word.toLowerCase()})` : n.title)).join(', ')}${more}`;
@@ -54,7 +62,7 @@
     const any = (matched ?? words).filter(Boolean).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return any.length ? text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any.join('|')})${end}`, 'giu')) : [text];
   }
-  function link(row: SearchRow) {
+  function link(row: Pick<SearchRow, 'open'>) {
     const item = itemOf(row);
     if (item) return { href: exerciseUrl(item), away: !item.inWorkspace };
     return { href: row.open.type === 'exercise' ? `?${new URLSearchParams({ exercise: row.open.path })}` : hashOfRow(row), away: false };
@@ -72,7 +80,7 @@
   // Back lands on the row that was opened.
   onMount(() => {
     for (const act of ACTS) window.addEventListener(act, touch, { capture: true, passive: true });
-    if (search.opened) el?.querySelector<HTMLElement>(`.hit[data-id="${CSS.escape(search.opened)}"]`)?.focus({ preventScroll: true });
+    if (search.opened) el?.querySelector<HTMLElement>(`[data-id="${CSS.escape(search.opened)}"]`)?.focus({ preventScroll: true });
     return () => { for (const act of ACTS) window.removeEventListener(act, touch, true); };
   });
 </script>
@@ -81,11 +89,13 @@
 
 {#snippet why(row: SearchRow)}
   {@const w = row.why}
-  {#if w.via}{(RELATION[w.via.relation] ?? ['Linked to', 'Linked from'])[w.via.forward ? 0 : 1]}: {w.via.title}
+  {#if w.via}{(RELATION[w.via.relation] ?? ['Linked to', 'Linked from'])[w.via.forward ? 0 : 1]}: {nameOf(w.via)}
   {:else if w.how === 'meaning'}Related by meaning
-  {:else if w.field === 'title' && (w.how === 'exact' || w.how === 'prefix') && parts(row.title, w).length > 1}<!-- the marked title says it -->
+  {:else if w.field === 'title' && (w.how === 'exact' || w.how === 'prefix') && parts(nameOf(row), w).length > 1}<!-- the marked title says it -->
+  {:else if w.field === 'summary' && row.summary && parts(row.summary, w).length > 1}<!-- the marked summary says it -->
+  {:else if (w.how === 'exact' || w.how === 'prefix') && PLACE_ONLY.includes(w.snippet ?? '')}{w.snippet}
   {:else}
-    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title'}: {@render marked(w.snippet, w)}{:else if w.how === 'exact' || w.how === 'prefix'}{' matches'}{/if}
+    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title' && !PLACE_ONLY.includes(w.snippet)}: {@render marked(w.snippet, w)}{:else if w.how === 'exact' || w.how === 'prefix'}{' matches'}{/if}
   {/if}
 {/snippet}
 
@@ -97,7 +107,8 @@
     <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)}>
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
-      <span class="name">{@render marked(row.title, row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>
+      <span class="name" title={row.displayTitle ? row.title : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>
+      {#if row.summary}<span class="summary">{#if row.why.field === 'summary'}{@render marked(row.summary, row.why)}{:else}{row.summary}{/if}</span>{/if}
       <span class="line sub"><span class="place">{row.place}</span><span class="why">{@render why(row)}</span></span>
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
       </span>
@@ -120,10 +131,11 @@
 {/snippet}
 
 <div class="results" bind:this={el}>
-  <div class="sr" role="status">{#if search.answered !== null && !search.error}{count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
+  <div class="sr" role="status">{#if search.answered !== null && !search.error}{capped ? `Showing the closest ${count}` : count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{#if weaker.length && !search.unfolded.weaker}, {weaker.length} weaker {weaker.length === 1 ? 'match' : 'matches'} hidden{/if}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
   <!-- One line that is always there, so the rows under it never move when its text changes. -->
   <p class="status muted" data-meaning={!search.words.trim() ? undefined : meaning?.state ?? 'looking'}>
     {#if !search.words.trim()}<span>Type to search exercises, roadmap topics and skills.</span>
+    {:else if search.off}<span>Search is switched off.</span>
     {:else if !meaning}<span>Looking for related items…</span>
     {:else if meaning.state === 'off'}<span>Word matches only. Search by meaning is not set up.</span>
     {:else if meaning.state === 'building'}<span>Preparing search by meaning{meaning.total ? `: ${meaning.done ?? 0} of ${meaning.total}` : ''}…</span>
@@ -132,7 +144,9 @@
     {:else}<span>Nothing {best ? 'more ' : ''}is related by meaning.</span>{/if}
   </p>
   {#if search.words.trim()}
-    {#if search.error}
+    {#if search.off}
+      <p class="notice" role="alert">{search.error}</p>
+    {:else if search.error}
       <p class="notice bad" role="alert">Search did not work: {search.error} <button type="button" onclick={retry}>Try again</button></p>
     {/if}
     {#if search.found?.missing.length}
@@ -146,6 +160,11 @@
       <section data-group="best">
         <div class="head"><h2>{title}</h2>{#if !search.found?.exactMatch}{@render ask()}{/if}</div>
         <ul>{@render hit(best)}</ul>
+        {#if next}
+          {@const to = link(next)}
+          {@const id = `next:${next.id}`}
+          <a class="next" data-id={id} href={to.href} target={to.away ? '_blank' : undefined} title={next.title} onclick={(e) => onOpen({ id, open: next.open }, e)}>Next: <b>{nameOf(next)}</b> ({stateOf(next)?.word.toLowerCase()}){#if to.away} ↗{/if}</a>
+        {/if}
       </section>
       {#each groups as g (g.key)}
         <section data-group={g.key}>
@@ -156,6 +175,12 @@
           {/if}
         </section>
       {/each}
+      {#if weaker.length}
+        <section data-group="weaker">
+          <button type="button" class="more" aria-expanded={!!search.unfolded.weaker} onclick={() => (search.unfolded.weaker = !search.unfolded.weaker)}>{search.unfolded.weaker ? 'Hide' : 'Show'} weaker matches ({weaker.length})</button>
+          {#if search.unfolded.weaker}<ul>{#each weaker as row (row.id)}{@render hit(row)}{/each}</ul>{/if}
+        </section>
+      {/if}
     {:else if search.found && !search.lead}
       <div class="nothing">
         <p>Nothing matches "{search.answered}".</p>
@@ -176,7 +201,9 @@
   .hit { display: flex; gap: 12px; padding: 6px 10px; border: 1px solid transparent; border-bottom-color: var(--line); color: inherit; text-decoration: none; }
   .hit:hover { background: var(--hover); } .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover); }
   [data-group=best] .hit { border-color: var(--edge); border-radius: 6px; }
-  .text { flex: 1; min-width: 0; } .line { display: flex; } .name { display: block; font-weight: 600; }
+  .text { flex: 1; min-width: 0; } .line { display: flex; } .name { display: block; font-weight: 600; } .summary { display: block; }
+  .next { display: inline-block; margin: 4px 0 0 104px; padding: 3px 10px; color: inherit; } .next:hover { background: var(--hover); } .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  [data-group=weaker] { margin-top: 12px; }
   .state { flex: 0 0 92px; font-size: 12px; line-height: 20px; color: var(--dim); } .state .codicon { font-size: 14px; vertical-align: -2px; } .state.done { color: #3fb950; }
   .sub { flex-wrap: wrap; justify-content: flex-start; gap: 0 12px; font-size: 12px; color: var(--dim); }
   .why { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }

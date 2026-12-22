@@ -8,37 +8,44 @@ import { linkOfNode } from './leads-to.svelte';
 export type SearchKind = 'exercise' | 'roadmap' | 'milestone' | 'roadmap-topic' | 'skill';
 export type SearchWhy = {
   field?: string; how?: 'exact' | 'prefix' | 'typo' | 'alias' | 'meaning'; words?: string[]; matched?: string[]; snippet?: string;
-  via?: { id: string; kind: SearchKind; title: string; relation: string; forward: boolean };
+  via?: { id: string; kind: SearchKind; title: string; displayTitle?: string; relation: string; forward: boolean };
 };
 type SearchItem = {
   id: string; kind: SearchKind; title: string; state: string | null;
+  // Exercises only: the title the home shows. `title` is the folder name.
+  displayTitle?: string;
   open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
-export type SearchRow = SearchItem & { place: string; needs?: SearchItem[]; why: SearchWhy };
-type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[] };
+export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean };
+type GroupName = 'exercises' | 'topics' | 'skills';
+// `total` counts the matches before the server's cap. `next` is an exercise to go on with after the best match.
+type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; total: number; groupOrder: GroupName[]; next: SearchItem | null };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
 export const search = $state<{
   words: string;
   // The words the rows below answer; null before the first answer.
   answered: string | null; found: Keyword | null; error: string | null;
+  // The server refused because exercises are switched off; `error` then says how to switch them on.
+  off: boolean;
   meaning: (Meaning & { none: boolean }) | null;
   // Rows by meaning stand above the keyword rows. Set once per answer, never after the reader acted.
   lead: boolean; touched: boolean;
   unfolded: Record<string, boolean>;
   // The row last opened from here takes the focus again on Back.
   opened: string | null;
-}>({ words: '', answered: null, found: null, error: null, meaning: null, lead: false, touched: false, unfolded: {}, opened: null });
+}>({ words: '', answered: null, found: null, error: null, off: false, meaning: null, lead: false, touched: false, unfolded: {}, opened: null });
 
 // The first row is the best match and stands alone above these.
-const GROUPS: [string, string, SearchKind[]][] = [
-  ['exercise', 'Exercises', ['exercise']],
-  ['roadmap', 'Roadmap topics', ['roadmap', 'milestone', 'roadmap-topic']],
-  ['skill', 'Skills', ['skill']],
-];
+const GROUPS: Record<GroupName, { key: string; label: string; kinds: SearchKind[] }> = {
+  exercises: { key: 'exercise', label: 'Exercises', kinds: ['exercise'] },
+  topics: { key: 'roadmap', label: 'Roadmap topics', kinds: ['roadmap', 'milestone', 'roadmap-topic'] },
+  skills: { key: 'skill', label: 'Skills', kinds: ['skill'] },
+};
 const SHOWN = 3;
-export const groupsOf = (results: SearchRow[]) => GROUPS
-  .map(([key, label, kinds]) => ({ key, label, rows: results.slice(1).filter((r) => kinds.includes(r.kind)) }))
+// In the server's order, best row first. Weaker rows wait behind their own button.
+export const groupsOf = (results: SearchRow[]) => (search.found?.groupOrder ?? [])
+  .map((name) => ({ ...GROUPS[name], rows: results.slice(1).filter((r) => !r.weaker && GROUPS[name].kinds.includes(r.kind)) }))
   .filter((g) => g.rows.length);
 // The keyword rows on screen: an item that leads by meaning is not repeated below.
 export function keywordRows(): SearchRow[] {
@@ -48,7 +55,7 @@ export function keywordRows(): SearchRow[] {
   return rows.filter((r) => !above.has(r.id));
 }
 // The address of a roadmap, a topic or a skill.
-export function hashOfRow({ open }: SearchRow): string {
+export function hashOfRow({ open }: Pick<SearchRow, 'open'>): string {
   if (open.type === 'exercise') return '';
   if (open.type === 'roadmap') return `#roadmap=${encodeURIComponent(open.roadmap)}`;
   const link = linkOfNode(open.node);
@@ -72,10 +79,11 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let stop: AbortController | undefined;
 let from: { page: HomePage; group: HomeGroup } = { page: 'today', group: 'topic' };
 
+class Refused extends Error {}
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new (res.status === 403 ? Refused : Error)(data?.error ?? `HTTP ${res.status}`);
   return data as T;
 }
 const problem = (e: unknown) => String((e as Error)?.message ?? e);
@@ -90,7 +98,7 @@ export function typeWords(words: string) {
     // Escape can then go back over this entry instead of adding one.
     history.replaceState({ gmdSearch: from.page }, '');
     // Rows of an earlier search are not an answer to these words.
-    Object.assign(search, { words: '', answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
+    Object.assign(search, { words: '', answered: null, found: null, error: null, off: false, meaning: null, lead: false, unfolded: {}, opened: null });
   }
   // A space at the end asks nothing new, so the rows stay.
   const same = home.page === 'search' && words.trim() !== '' && words.trim() === search.words.trim();
@@ -122,6 +130,7 @@ async function freshenStates(words: string) {
     const to = fresh.get(row.id);
     if (to) { row.state = to.state; row.needs = to.needs; }
   }
+  if (search.found) search.found.next = now.next;
 }
 
 export function leaveSearch() {
@@ -142,7 +151,7 @@ function ask(wait: number) {
   const { signal } = stop;
   const words = search.words.trim();
   if (!words) {
-    Object.assign(search, { answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
+    Object.assign(search, { answered: null, found: null, error: null, off: false, meaning: null, lead: false, unfolded: {}, opened: null });
     return;
   }
   timer = setTimeout(async () => {
@@ -150,10 +159,11 @@ function ask(wait: number) {
       const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`, signal);
       if (mine !== asked) return;
       rowsCame = performance.now();
-      Object.assign(search, { found, error: null, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
+      Object.assign(search, { found, error: null, off: false, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
     } catch (e) {
       if (mine !== asked) return;
-      Object.assign(search, { found: null, error: problem(e), meaning: null, lead: false, ...keep(words) });
+      Object.assign(search, { found: null, error: problem(e), off: e instanceof Refused, meaning: null, lead: false, ...keep(words) });
+      if (search.off) return;
     }
     timer = setTimeout(() => void askMeaning(mine, words, signal), Math.max(0, MEANING_WAIT - wait));
   }, wait);

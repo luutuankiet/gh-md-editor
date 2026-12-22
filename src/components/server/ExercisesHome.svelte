@@ -63,7 +63,7 @@
     starting = true;
     if (!rm.today.data) void loadToday();
   }
-  const firstHit = () => root?.querySelector<HTMLElement>('.hit');
+  const firstHit = () => root?.querySelector<HTMLElement>('.results .hit');
   $effect(() => {
     if (!enterWaits || home.page !== 'search' || search.answered !== search.words.trim()) return;
     enterWaits = false;
@@ -78,7 +78,7 @@
   function searchKeys(e: KeyboardEvent) {
     if ((home.page !== 'search' && !offer) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const inBox = e.target === box;
-    const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.hit') ?? [])];
+    const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.results :is(.hit, .next)') ?? [])];
     const at = hits.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape') {
       if (!offer) { if (search.words) typeWords(''); else leaveSearch(); }
@@ -101,7 +101,7 @@
     box?.select();
     offerStart();
   }
-  function openHit(row: SearchRow, e: MouseEvent) {
+  function openHit(row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     search.opened = row.id;
     search.touched = true;

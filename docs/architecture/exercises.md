@@ -188,6 +188,9 @@ gets `reading` for that file: the rendered page alone, with a button for the sou
 The markdown renderer links bare text only when it starts with a scheme or `www.`,
 so a file name such as `main.py` is not a link.
 
+Topics on the home start collapsed (`isOpen` in `ExercisesHome.svelte`): a click is kept in
+`home.toggled` until reload, and an active filter opens every topic with a match.
+
 Clicking a day in the activity squares filters the list to the exercises tried that
 day. The match is on the real folder: `path` in `/api/activity` equals `dir` in the
 exercises list (`path` in that list is the form the page opens files with, which is

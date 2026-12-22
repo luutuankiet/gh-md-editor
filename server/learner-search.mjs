@@ -123,17 +123,19 @@ function resolveLinks(items) {
 
 // --- why a result matched ----------------------------------------------------
 
-// Markdown as one line of plain words; fenced code is dropped.
+// Markdown as one line of plain words; fenced code is dropped. The length limits keep
+// a long line of unclosed brackets or stars from taking seconds.
 function plainText(markdown) {
   return String(markdown ?? '')
     .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, ' ')
     .replace(/<\/?[a-z][^<>\n]*>/gi, ' ')
-    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-    .replace(/^[ \t|:-]*-{3,}[ \t|:-]*$/gm, ' ')
+    .replace(/!\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')
+    .replace(/\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')
+    .replace(/^[ \t|:-]+$/gm, (line) => (line.includes('---') ? ' ' : line))
     .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
     .replace(/^[ \t]*>+[ \t]*/gm, '')
-    .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_])/gu, '$2')
+    .replace(/(?<![\p{L}\p{N}*_])(\*{1,3}|_{1,3})(?=\S)([^\n]{0,300}?\S)\1(?![\p{L}\p{N}*_])/gu, '$2')
     .replace(/[`|]/g, ' ')
     .replace(/\s+/g, ' ').trim();
 }
@@ -152,7 +154,8 @@ function snippetOf(item, reason) {
   const found = terms.map((term) => placeOf(term, text)).filter((at) => at >= 0);
   if (!found.length && reason.field === 'readme') return 'Found in the instructions';
   const at = found.length ? Math.min(...found) : 0;
-  const from = at > 50 ? text.indexOf(' ', at - 51) + 1 : 0;
+  const space = at > 50 ? text.indexOf(' ', at - 51) : -1;
+  const from = at <= 50 ? 0 : space >= 0 && space < at ? space + 1 : at;
   const cut = text.length > at + 100 ? text.lastIndexOf(' ', at + 100) : -1;
   const to = cut > at ? cut : text.length > at + 100 ? at + 100 : text.length;
   return `${from ? '...' : ''}${text.slice(from, to)}${to < text.length ? '...' : ''}`;

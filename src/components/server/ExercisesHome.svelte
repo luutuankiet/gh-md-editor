@@ -63,6 +63,8 @@
     starting = true;
     if (!rm.today.data) void loadToday();
   }
+  // The reader is editing the words in the box, so `/` is a character. Until then it is the shortcut.
+  let editing = false;
   const firstHit = () => root?.querySelector<HTMLElement>('.results .hit');
   $effect(() => {
     if (!enterWaits || home.page !== 'search' || search.answered !== search.words.trim()) return;
@@ -71,6 +73,7 @@
   });
   function typed() {
     enterWaits = false;
+    editing = true;
     places.search = 0;
     typeWords(box!.value);
     if (root) root.scrollTop = 0;
@@ -93,8 +96,11 @@
   // Runs before the page's own keys. A key meant for a field, a dialog or another pane passes.
   function slash(e: KeyboardEvent) {
     const t = e.target as Element;
+    // Shift alone does not count: some keyboards need it to type `/`.
+    if (t === box && !['/', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) editing = true;
+    const ready = t === box && !e.isComposing && (!box?.value || !editing);
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || (t !== document.body && !root?.contains(t))) return;
-    if (t.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if ((!ready && t.closest('input, textarea, select, [contenteditable="true"]')) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     e.preventDefault();
     e.stopPropagation();
     box?.focus();
@@ -465,7 +471,8 @@
     {/each}
   </nav>
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
-    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={offerStart} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
+    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
+      onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>

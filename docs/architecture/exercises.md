@@ -265,7 +265,8 @@ no longer in the list.
 
 The box in the menu searches exercises, roadmap topics and skills from every page of the
 home. `/` focuses it, also on an open roadmap, unless the reader is in a field, an editor or
-a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows in
+a dialog. In the box itself `/` is the shortcut while the box is empty or its words are
+not being edited, and a character otherwise. State and requests are in `src/lib/learner-search.svelte.ts`, the rows in
 `src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
 beside it, and the box and its keys in `ExercisesHome.svelte`.
 

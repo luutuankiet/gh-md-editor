@@ -57,9 +57,9 @@
   let topH = $state(0);
   // Enter came before the answer to the words in the box: open its first row when it is there.
   let enterWaits = $state(false);
-  // The empty box offers a start while it, or a row of the offer, has the focus.
+  // The empty box offers a start after a click or `/`, not when the page itself focused it.
   let starting = $state(false);
-  function boxFocused() {
+  function offerStart() {
     starting = true;
     if (!rm.today.data) void loadToday();
   }
@@ -81,9 +81,8 @@
     const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.hit') ?? [])];
     const at = hits.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape') {
-      if (home.page !== 'search') box?.focus();
-      else if (search.words) { typeWords(''); box?.focus(); starting = true; e.preventDefault(); return; }
-      else { leaveSearch(); box?.focus(); }
+      if (!offer) { if (search.words) typeWords(''); else leaveSearch(); }
+      box?.focus();
       starting = false;
     } else if (e.key === 'ArrowDown' && (inBox || at >= 0)) hits[at + 1]?.focus();
     else if (e.key === 'ArrowUp' && at >= 0) (hits[at - 1] ?? box)?.focus();
@@ -100,6 +99,7 @@
     e.stopPropagation();
     box?.focus();
     box?.select();
+    offerStart();
   }
   function openHit(row: SearchRow, e: MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -465,7 +465,7 @@
     {/each}
   </nav>
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
-    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={() => { starting = true; typed(); }} onfocus={boxFocused} onclick={boxFocused} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
+    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={offerStart} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>

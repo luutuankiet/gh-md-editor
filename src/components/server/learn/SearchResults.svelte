@@ -196,13 +196,13 @@
   .results { margin-top: 8px; overflow-wrap: anywhere; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 18px 0 4px; }
   ul { list-style: none; margin: 0; padding: 0; } p { margin: 8px 0; } .muted { color: var(--dim); }
-  .head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 0 12px; margin-bottom: 4px; } .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 0 12px; margin-bottom: 4px; } .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .ask span:empty { margin-left: -8px; }
   .status { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0; white-space: nowrap; } .status span { overflow: hidden; text-overflow: ellipsis; }
   .hit { display: flex; gap: 12px; padding: 6px 10px; border: 1px solid transparent; border-bottom-color: var(--line); color: inherit; text-decoration: none; }
   .hit:hover { background: var(--hover); } .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover); }
   [data-group=best] .hit { border-color: var(--edge); border-radius: 6px; }
   .text { flex: 1; min-width: 0; } .line { display: flex; } .name { display: block; font-weight: 600; } .summary { display: block; }
-  .next { display: inline-block; margin: 4px 0 0 104px; padding: 3px 10px; color: inherit; } .next:hover { background: var(--hover); } .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .next { display: inline-block; margin: 4px 0 0 105px; padding: 3px 10px; color: inherit; } .next:hover { background: var(--hover); } .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   [data-group=weaker] { margin-top: 12px; }
   .state { flex: 0 0 92px; font-size: 12px; line-height: 20px; color: var(--dim); } .state .codicon { font-size: 14px; vertical-align: -2px; } .state.done { color: #3fb950; }
   .sub { flex-wrap: wrap; justify-content: flex-start; gap: 0 12px; font-size: 12px; color: var(--dim); }

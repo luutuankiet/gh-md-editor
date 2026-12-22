@@ -103,7 +103,7 @@
         {#each Object.entries(counts) as [l, n] (l)}
           <span class="look-{l}"><i class="codicon codicon-{LOOKS[l as Look].icon}" aria-hidden="true"></i> {n} {LOOKS[l as Look].label}</span>
         {/each}
-        <span class="muted">aim: {open.view.aim.difficulty}</span>
+        <span class="muted" title="The difficulty your recent first-try passes suggest">suggested level: {open.view.aim.difficulty}</span>
       </div>
       {#if !sections.length}<p class="empty">This roadmap has no nodes yet.</p>{/if}
       <div class="map">

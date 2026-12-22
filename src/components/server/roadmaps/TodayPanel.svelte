@@ -1,7 +1,7 @@
 <script lang="ts">
   // Today: the daily check-in (energy, minutes) and up to three next steps
   // from /api/today, with due reviews listed apart from new steps.
-  import { rm, loadToday, saveCheckin, today, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
+  import { rm, loadToday, saveCheckin, today, nodeName, roadmapName, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
 
   let { onPick }: { onPick: (s: TodaySuggestion) => void } = $props();
 
@@ -39,9 +39,9 @@
 
 {#snippet step(s: TodaySuggestion)}
   <li>
-    <button type="button" class="step" onclick={() => onPick(s)} aria-label="Open {s.id}, {s.difficulty}, {s.why}">
-      <span class="title">{s.id.slice(s.id.indexOf('.') + 1)}</span>
-      <span class="muted">{s.roadmap} · {s.why}</span>
+    <button type="button" class="step" onclick={() => onPick(s)} aria-label="Open {nodeName(s.roadmap, s.id)}, {s.difficulty}, {s.why}">
+      <span class="title">{nodeName(s.roadmap, s.id)}</span>
+      <span class="muted">{roadmapName(s.roadmap)} · {s.why}</span>
       <span class="pill">{s.difficulty}</span>
       {#if s.open.length}<span class="pill open" title="A linked exercise is open">exercise open</span>{/if}
     </button>

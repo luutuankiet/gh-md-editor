@@ -47,7 +47,20 @@ async function into<T>(slot: Load<T>, get: () => Promise<T>): Promise<void> {
   }
 }
 
-export const loadToday = () => into(rm.today, () => call<Today>('/api/today'));
+// Roadmap and node titles by roadmap id, so Today can show names, not raw ids.
+export const names = $state<Record<string, { title: string; nodes: Record<string, string> }>>({});
+function remember(r: Roadmap) {
+  names[r.id] = { title: r.title, nodes: Object.fromEntries(r.nodes.map((n) => [n.id, n.title])) };
+}
+export const nodeName = (roadmap: string, id: string) => names[roadmap]?.nodes[id] ?? id.slice(id.lastIndexOf('.') + 1);
+export const roadmapName = (roadmap: string) => names[roadmap]?.title ?? roadmap;
+
+export const loadToday = () => into(rm.today, async () => {
+  const t = await call<Today>('/api/today');
+  const missing = [...new Set(t.suggested.map((s) => s.roadmap))].filter((id) => !names[id]);
+  await Promise.all(missing.map((id) => call<{ roadmap: Roadmap }>(`/api/roadmaps/${encodeURIComponent(id)}`).then((r) => remember(r.roadmap), () => {})));
+  return t;
+});
 export const loadList = () => into(rm.list, () => call<{ roadmaps: RoadmapSummary[] }>('/api/roadmaps').then((r) => r.roadmaps));
 
 export function openRoadmap(id: string | null) {
@@ -60,6 +73,7 @@ export function openRoadmap(id: string | null) {
       call<{ roadmap: Roadmap; progress: ProgressMap }>(`/api/roadmaps/${q}`),
       call<LearnerView>(`/api/learner?roadmap=${q}`),
     ]);
+    remember(full.roadmap);
     return { roadmap: full.roadmap, progress: full.progress, view };
   });
 }

@@ -18,6 +18,7 @@
     "exercise-lesson.mjs",
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
+    "roadmaps.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "lsp-scripts.mjs",

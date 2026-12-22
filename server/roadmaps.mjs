@@ -7,7 +7,7 @@
 //   PUT  /api/roadmaps/:id                {…Roadmap, version} → {roadmap}; 409 when version is not the stored one
 //   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}
 //   GET  /api/nodes/:nodeId/exercises     → {node, exercises: [ExerciseLink]} oldest first
-//   POST /api/links                       {nodes, host?, exId, result, tries?} → {links, done: [node ids moved to done]}
+//   POST /api/links                       {nodes, host?, exId, result, tries?} → {links}  (never sets progress)
 //   GET  /api/checkins/:date              → {date, checkin | null}
 //   PUT  /api/checkins/:date              {energy, minutesPlanned, minutesDone?, note?, plan?, summary?} → {date, checkin}
 //   GET  /api/today[?roadmap=]            → {date, checkin, streak, suggested: [{roadmap, id, why, open: [ExerciseLink]}]}
@@ -36,9 +36,6 @@ const KINDS = ['milestone', 'topic', 'skill'];
 const STATES = ['done', 'learning', 'skip'];
 const SOURCES = ['exercise', 'manual', 'agent'];
 const RESULTS = ['pass', 'fail', 'open'];
-const STRUGGLE_TRIES = 3;
-const STRUGGLE_BREAK_MS = 86_400_000;
-const REVIEW_AFTER_MS = 60 * 86_400_000;
 
 class HttpError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -47,8 +44,6 @@ class HttpError extends Error {
 const defaultHost = () => os.hostname().split('.')[0].toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'host';
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayOf = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : localDay(d); };
-const later = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
-const rootOf = (nodeId) => String(nodeId).split('.')[0];
 
 // ---------- validation ----------
 
@@ -93,180 +88,330 @@ export function roadmapProblems(r) {
   return out;
 }
 
-// ---------- computation (twin of src/lib/roadmap-fill.ts) ----------
+// ---------- computation (twin of src/lib/roadmap-fill.ts, type-stripped from it; comments live there) ----------
 
-export function aliasIndex(roadmap) {
-  const out = new Map();
-  for (const n of roadmap.nodes) for (const a of n.aliases ?? []) {
-    const list = out.get(a) ?? [];
-    if (!list.includes(n.id)) list.push(n.id);
-    out.set(a, list);
+const STRUGGLE_TRIES = 3;
+const STRUGGLE_BREAK_MS = 864e5;
+const DAY_MS = 864e5;
+const BOX_DAYS = [1, 3, 7, 14, 30, 60];
+const LEVELS = ["intro", "core", "stretch"];
+const AIM_WINDOW = 6;
+const AIM_LOW = 0.7;
+const AIM_HIGH = 0.85;
+const RECENCY_HALF_LIFE_DAYS = 14;
+const OVERLAP_WINDOW = 5;
+function aliasIndex(roadmap) {
+  const out = /* @__PURE__ */ new Map();
+  for (const n of roadmap.nodes) {
+    for (const a of n.aliases ?? []) {
+      const list = out.get(a) ?? [];
+      if (!list.includes(n.id)) list.push(n.id);
+      out.set(a, list);
+    }
   }
   return out;
 }
-
-export function nodesOfLesson(lesson, roadmap, aliases = aliasIndex(roadmap)) {
+function nodesOfLesson(lesson, roadmap, aliases = aliasIndex(roadmap)) {
   if (!lesson) return [];
   const known = new Set(roadmap.nodes.map((n) => n.id));
-  const out = new Set();
+  const out = /* @__PURE__ */ new Set();
   for (const id of lesson.nodes ?? []) if (known.has(id)) out.add(id);
   for (const s of lesson.skills ?? []) for (const id of aliases.get(s) ?? []) out.add(id);
   return [...out];
 }
-
-export function evidenceByNode(roadmap, exercises, links) {
+const later = (a, b) => !a ? b : !b ? a : a > b ? a : b;
+const dayKey = (iso) => iso.slice(0, 10);
+const levelOf = (lesson) => lesson?.difficulty && LEVELS.includes(lesson.difficulty) ? lesson.difficulty : "core";
+function outcomes(roadmap, exercises, links) {
   const known = new Set(roadmap.nodes.map((n) => n.id));
   const aliases = aliasIndex(roadmap);
-  const seen = new Map();
-  const rank = { new: 0, attempted: 1, done: 2 };
-  const add = (node, key, state, tries, at) => {
-    const per = seen.get(node) ?? new Map();
-    const prev = per.get(key);
-    per.set(key, { state: prev && rank[prev.state] > rank[state] ? prev.state : state, tries: Math.max(prev?.tries ?? 0, tries), at: later(prev?.at ?? null, at) });
-    seen.set(node, per);
+  const byKey = /* @__PURE__ */ new Map();
+  const merge = (o) => {
+    const prev = byKey.get(o.key);
+    if (!prev) {
+      byKey.set(o.key, o);
+      return;
+    }
+    for (const n of o.nodes) if (!prev.nodes.includes(n)) prev.nodes.push(n);
+    for (const p of o.passes) if (!prev.passes.includes(p)) prev.passes.push(p);
+    prev.passes.sort();
+    prev.tries = Math.max(prev.tries, o.tries);
+    prev.at = later(prev.at, o.at);
+    prev.firstTry = prev.firstTry || o.firstTry;
   };
-  for (const ex of exercises) for (const node of nodesOfLesson(ex.lesson, roadmap, aliases)) add(node, ex.key, ex.state, ex.tries, ex.at);
+  for (const ex of exercises) {
+    const passes = (ex.passes ?? []).filter((p) => typeof p === "string").sort();
+    merge({
+      key: ex.key,
+      nodes: nodesOfLesson(ex.lesson, roadmap, aliases),
+      tries: ex.tries,
+      at: ex.at,
+      passes,
+      firstTry: ex.firstTry === true && passes.length > 0,
+      assisted: ex.assisted === true,
+      level: levelOf(ex.lesson),
+      skills: [...ex.lesson?.skills ?? []]
+    });
+  }
   for (const l of links) {
     if (!known.has(l.node)) continue;
-    const state = l.result === 'pass' ? 'done' : l.result === 'fail' || l.tries > 0 ? 'attempted' : 'new';
-    add(l.node, `${l.host}~${l.exId}`, state, l.tries, l.at);
+    const pass = l.result === "pass" && !!l.at;
+    merge({ key: `${l.host}~${l.exId}`, nodes: [l.node], tries: l.tries, at: l.at, passes: pass ? [l.at] : [], firstTry: pass && l.tries <= 1, assisted: false, level: "core", skills: [] });
   }
-  const out = new Map();
-  for (const [node, per] of seen) {
-    const e = { done: 0, attempted: 0, tries: 0, lastAt: null };
-    for (const x of per.values()) {
-      if (x.state === 'done') e.done++;
-      if (x.state !== 'new') e.attempted++;
-      e.tries += x.tries;
-      e.lastAt = later(e.lastAt, x.at);
-    }
-    out.set(node, e);
+  return [...byKey.values()];
+}
+function boxOf(passes, masteredOn) {
+  if (!masteredOn) return null;
+  let box = 2;
+  let prev = masteredOn;
+  for (const p of passes) {
+    if (p.at <= masteredOn) continue;
+    const spaced = Date.parse(p.at) - Date.parse(prev) >= 0.5 * BOX_DAYS[box] * DAY_MS;
+    if (spaced && (box < 3 || p.firstTry && !p.assisted)) box = Math.min(box + 1, BOX_DAYS.length - 1);
+    prev = p.at;
+  }
+  return box;
+}
+function masteredAt(firsts) {
+  const seen = [];
+  for (const p of firsts) {
+    seen.push(p);
+    const days = new Set(seen.map((x) => dayKey(x.at)));
+    if (seen.length >= 2 && days.size >= 2 && seen.some((x) => x.level !== "intro") && seen.some((x) => !x.assisted)) return p.at;
+  }
+  return null;
+}
+function emptyEvidence() {
+  return { done: 0, attempted: 0, tries: 0, lastAt: null, passes: 0, days: 0, nonIntro: 0, unassisted: 0, lastPass: null, box: null, due: false, rusty: false };
+}
+function evidenceByNode(roadmap, exercises, links, now = Date.now()) {
+  const per = /* @__PURE__ */ new Map();
+  for (const o of outcomes(roadmap, exercises, links)) for (const n of o.nodes) per.set(n, [...per.get(n) ?? [], o]);
+  const out = /* @__PURE__ */ new Map();
+  for (const [node, list] of per) {
+    const firsts = list.filter((o) => o.passes.length).map((o) => ({ key: o.key, at: o.passes[0], level: o.level, firstTry: o.firstTry, assisted: o.assisted }));
+    firsts.sort((a, b) => a.at.localeCompare(b.at));
+    const all = list.flatMap((o) => o.passes.map((at, i) => ({ key: o.key, at, level: o.level, firstTry: i === 0 && o.firstTry, assisted: o.assisted })));
+    all.sort((a, b) => a.at.localeCompare(b.at));
+    const lastPass = all.length ? all[all.length - 1].at : null;
+    const box = boxOf(all, masteredAt(firsts));
+    const elapsed = lastPass ? now - Date.parse(lastPass) : 0;
+    out.set(node, {
+      done: firsts.length,
+      attempted: list.filter((o) => o.passes.length || o.tries > 0).length,
+      tries: list.reduce((s, o) => s + o.tries, 0),
+      lastAt: list.reduce((s, o) => later(s, o.at), null),
+      passes: firsts.length,
+      days: new Set(firsts.map((p) => dayKey(p.at))).size,
+      nonIntro: firsts.filter((p) => p.level !== "intro").length,
+      unassisted: firsts.filter((p) => !p.assisted).length,
+      lastPass,
+      box,
+      due: box !== null && elapsed >= BOX_DAYS[box] * DAY_MS,
+      rusty: box !== null && elapsed >= 2 * BOX_DAYS[box] * DAY_MS
+    });
   }
   return out;
 }
-
-export function treeOrder(roadmap) {
-  const kids = new Map();
+function aimOf(roadmap, exercises, links) {
+  const graded = outcomes(roadmap, exercises, links).filter((o) => o.passes.length || o.tries > 0);
+  graded.sort((a, b) => (b.passes[0] ?? b.at ?? "").localeCompare(a.passes[0] ?? a.at ?? ""));
+  const recent = graded.slice(0, AIM_WINDOW);
+  const rate = recent.length ? Math.round(recent.filter((o) => o.firstTry).length / recent.length * 100) / 100 : 0;
+  const shift = recent.length < 4 ? 0 : rate > AIM_HIGH ? 1 : rate < AIM_LOW ? -1 : 0;
+  return { difficulty: LEVELS[1 + shift], firstTry: rate, recent: recent.length };
+}
+function treeOrder(roadmap) {
+  const kids = /* @__PURE__ */ new Map();
   const known = new Set(roadmap.nodes.map((n) => n.id));
   for (const n of roadmap.nodes) {
-    const p = n.parent && known.has(n.parent) ? n.parent : undefined;
-    kids.set(p, [...(kids.get(p) ?? []), n]);
+    const p = n.parent && known.has(n.parent) ? n.parent : void 0;
+    kids.set(p, [...kids.get(p) ?? [], n]);
   }
   const out = [];
-  const done = new Set();
+  const done = /* @__PURE__ */ new Set();
   const walk = (p) => {
-    for (const n of [...(kids.get(p) ?? [])].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))) {
+    for (const n of [...kids.get(p) ?? []].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))) {
       if (done.has(n.id)) continue;
-      done.add(n.id); out.push(n); walk(n.id);
+      done.add(n.id);
+      out.push(n);
+      walk(n.id);
     }
   };
-  walk(undefined);
+  walk(void 0);
   for (const n of roadmap.nodes) if (!done.has(n.id)) out.push(n);
   return out;
 }
-
-export function fillRoadmap({ roadmap, progress, exercises, links, checkin, now = Date.now() }) {
+const round2 = (x) => Math.round(x * 100) / 100;
+function fillRoadmap(input) {
+  const { roadmap, progress, exercises, links, checkin } = input;
+  const now = input.now ?? Date.now();
   const ordered = treeOrder(roadmap);
   const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
-  const children = new Map();
-  for (const n of ordered) if (n.parent && byId.has(n.parent)) children.set(n.parent, [...(children.get(n.parent) ?? []), n.id]);
-  const evidence = evidenceByNode(roadmap, exercises, links);
-  const empty = () => ({ done: 0, attempted: 0, tries: 0, lastAt: null });
-
-  const state = new Map();
+  const children = /* @__PURE__ */ new Map();
+  for (const n of ordered) if (n.parent && byId.has(n.parent)) children.set(n.parent, [...children.get(n.parent) ?? [], n.id]);
+  const evidence = evidenceByNode(roadmap, exercises, links, now);
+  const aim = aimOf(roadmap, exercises, links);
+  const isClaim = (id) => progress[id]?.state === "done" && progress[id].source !== "exercise";
+  const state = /* @__PURE__ */ new Map();
   for (const n of [...ordered].reverse()) {
     const p = progress[n.id];
     const kids = children.get(n.id) ?? [];
-    const ev = evidence.get(n.id) ?? empty();
+    const ev = evidence.get(n.id) ?? emptyEvidence();
     let s;
-    if (n.tailoring?.priority === 'skip' || p?.state === 'skip') s = 'skip';
-    else if (p?.state === 'done') s = 'done';
+    if (n.tailoring?.priority === "skip" || p?.state === "skip") s = "skip";
     else if (kids.length) {
-      const open = kids.filter((k) => state.get(k) !== 'skip');
-      s = open.length && open.every((k) => state.get(k) === 'done') ? 'done'
-        : p?.state === 'learning' || kids.some((k) => state.get(k) === 'done' || state.get(k) === 'learning') ? 'learning' : 'new';
-    } else if (ev.done > 0) s = 'done';
-    else if (p?.state === 'learning' || ev.attempted > 0) s = 'learning';
-    else s = 'new';
+      const open = kids.filter((k) => state.get(k) !== "skip");
+      s = open.length && open.every((k) => state.get(k) === "done") ? "done" : isClaim(n.id) ? "claimed" : p?.state === "learning" || kids.some((k) => ["done", "learning", "claimed"].includes(state.get(k) ?? "")) ? "learning" : "new";
+    } else if (ev.box !== null) s = "done";
+    else if (isClaim(n.id)) s = "claimed";
+    else if (p?.state === "learning" || ev.attempted > 0) s = "learning";
+    else s = "new";
     state.set(n.id, s);
   }
-  const settled = (id) => !byId.has(id) || state.get(id) === 'done' || state.get(id) === 'skip';
+  const settled = (id) => !byId.has(id) || ["done", "claimed", "skip"].includes(state.get(id) ?? "");
   const allPrereqs = (n) => {
     const out = [];
-    const seen = new Set();
+    const seen = /* @__PURE__ */ new Set();
     let cur = n;
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       for (const p of cur.prereqs ?? []) if (!out.includes(p)) out.push(p);
-      cur = cur.parent ? byId.get(cur.parent) : undefined;
+      cur = cur.parent ? byId.get(cur.parent) : void 0;
     }
     return out;
   };
-
-  const nodes = ordered.map((n) => {
-    const ev = evidence.get(n.id) ?? empty();
-    const s = state.get(n.id) ?? 'new';
-    const pre = allPrereqs(n);
-    const share = pre.length ? pre.filter(settled).length / pre.length : 1;
-    const passRate = ev.attempted ? ev.done / ev.attempted : 0.5;
-    const readiness = s === 'done' ? 1 : Math.round((0.6 * share + 0.4 * passRate) * 100) / 100;
-    const doneAt = progress[n.id]?.state === 'done' ? progress[n.id].at : null;
-    const since = later(doneAt, ev.done ? ev.lastAt : null);
-    const review = s === 'done' && !(children.get(n.id)?.length) && !!since && now - Date.parse(since) > REVIEW_AFTER_MS;
-    return { id: n.id, state: s, evidence: ev, readiness, review };
-  });
-
-  const frontier = ordered
-    .filter((n) => !(children.get(n.id)?.length))
-    .filter((n) => state.get(n.id) !== 'done' && state.get(n.id) !== 'skip')
-    .filter((n) => allPrereqs(n).every(settled))
-    .map((n) => n.id);
-
   const struggles = [];
   for (const l of links) {
-    if (l.result !== 'pass' && l.tries >= STRUGGLE_TRIES && byId.has(l.node)) struggles.push({ exercise: `${l.host}~${l.exId}`, node: l.node, tries: l.tries, at: l.at });
+    if (l.result !== "pass" && l.tries >= STRUGGLE_TRIES && byId.has(l.node)) struggles.push({ exercise: `${l.host}~${l.exId}`, node: l.node, tries: l.tries, at: l.at });
   }
   const aliases = aliasIndex(roadmap);
   for (const ex of exercises) {
-    if (ex.state === 'done' || ex.tries < STRUGGLE_TRIES) continue;
+    if ((ex.passes ?? []).length || ex.tries < STRUGGLE_TRIES) continue;
     for (const node of nodesOfLesson(ex.lesson, roadmap, aliases)) {
       if (!struggles.some((s) => s.exercise === ex.key && s.node === node)) struggles.push({ exercise: ex.key, node, tries: ex.tries, at: ex.at });
     }
   }
-  struggles.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  struggles.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   const recentStruggles = struggles.slice(0, 5).map(({ exercise, node, tries }) => ({ exercise, node, tries }));
   const struggledRecently = new Set(struggles.filter((s) => s.at && now - Date.parse(s.at) < STRUGGLE_BREAK_MS).map((s) => s.node));
-
+  const passed = outcomes(roadmap, exercises, links).filter((o) => o.passes.length);
+  passed.sort((a, b) => b.passes[b.passes.length - 1].localeCompare(a.passes[a.passes.length - 1]));
+  const recentSkills = new Set(passed.slice(0, OVERLAP_WINDOW).flatMap((o) => o.skills));
+  const foundation = (id) => {
+    const s = state.get(id);
+    if (!byId.has(id) || s === "skip") return 1;
+    if (s === "done") return evidence.get(id)?.rusty ? 0.7 : 1;
+    return s === "claimed" ? 0.5 : 0;
+  };
+  const recency = (id) => {
+    const last = evidence.get(id)?.lastPass;
+    return last ? Math.pow(2, -((now - Date.parse(last)) / DAY_MS) / RECENCY_HALF_LIFE_DAYS) : 0;
+  };
+  const nodes = ordered.map((n) => {
+    const ev = evidence.get(n.id) ?? emptyEvidence();
+    const s = state.get(n.id) ?? "new";
+    let readiness = 1;
+    if (s !== "done") {
+      const pre = allPrereqs(n);
+      const strength = pre.length ? pre.reduce((t, p) => t + foundation(p), 0) / pre.length : 1;
+      const fresh = pre.length ? Math.max(...pre.map(recency)) : 0.5;
+      const own = n.aliases ?? [];
+      const overlap = own.length ? own.filter((a) => recentSkills.has(a)).length / own.length : 0;
+      let r = 0.5 * strength + 0.3 * fresh + 0.2 * overlap;
+      if (struggledRecently.has(n.id)) r *= 0.5;
+      if (s === "learning") r += 0.1;
+      readiness = round2(Math.min(1, r));
+    }
+    return { id: n.id, state: s, evidence: ev, readiness, review: ev.due, rusty: ev.rusty };
+  });
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const frontier = ordered.filter((n) => !children.get(n.id)?.length).filter((n) => !settled(n.id)).filter((n) => allPrereqs(n).every(settled)).map((n) => n.id);
+  const shift = LEVELS.indexOf(aim.difficulty) - 1;
+  const difficultyOf = (base) => {
+    let i = Math.max(0, Math.min(LEVELS.length - 1, LEVELS.indexOf(base) + shift));
+    if (checkin && checkin.energy <= 2) i = Math.min(i, 1);
+    return LEVELS[i];
+  };
   const plan = new Set(checkin?.plan ?? []);
   const position = new Map(ordered.map((n, i) => [n.id, i]));
-  const rankOf = (id) => [plan.has(id) ? 0 : 1, struggledRecently.has(id) ? 1 : 0, byId.get(id).tailoring?.priority === 'optional' ? 1 : 0, position.get(id) ?? 0];
+  const rank = (id) => {
+    const n = byId.get(id);
+    return [plan.has(id) ? 0 : 1, -(nodeById.get(id)?.readiness ?? 0), n.tailoring?.priority === "optional" ? 1 : 0, position.get(id) ?? 0];
+  };
   const cmp = (a, b) => {
-    const ra = rankOf(a), rb = rankOf(b);
+    const ra = rank(a), rb = rank(b);
     for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
     return 0;
   };
-  const why = (id) => [plan.has(id) ? "in today's plan" : null, 'prereqs done', state.get(id) === 'learning' ? 'in progress' : 'not started',
-    byId.get(id).tailoring?.priority === 'optional' ? 'optional' : 'core', struggledRecently.has(id) ? 'struggled recently, after a break' : null].filter(Boolean).join(', ');
-  const suggestedNext = [...frontier].sort(cmp).map((id) => ({ id, why: why(id) }));
-  for (const n of nodes) if (n.review) suggestedNext.push({ id: n.id, why: 'review' });
-
-  return { roadmap: roadmap.id, nodes, frontier, recentStruggles, suggestedNext };
+  const why = (id) => {
+    const n = byId.get(id);
+    const parts = [
+      plan.has(id) ? "in today's plan" : null,
+      "prereqs done",
+      state.get(id) === "learning" ? "in progress" : "not started",
+      n.tailoring?.priority === "optional" ? "optional" : "core",
+      struggledRecently.has(id) ? "struggled recently, after a break" : null
+    ];
+    return parts.filter(Boolean).join(", ");
+  };
+  const suggestedNext = [...frontier].sort(cmp).map((id) => {
+    const base = state.get(id) === "learning" && (evidence.get(id)?.passes ?? 0) > 0 ? "core" : "intro";
+    return { id, why: why(id), difficulty: difficultyOf(base) };
+  });
+  const due = nodes.filter((n) => n.review).sort((a, b) => Number(b.rusty) - Number(a.rusty) || (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+  for (const n of due) suggestedNext.push({ id: n.id, why: n.rusty ? "review, rusty" : "review", difficulty: difficultyOf("core") });
+  return { roadmap: roadmap.id, nodes, frontier, recentStruggles, suggestedNext, aim };
 }
-
-export function nearNodes(view, near) {
+function nearNodes(view, near) {
   if (!near) return view;
   const inside = (id) => id === near || id.startsWith(`${near}.`);
-  return { ...view, nodes: view.nodes.filter((n) => inside(n.id)), frontier: view.frontier.filter(inside), recentStruggles: view.recentStruggles.filter((s) => inside(s.node)), suggestedNext: view.suggestedNext.filter((s) => inside(s.id)) };
+  return {
+    ...view,
+    nodes: view.nodes.filter((n) => inside(n.id)),
+    frontier: view.frontier.filter(inside),
+    recentStruggles: view.recentStruggles.filter((s) => inside(s.node)),
+    suggestedNext: view.suggestedNext.filter((s) => inside(s.id))
+  };
 }
-
-export function streak(days, today) {
+function streak(days, today) {
   const set = new Set(days);
-  const step = (d) => { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+  const step = (d2) => {
+    const t = /* @__PURE__ */ new Date(`${d2}T12:00:00Z`);
+    t.setUTCDate(t.getUTCDate() - 1);
+    return t.toISOString().slice(0, 10);
+  };
   let d = set.has(today) ? today : step(today);
   let n = 0;
-  while (set.has(d)) { n++; d = step(d); }
+  while (set.has(d)) {
+    n++;
+    d = step(d);
+  }
   return n;
 }
+export {
+  AIM_HIGH,
+  AIM_LOW,
+  AIM_WINDOW,
+  BOX_DAYS,
+  DAY_MS,
+  LEVELS,
+  OVERLAP_WINDOW,
+  RECENCY_HALF_LIFE_DAYS,
+  STRUGGLE_BREAK_MS,
+  STRUGGLE_TRIES,
+  aimOf,
+  aliasIndex,
+  emptyEvidence,
+  evidenceByNode,
+  fillRoadmap,
+  later,
+  nearNodes,
+  nodesOfLesson,
+  outcomes,
+  streak,
+  treeOrder
+};
 
 // ---------- stores ----------
 
@@ -559,23 +704,9 @@ export function createRoadmaps(deps) {
     const most = Math.max(tries, ...prev.map((l) => l.tries ?? 0));
     const links = [...new Set(nodes)].map((node) => ({ node, host, exId: body.exId, blueprint: `${host}~${body.exId}`, result, tries: most, at }));
     await store.upsertLinks(links);
-    const done = [];
-    if (result === 'pass') {
-      for (const node of nodes) {
-        const onNode = await store.listLinks({ node });
-        const otherOpen = onNode.some((l) => !(l.host === host && l.exId === body.exId) && l.result === 'open');
-        if (otherOpen) continue;
-        const rid = rootOf(node);
-        if (!ROADMAP_ID_RE.test(rid)) continue;
-        const roadmap = await store.getRoadmap(rid);
-        if (!roadmap?.nodes?.some((n) => n.id === node)) continue;
-        const progress = await store.getProgress(rid);
-        if (progress[node]?.state === 'done') continue;
-        await store.setProgress(rid, node, { state: 'done', at, source: 'exercise' });
-        done.push(node);
-      }
-    }
-    return { links, done };
+    // A link only associates an exercise with nodes; it never marks a node done.
+    // Mastery comes from grader passes in the learner view.
+    return { links };
   }
 
   function cleanCheckin(body) {

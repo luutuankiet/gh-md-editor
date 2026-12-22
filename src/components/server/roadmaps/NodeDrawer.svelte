@@ -117,9 +117,9 @@
   .drawer { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border, #8884); border-radius: 6px; background: var(--panel-bg, transparent); }
   .head { display: flex; align-items: center; gap: 8px; }
   .head h2 { font-size: 14px; margin: 0; flex: 1; overflow-wrap: anywhere; }
-  .facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
+  .facts { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 2px 10px; margin: 0; }
   .facts dt { opacity: 0.75; }
-  .facts dd { margin: 0; }
+  .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .plain { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
   .ex li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
   .ex .name { font-weight: 600; overflow-wrap: anywhere; }

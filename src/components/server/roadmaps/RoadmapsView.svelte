@@ -47,7 +47,7 @@
 
 {#snippet chip(id: string, title: string, look: Look, depth: number, kind: string)}
   <button type="button" class="chip look-{look} kind-{kind}" class:sel={rm.nodeId === id} class:front={frontier.has(id)}
-    style="margin-left: {depth * 14}px" aria-label="{title}, {LOOKS[look].label}" aria-expanded={rm.nodeId === id}
+    style="margin-left: {depth * 14}px" aria-label="{title}, {LOOKS[look].label}{frontier.has(id) ? ', next up' : ''}" aria-expanded={rm.nodeId === id}
     onclick={(e) => pick(id, e.currentTarget)}>
     <i class="codicon codicon-{LOOKS[look].icon}" aria-hidden="true"></i>
     <span class="t">{title}</span>
@@ -103,6 +103,7 @@
         {#each Object.entries(counts) as [l, n] (l)}
           <span class="look-{l}"><i class="codicon codicon-{LOOKS[l as Look].icon}" aria-hidden="true"></i> {n} {LOOKS[l as Look].label}</span>
         {/each}
+        {#if frontier.size}<span title="Prereqs are done: these are the nodes to work on next"><span class="swatch" aria-hidden="true"></span> {frontier.size} next up</span>{/if}
         <span class="muted" title="The difficulty your recent first-try passes suggest">suggested level: {open.view.aim.difficulty}</span>
       </div>
       {#if !sections.length}<p class="empty">This roadmap has no nodes yet.</p>{/if}
@@ -150,7 +151,8 @@
   .chip .t { overflow-wrap: anywhere; }
   .chip.kind-milestone { font-weight: 700; }
   .chip.sel { outline: 2px solid var(--accent, #3794ff); }
-  .chip.front { border-color: var(--accent, #3794ff); }
+  .chip.front { border: 2px solid var(--accent, #3794ff); }
+  .swatch { display: inline-block; width: 12px; height: 10px; border: 2px solid var(--accent, #3794ff); border-radius: 3px; vertical-align: -1px; }
   .chip:focus-visible { outline: 2px solid var(--focus, #007fd4); }
   /* claimed is dashed and unfilled; mastered is solid: studied is not proven */
   .look-claimed.chip { border: 1px dashed var(--accent, #3794ff); }

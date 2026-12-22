@@ -2154,28 +2154,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   }
 
   const isTaskFile = (path: string) => path.endsWith('/.grade/task.md');
-  // An exercise's task goes beside its code, so both show at once. A second
-  // group that is already there is reused; a narrow window has room for one,
-  // so there the task goes in front. The code keeps the focus.
-  async function openTaskBeside(task: string, code: string | null) {
-    const at = groups.findIndex((g) => g.id === activeGroupId);
-    const open = groups.some((g) => g.tabs.some((t) => t.path === task));
-    // Both tabs in one group would hide the task behind the code: move it out.
-    if (code && window.innerWidth >= 900 && groups[at]?.tabs.some((t) => t.path === task)) {
-      const other = groups[at + 1] ?? groups[at - 1];
-      dragSrc = { groupId: groups[at].id, path: task };
-      dropTarget = { groupId: (other ?? groups[at]).id, zone: other ? 'center' : 'right' };
-      dropIndex = null;
-      handleDrop(dropTarget.groupId);
-    }
-    if (code && window.innerWidth >= 900 && !open) {
-      const other = groups[at + 1] ?? groups[at - 1];
-      if (other) activeGroupId = other.id;
-      else { await openFileToSide(task, {}); await openFile(code, { pinned: true }); return; }
-    }
-    await openFile(task, { pinned: true });
-    if (code && window.innerWidth >= 900) await openFile(code, { pinned: true });
-  }
 
   async function openFileAtRef(repo: string, rel: string, sha: string, label: string) {
     const key = `gmd-show:${repo}:${sha}:${rel}`;
@@ -3664,7 +3642,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}
-            onOpenTask={openTaskBeside}
             onHome={openExercisesHome}
             onShow={() => { layout.showLeft = window.innerWidth >= 700; sideView = 'exercises'; }}
             treeProps={{ onReveal: () => { layout.showLeft = true; sideView = 'exercises'; }, rootInfo, onOpenWorkspace: openWorkspaceIn, onNewTerminal: newTerminalAt, onCompare: compareFiles, onFindInFolder: findInFolder }}

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Firestore, FieldValue } from '@google-cloud/firestore';
 import { authenticate } from './auth.mjs';
+import { roadmapRoutes, linksFor } from './roadmaps.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 5 * 1024 * 1024;
@@ -31,13 +32,18 @@ const SKILL_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // GMD_USERS is mounted from Secret Manager: { "<user>": "<scrypt hash>" }
 const USERS = JSON.parse(process.env.GMD_USERS || '{}');
+// Per-user cap on Firestore document writes per Pacific day (the free tier resets at midnight Pacific).
+const WRITE_CAP = Number(process.env.GMD_WRITE_CAP) || 5000;
+const USAGE_FLUSH_EVERY = 25;
+const USAGE_FLUSH_MS = 60 * 1000;
 
 const db = new Firestore();
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, headers = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 const bad = (message) => new HttpError(400, message);
@@ -266,7 +272,77 @@ function pathHost(value) {
   return value;
 }
 
+// ---------- daily write cap ----------
+
+// Counted in memory and flushed to users/{user}/usage/{day} as an increment every 25 writes,
+// every minute and on SIGTERM, so a restart forgets at most a handful and two revisions add up.
+// The check runs before a write request; a request that starts under the cap may finish over it.
+const usage = new Map(); // user -> Promise<{ day, stored, pending, flushedAt }>
+
+const pacificDay = (now = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+
+function secondsToPacificMidnight(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(now);
+  const get = (type) => Number(parts.find((p) => p.type === type).value);
+  return 86400 - (get('hour') * 3600 + get('minute') * 60 + get('second'));
+}
+
+const usageRef = (user, day) => userRef(user).collection('usage').doc(day);
+
+async function flushUsage(user, u) {
+  if (u.pending === 0) return;
+  const pending = u.pending;
+  u.pending = 0;
+  u.stored += pending;
+  u.flushedAt = Date.now();
+  await usageRef(user, u.day).set({ day: u.day, writes: FieldValue.increment(pending), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+}
+
+async function usageFor(user) {
+  const day = pacificDay();
+  const cached = usage.get(user);
+  if (cached) {
+    const u = await cached;
+    if (u.day === day) return u;
+    await flushUsage(user, u);
+  }
+  const loading = usageRef(user, day).get().then((snap) => ({
+    day, stored: snap.exists ? snap.get('writes') ?? 0 : 0, pending: 0, flushedAt: Date.now(),
+  }));
+  usage.set(user, loading);
+  return loading;
+}
+
+async function checkWriteCap(user) {
+  const u = await usageFor(user);
+  if (u.stored + u.pending >= WRITE_CAP) {
+    const wait = secondsToPacificMidnight();
+    throw new HttpError(429, `daily write cap of ${WRITE_CAP} reached; resets at midnight Pacific, in ${wait} s`, { 'retry-after': String(wait) });
+  }
+}
+
+async function charge(user, writes) {
+  if (!writes) return;
+  const u = await usageFor(user);
+  u.pending += writes;
+  if (u.pending >= USAGE_FLUSH_EVERY || Date.now() - u.flushedAt > USAGE_FLUSH_MS) await flushUsage(user, u);
+}
+
+async function getUsage(user) {
+  const u = await usageFor(user);
+  return { day: u.day, writes: u.stored + u.pending, cap: WRITE_CAP, resetsInSeconds: secondsToPacificMidnight() };
+}
+
+process.on('SIGTERM', async () => {
+  const all = await Promise.allSettled([...usage.entries()].map(async ([user, p]) => flushUsage(user, await p)));
+  for (const r of all) if (r.status === 'rejected') console.error('usage flush failed:', r.reason);
+  process.exit(0);
+});
+
 // ---------- routes ----------
+
+const handleRoadmaps = roadmapRoutes({ db, HttpError, readJson, send, userRef, charge });
 
 async function putSnapshot(user, host, body) {
   if (!body || typeof body !== 'object') throw bad('body must be an object');
@@ -295,6 +371,7 @@ async function putSnapshot(user, host, body) {
   const previous = await hostRef.get();
   if (previous.exists && previous.get('snapshotHash') === hostDoc.snapshotHash) {
     await hostRef.update({ lastSeenAt: FieldValue.serverTimestamp(), sentAt: hostDoc.sentAt });
+    await charge(user, 1);
     return { ok: true, upserted: 0, markedDeleted: 0, unchanged: true };
   }
 
@@ -316,6 +393,7 @@ async function putSnapshot(user, host, body) {
   }
   for (const snap of toMark) writer.update(snap.ref, { localDeleted: true });
   await writer.close();
+  await charge(user, 1 + toWrite.length + toMark.length);
   fleetCache.delete(user);
 
   return { ok: true, upserted: toWrite.length, markedDeleted: toMark.length };
@@ -404,6 +482,7 @@ async function putBlueprint(user, host, id, body) {
     blueprintHash: blueprint.hash, blueprintBytes: blueprint.bytes, blueprintFiles: blueprint.files.length,
   }, { merge: true });
   await batch.commit();
+  await charge(user, 2);
   fleetCache.delete(user);
   return { ok: true, bytes: blueprint.bytes, files: blueprint.files.length };
 }
@@ -419,28 +498,36 @@ async function deleteExercise(user, host, id) {
   const batch = db.batch();
   batch.delete(exerciseRef);
   batch.delete(user$.collection('blueprints').doc(key));
+  // Links to this exercise would point at nothing.
+  const links = await linksFor(userRef, user, { blueprint: key });
+  for (const link of links) batch.delete(link.ref);
   await batch.commit();
+  await charge(user, 2 + links.length);
   fleetCache.delete(user);
   return { ok: true };
 }
 
 async function deleteHost(user, host) {
   const user$ = userRef(user);
-  const [exercises, blueprints] = await Promise.all([
+  const [exercises, blueprints, links] = await Promise.all([
     user$.collection('exercises').where('host', '==', host).select().get(),
     user$.collection('blueprints').where('host', '==', host).select().get(),
+    linksFor(userRef, user, { host }),
   ]);
   const writer = db.bulkWriter();
   for (const snap of exercises.docs) writer.delete(snap.ref);
   for (const snap of blueprints.docs) writer.delete(snap.ref);
+  for (const snap of links) writer.delete(snap.ref);
   writer.delete(user$.collection('hosts').doc(host));
   await writer.close();
+  await charge(user, 1 + exercises.size + blueprints.size + links.length);
   fleetCache.delete(user);
-  return { ok: true, deletedExercises: exercises.size, deletedBlueprints: blueprints.size };
+  return { ok: true, deletedExercises: exercises.size, deletedBlueprints: blueprints.size, deletedLinks: links.length };
 }
 
 async function route(req, res) {
-  const { pathname } = new URL(req.url, 'http://localhost');
+  const url = new URL(req.url, 'http://localhost');
+  const { pathname } = url;
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
 
   if (req.method === 'GET' && pathname === '/v1/health') return send(res, 200, { ok: true, version: VERSION });
@@ -449,6 +536,9 @@ async function route(req, res) {
   if (!user) return send(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Basic realm="gmd-progress"' });
 
   if (parts[0] !== 'v1') throw new HttpError(404, 'not found');
+  if (req.method !== 'GET') await checkWriteCap(user);
+  if (req.method === 'GET' && parts.length === 2 && parts[1] === 'usage') return send(res, 200, await getUsage(user));
+  if (await handleRoadmaps(req, res, parts, url, user)) return;
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'fleet') return send(res, 200, await getFleet(user));
   if (req.method === 'GET' && parts.length === 4 && parts[1] === 'exercises') {
     return send(res, 200, await getExercise(user, pathHost(parts[2]), pathId(parts[3])));
@@ -477,7 +567,7 @@ async function route(req, res) {
 
 createServer((req, res) => {
   route(req, res).catch((err) => {
-    if (err instanceof HttpError) return send(res, err.status, { error: err.message });
+    if (err instanceof HttpError) return send(res, err.status, { error: err.message }, err.headers);
     console.error('unhandled error:', err); // stack stays in the logs, never in the reply
     send(res, 500, { error: 'internal error' });
   });

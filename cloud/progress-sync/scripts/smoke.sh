@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Does a deployed progress-sync service hold its API contract (lessons, blueprints, deletes)?
+# Does a deployed progress-sync service hold its API contract (lessons, blueprints, deletes, roadmaps, progress, links, usage)?
 #   SYNC_ENDPOINT=https://... SYNC_USERNAME=... SYNC_PASSWORD=... bash scripts/smoke.sh
-# Uses curl and coreutils only. Writes under a throwaway host smoke-<random> and deletes it at the
+# Uses curl and coreutils only. Writes under a throwaway host and roadmap smoke-<random> and deletes both at the
 # end, even on failure. Never prints the password. Exit 0 = every check passed.
 set -uo pipefail
 
 : "${SYNC_ENDPOINT:?set SYNC_ENDPOINT}" "${SYNC_USERNAME:?set SYNC_USERNAME}" "${SYNC_PASSWORD:?set SYNC_PASSWORD}"
 BASE="${SYNC_ENDPOINT%/}"
 HOST="smoke-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+RID="$HOST" # roadmap id; node ids start with "$RID."
 A=aaaaaaaaaaaaaaaa # new-client exercise: lesson, blueprint collection
 B=bbbbbbbbbbbbbbbb # old-client exercise: inline blueprint, no lesson
 MARK="smoke principle $HOST"
@@ -19,6 +20,10 @@ FAIL=0
 cleanup() {
   echo "--- cleanup: DELETE /v1/hosts/$HOST"
   curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE "$BASE/v1/hosts/$HOST"
+  echo
+  echo "--- cleanup: DELETE /v1/roadmaps/$RID and /v1/progress/$RID"
+  curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE "$BASE/v1/roadmaps/$RID"
+  curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE "$BASE/v1/progress/$RID"
   echo
   rm -rf "$WORK"
 }
@@ -154,6 +159,48 @@ CHUNK="$(head -c 61440 /dev/zero | tr '\0' a)"
 call PUT "/v1/blueprints/$HOST/$A" "$WORK/big.json"
 if [ "$CODE" = 400 ] || [ "$CODE" = 413 ]; then echo "PASS oversize-refused ($CODE)"; else echo "FAIL oversize-refused: got $CODE"; FAIL=1; fi
 
+# ---------- roadmaps, progress, links, check-ins, usage ----------
+
+roadmap() { # version title
+  printf '{"id":"%s","title":"%s","summary":"smoke","version":%s,"source":"agent","nodes":[{"id":"%s.m","title":"Milestone","kind":"milestone","order":1},{"id":"%s.m.a","title":"Topic A","kind":"topic","parent":"%s.m","order":1},{"id":"%s.m.b","title":"Topic B","kind":"topic","parent":"%s.m","order":2,"prereqs":["%s.m.a"]}]}' \
+    "$RID" "$2" "$1" "$RID" "$RID" "$RID" "$RID" "$RID" "$RID"
+}
+
+call PUT "/v1/roadmaps/$RID" "$(body "$(roadmap 0 'Smoke roadmap')")"
+check_code roadmap-create 200
+check_has roadmap-create-version '"version":1'
+check_has roadmap-node-count '"nodeCount":3'
+
+call GET "/v1/roadmaps/$RID"
+check_has roadmap-round-trip "\"id\":\"$RID.m.b\""
+
+call PUT "/v1/roadmaps/$RID" "$(body "$(roadmap 0 'stale')")"
+check_code roadmap-stale-409 409
+
+call PUT "/v1/roadmaps/$RID" "$(body "{\"id\":\"$RID\",\"title\":\"t\",\"version\":1,\"nodes\":[{\"id\":\"$RID.x\",\"title\":\"x\",\"kind\":\"topic\",\"order\":1,\"prereqs\":[\"$RID.nope\"]}]}")"
+check_code roadmap-unknown-prereq-400 400
+
+call GET "/v1/roadmaps"
+check_has roadmap-listed "\"id\":\"$RID\""
+
+call POST "/v1/progress/$RID" "$(body "{\"node\":\"$RID.m.a\",\"state\":\"done\",\"source\":\"manual\"}")"
+check_code progress-set 200
+call GET "/v1/progress/$RID"
+check_has progress-stored "\"$RID.m.a\""
+
+# the link points at B, which lives until the host delete, so that delete must cascade it
+call POST "/v1/links" "$(body "{\"nodes\":[\"$RID.m.a\"],\"host\":\"$HOST\",\"exId\":\"$B\",\"result\":\"pass\"}")"
+check_code link-post 200
+call GET "/v1/links?roadmap=$RID"
+check_has link-by-roadmap "\"exId\":\"$B\""
+
+call GET "/v1/checkins"
+check_code checkins-list 200
+
+call GET "/v1/usage"
+check_code usage 200
+check_has usage-shape '"resetsInSeconds"'
+
 # ---------- delete one exercise ----------
 
 call DELETE "/v1/exercises/$HOST/$A"
@@ -181,6 +228,12 @@ check_has blueprint-deleted-too "\"need\":[\"$A\"]"
 call DELETE "/v1/hosts/$HOST"
 check_code delete-host 200
 check_has host-delete-cascades-blueprints '"deletedBlueprints":1'
+check_has host-delete-cascades-links '"deletedLinks":1'
+
+call DELETE "/v1/roadmaps/$RID"
+check_code roadmap-delete 200
+call GET "/v1/roadmaps/$RID"
+check_code roadmap-gone 404
 
 # ---------- verdict (cleanup runs on exit) ----------
 

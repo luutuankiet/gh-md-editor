@@ -180,6 +180,8 @@ export function createProgressSync(deps) {
         clientPath: i.path,
         entry: i.exFile ? path.relative(i.path, i.exFile) : null,
         firstTry: i.firstTry === true,
+        byHand: i.byHand === true,
+        passes: Array.isArray(i.passes) ? i.passes : [],
       });
     }
     return out;
@@ -196,7 +198,7 @@ export function createProgressSync(deps) {
     let items;
     try {
       items = await snapshotItems();
-      const exercisesOut = items.map(({ clientPath, entry, firstTry, ...e }) => e);
+      const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => e);
       const body = { host: c.host, openUrl: c.openUrl, serverVersion: version, sentAt: new Date().toISOString(), exercises: exercisesOut };
       const reply = await call(c, 'PUT', `/v1/hosts/${encodeURIComponent(c.host)}/snapshot`, body);
       lastPush = { at: body.sentAt, ok: true, error: null, upserted: reply?.upserted ?? null, markedDeleted: reply?.markedDeleted ?? null };

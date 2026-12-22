@@ -14,6 +14,8 @@ const DIFFICULTIES = new Set(['intro', 'core', 'stretch']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TAG_RE = /^[a-z0-9-]{1,32}$/;
 const SKILL_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+const NODE_RE = /^[a-z0-9-]{1,40}(\.[a-z0-9-]{1,40}){1,7}$/;
+const nodeId = (s) => (typeof s === 'string' && s.length <= 160 && NODE_RE.test(s) ? s : undefined);
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -61,6 +63,11 @@ export function cleanLesson(raw) {
     minutes: Number.isInteger(raw.minutes) && raw.minutes >= 1 && raw.minutes <= 240 ? raw.minutes : undefined,
     tags: list(raw.tags, 8, (t) => (typeof t === 'string' && TAG_RE.test(t) ? t : undefined)),
     skills: list(raw.skills, 4, (s) => (typeof s === 'string' && s.length <= 200 && SKILL_RE.test(s) ? s : undefined)),
+    // Roadmap node ids this exercise counts toward, the ones it leans on, and
+    // the ideas it is the first to teach. Ids look like `roadmap.topic.leaf`.
+    nodes: list(raw.nodes, 8, nodeId),
+    buildsOn: list(raw.buildsOn, 8, nodeId),
+    introduces: list(raw.introduces, 8, nodeId),
   };
   for (const k of Object.keys(lesson)) if (lesson[k] === undefined) delete lesson[k];
   if (Object.keys(lesson).length === 0) return null;

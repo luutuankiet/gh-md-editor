@@ -69,6 +69,10 @@ export interface ExerciseEvidence {
   tries: number;
   at: string | null;       // last activity or pass, ISO
   lesson: RoadmapLesson | null;
+  passes?: string[];       // ISO time of every grader pass; a by-hand finish has none
+  byHand?: boolean;        // finished by hand, without a grader pass
+  firstTry?: boolean;      // the first grader run passed
+  assisted?: boolean;      // the learner asked the chat for help (nothing records it yet)
 }
 
 export const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;

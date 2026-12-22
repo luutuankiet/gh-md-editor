@@ -15,7 +15,7 @@
   // primary fills the button: at most one row per screen, the suggested one.
   // State shows as icon plus word; the verb is Start, Continue or Review.
   import type { Snippet } from 'svelte';
-  import { exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { STATE_LOOK as ST, exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import type { Difficulty } from '../../../lib/lesson';
   import { DIFFICULTY } from '../../../lib/lesson';
   import ArchivedExercises from '../ArchivedExercises.svelte';
@@ -27,13 +27,7 @@
     primary?: boolean; local?: boolean; oncontextmenu?: (e: MouseEvent) => void;
   } = $props();
 
-  type St = 'new' | 'progress' | 'done' | 'missing';
-  const ST: Record<St, { icon: string; word: string; verb: string }> = {
-    new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
-    progress: { icon: 'circle-large-filled', word: 'In progress', verb: 'Continue' },
-    done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
-    missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
-  };
+  type St = keyof typeof ST;
   const st = $derived<St>(item ? groupOf(item) : remote?.state === 'done' ? 'done' : remote?.state === 'attempted' ? 'progress' : 'new');
   const path = $derived(item?.path ?? remote?.path ?? '');
   const name = $derived(item?.name ?? remote?.name ?? '');

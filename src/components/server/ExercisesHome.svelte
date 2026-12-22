@@ -34,6 +34,9 @@
   import ExerciseRow from './learn/ExerciseRow.svelte';
   import ActivityHeatmap from './learn/ActivityHeatmap.svelte';
   import FocusReport from './learn/FocusReport.svelte';
+  import SearchResults from './learn/SearchResults.svelte';
+  import SearchStart from './learn/SearchStart.svelte';
+  import { search, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak } from '../../lib/activity.svelte';
   import { rm, loadToday, openRoadmap, openNode, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
@@ -50,12 +53,78 @@
 
   let root = $state<HTMLElement | null>(null);
   const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill map'], ['progress', 'Progress'], ['sync', 'Sync']];
+  let box = $state<HTMLInputElement | null>(null);
+  let topH = $state(0);
+  // Enter came before the answer to the words in the box: open its first row when it is there.
+  let enterWaits = $state(false);
+  // The empty box offers a start after a click or `/`, not when the page itself focused it.
+  let starting = $state(false);
+  function offerStart() {
+    starting = true;
+    if (!rm.today.data) void loadToday();
+  }
+  const firstHit = () => root?.querySelector<HTMLElement>('.hit');
+  $effect(() => {
+    if (!enterWaits || home.page !== 'search' || search.answered !== search.words.trim()) return;
+    enterWaits = false;
+    void tick().then(() => firstHit()?.click());
+  });
+  function typed() {
+    enterWaits = false;
+    places.search = 0;
+    typeWords(box!.value);
+    if (root) root.scrollTop = 0;
+  }
+  function searchKeys(e: KeyboardEvent) {
+    if ((home.page !== 'search' && !offer) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const inBox = e.target === box;
+    const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.hit') ?? [])];
+    const at = hits.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'Escape') {
+      if (!offer) { if (search.words) typeWords(''); else leaveSearch(); }
+      box?.focus();
+      starting = false;
+    } else if (e.key === 'ArrowDown' && (inBox || at >= 0)) hits[at + 1]?.focus();
+    else if (e.key === 'ArrowUp' && at >= 0) (hits[at - 1] ?? box)?.focus();
+    else if (e.key === 'Enter' && inBox && home.page === 'search' && search.words.trim()) enterWaits = true;
+    else return;
+    e.preventDefault();
+  }
+  // Runs before the page's own keys. A key meant for a field, a dialog or another pane passes.
+  function slash(e: KeyboardEvent) {
+    const t = e.target as Element;
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || (t !== document.body && !root?.contains(t))) return;
+    if (t.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    box?.focus();
+    box?.select();
+    offerStart();
+  }
+  function openHit(row: SearchRow, e: MouseEvent) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    search.opened = row.id;
+    search.touched = true;
+    const item = itemOf(row);
+    // Another workspace: the link itself opens the new tab.
+    if (item && !item.inWorkspace) return;
+    e.preventDefault();
+    if (row.open.type === 'exercise') { openFromHome(item?.path ?? row.open.path); return; }
+    // The page that mounts reads this address.
+    const hash = hashOfRow(row);
+    history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
+    places.roadmaps = 0;
+    home.page = pageOfHash(hash)!.page;
+    void focusPage();
+  }
   // Without sync there are no other hosts to group by.
   const group = $derived(home.group === 'host' && !fleet.enabled ? 'topic' : home.group);
 
   // Each page keeps its scroll place. A skill link scrolls to its own panel, so it starts from the top.
   $effect(() => {
-    const y = /[#&]skill=/.test(location.hash) ? 0 : places[home.page] ?? 0;
+    // Read first: an effect that skipped home.page would not run again on Back from a skill.
+    const place = places[home.page] ?? 0;
+    const y = /[#&]skill=/.test(location.hash) ? 0 : place;
     if (root) root.scrollTop = y;
     untrack(backToRow);
   });
@@ -81,12 +150,13 @@
     // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
       const to = pageOfHash(location.hash);
-      if (to) { home.page = to.page; if (to.group) home.group = to.group; }
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
     // Closing the home cleared its address; Back and a reload need it again.
-    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', `#view=${home.page}`);
+    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', home.page === 'search' ? hashOf(search.words) : `#view=${home.page}`);
+    window.addEventListener('keydown', slash, true);
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
     const leaving = (e: Event) => {
@@ -102,9 +172,9 @@
     void loadHome(folder).then(tick).then(() => {
       backToRow();
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
-      root.querySelector<HTMLElement>('.nextup .go, input[type=search], h1')?.focus({ preventScroll: true });
+      (home.page === 'search' ? box : root.querySelector<HTMLElement>('.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
     });
-    return () => { window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
+    return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
   });
 
   const counts = $derived.by(() => {
@@ -187,6 +257,9 @@
   // "Do this next": the Today panel's first suggestion.
   const next = $derived(rm.today.data?.suggested[0] ?? null);
   const nextExercise = $derived(next ? exercisesOfNode(next.id).find((i) => i.state !== 'done' || next.why.startsWith('review')) : undefined);
+  const recent = $derived(home.items.filter((i) => i.lastActivity && groupOf(i) !== 'missing' && i !== nextExercise)
+    .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, 3));
+  const offer = $derived(starting && (home.page !== 'search' || !search.words) && !!(next || recent.length));
   const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
   async function openStep(s: TodaySuggestion) {
     await openRoadmap(s.roadmap);
@@ -383,16 +456,23 @@
   </li>
 {/snippet}
 
-<div class="home" bind:this={root} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="home" bind:this={root} style:--menu-h={topH ? `${topH}px` : undefined} onkeydown={searchKeys} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
+  <div class="top" bind:offsetHeight={topH}>
   <nav aria-label="Learning pages">
     {#each PAGES as [page, label] (page)}
       <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
     {/each}
   </nav>
+  <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
+    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={offerStart} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
+    {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
+  </div>
+  </div>
   <main class:wide={home.page === 'roadmaps' || home.page === 'skills' || (home.page === 'exercises' && group === 'host')}>
     <header>
-      <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1]}</h1>
-      <button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>
+      <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search'}</h1>
+      {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
     </header>
 
     {#if home.error && (home.page === 'today' || home.page === 'exercises' || home.page === 'progress')}
@@ -406,6 +486,7 @@
     {/if}
     <div class="sr" aria-live="polite">{said}</div>
 
+    {#if home.page === 'search'}<SearchResults onOpen={openHit} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
       {#if rm.today.data}
@@ -556,7 +637,10 @@
     position: relative; height: 100%; overflow: auto; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.5; color-scheme: dark; container-type: inline-size;
   }
   /* Above the row menus and the graph card, below the narrow roadmap drawer. */
-  nav { position: sticky; top: 0; z-index: 6; display: flex; gap: 4px; align-items: stretch; box-sizing: border-box; height: var(--menu-h); padding: 0 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .top { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; padding: 0 24px; gap: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav { display: flex; flex: 1 1 auto; gap: 4px; align-items: stretch; height: 39px; background: var(--bg); }
+  .find { position: relative; flex: 0 1 270px; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 8px; }
+  .find input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 0 12px; }
   nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
   nav .quiet { margin-left: auto; font-size: 12px; } nav button:focus-visible { outline-offset: -2px; }
@@ -593,6 +677,6 @@
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @container (max-width: 640px) { .meter { display: none; } nav { padding: 0 8px; gap: 0; } nav button { padding: 0 7px; } }
+  @container (max-width: 640px) { .meter { display: none; } .top { padding: 0 8px; } nav { gap: 0; } nav button { padding: 0 7px; } .find { flex: 1 1 270px; padding: 0 0 6px; } }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); }
 </style>

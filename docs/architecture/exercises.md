@@ -187,6 +187,7 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 
 | page | address | what it shows |
 |---|---|---|
+| Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Roadmaps | `#view=roadmaps`, `#roadmap=<id>&node=<id>` | the roadmap list, or one roadmap ([roadmaps](roadmaps.md)) |
@@ -259,6 +260,40 @@ in `/api/activity` equals `dir` in the exercises list (`path` in that list is th
 the page opens files with, which is not always the full path). When no listed exercise matches the day, the reader stays on
 Progress and a line says why: nothing practised on this host that day, or the exercises are
 no longer in the list.
+
+### The search page
+
+The box in the menu searches exercises, roadmap topics and skills from every page of the
+home. `/` focuses it, also on an open roadmap, unless the reader is in a field, an editor or
+a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows in
+`src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
+beside it, and the box and its keys in `ExercisesHome.svelte`.
+
+- Typing replaces the address and adds no history entry, so one Back leaves the search. The
+  answer stays in memory: Back from a result shows the same rows, unfolded groups, scroll and
+  focus, and only refreshes the states and prerequisites on the rows.
+- Every question takes a number. An answer to an older one is dropped.
+- Keyword rows (`/api/learner-search`) never wait for the meaning rows
+  (`/api/learner-search/meaning`), which arrive later in their own group, normally below.
+  While the server builds its index the page asks every 3 s.
+- The state of the meaning search is one line of fixed height above all rows, always there, so
+  its text can change without moving a row.
+- On a weak match (`exactMatch: false`) the meaning group goes above the keyword rows, but
+  only within 1.5 s of them (`LEAD_WITHIN`) and if the reader has not begun. `askMeaning` decides this once, when the answer arrives.
+  A key, a click, the wheel, a pointer movement, the focus in the results or an opened row
+  counts as begun; a pointer that only rests on the rows does not. Otherwise the group goes
+  below and nothing on screen moves. The lower of the two leaves out what the upper shows.
+- Search again and Try again keep unfolded groups. A space after the words asks nothing.
+- A click in the empty box, or `/`, opens a list with "Do this next" and up to three recent
+  exercises. It lies over the page and closes when typing starts or the focus leaves. The page
+  focusing the box on load does not open it. Escape closes it before it does anything else.
+- A row starts with its state, drawn from `STATE_LOOK` like the rest of the home. Under it,
+  "Do first" names open prerequisites and "Ready" says none is left. A skipped one counts as
+  done, and a finished row has no such line.
+- Rows are links, not a listbox. Arrows move the focus, Enter in the box opens the first row,
+  Escape clears the words and a second Escape returns to the page before. If typing made
+  the entry (`history.state.gmdSearch` names the page before) that is a Back, not a new entry.
+- Item text is only ever drawn as text; matches are marked by splitting the string.
 
 ## Archived copies, restore and forget
 

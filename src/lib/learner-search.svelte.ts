@@ -1,0 +1,202 @@
+// The home's search page (#view=search&q=<words>): keyword results first, then
+// results by meaning in their own group. The state lives here, so Back finds the
+// words, the rows and what was unfolded without asking the server again.
+
+import { home, goPage, type HomeExercise, type HomeGroup, type HomePage } from './exercises-home.svelte';
+import { linkOfNode } from './leads-to.svelte';
+
+export type SearchKind = 'exercise' | 'roadmap' | 'milestone' | 'roadmap-topic' | 'skill';
+export type SearchWhy = {
+  field?: string; how?: 'exact' | 'prefix' | 'typo' | 'alias' | 'meaning'; words?: string[]; matched?: string[]; snippet?: string;
+  via?: { id: string; kind: SearchKind; title: string; relation: string; forward: boolean };
+};
+type SearchItem = {
+  id: string; kind: SearchKind; title: string; state: string | null;
+  open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
+};
+export type SearchRow = SearchItem & { place: string; needs?: SearchItem[]; why: SearchWhy };
+type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[] };
+type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
+
+export const search = $state<{
+  words: string;
+  // The words the rows below answer; null before the first answer.
+  answered: string | null; found: Keyword | null; error: string | null;
+  meaning: (Meaning & { none: boolean }) | null;
+  // Rows by meaning stand above the keyword rows. Set once per answer, never after the reader acted.
+  lead: boolean; touched: boolean;
+  unfolded: Record<string, boolean>;
+  // The row last opened from here takes the focus again on Back.
+  opened: string | null;
+}>({ words: '', answered: null, found: null, error: null, meaning: null, lead: false, touched: false, unfolded: {}, opened: null });
+
+// The first row is the best match and stands alone above these.
+const GROUPS: [string, string, SearchKind[]][] = [
+  ['exercise', 'Exercises', ['exercise']],
+  ['roadmap', 'Roadmap topics', ['roadmap', 'milestone', 'roadmap-topic']],
+  ['skill', 'Skills', ['skill']],
+];
+const SHOWN = 3;
+export const groupsOf = (results: SearchRow[]) => GROUPS
+  .map(([key, label, kinds]) => ({ key, label, rows: results.slice(1).filter((r) => kinds.includes(r.kind)) }))
+  .filter((g) => g.rows.length);
+// The keyword rows on screen: an item that leads by meaning is not repeated below.
+export function keywordRows(): SearchRow[] {
+  const rows = search.found?.results ?? [];
+  if (!search.lead) return rows;
+  const above = new Set(search.meaning?.results.map((r) => r.id));
+  return rows.filter((r) => !above.has(r.id));
+}
+// The address of a roadmap, a topic or a skill.
+export function hashOfRow({ open }: SearchRow): string {
+  if (open.type === 'exercise') return '';
+  if (open.type === 'roadmap') return `#roadmap=${encodeURIComponent(open.roadmap)}`;
+  const link = linkOfNode(open.node);
+  return link.kind === 'skill' ? `#skill=${encodeURIComponent(link.id)}` : `#roadmap=${encodeURIComponent(open.roadmap)}&node=${encodeURIComponent(open.node)}`;
+}
+// The home's own entry for an exercise row, once the list has loaded.
+export function itemOf({ open }: Pick<SearchRow, 'open'>): HomeExercise | undefined {
+  return open.type === 'exercise' ? home.items.find((i) => i.path === open.path || i.dir === open.path) : undefined;
+}
+
+const KEYWORD_WAIT = 120;
+const MEANING_WAIT = 400;
+const BUILDING_WAIT = 3000;
+// Rows by meaning may lead only this soon after the keyword rows; later, a reader would see rows move.
+const LEAD_WITHIN = 1500;
+let rowsCame = 0;
+
+// Every new question takes a number; an answer to an older one is dropped.
+let asked = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let stop: AbortController | undefined;
+let from: { page: HomePage; group: HomeGroup } = { page: 'today', group: 'topic' };
+
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+const problem = (e: unknown) => String((e as Error)?.message ?? e);
+export const hashOf = (words: string) => `#view=search${words ? `&q=${encodeURIComponent(words)}` : ''}`;
+const wordsOfHash = (hash: string) => new URLSearchParams(hash.slice(1)).get('q') ?? '';
+
+export function typeWords(words: string) {
+  if (home.page !== 'search') {
+    if (!words) return;
+    from = { page: home.page, group: home.group };
+    goPage('search');
+    // Escape can then go back over this entry instead of adding one.
+    history.replaceState({ gmdSearch: from.page }, '');
+    // Rows of an earlier search are not an answer to these words.
+    Object.assign(search, { words: '', answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
+  }
+  // A space at the end asks nothing new, so the rows stay.
+  const same = home.page === 'search' && words.trim() !== '' && words.trim() === search.words.trim();
+  search.words = words;
+  // Typing stays in one history entry, so one Back leaves the search.
+  history.replaceState(history.state, '', `${location.pathname}${location.search}${hashOf(words)}`);
+  if (!same) ask(KEYWORD_WAIT);
+}
+
+// The address changed under the page: Back, Forward, a link or a reload.
+export function followAddress() {
+  const words = wordsOfHash(location.hash);
+  if (words === search.words && search.answered === words.trim()) {
+    if (search.found) void freshenStates(words.trim());
+    if (search.meaning?.state === 'building') askMeaningAgain();
+    return;
+  }
+  search.words = words;
+  ask(0);
+}
+
+// Back shows the rows as they were; only what the learner did since may change on them.
+async function freshenStates(words: string) {
+  const mine = asked;
+  const now = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`).catch(() => null);
+  if (!now || mine !== asked) return;
+  const fresh = new Map(now.results.map((r) => [r.id, r]));
+  for (const row of [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])]) {
+    const to = fresh.get(row.id);
+    if (to) { row.state = to.state; row.needs = to.needs; }
+  }
+}
+
+export function leaveSearch() {
+  if (history.state?.gmdSearch) {
+    // Set now, because Back is not immediate and a second Escape must not go back twice.
+    home.page = history.state.gmdSearch;
+    history.back();
+    return;
+  }
+  goPage(from.page, from.page === 'exercises' ? from.group : undefined);
+}
+
+function ask(wait: number) {
+  const mine = ++asked;
+  clearTimeout(timer);
+  stop?.abort();
+  stop = new AbortController();
+  const { signal } = stop;
+  const words = search.words.trim();
+  if (!words) {
+    Object.assign(search, { answered: null, found: null, error: null, meaning: null, lead: false, unfolded: {}, opened: null });
+    return;
+  }
+  timer = setTimeout(async () => {
+    try {
+      const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`, signal);
+      if (mine !== asked) return;
+      rowsCame = performance.now();
+      Object.assign(search, { found, error: null, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
+    } catch (e) {
+      if (mine !== asked) return;
+      Object.assign(search, { found: null, error: problem(e), meaning: null, lead: false, ...keep(words) });
+    }
+    timer = setTimeout(() => void askMeaning(mine, words, signal), Math.max(0, MEANING_WAIT - wait));
+  }, wait);
+}
+
+// Try again and Search again ask the same words, so the groups stay unfolded.
+const keep = (words: string) => ({ answered: words, unfolded: words === search.answered ? search.unfolded : {} });
+
+// The reader has begun: a key, a click, the wheel or a pointer movement since the rows came,
+// or the focus on them. A pointer that only rests there was left while typing.
+const begun = () => search.touched || home.page !== 'search' || !!document.querySelector('.results:focus-within');
+
+async function askMeaning(mine: number, words: string, signal: AbortSignal) {
+  let answer: Meaning;
+  try {
+    answer = await get<Meaning>(`/api/learner-search/meaning?q=${encodeURIComponent(words)}`, signal);
+  } catch (e) {
+    answer = { state: 'unavailable', reason: problem(e), results: [] };
+  }
+  if (mine !== asked) return;
+  // Weak keyword rows give way to rows by meaning, but only soon and before the reader has begun.
+  // After that the new rows go below, so nothing moves and Enter opens the same row.
+  search.lead = !!search.found?.results.length && !search.found.exactMatch && answer.results.length > 0 && answer.state === 'ready'
+    && performance.now() - rowsCame <= LEAD_WITHIN && !begun();
+  // Below, a row already in view above is not repeated. Decided once, so nothing moves later.
+  const above = new Set(search.lead ? [] : [
+    search.found?.results[0]?.id,
+    ...groupsOf(search.found?.results ?? []).flatMap((g) => (search.unfolded[g.key] ? g.rows : g.rows.slice(0, SHOWN)).map((r) => r.id)),
+  ]);
+  search.meaning = { ...answer, none: !answer.results.length, results: answer.results.filter((r) => !above.has(r.id)) };
+  if (answer.state === 'building' && home.page === 'search') timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
+}
+
+export function retry() {
+  ask(0);
+}
+
+function askMeaningAgain() {
+  clearTimeout(timer);
+  stop ??= new AbortController();
+  void askMeaning(asked, search.words.trim(), stop.signal);
+}
+export function retryMeaning() {
+  search.meaning = null;
+  askMeaningAgain();
+}

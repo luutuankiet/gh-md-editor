@@ -47,7 +47,7 @@ export const home = $state<{
   page: 'today', group: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
+export type HomePage = 'search' | 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
 export type HomeGroup = 'topic' | 'state' | 'host';
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
@@ -71,7 +71,7 @@ export function openFromHome(path: string) {
   // Reached by its tab from an open exercise, the home already has the entry before this one.
   if (history.state?.gmdExercise) history.replaceState({ gmdExercise: path }, '');
   else {
-    history.replaceState({ gmdHome: home.page }, '');
+    history.replaceState({ ...history.state, gmdHome: home.page }, '');
     history.pushState({ gmdExercise: path }, '');
   }
   askOpen(path);
@@ -91,6 +91,7 @@ export function followHistory(showHome: () => void) {
 
 // The page an address names, or null when it names none.
 export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup } | null {
+  if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
   if (/[#&]skill=/.test(hash)) return { page: 'skills' };
   if (/[#&]roadmap=/.test(hash)) return { page: 'roadmaps' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
@@ -183,6 +184,13 @@ export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
   batches(items.map(({ path, token }) => ({ path, token })), (some) =>
     call<{ results: DeleteResult[] }>('/api/exercises/delete', { items: some, onlyDone }).then((r) => r.results));
 
+// How a state looks on every page: the icon, the word and the action it offers.
+export const STATE_LOOK = {
+  new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
+  progress: { icon: 'circle-large-filled', word: 'In progress', verb: 'Continue' },
+  done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
+  missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
+} as const;
 export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing' =>
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';
 

@@ -9,6 +9,8 @@
 // Data: a live server on this host (registry), else the sync service, else the
 // local roadmap folder. Exercises near the scope come from lesson cards under
 // the working folder (a server's root when one runs). Exit 3: no learner data.
+// Offline (sync service or local folder) there are no grader passes: cards
+// count as new exercises, and the header says so.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -16,7 +18,8 @@ import { listServers } from './daemon.mjs';
 import { cleanLesson } from './exercise-lesson.mjs';
 import { fillRoadmap, nearNodes, localStore, cloudStore, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 
-const CHARS_PER_TOKEN = 4;
+// Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
+const CHARS_PER_TOKEN = 3.6;
 const CAPS = { suggest: 4, gaps: 4, near: 10, ids: 12 };
 const GLYPH = { done: '+', learning: '~', new: '.', skip: '-', claimed: '?' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
@@ -175,6 +178,8 @@ function render(data, cards, args) {
   const head = [
     `BRIEF ${new Date().toISOString().slice(0, 10)} scope=${scope} roadmaps=${items.map((i) => i.roadmap.id).join(',') || 'none'} src=${data.src} budget=${args.budget}`,
     `glyphs: + done ~ learning . new - skip ? claimed | r=readiness`,
+    // Grader passes live only in a running server's exercise state.
+    ...(data.src === 'server' ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
     aim ? `aim: ${aim.difficulty} (first-try ${Math.round((aim.firstTry ?? 0) * 100)}% over last ${aim.recent})` : 'aim: core (no graded exercises yet)',
   ];
   const sections = [

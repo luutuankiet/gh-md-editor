@@ -62,9 +62,12 @@ Singular and plural always find each other, reported as `how: prefix`.
 | `displayTitle`, `summary` | on exercises, what the exercise home shows; `title` stays the folder name |
 | `why.snippet` | one line without markdown; a match in code says only "Found in the starter code" |
 
-`exerciseTitle()` in `server/exercise-prompt.mjs` makes the readable title. The
-home still has its own copy, `titleOf()` in `src/lib/exercises-home.svelte.ts`:
-change both together.
+`exerciseTitle()` in `server/exercise-prompt.mjs` is the only rule for the readable
+title. `src/lib/exercises-home.svelte.ts` re-exports it as `titleOf`, so the home
+and the search always agree.
+
+How the page shows these fields is in
+[the search page](exercises.md#the-search-page).
 
 ## Meaning search
 

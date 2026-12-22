@@ -283,13 +283,27 @@ beside it, and the box and its keys in `ExercisesHome.svelte`.
   A key, a click, the wheel, a pointer movement, the focus in the results or an opened row
   counts as begun; a pointer that only rests on the rows does not. Otherwise the group goes
   below and nothing on screen moves. The lower of the two leaves out what the upper shows.
+- The first keyword row stands alone as the best match. The rest follow in groups, in the
+  server's `groupOrder`, three rows each until "Show all". Rows marked `weaker` are in no
+  group: they wait behind one "Show weaker matches (N)" button at the end of the keyword rows.
+- "Next: <title> (<state>)" under the best match is the server's `next`. It is hidden when the
+  best match on screen is not the server's first row, which can happen when meaning rows lead.
+- When the server cut the list (`total` is over the rows it sent), the status read to screen
+  readers says "Showing the closest N", N being the keyword rows sent. It is not visible text.
+- A 403 means `exercises.enabled` is off: the page says "Search is switched off." with the
+  server's reason, has no Try again, and does not ask for meaning rows. With the setting off,
+  opening `?view=exercises` gives the plain editor and no reason, because the home never opens.
 - Search again and Try again keep unfolded groups. A space after the words asks nothing.
 - A click in the empty box, or `/`, opens a list with "Do this next" and up to three recent
   exercises. It lies over the page and closes when typing starts or the focus leaves. The page
   focusing the box on load does not open it. Escape closes it before it does anything else.
-- A row starts with its state, drawn from `STATE_LOOK` like the rest of the home. Under it,
-  "Do first" names open prerequisites and "Ready" says none is left. A skipped one counts as
-  done, and a finished row has no such line.
+- A row starts with its state, drawn from `STATE_LOOK` like the rest of the home. The home's
+  own list wins over the state in the answer, so an exercise whose folder is gone says
+  "Missing". An exercise row shows the readable title (the folder name is its tooltip) and its
+  summary; other kinds show their title.
+- The last line, "Do first", names up to three open prerequisites with their states, and
+  "Ready: prerequisites done" says none is left. A skipped one counts as done. A row that is
+  itself done or skipped, or has no prerequisites, has no such line.
 - Rows are links, not a listbox. Arrows move the focus, Enter in the box opens the first row,
   Escape clears the words and a second Escape returns to the page before. If typing made
   the entry (`history.state.gmdSearch` names the page before) that is a Back, not a new entry.

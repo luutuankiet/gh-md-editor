@@ -7,6 +7,8 @@ export type Lesson = {
   principle?: string; pattern?: string;
   origin?: { project?: string; repo?: string; client?: string; createdAt?: string; story?: string };
   prerequisites?: string[]; difficulty?: Difficulty; minutes?: number; tags?: string[]; skills?: string[];
+  // Roadmap node ids: counted toward, built on, first taught here.
+  nodes?: string[]; buildsOn?: string[]; introduces?: string[];
 };
 
 export const DIFFICULTY: Record<Difficulty, string> = {
@@ -18,6 +20,11 @@ export const DIFFICULTY: Record<Difficulty, string> = {
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const texts = (v: unknown): string[] | undefined => {
   const out = Array.isArray(v) ? v.map(text).filter((s): s is string => !!s) : [];
+  return out.length ? out : undefined;
+};
+const NODE_RE = /^[a-z0-9-]{1,40}(\.[a-z0-9-]{1,40}){1,7}$/;
+const nodeIds = (v: unknown): string[] | undefined => {
+  const out = Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string' && s.length <= 160 && NODE_RE.test(s)))].slice(0, 8) : [];
   return out.length ? out : undefined;
 };
 
@@ -35,6 +42,7 @@ export function asLesson(v: unknown): Lesson | null {
     principle: text(o.principle), pattern: text(o.pattern),
     origin: Object.values(origin).some(Boolean) ? origin : undefined,
     prerequisites: texts(o.prerequisites), tags: texts(o.tags), skills: texts(o.skills),
+    nodes: nodeIds(o.nodes), buildsOn: nodeIds(o.buildsOn), introduces: nodeIds(o.introduces),
     difficulty: typeof o.difficulty === 'string' && o.difficulty in DIFFICULTY ? (o.difficulty as Difficulty) : undefined,
     minutes: typeof o.minutes === 'number' && Number.isFinite(o.minutes) && o.minutes > 0 ? Math.round(o.minutes) : undefined,
   };

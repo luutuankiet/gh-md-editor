@@ -462,29 +462,15 @@ export function createRoadmaps(deps) {
     return { store: probed.get(key) === 'ok' ? cloud : local(), host: c.host };
   }
 
-  // This host's exercises as evidence: key, state, tries, last activity and
-  // the lesson card, with `nodes` read from lesson.json (the cleaned card
-  // keeps `skills` only).
+  // This host's exercises as evidence: key, state, tries, last activity, the
+  // cleaned lesson card (which keeps `nodes`), and the grader passes.
   async function localEvidence(host) {
     const items = await snapshotItems().catch(() => []);
-    const out = [];
-    for (const i of items) {
-      const lesson = i.lesson ? { ...i.lesson } : null;
-      const nodes = await lessonNodes(i.path);
-      const merged = nodes.length ? { ...(lesson ?? {}), nodes } : lesson;
-      out.push({
-        key: `${host}~${i.id}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: merged,
-        finishedDates: i.finishedDates ?? [],
-      });
-    }
-    return out;
-  }
-
-  async function lessonNodes(exAbs) {
-    try {
-      const raw = JSON.parse(await fs.readFile(path.join(exAbs, '.grade', 'lesson.json'), 'utf8'));
-      return Array.isArray(raw?.nodes) ? raw.nodes.filter((n) => typeof n === 'string' && ID_RE.test(n)).slice(0, 8) : [];
-    } catch { return []; }
+    return items.map((i) => ({
+      key: `${host}~${i.id}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
+      finishedDates: i.finishedDates ?? [],
+      passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
+    }));
   }
 
   async function viewOf(store, host, roadmap, checkin) {

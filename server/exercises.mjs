@@ -125,9 +125,11 @@ function winOf(attempts) {
   const at = attempts.findIndex((a) => a.event === 'manual-complete' || a.verdict === 'pass');
   const graded = (rows) => rows.filter((a) => a.event === 'graded').length;
   const tries = graded(attempts);
-  if (at === -1) return { doneAt: null, tries, firstTry: false, byHand: false };
+  // Grader passes only: a manual complete is never evidence of skill.
+  const passes = attempts.filter((a) => a.verdict === 'pass' && a.event === 'graded' && typeof a.ts === 'string').map((a) => a.ts);
+  if (at === -1) return { doneAt: null, tries, firstTry: false, byHand: false, passes };
   const byHand = !attempts.some((a) => a.verdict === 'pass' && a.event !== 'manual-complete');
-  return { doneAt: attempts[at].ts ?? null, tries, byHand, firstTry: attempts[at].verdict === 'pass' && attempts[at].event === 'graded' && graded(attempts.slice(0, at)) === 0 };
+  return { doneAt: attempts[at].ts ?? null, tries, byHand, passes, firstTry: attempts[at].verdict === 'pass' && attempts[at].event === 'graded' && graded(attempts.slice(0, at)) === 0 };
 }
 
 // Whether the grading command exists. It is looked up, never run.

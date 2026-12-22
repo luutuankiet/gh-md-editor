@@ -182,8 +182,8 @@
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>
-    {#if onHome}<button type="button" class="xbar-btn" title="All exercises on this server" aria-label="Open exercises home" onclick={onHome}>⌂</button>{/if}
-    <button type="button" class="xbar-btn" title="Refresh" onclick={() => void refresh(true)}>↻</button>
+    {#if onHome}<button type="button" class="xbar-btn" title="All exercises on this server" aria-label="Open exercises home" onclick={onHome}><i class="codicon codicon-home" aria-hidden="true"></i></button>{/if}
+    <button type="button" class="xbar-btn" title="Refresh" aria-label="Refresh exercises" onclick={() => void refresh(true)}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
   <ul class="xlist">
     {#each topics as t (t.path)}

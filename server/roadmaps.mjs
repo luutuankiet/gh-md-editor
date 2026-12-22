@@ -769,8 +769,8 @@ export function createRoadmaps(deps) {
     return { node: nodeId, exercises: links };
   }
 
-  // Link one exercise to nodes. A pass on a node with no other open linked
-  // exercise moves it to done, source exercise, unless it is already done.
+  // Link one exercise to nodes. A link only associates; it never changes
+  // progress (passes count through the learner view's evidence rules).
   async function apiLink({ store, host: ownHost }, body) {
     const nodes = Array.isArray(body?.nodes) ? body.nodes : typeof body?.node === 'string' ? [body.node] : [];
     need(nodes.length > 0 && nodes.length <= 20 && nodes.every((n) => typeof n === 'string' && ID_RE.test(n)), 'nodes must be 1 to 20 node ids');

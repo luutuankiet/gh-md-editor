@@ -26,7 +26,7 @@
     saveError = null;
     try {
       const c = t?.checkin;
-      await saveCheckin(t?.date ?? today(), { energy, minutesPlanned: minutes, minutesDone: c?.minutesDone ?? 0, note: c?.note ?? '', plan: c?.plan ?? [] });
+      await saveCheckin(t?.date ?? today(), { energy, minutesPlanned: minutes, minutesDone: c?.minutesDone ?? 0, note: c?.note ?? '', plan: c?.plan ?? [], ...(c?.summary ? { summary: c.summary } : {}) });
       editing = false;
       await loadToday();
     } catch (e) {

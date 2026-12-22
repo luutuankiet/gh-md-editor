@@ -170,4 +170,4 @@ ids are checked for format only; there is no skill map to look them up in.
   `skillMapRoadmap()`, and the sync service owns it in cloud mode.
 - In cloud mode the streak sees at most 400 days of check-ins (one page).
 - The cloud accepts a check-in with `energy` null; the local route requires 1 to 5.
-- No page uses these routes yet; agents, the brief CLI and the future home tab are the callers.
+- The Roadmaps view on the exercises home tab (`src/components/server/roadmaps/`) calls these routes; agents and the brief CLI call them too.

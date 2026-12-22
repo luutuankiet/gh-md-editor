@@ -2462,13 +2462,18 @@ function git(args, cwd, input, env) {
       if (e.syscall?.startsWith('spawn')) return resolve(failed(e));
       return reject(e);
     }
+    // Out of file handles, node gives a child with no streams and emits the
+    // error later. Unheard, that error would stop the server.
+    if (!p.stdout) return p.on('error', (e) => resolve(failed(e)));
     const out = [];
     const err = [];
     let over = false;
+    let exited = null; // the timer that ends the wait for a hook's leftovers
     const collect = (stream, into) => {
       let size = 0;
       stream.on('data', (d) => {
         size += d.length;
+        exited?.refresh();
         if (size > GIT_MAX) { over = true; p.kill(); } else into.push(d);
       });
     };
@@ -2478,10 +2483,17 @@ function git(args, cwd, input, env) {
     res?.once('close', stop);
     const done = (r) => { res?.off('close', stop); resolve(r); };
     p.on('error', (e) => done(failed(e)));
-    p.on('close', (code) => {
+    const finish = (code) => {
+      clearTimeout(exited);
       if (over) return done({ ...failed({ code: 'ENOBUFS' }), over });
       done({ code: code ?? -1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() });
-    });
+    };
+    p.on('close', finish);
+    // A hook may start a program that keeps running and holds git's output open,
+    // so 'close' would not come until that program ends. git itself is done.
+    if (args[0] === 'commit' || args[0] === 'checkout') {
+      p.on('exit', (code) => { exited = setTimeout(finish, 1000, code); });
+    }
     // git may exit without reading its input; its exit code says why.
     p.stdin.on('error', () => {});
     p.stdin.end(input);
@@ -2543,6 +2555,7 @@ async function gitRun(args, cwd, timeoutMs = 120_000) {
     const p = spawn('git', ['--no-pager', ...args], {
       cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32',
     });
+    if (!p.stdout) return p.on('error', (e) => resolve({ code: -1, out: '', err: String(e.message ?? e) })); // see git()
     let out = '';
     let err = '';
     let timedOut = false;
@@ -3852,7 +3865,7 @@ async function apiGitAction(req, res) {
   }
   const abs = resolveSafe(body.repo ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
-  // Sync and pull queue only their pull (below); the rest of them is a read or a push.
+  // These queue only their pull and the reads that choose the branch (below).
   if (['fetch', 'pull', 'push', 'sync'].includes(body.op)) return gitAction(res, body, abs);
   return gitExclusive(abs, () => gitAction(res, body, abs));
 }
@@ -3995,10 +4008,17 @@ async function gitAction(res, body, abs) {
     case 'pull':
     case 'push':
     case 'sync': {
-      const head = await git(['symbolic-ref', '--short', '-q', 'HEAD'], abs);
-      const branch = head.code === 0 ? head.out.trim() : '';
+      // Read in turn: a checkout still running is about to change the branch.
+      const { branch, hasUpstream, pulled, ahead } = await gitExclusive(abs, async () => {
+        const head = await git(['symbolic-ref', '--short', '-q', 'HEAD'], abs);
+        const branch = head.code === 0 ? head.out.trim() : '';
+        const hasUpstream = !!branch && (await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs)).code === 0;
+        if (!hasUpstream || body.op === 'push') return { branch, hasUpstream };
+        const pulled = await gitRun(['pull'], abs);
+        const ahead = pulled.code === 0 && body.op === 'sync' ? await git(['rev-list', '--count', '@{u}..HEAD'], abs) : null;
+        return { branch, hasUpstream, pulled, ahead };
+      });
       if (!branch) return sendJson(res, 400, { error: 'HEAD is detached; check out a branch first' });
-      const hasUpstream = (await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], abs)).code === 0;
       const push = async () => {
         if (hasUpstream) return gitRun(['push'], abs);
         // A branch nobody has pushed yet. With exactly one remote there is only
@@ -4022,11 +4042,9 @@ async function gitAction(res, body, abs) {
       if (!hasUpstream && body.op === 'pull') return sendJson(res, 400, { error: `${branch} has no upstream to pull from` });
       // Sync is pull then push, the order VS Code uses: the push only goes out
       // once the branch holds everything the remote already has.
-      if (hasUpstream) {
-        const r = await gitExclusive(abs, () => gitRun(['pull'], abs));
-        if (r.code !== 0) return sendJson(res, 400, { error: gitError(r) });
+      if (pulled) {
+        if (pulled.code !== 0) return sendJson(res, 400, { error: gitError(pulled) });
         if (body.op === 'pull') return sendJson(res, 200, { ok: true });
-        const ahead = await git(['rev-list', '--count', '@{u}..HEAD'], abs);
         if (ahead.code === 0 && ahead.out.trim() === '0') return sendJson(res, 200, { ok: true });
       }
       const r = await push();

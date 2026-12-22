@@ -14,6 +14,7 @@ import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSION } from './daemon.mjs';
 import { createProgressSync } from './progress-sync.mjs';
+import { createRoadmaps } from './roadmaps.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -1596,6 +1597,7 @@ const server = http.createServer(async (req, res) => {
     // A change to an exercise reaches the cloud once the answer is sent, so a grading counts.
     if (req.method === 'POST' && url.pathname.startsWith('/api/exercises/')) res.once('finish', () => progressSync.changed());
     if (url.pathname.startsWith('/api/sync/') && (await progressSync.route(req, res, url))) return;
+    if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
     if (url.pathname === '/api/exercises/reopen' && req.method === 'POST') return await apiExerciseReopen(req, res);
@@ -4464,6 +4466,7 @@ const progressSync = createProgressSync({
   version: VERSION,
   broadcastEvent,
 });
+const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
 
 async function readExerciseBody(req, res) {
   // Grading starts a program, so it must not answer while the feature is off,

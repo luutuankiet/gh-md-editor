@@ -169,6 +169,7 @@ function createSpace(file) {
     if (!missing.length) return { state: 'ready' };
     if (failure && failure.key === conf.apiKey && Date.now() < failure.until) return { state: 'unavailable', reason: failure.reason };
     failure = null;
+    if (conf.build === false) return { state: 'off', reason: 'its index needs a running server' };
     build ??= run(conf, missing, new Set(wanted.map(([h]) => h)))
       .catch((e) => { failure = { key: conf.apiKey, reason: e instanceof EmbedError ? e.message : 'the vectors could not be saved', until: Date.now() + RETRY_AFTER_FAILURE_MS }; })
       .finally(() => { build = null; });

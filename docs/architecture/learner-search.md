@@ -7,7 +7,7 @@ verified: 2026-12-22
 # Learner search (server side)
 
 One search over exercises, roadmap topics and skills, answered by two GET routes.
-Both take only `q` (cut at 300 characters) and answer 403 while
+Both take `q` (cut at 300 characters) and an optional `kind`, and answer 403 while
 `exercises.enabled` is off.
 
 | | `/api/learner-search` | `/api/learner-search/meaning` |
@@ -26,6 +26,8 @@ They are separate so that a slow or broken service cannot delay keyword results.
 | `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved roadmap copy, cleaning text before it is sent, the meaning cut-off |
 | `server/learner-search-rank.mjs` | keyword ranking and `ALIAS_GROUPS`; pure functions, no files, no network |
 | `server/learner-search-embed.mjs` | the embeddings client, retries, the vector cache, the per-model table `MODELS` |
+| `server/learner-search-text.mjs` | the short text form for agents: joining both answers, the size budget |
+| `runSearch()` in `server/learner-cli.mjs` | `gh-md-editor search` |
 | `roadmapSource()` in `server/roadmaps.mjs` | loads roadmaps with each node's state, and says whether that load calls the sync service |
 | `server/index.mjs` | mounts the routes, holds the setting defaults |
 
@@ -74,6 +76,24 @@ key changes.
 
 The service's own error text is never shown or logged, because it can repeat the
 key. `reason` is always one of our own sentences.
+
+## Search for agents
+
+`gh-md-editor search <words> [--kind a,b] [--limit N] [--budget N] [--json]` prints
+one line per hit: kind, state, then an exercise's path, or a title, its place and
+an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`,
+`milestone`, `roadmap` and `skill`. A folder called `search` is served with
+`gh-md-editor ./search`.
+
+- **Same ranking:** it asks a running server's two routes. With none, it runs the
+  same modules over the working folder; meaning search then uses saved vectors
+  only and never sends the items.
+- **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
+  defaults to 10, and the text says how many hits were left out.
+- **Waiting:** meaning hits get 1.5 s, roadmaps still loading get 3 s.
+- **Exit codes:** 0 with or without hits, 2 bad usage, 3 `exercises.enabled` off.
+
+`GET /api/learner-search?q=&format=text[&kind=&limit=&budget=]` answers the same text.
 
 ## The vector cache
 

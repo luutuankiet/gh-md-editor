@@ -21,7 +21,7 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `src/lib/roadmap-fill.ts` | the learner view: `aliasIndex`, `nodesOfLesson`, `evidenceByNode`, `treeOrder`, `fillRoadmap`, `nearNodes`, `streak` |
 | `server/roadmaps.mjs` | the routes, both stores, and a JS twin of the validator and of every function in `roadmap-fill.ts` |
 | `server/index.mjs` | imports `createRoadmaps`, mounts its `route()` on the `/api/(roadmaps|nodes|links|checkins|today|learner)` prefix, passes the config home as a getter |
-| `server/learner-cli.mjs` | `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
+| `server/learner-cli.mjs` | `gh-md-editor search` ([learner search](learner-search.md)) and `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
 | `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
 | `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `practicePrompt(topic)`, `reviewPrompt()`, `ASKS`; plain JS with no imports, shared by the page, the brief route and the CLI |
 | `server/package.json` | lists `roadmaps.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |

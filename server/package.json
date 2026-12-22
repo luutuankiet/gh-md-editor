@@ -22,6 +22,7 @@
     "learner-search.mjs",
     "learner-search-embed.mjs",
     "learner-search-rank.mjs",
+    "learner-search-text.mjs",
     "skill-map.json",
     "activity.mjs",
     "exercise-prompt.mjs",

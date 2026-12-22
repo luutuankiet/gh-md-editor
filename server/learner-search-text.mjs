@@ -1,0 +1,92 @@
+// Learner search as a few short lines for a coding agent: `gh-md-editor search`
+// and GET /api/learner-search?format=text. Ranking is learner-search.mjs's; this
+// file only joins its two answers, words first, and keeps them under a budget.
+// chars / 3.6, the ratio `brief --budget` uses.
+const CHARS_PER_TOKEN = 3.6;
+const MEANING_WAIT_MS = 1_500;
+const ROADMAPS_WAIT_MS = 3_000;
+const MEANING_ROWS = 3; // lines kept for meaning hits when word hits fill the rest
+const MAX_TITLE = 70;
+const KINDS = { exercise: 'exercise', roadmap: 'roadmap', milestone: 'milestone', topic: 'roadmap-topic', skill: 'skill' };
+const LABELS = Object.fromEntries(Object.entries(KINDS).map(([label, kind]) => [kind, label]));
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const oneLine = (text, max) => {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
+};
+
+export function cleanSearchArgs(raw) {
+  const positive = (value, fallback) => (Number(value) >= 1 ? Math.floor(Number(value)) : fallback);
+  const names = String(raw.kind ?? '').split(',').map((k) => k.trim()).filter(Boolean);
+  const wrong = names.find((k) => !Object.hasOwn(KINDS, k));
+  if (wrong) throw new Error(`unknown kind ${oneLine(wrong, 30)}; use ${Object.keys(KINDS).join(', ')}`);
+  return { kinds: names.map((k) => KINDS[k]), limit: positive(raw.limit, 10), budget: positive(raw.budget, 300) };
+}
+
+// The two answers. Meaning hits get a short head start limit, never the 4 s the
+// service is allowed; roadmaps still loading from the sync service get a retry.
+export async function askBoth(askKeyword, askMeaning) {
+  const late = sleep(MEANING_WAIT_MS).then(() => ({ state: 'unavailable', reason: `no answer in ${MEANING_WAIT_MS / 1000} s`, results: [] }));
+  const failed = () => ({ state: 'unavailable', reason: 'the request failed', results: [] });
+  const words = async () => {
+    const until = Date.now() + ROADMAPS_WAIT_MS;
+    let answer = await askKeyword();
+    while (answer.missing.includes('roadmaps') && Date.now() < until) {
+      await sleep(250);
+      answer = await askKeyword();
+    }
+    return answer;
+  };
+  const [keyword, meaning] = await Promise.all([words(), Promise.race([Promise.resolve().then(askMeaning).catch(failed), late])]);
+  return { keyword, meaning };
+}
+
+function rowOf(hit) {
+  const { open, why } = hit;
+  const state = hit.state ? ` ${hit.state}` : '';
+  // The path already spells an exercise's topic and title.
+  const what = open.type === 'exercise'
+    ? [open.path, open.entry].filter(Boolean).join('/')
+    : `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) ${open.node ?? open.roadmap}`;
+  const needs = hit.needs.filter((n) => !['done', 'skip'].includes(n.state));
+  const named = needs.slice(0, 3).map((n) => `${n.open.node ?? oneLine(n.title, MAX_TITLE)} ${n.state}`);
+  if (needs.length > 3) named.push(`+${needs.length - 3} more`);
+  const linked = why.via ? ` | linked to ${oneLine(why.via.title, MAX_TITLE)}` : '';
+  return `${LABELS[hit.kind]}${state} ${what}${linked}${named.length ? ` | needs ${named.join(', ')}` : ''}`;
+}
+
+function meaningNote({ state, reason, done, total }) {
+  if (state === 'ready') return '';
+  if (state === 'building') return `meaning search: indexing ${done}/${total}`;
+  return state === 'off' && /endpoint|enabled/.test(reason) ? 'meaning search: off' : `meaning search: ${state}, ${reason}`;
+}
+
+export function renderSearch({ keyword, meaning }, { limit, budget }, root = '') {
+  const query = oneLine(keyword.query, 60);
+  const wordHits = keyword.results;
+  const render = (words, close) => {
+    const total = new Set([...wordHits, ...meaning.results].map((r) => r.id)).size;
+    const left = total - words.length - close.length;
+    const first = !wordHits.length ? `no word match for "${query}"`
+      : `"${query}": ${keyword.exactMatch ? 'best first' : 'weak, no item has every word; closest first'}`;
+    return [
+      root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
+      ...words.map(rowOf),
+      ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
+      ...(left > 0 ? [`${left}${wordHits.length >= 30 ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),
+      ...(keyword.missing.length ? [`could not search: ${keyword.missing.join(', ')}`] : []),
+      ...(keyword.stale.length ? [`from a saved copy: ${keyword.stale.join(', ')}`] : []),
+      meaningNote(meaning),
+    ].filter(Boolean).join('\n');
+  };
+  const pick = (n) => {
+    const extra = meaning.results.filter((r) => !wordHits.slice(0, n).some((w) => w.id === r.id)).length;
+    const words = wordHits.slice(0, n - Math.min(MEANING_ROWS, extra, n - 1));
+    const close = meaning.results.filter((r) => !words.some((w) => w.id === r.id)).slice(0, n - words.length);
+    return render(words, close);
+  };
+  let n = limit;
+  while (n > 1 && pick(n).length / CHARS_PER_TOKEN > budget) n--;
+  return pick(n);
+}

@@ -21,6 +21,7 @@ import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
+import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
 const CHARS_PER_TOKEN = 3.6;
@@ -457,4 +458,69 @@ export async function runBrief(argv) {
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
   console.log(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);
   return 0;
+}
+
+// ---------- gh-md-editor search ----------
+
+const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--limit N] [--budget N] [--json]';
+
+// A running server's two answers, else null. 403 is final: every server on this
+// host reads the same settings.
+async function searchServer(query, args) {
+  for (const e of listServers()) {
+    const params = new URLSearchParams({ q: query, kind: args.kind ?? '', ...(e.auth && { token: e.auth }) });
+    const get = async (route) => {
+      const res = await fetch(`http://127.0.0.1:${e.port}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
+      const body = await res.json();
+      if (!res.ok) throw Object.assign(new Error(body.error), { status: res.status });
+      return body;
+    };
+    try {
+      return { root: e.root, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
+    } catch (err) {
+      if (err.status === 403) throw err;
+    }
+  }
+  return null;
+}
+
+// No server: the same modules in this process, over the working folder.
+async function searchHere(query, args) {
+  const settings = await readSettings();
+  if (!settings['exercises.enabled']) throw Object.assign(new Error(`exercises.enabled is off: set it to true in ${path.join(configHome(), 'settings.json')}`), { status: 403 });
+  const [{ createExercises }, { createProgressSync }, { createRoadmaps }, { createLearnerSearch }] = await Promise.all([
+    import('./exercises.mjs'), import('./progress-sync.mjs'), import('./roadmaps.mjs'), import('./learner-search.mjs'),
+  ]);
+  const root = process.cwd();
+  const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
+  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside };
+  const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });
+  const { roadmapSource } = createRoadmaps({ ...deps, snapshotItems });
+  const cacheHome = () => process.env.GH_MD_EDITOR_HOME || path.join(process.env.HOME || '', '.cache', 'gh-md-editor');
+  const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, buildVectors: false });
+  return { root, ...(await askBoth(() => search.keyword(query, args.kinds), () => search.meaning(query, settings, args.kinds))) };
+}
+
+// Exit 0 with or without hits, 2 for bad usage, 3 when the feature is off.
+export async function runSearch(argv) {
+  const raw = {};
+  const words = [];
+  let args;
+  try {
+    for (let i = 0; i < argv.length; i++) {
+      if (!argv[i].startsWith('--')) { words.push(argv[i]); continue; }
+      const key = argv[i].slice(2);
+      if (!['kind', 'limit', 'budget', 'json'].includes(key)) throw new Error(`unknown flag ${argv[i]}`);
+      raw[key] = key === 'json' ? true : (argv[++i] ?? '');
+    }
+    if (!words.join('').trim()) throw new Error(SEARCH_USAGE);
+    args = { ...cleanSearchArgs(raw), kind: raw.kind };
+  } catch (e) { console.error(e.message); return 2; }
+  const query = words.join(' ').trim().slice(0, 300);
+  try {
+    const answer = await searchServer(query, args) ?? await searchHere(query, args);
+    const cut = ({ results, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
+    console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root));
+    return 0;
+  } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
 }

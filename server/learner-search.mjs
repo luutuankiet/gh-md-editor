@@ -1,5 +1,6 @@
 // Learner search: one search over exercises, roadmap topics and skills.
 //   GET /api/learner-search?q=          keyword results, never waits on a network
+//        &format=text[&kind=&limit=&budget=]  both as short text for an agent
 //   GET /api/learner-search/meaning?q=  results by meaning; empty q starts the index
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import { readmeOf } from './activity.mjs';
 import { ALIAS_GROUPS, buildIndex, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
 import { createEmbedder, endpointProblem, modelProfile } from './learner-search-embed.mjs';
+import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 const REUSE_MS = 2_000;
 const REFRESH_MS = 60_000;
@@ -136,7 +138,7 @@ function whyKeyword({ item, words, matched, reason, via }) {
 
 // deps: root, cacheHome(), settings, offReason, sendJson, snapshotItems
 // (progress-sync) and roadmapSource() from roadmaps.mjs.
-export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource }) {
+export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, buildVectors = true }) {
   const folder = () => path.join(cacheHome(), 'learner-search');
   const embedder = createEmbedder(folder);
   const copies = new Map(); // sync account → { views, at, stale, loading }
@@ -202,13 +204,13 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     return current.promise;
   }
 
-  async function keyword(query) {
+  async function keyword(query, kinds = []) {
     const { index, missing, stale } = await data();
-    const ranked = query ? rank(index, query) : [];
+    const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
     return { query, results: ranked.slice(0, KEYWORD_LIMIT).map((row) => shown(row.item, whyKeyword(row))), exactMatch: hasFullMatch(ranked, query), missing, stale };
   }
 
-  async function meaning(query, s) {
+  async function meaning(query, s, kinds = []) {
     const model = String(s['learnerSearch.model'] || 'gemini-embedding-2').trim();
     const profile = modelProfile(model);
     const size = Number(s['learnerSearch.dimensions'] || NaN);
@@ -219,6 +221,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       dimensions: Number.isInteger(size) && size > 0 ? size : profile.dimensions,
       format: profile.format,
       batch: profile.batch,
+      build: buildVectors,
       apiKey: String(s['learnerSearch.apiKey'] ?? '').trim(),
     };
     const none = (status) => ({ query, ...status, results: [] });
@@ -243,7 +246,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     const spread = Math.sqrt(scores.reduce((sum, n) => sum + (n - mean) ** 2, 0) / (scores.length || 1));
     const standOut = scores.length < STAND_OUT_FROM ? MIN_SCORE : Math.max(MIN_SCORE, mean + STAND_OUT * spread);
     const least = Number.isFinite(cutOff) ? cutOff : profile.minScore ?? standOut;
-    const results = docs.map(({ item }, i) => ({ item, score: scores[i] })).filter((r) => r.score >= least)
+    const results = docs.map(({ item }, i) => ({ item, score: scores[i] })).filter((r) => r.score >= least && (!kinds.length || kinds.includes(r.item.kind)))
       .sort((a, b) => b.score - a.score).slice(0, MEANING_LIMIT)
       .map(({ item, score }) => shown(item, { how: 'meaning', score: Math.round(score * 1000) / 1000 }));
     return { query, ...status, results };
@@ -255,7 +258,16 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       const s = await settings();
       if (!s['exercises.enabled']) return sendJson(res, 403, { error: offReason(s, 'exercises.enabled') }), true;
       const query = (url.searchParams.get('q') ?? '').trim().slice(0, MAX_QUERY);
-      sendJson(res, 200, await (url.pathname.endsWith('/meaning') ? meaning(query, s) : keyword(query)));
+      const kind = url.searchParams.get('kind');
+      let args;
+      try { args = cleanSearchArgs({ kind, limit: url.searchParams.get('limit'), budget: url.searchParams.get('budget') }); }
+      catch (e) { return sendJson(res, 400, { error: e.message }), true; }
+      if (url.searchParams.get('format') === 'text' && !url.pathname.endsWith('/meaning')) {
+        const text = renderSearch(await askBoth(() => keyword(query, args.kinds), () => meaning(query, s, args.kinds)), args, root);
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(text), true;
+      }
+      sendJson(res, 200, await (url.pathname.endsWith('/meaning') ? meaning(query, s, args.kinds) : keyword(query, args.kinds)));
     } catch (e) {
       console.error(`[learner-search] ${e?.message ?? e}`);
       sendJson(res, 500, { error: 'learner search failed; the server log says why' });
@@ -263,5 +275,5 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     return true;
   }
 
-  return { route };
+  return { route, keyword, meaning };
 }

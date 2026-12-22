@@ -67,7 +67,7 @@
   {#if w.via}{(RELATION[w.via.relation] ?? ['Linked to', 'Linked from'])[w.via.forward ? 0 : 1]}: {w.via.title}
   {:else if w.how === 'meaning'}Related by meaning
   {:else}
-    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title'}: {@render marked(w.snippet, w)}{:else if w.how === 'exact' || w.how === 'prefix'} matches{/if}
+    {#if w.how === 'typo'}Similar spelling in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else if w.how === 'alias'}Another name for it in {(FIELD[w.field ?? ''] ?? 'text').toLowerCase()}{:else}{FIELD[w.field ?? ''] ?? 'Text'}{/if}{#if w.snippet && w.field !== 'title'}: {@render marked(w.snippet, w)}{:else if w.how === 'exact' || w.how === 'prefix'}{' matches'}{/if}
   {/if}
 {/snippet}
 

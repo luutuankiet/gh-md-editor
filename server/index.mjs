@@ -142,8 +142,9 @@ try {
 if (!rgBin && onPath('rg')) rgBin = 'rg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { accessSync, existsSync, constants as fsConstants, createReadStream, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { accessSync, existsSync, constants as fsConstants, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
+import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -445,6 +446,40 @@ async function apiBrowse(res, params) {
   sendJson(res, 200, { path: abs, parent: parent === abs ? null : parent, sep: path.sep, entries: out });
 }
 
+const FILE_CHUNK = 256 * 1024;
+
+// The first `size` bytes of an open file, one chunk in memory at a time.
+async function* fileChunks(fh, size) {
+  for (let at = 0; at < size;) {
+    const buf = Buffer.allocUnsafe(Math.min(FILE_CHUNK, size - at));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+    if (!bytesRead) return; // the file shrank
+    at += bytesRead;
+    yield buf.subarray(0, bytesRead);
+  }
+}
+
+// Send an open file as the body. The caller owns the handle. A file that shrank
+// cannot fill its content-length, so the connection is cut: the client sees a
+// failed download instead of waiting for bytes that never come.
+async function sendFileBody(res, fh, size) {
+  const body = async function* () {
+    let sent = 0;
+    for await (const chunk of fileChunks(fh, size)) { sent += chunk.length; yield chunk; }
+    if (sent < size) throw new Error('file shrank while it was being sent');
+  };
+  await pipeline(body, res).catch(() => { res.destroy(); });
+}
+
+// The same JSON sendJson would write for {content, mtimeMs, size}, in pieces.
+async function* fileJson(fh, st) {
+  const decoder = new StringDecoder('utf8');
+  const escaped = (s) => JSON.stringify(s).slice(1, -1);
+  yield '{"content":"';
+  for await (const chunk of fileChunks(fh, st.size)) yield escaped(decoder.write(chunk));
+  yield `${escaped(decoder.end())}","mtimeMs":${st.mtimeMs},"size":${st.size}}`;
+}
+
 async function apiFileGet(res, params) {
   const abs = resolveSafe(params.get('path'));
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
@@ -456,6 +491,18 @@ async function apiFileGet(res, params) {
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
   if (st.size > MAX_FILE) return sendJson(res, 413, { error: `file too large (${st.size} bytes, cap ${MAX_FILE})`, size: st.size });
+  if (st.size > FILE_CHUNK) {
+    const fh = await fs.open(abs, 'r');
+    try {
+      const head = Buffer.alloc(8192);
+      await fh.read(head, 0, head.length, 0);
+      if (looksBinary(head)) return sendJson(res, 200, { binary: true, size: st.size, mtimeMs: st.mtimeMs });
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      await pipeline(fileJson(fh, st), res).catch(() => { res.destroy(); });
+    } finally { await fh.close(); }
+    return;
+  }
+  // Read whole: small, and a /proc file reports size 0 but has content.
   const buf = await fs.readFile(abs);
   if (looksBinary(buf)) return sendJson(res, 200, { binary: true, size: st.size, mtimeMs: st.mtimeMs });
   sendJson(res, 200, { content: buf.toString('utf8'), mtimeMs: st.mtimeMs, size: st.size });
@@ -476,24 +523,20 @@ async function apiFileStream(res, params) {
     return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
-  const head = Buffer.alloc(Math.min(st.size, 8192));
   const fh = await fs.open(abs, 'r');
-  try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
-  if (looksBinary(head)) return sendJson(res, 415, { error: 'binary file', binary: true, size: st.size });
-  res.writeHead(200, {
-    'content-type': 'text/plain; charset=utf-8',
-    'content-length': String(st.size),
-    'x-content-type-options': 'nosniff',
-    'x-mtime-ms': String(st.mtimeMs),
-    'cache-control': 'no-store',
-  });
-  await new Promise((resolve) => {
-    const s = createReadStream(abs, { highWaterMark: 1 << 20 });
-    s.on('error', () => { res.destroy(); resolve(); });
-    res.on('close', () => { s.destroy(); resolve(); });
-    s.on('end', resolve);
-    s.pipe(res);
-  });
+  try {
+    const head = Buffer.alloc(Math.min(st.size, 8192));
+    await fh.read(head, 0, head.length, 0);
+    if (looksBinary(head)) return sendJson(res, 415, { error: 'binary file', binary: true, size: st.size });
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-length': String(st.size),
+      'x-content-type-options': 'nosniff',
+      'x-mtime-ms': String(st.mtimeMs),
+      'cache-control': 'no-store',
+    });
+    await sendFileBody(res, fh, st.size);
+  } finally { await fh.close(); }
 }
 
 // Raw bytes with their real content type, so an <img> or <iframe> can show a
@@ -528,6 +571,7 @@ async function apiRaw(req, res, params) {
     return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
   }
   if (!st.isFile()) return sendJson(res, 400, { error: 'not a file' });
+  const fh = req.method === 'HEAD' ? null : await fs.open(abs, 'r');
   res.writeHead(200, {
     'content-type': type,
     'content-length': String(st.size),
@@ -538,13 +582,8 @@ async function apiRaw(req, res, params) {
     // re-rendered file from ever being answered out of the browser cache.
     'cache-control': 'no-store',
   });
-  if (req.method === 'HEAD') return res.end();
-  await new Promise((resolve) => {
-    const s = createReadStream(abs);
-    s.on('error', () => { res.destroy(); resolve(); });
-    s.on('end', resolve);
-    s.pipe(res);
-  });
+  if (!fh) return res.end();
+  try { await sendFileBody(res, fh, st.size); } finally { await fh.close(); }
 }
 
 // Copy-as-context: walk a file or directory and wrap every text file in
@@ -855,18 +894,14 @@ async function apiDownload(res, params) {
   // Zipping a lone file would only make the user unpack it again.
   if (targets.length === 1 && targets[0].st.isFile()) {
     const { abs, st, name } = targets[0];
+    const fh = await fs.open(abs, 'r');
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
       'content-length': String(st.size),
       'content-disposition': contentDisposition(name),
       'cache-control': 'no-store',
     });
-    await new Promise((resolve) => {
-      const s = createReadStream(abs);
-      s.on('error', () => { res.destroy(); resolve(); });
-      s.on('end', resolve);
-      s.pipe(res);
-    });
+    try { await sendFileBody(res, fh, st.size); } finally { await fh.close(); }
     return;
   }
 

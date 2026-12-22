@@ -2447,7 +2447,8 @@ function git(args, cwd, input, env) {
   const res = gitReader.getStore();
   if (res?.destroyed) return Promise.resolve({ code: -1, out: '', err: 'client disconnected' });
   // status and diff take index.lock just to save refreshed file times. Running
-  // beside a stage or commit, that would make the write fail.
+  // beside a stage or commit, that would make the write fail. gitStatus lifts
+  // this when no write is waiting.
   const noLock = args[0] === 'status' || args[0] === 'diff' ? { GIT_OPTIONAL_LOCKS: '0' } : null;
   return new Promise((resolve, reject) => {
     const failed = (e) => ({ code: -1, out: '', err: e.code === 'ENOENT' ? 'git not found on PATH' : `spawnSync git ${e.code}` });
@@ -2490,10 +2491,11 @@ function git(args, cwd, input, env) {
 // Writes to one repository run one at a time, in the order they arrived, since
 // two at once would collide on index.lock. Reads do not queue. The key is the
 // common git dir, so linked worktrees and subfolders share one queue. Fetch and
-// push stay out: they never touch the index and can take minutes.
+// push stay out: they never touch the index and can take minutes. With
+// `ifBusy`, a call that would have to wait runs that instead, at once.
 const gitQueues = new Map(); // git dir → the last write queued
 let gitKeyTurn = Promise.resolve();
-async function gitExclusive(abs, fn) {
+async function gitExclusive(abs, fn, ifBusy) {
   // Looked up in turn as well, or a slow lookup would let a later write pass.
   const lookup = gitKeyTurn.then(async () => {
     const r = await git(['rev-parse', '--git-common-dir'], abs);
@@ -2501,6 +2503,7 @@ async function gitExclusive(abs, fn) {
     return fs.realpath(key).catch(() => key);
   });
   const started = lookup.then((key) => {
+    if (ifBusy && gitQueues.has(key)) return { run: ifBusy() };
     const run = (gitQueues.get(key) ?? Promise.resolve()).then(fn);
     const settled = run.then(() => {}, () => {});
     gitQueues.set(key, settled);
@@ -2509,6 +2512,15 @@ async function gitExclusive(abs, fn) {
   });
   gitKeyTurn = started.then(() => {}, () => {});
   return (await started).run;
+}
+
+// Status takes a turn in the queue when it is free, so git can save the file
+// times it refreshed. Unsaved, every later status reads each touched file again.
+// Behind a write it must not wait (a pull can hold the queue for two minutes),
+// so then it runs beside it and saves nothing.
+function gitStatus(abs) {
+  const status = (env) => git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs, undefined, env);
+  return gitExclusive(abs, () => status({ GIT_OPTIONAL_LOCKS: process.env.GIT_OPTIONAL_LOCKS ?? '1' }), () => status());
 }
 
 // Git commands that may wait on something other than the disk: the network
@@ -3459,7 +3471,7 @@ async function apiGitRepos(res, params) {
   const describe = async (abs, extra) => {
     listed.add(abs);
     const rel = toClientPath(abs);
-    const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs);
+    const st = await gitStatus(abs);
     if (st.code !== 0 && !st.out) {
       // Every row carries the same fields whether or not git would answer, so
       // a client can read `branch` or `changes` off any of them without first
@@ -3575,7 +3587,7 @@ async function apiGitStatus(res, params) {
   const repoRel = params.get('repo') ?? '.';
   const abs = resolveSafe(repoRel);
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
-  const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--branch'], abs);
+  const st = await gitStatus(abs);
   if (st.code !== 0 && !st.out) return sendJson(res, 400, { error: st.err || 'not a git repository' });
   const s = parseStatus(st.out);
 

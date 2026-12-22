@@ -1,7 +1,7 @@
 ---
 title: Tab lifecycle and per-tab view state
 covers: why state kept in a tab component disappears when you switch tabs, and where to put it instead
-verified: 2026-11-07
+verified: 2026-12-22
 ---
 
 # Tab lifecycle and per-tab view state
@@ -12,7 +12,7 @@ verified: 2026-11-07
 does so inside a keyed block:
 
 ```svelte
-{#key g.activePath}        <!-- App-server.svelte:2275 -->
+{#key g.activePath}        <!-- App-server.svelte:3761 -->
 ```
 
 Keying on the active path means switching tabs **unmounts the component and builds
@@ -25,7 +25,7 @@ not in the component.**
 
 ## What the store is
 
-A per-tab override map, roughly 160 lines.
+A per-tab override map, roughly 220 lines.
 
 | property | value |
 |---|---|
@@ -34,7 +34,7 @@ A per-tab override map, roughly 160 lines.
 | eviction | LRU, 300 entries |
 | writes | debounced 300 ms |
 | cross-tab | synced via the `storage` event |
-| init | `initTabViewState(folder)` at `App-server.svelte:70` |
+| init | `initTabViewState(folder)` at `App-server.svelte:113` |
 
 Fields: `wrap`, `diffView`, `lang` (a picked language; absent means Auto Detect),
 `autoLang` (the last detected language), `anchor` (a `{line, off}` document position),
@@ -54,8 +54,8 @@ question, not a defect.
 Surviving a tab *switch* and surviving a browser *reload* are two different
 mechanisms, and this is where the trap is:
 
-- `sessionSnapshot()` — `App-server.svelte:920`
-- `restoreSession()` — `App-server.svelte:974`
+- `sessionSnapshot()` — `App-server.svelte:1487`
+- `restoreSession()` — `App-server.svelte:1596`
 
 They are **two hand-maintained field lists that must agree**. Adding a tab `kind`
 means editing both, or the tab vanishes silently on reload. See
@@ -67,6 +67,20 @@ reload happens.
 
 Tab path keys double as view-state keys: `gmd-graph:<repo>`, `gmd-merge:<repo>:<path>`,
 `gmd-diff:...`, `gmd-cmp:...`.
+
+## Closing the active tab returns to the last one used
+
+Each group keeps `mru`, its tab paths in the order they were last active
+(`App-server.svelte:1379`). One `$effect` appends whatever `g.activePath` becomes
+(`App-server.svelte:1389`), so every way of activating a tab counts without
+touching the many places that assign it. When the active tab goes, by close,
+drag to another group or file deletion, `successorTab()` (`App-server.svelte:1404`)
+picks the newest `mru` entry still open, and only falls back to the tab now at
+the closed one's slot when there is none. This matches VS Code's
+`workbench.editor.focusRecentEditorAfterClose`. Closing a non-active tab never
+moves focus. The list is per group, saved in the session snapshot and filtered
+to open tabs on restore, so it survives a reload. There is no Ctrl+Tab cycling
+to keep in step: the browser owns those keys.
 
 ## Restoring is harder than saving, and always retries
 

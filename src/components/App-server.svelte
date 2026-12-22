@@ -563,6 +563,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           t.name = next.split('/').pop() ?? t.name;
         }
         if (g.activePath) g.activePath = remap(g.activePath);
+        if (g.mru) g.mru = g.mru.map(remap);
       }
       recentFiles = recentFiles.map((r) => ({ ...r, path: remap(r.path) }));
       localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles));
@@ -1371,10 +1372,46 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     size: number;
     tabs: Tab[];
     activePath: string | null;
+    // Tab paths in the order they were last active, most recent last. Closing
+    // the active tab returns to the newest entry still open, as VS Code does
+    // with workbench.editor.focusRecentEditorAfterClose, rather than to the
+    // tab beside it on the strip.
+    mru?: string[];
   }
   let nextGroupId = 2;
   let groups = $state<Group[]>([{ id: 1, size: 1, tabs: [], activePath: null }]);
   let activeGroupId = $state(1);
+
+  // Recorded from activePath itself rather than at each of the many places
+  // that set it (click, keyboard, quick open, Go to Definition, restore, drag),
+  // so no way of activating a tab can forget to count. The list is only read
+  // and written under untrack: this effect re-runs on activePath alone.
+  const MRU_CAP = 50;
+  $effect(() => {
+    for (const g of groups) {
+      const p = g.activePath;
+      if (!p) continue;
+      untrack(() => {
+        const m = g.mru ?? [];
+        if (m[m.length - 1] === p) return;
+        g.mru = [...m.filter((x) => x !== p), p].slice(-MRU_CAP);
+      });
+    }
+  });
+
+  // The tab to show once the active one has gone from g.tabs: the most recently
+  // active tab still open, else the tab now at the closed one's old slot.
+  function successorTab(g: Group, closed: string, idx: number): string | null {
+    const m = g.mru ?? [];
+    for (let i = m.length - 1; i >= 0; i--) {
+      const p = m[i];
+      if (p !== closed && g.tabs.some((t) => t.path === p)) return p;
+    }
+    return g.tabs[Math.min(idx, g.tabs.length - 1)]?.path ?? null;
+  }
+  function renameInMru(oldPath: string, newPath: string) {
+    for (const g of groups) if (g.mru?.includes(oldPath)) g.mru = g.mru.map((p) => (p === oldPath ? newPath : p));
+  }
 
   let activeGroup = $derived(groups.find((g) => g.id === activeGroupId) ?? groups[0]);
   // Path relative to the anchored workspace folder, for messages.
@@ -1457,6 +1494,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         id: g.id,
         size: g.size,
         activePath: g.activePath,
+        mru: g.mru?.filter((p) => g.tabs.some((t) => t.path === p)),
         tabs: g.tabs.map((t) => ({
           path: t.path,
           name: t.name,
@@ -1647,6 +1685,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       }
       settleSticky(grp);
       grp.activePath = grp.tabs.some((t) => t.path === g.activePath) ? g.activePath : (grp.tabs[0]?.path ?? null);
+      if (Array.isArray(g.mru)) grp.mru = g.mru.filter((p: unknown) => typeof p === 'string' && grp.tabs.some((t) => t.path === p));
       if (grp.tabs.length) restored.push(grp);
     }
     if (restored.length) {
@@ -2757,6 +2796,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     tab.savedContent = tab.content;
     tab.mtimeMs = data.mtimeMs;
     for (const g of groups) if (g.activePath === oldPath) g.activePath = relPath;
+    renameInMru(oldPath, relPath);
     window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
   }
 
@@ -2800,9 +2840,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     // unmounts, since its teardown stores them, so a later tab given the same
     // gmd-search:<n> name never shows them again.
     if (tab.kind === 'search') setTimeout(() => { if (!groups.some((x) => x.tabs.some((t) => t.path === path))) patchTabView(path, { edits: undefined }); });
-    if (g.activePath === path) {
-      g.activePath = g.tabs[Math.min(idx, g.tabs.length - 1)]?.path ?? null;
-    }
+    if (g.activePath === path) g.activePath = successorTab(g, path, idx);
+    if (g.mru) g.mru = g.mru.filter((p) => p !== path);
     if (g.tabs.length === 0 && groups.length > 1) removeGroup(g.id);
   }
 
@@ -2872,7 +2911,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     for (const g of [...groups]) {
       for (let i = g.tabs.length - 1; i >= 0; i--) if (hit(g.tabs[i].path)) g.tabs.splice(i, 1);
       if (!g.tabs.some((t) => t.path === g.activePath)) {
-        g.activePath = g.tabs[g.tabs.length - 1]?.path ?? null;
+        g.activePath = successorTab(g, g.activePath ?? '', g.tabs.length - 1);
       }
       if (g.tabs.length === 0 && groups.length > 1) removeGroup(g.id);
     }
@@ -3047,9 +3086,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
 
     const detach = () => {
       srcGroup.tabs.splice(tabIdx, 1);
-      if (srcGroup.activePath === src.path) {
-        srcGroup.activePath = srcGroup.tabs[Math.min(tabIdx, srcGroup.tabs.length - 1)]?.path ?? null;
-      }
+      if (srcGroup.activePath === src.path) srcGroup.activePath = successorTab(srcGroup, src.path, tabIdx);
     };
 
     if (zone === 'right') {

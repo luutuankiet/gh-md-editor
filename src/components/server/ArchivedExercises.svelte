@@ -11,9 +11,6 @@
 
   let { row = undefined }: { row?: FleetRow } = $props();
 
-  // Fields the sync adds to a row; read loosely so an older server still works.
-  type Extra = { restoredFrom?: string | null; blueprintFiles?: number; blueprintBytes?: number };
-  const extra = (e: FleetRow) => e as FleetRow & Extra;
   const hostOf = (e: FleetRow) => e.host ?? fleet.host;
   const keyOf = (e: FleetRow) => `${hostOf(e)}~${e.id}`;
 
@@ -22,7 +19,7 @@
     if (!fleet.enabled) return [];
     const restored = new Set<string>();
     for (const r of [...fleet.local, ...fleet.exercises]) {
-      const from = extra(r).restoredFrom;
+      const from = r.restoredFrom;
       if (from) restored.add(from);
     }
     return fleet.exercises.filter((e) => e.localDeleted && !restored.has(keyOf(e)))
@@ -83,7 +80,7 @@
     <ul>
       {#each archived as e (keyOf(e))}
         {@const k = keyOf(e)}
-        {@const sz = blueprintSize(extra(e).blueprintFiles, extra(e).blueprintBytes)}
+        {@const sz = blueprintSize(e.blueprintFiles, e.blueprintBytes)}
         <li class="arow">
           <span class="name" title={e.path}><b>{titleOf(e.name)}</b>
             <small>{e.topic} · <span class="hbadge">{hostOf(e)}</span> · {finished(e)}{sz ? ` · ${sz}` : ''}{e.updatedAt ? ` · ${ago(e.updatedAt)}` : ''}</small>

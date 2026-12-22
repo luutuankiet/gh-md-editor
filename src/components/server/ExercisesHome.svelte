@@ -223,6 +223,7 @@
             <span class="acts">
               {#if e.local && e.clientPath}<button type="button" aria-label="Open {e.name}" onclick={() => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: e.clientPath } }))}>Open</button>
               {:else if url}<a class="btn" href={url} target="_blank" rel="noopener noreferrer" aria-label="Open {e.name} on {e.hostName}, new tab" title="Opens on {e.hostName} in a new tab">Open ↗</a>{/if}
+              {#if e.localDeleted}<ArchivedExercises row={e} />{/if}
             </span>
           </li>
         {/each}

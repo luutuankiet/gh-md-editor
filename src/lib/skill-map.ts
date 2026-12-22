@@ -5,6 +5,7 @@
 
 import tree from './skill-map.json';
 import type { FleetRow, HomeExercise } from './exercises-home.svelte';
+import type { Lesson } from './lesson';
 
 export type SkillNode = { id: string; title: string; blurb?: string; children?: SkillNode[] };
 export type SkillState = 'empty' | 'planned' | 'started' | 'done';
@@ -35,11 +36,8 @@ export const skillNode = (id: string): SkillNode | null => byId.get(id) ?? null;
 // The title to show for an id; an id the map does not know shows as itself.
 export const skillTitle = (id: string): string => byId.get(id)?.title ?? id;
 
-// The lesson card is optional and typed by another module; read only `skills`.
-function skillsOf(row: { lesson?: unknown }): string[] {
-  const skills = (row.lesson as { skills?: unknown } | null | undefined)?.skills;
-  return Array.isArray(skills) ? skills.filter((s): s is string => typeof s === 'string') : [];
-}
+// The skill ids a lesson card names; a row with no card names none.
+const skillsOf = (row: { lesson?: Lesson | null }): string[] => row.lesson?.skills ?? [];
 
 // The exercises that count: local rows still on disk plus every remote row,
 // archived ones included (a finish still counts after a delete). A remote row
@@ -47,7 +45,7 @@ function skillsOf(row: { lesson?: unknown }): string[] {
 export function mapExercises(items: HomeExercise[], remote: FleetRow[], local: FleetRow[]): MapExercise[] {
   const restored = new Set<string>();
   for (const r of [...local, ...remote]) {
-    const from = (r as { restoredFrom?: string | null }).restoredFrom;
+    const from = r.restoredFrom;
     if (from) restored.add(from);
   }
   const out: MapExercise[] = [];
@@ -55,7 +53,7 @@ export function mapExercises(items: HomeExercise[], remote: FleetRow[], local: F
     if (i.missing) continue;
     out.push({
       key: `local:${i.path}`, name: i.name, topic: i.topic, state: i.state ?? 'new',
-      skills: skillsOf(i as { lesson?: unknown }), host: null, archived: false, local: i, remote: null,
+      skills: skillsOf(i), host: null, archived: false, local: i, remote: null,
     });
   }
   for (const r of remote) {
@@ -63,7 +61,7 @@ export function mapExercises(items: HomeExercise[], remote: FleetRow[], local: F
     if (restored.has(key)) continue;
     out.push({
       key, name: r.name, topic: r.topic, state: r.state,
-      skills: skillsOf(r as { lesson?: unknown }), host: r.host ?? null, archived: !!r.localDeleted, local: null, remote: r,
+      skills: skillsOf(r), host: r.host ?? null, archived: !!r.localDeleted, local: null, remote: r,
     });
   }
   return out;

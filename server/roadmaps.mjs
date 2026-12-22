@@ -263,7 +263,7 @@ function fillRoadmap(input) {
     if (n.tailoring?.priority === "skip" || p?.state === "skip") s = "skip";
     else if (kids.length) {
       const open = kids.filter((k) => state.get(k) !== "skip");
-      s = open.length && open.every((k) => state.get(k) === "done") ? "done" : isClaim(n.id) ? "claimed" : p?.state === "learning" || kids.some((k) => ["done", "learning", "claimed"].includes(state.get(k) ?? "")) ? "learning" : "new";
+      s = open.length && open.every((k) => state.get(k) === "done") ? "done" : isClaim(n.id) || open.length && open.every((k) => ["done", "claimed"].includes(state.get(k) ?? "")) ? "claimed" : p?.state === "learning" || kids.some((k) => ["done", "learning", "claimed"].includes(state.get(k) ?? "")) ? "learning" : "new";
     } else if (ev.box !== null) s = "done";
     else if (isClaim(n.id)) s = "claimed";
     else if (p?.state === "learning" || ev.attempted > 0) s = "learning";

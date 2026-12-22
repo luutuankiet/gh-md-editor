@@ -223,8 +223,10 @@ const round2 = (x: number): number => Math.round(x * 100) / 100;
 //   agent; learning on any attempt or pass; else new. A progress `done` with
 //   source `exercise` does not count on its own.
 // - state (parent): done when every child not skipped is done; claimed when
-//   its own entry says done by hand or agent; learning when any child is
-//   done, learning or claimed; else new.
+//   its own entry says done by hand or agent, or when every child not skipped
+//   is done or claimed (so a claimed leaf unlocks what needs its parent, at
+//   claimed strength); learning when any child is done, learning or claimed;
+//   else new.
 // - frontier: leaves not done, claimed or skipped whose prereqs (and their
 //   ancestors' prereqs) all are.
 // - readiness: 1 when done; else 0.5 x prereq strength + 0.3 x recency +
@@ -260,7 +262,7 @@ export function fillRoadmap(input: FillInput): LearnerView {
     else if (kids.length) {
       const open = kids.filter((k) => state.get(k) !== 'skip');
       s = open.length && open.every((k) => state.get(k) === 'done') ? 'done'
-        : isClaim(n.id) ? 'claimed'
+        : isClaim(n.id) || (open.length && open.every((k) => ['done', 'claimed'].includes(state.get(k) ?? ''))) ? 'claimed'
         : p?.state === 'learning' || kids.some((k) => ['done', 'learning', 'claimed'].includes(state.get(k) ?? '')) ? 'learning' : 'new';
     } else if (ev.box !== null) s = 'done';
     else if (isClaim(n.id)) s = 'claimed';

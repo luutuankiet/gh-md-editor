@@ -187,6 +187,7 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 
 | page | address | what it shows |
 |---|---|---|
+| Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Roadmaps | `#view=roadmaps`, `#roadmap=<id>&node=<id>` | the roadmap list, or one roadmap ([roadmaps](roadmaps.md)) |
@@ -257,6 +258,25 @@ in `/api/activity` equals `dir` in the exercises list (`path` in that list is th
 the page opens files with, which is not always the full path). When no listed exercise matches the day, the reader stays on
 Progress and a line says why: nothing practised on this host that day, or the exercises are
 no longer in the list.
+
+### The search page
+
+The box in the menu searches exercises, roadmap topics and skills from every page of the
+home. `/` focuses it, also on an open roadmap, unless the reader is in a field, an editor or
+a dialog. State and requests are in `src/lib/learner-search.svelte.ts`, the rows in
+`src/components/server/learn/SearchResults.svelte`, and the box and its keys in
+`ExercisesHome.svelte`.
+
+- Typing replaces the address and adds no history entry, so one Back leaves the search. The
+  answer stays in memory: Back from a result shows the same rows, unfolded groups, scroll and
+  focus, and only refreshes the states and prerequisites on the rows.
+- Every question takes a number. An answer to an older one is dropped.
+- Keyword rows (`/api/learner-search`) never wait for the meaning rows
+  (`/api/learner-search/meaning`), which arrive in their own group below. Items already in
+  view above are left out of it. While the server builds its index the page asks every 3 s.
+- Rows are links, not a listbox. Arrows move the focus, Enter in the box opens the first row,
+  Escape clears the words and a second Escape returns to the page before.
+- Item text is only ever drawn as text; matches are marked by splitting the string.
 
 ## Archived copies, restore and forget
 

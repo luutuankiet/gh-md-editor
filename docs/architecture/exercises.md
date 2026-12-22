@@ -1,6 +1,6 @@
 ---
 title: Exercises, grading and chat (server mode)
-covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
 verified: 2026-12-22
 ---
 
@@ -37,19 +37,23 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/index.mjs` | `/api/terminals` with `ns=chat`, `broadcastEvent` | chat terminals; the `/api/events` socket |
 | `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
 | `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
+| `src/lib/exercises-home.svelte.ts` | `goPage`, `pageOfHash`, `HomePage`, `HomeGroup` | the home tab's pages: moving between them, and which page an address names |
 | `server/progress-sync.mjs` | `createProgressSync`, `snapshotItems`, `route` | fleet sync: pushes this host's snapshot to the sync service and proxies the fleet list to the page |
 | `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
 | `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
-| `src/components/server/ExerciseProgress.svelte` | | draws them on top of the home tab |
+| `src/components/server/ExerciseProgress.svelte` | | draws them on the Progress page |
 | `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
 | `src/lib/clip-card.ts` | `offerCopy`, `note` | the card in the bottom-right corner |
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
-| `src/components/server/ExercisesHome.svelte` | | the home tab |
+| `src/components/server/ExercisesHome.svelte` | | the home tab: the menu and its pages |
+| `src/components/server/SyncSettings.svelte` | | the Sync page: the cloud sync form, its status and last push |
+| `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
 | `src/components/server/GradeDialog.svelte` | `run`, `startChat` | the Check solution dialog |
 | `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below |
 | `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
 | `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |
+| `src/components/App-server.svelte` | `EXERCISE_COMMANDS` | the palette commands: open the home, one per page, copy link; the same list is registered for key bindings |
 
 `server/exercises.mjs` never imports `server/index.mjs`; it is handed what it needs
 as `deps`. Every `server/*.mjs` file must also be listed under `files` in
@@ -150,7 +154,8 @@ token is ever uploaded. On a host started with `--auth`, the link works when the
 browser has opened that host once before: the `gmd_token_<port>` cookie is
 `SameSite=Lax` so a top-level link from another host carries it.
 
-With sync off, `/api/sync/fleet` answers `{enabled:false}` and the tab is unchanged.
+With sync off, `/api/sync/fleet` answers `{enabled:false}`: By host and the archived
+copies are not shown, and the Sync page still offers the form.
 
 ## Lesson cards and the skill map
 
@@ -178,6 +183,52 @@ freely, never rename or reuse an id.
 
 ## The home tab's learning views
 
+The home tab is a menu of pages. The menu stays at the top while the page scrolls.
+
+| page | address | what it shows |
+|---|---|---|
+| Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
+| Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
+| Roadmaps | `#view=roadmaps`, `#roadmap=<id>&node=<id>` | the roadmap list, or one roadmap ([roadmaps](roadmaps.md)) |
+| Skill map | `#view=skills`, `#skill=<id>` | the skill map |
+| Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
+| Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
+
+`home.page` holds the page and `home.group` the grouping of the Exercises list
+(`topic`, `state` or `host`). Change them with `goPage(page, group?)` in
+`src/lib/exercises-home.svelte.ts`: it adds a history entry, so Back and Forward walk
+the pages, and does nothing when nothing changes. A grouping has its own address,
+`#view=topic|state|host`; links saved before the menu existed used the same ones and
+still work. The menu's Exercises button writes `#view=exercises` and keeps the last
+grouping until a reload, which shows that address by topic. By host needs cloud sync; with sync off it shows the list by topic.
+
+Opening an exercise from the home (`openFromHome`) adds a history entry too, with the
+address unchanged. The entry's state (`gmdHome`, `gmdExercise`) tells `followHistory`
+what Back and Forward show. Back restores the search and grouping, and puts the opened
+row back at its old place on screen. A filter does not change whether a topic counts as
+finished.
+
+`pageOfHash` turns an address into a page. `SkillMap.svelte` and `RoadmapsView.svelte`
+read the skill or topic in it themselves, and write their own addresses as the reader
+moves inside them. The tab opens on Today, and coming back to it in the same window
+keeps the last page. On a page load, a `#view=` address brings the home to the front only
+when no home tab was restored. `#skill=` and `#roadmap=` do so on a fresh link even with
+one restored, but not on a reload. So a reload with the home open never pulls the reader
+away from a file. Closing the home removes its address, or a reload would open it again.
+
+The menu's height is the CSS variable `--menu-h` on `.home`. Anything sticky inside
+a page must add it to its `top`, or it ends up under the menu; `scroll-padding-top` on
+`.home` covers what is scrolled to. Each page keeps its own scroll place until a reload, so
+Back after a jump returns to the same row. A skill link scrolls to the skill's panel, and a
+topic opened from another page starts Roadmaps at the top.
+
+The Exercises filter (`home.filter`) stays on when the reader visits another page. The
+search and filters are hidden for 8 exercises or fewer with sync off, but always shown
+while a filter is on, and once shown they stay until the reader leaves the page.
+
+The Sync form stays mounted and hidden on the other pages, so half-typed settings survive a
+page change. They are lost when another editor tab is shown, which unmounts the home.
+
 `ExerciseRow.svelte` (`src/components/server/learn/`) draws every exercise row. Its
 `primary` prop fills the button: at most one row per screen, the suggested one.
 State words are the same in rows, filters, the skill map and the roadmaps: Not
@@ -198,10 +249,14 @@ lookups on both maps go through `src/lib/leads-to.svelte.ts`, which loads each r
 visible link names once, and again after a grader run or when the list comes back into
 view. `skills.<id>` in a lesson's `nodes` and `<id>` in its `skills` are the same link.
 
-Clicking a day in the activity squares filters the list to the exercises tried that
-day. The match is on the real folder: `path` in `/api/activity` equals `dir` in the
-exercises list (`path` in that list is the form the page opens files with, which is
-not always the full path). A day without practice keeps the whole list and only says so.
+Picking a topic or a tag on Progress clears the other filters, sets that one (a topic
+becomes the search text) and opens Exercises by topic. When no listed exercise matches, the
+reader stays on Progress and a line says so. Picking a day in the activity squares opens Exercises with only the
+exercises tried that day, and a Clear button; By host ignores the day. The match is on the real folder: `path`
+in `/api/activity` equals `dir` in the exercises list (`path` in that list is the form
+the page opens files with, which is not always the full path). When no listed exercise matches the day, the reader stays on
+Progress and a line says why: nothing practised on this host that day, or the exercises are
+no longer in the list.
 
 ## Archived copies, restore and forget
 

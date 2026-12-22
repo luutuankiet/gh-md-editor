@@ -1,14 +1,12 @@
 <script lang="ts">
-  // The roadmaps view: Today on top, then either the roadmap list or one
+  // The Roadmaps page: either the roadmap list or one
   // roadmap as sections of nodes with their states, and the node drawer.
   import { onMount } from 'svelte';
-  import { exercisesOfNode, groupOf, home, type HomeExercise } from '../../../lib/exercises-home.svelte';
-  import ExerciseRow from '../learn/ExerciseRow.svelte';
-  import { rm, loadToday, loadList, openRoadmap, openNode, lookOf, LOOKS, sectionsOf, nodeName, roadmapName, type Look, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
+  import { exercisesOfNode, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { rm, loadList, openRoadmap, openNode, lookOf, LOOKS, sectionsOf, type Look } from '../../../lib/roadmaps.svelte';
   import type { LearnerView } from '../../../lib/roadmap-fill';
   import type { Roadmap } from '../../../lib/roadmap';
   import PromptButtons from './PromptButtons.svelte';
-  import TodayPanel from './TodayPanel.svelte';
   import NodeDrawer from './NodeDrawer.svelte';
   import RoadmapGraph from './RoadmapGraph.svelte';
   import InfoTip from '../learn/InfoTip.svelte';
@@ -32,8 +30,6 @@
     if (!isFiltering(graphFilter) || !rm.open.data) return null;
     return new Set(nodeItems.filter((n) => !matches(graphFilter, n)).map((n) => n.id));
   });
-  // Something to practise right here when the suggested topic has no exercise.
-  const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
   const matchN = $derived(nodeItems.length - (dimmed?.size ?? 0));
   function nextMatch() { const hit = nodeItems.find((n) => !dimmed?.has(n.id)); if (hit) void openNode(hit.id); }
   function onGlobalKey(e: KeyboardEvent) {
@@ -78,7 +74,6 @@
   let { onOpenExercise }: { onOpenExercise: (i: HomeExercise) => void } = $props();
 
   onMount(() => {
-    if (!rm.today.data) void loadToday();
     if (!rm.list.data) void loadList();
     readHash();
     window.addEventListener('keydown', onGlobalKey);
@@ -115,8 +110,6 @@
     const parents = new Set(r.nodes.map((n) => n.parent));
     return new Set(r.nodes.filter((n) => n.kind === 'milestone' && parents.has(n.id)).map((n) => n.id));
   }
-  const homeNext = $derived(rm.today.data?.suggested[0] ?? null);
-  const homeNextExercise = $derived(homeNext ? exercisesOfNode(homeNext.id).find((i) => i.state !== 'done') : undefined);
   const countsOf = (r: { id: string; nodes: number; progress: { done: number; learning: number } }) =>
     learnerCounts[r.id] ?? { done: r.progress.done, learning: r.progress.learning, total: r.nodes };
 
@@ -168,10 +161,6 @@
     void openNode(null);
     lastChip?.focus();
   }
-  async function fromToday(s: TodaySuggestion) {
-    if (rm.openId !== s.roadmap || !open) await openRoadmap(s.roadmap);
-    void openNode(s.id);
-  }
 </script>
 
 {#snippet chip(id: string, title: string, look: Look, depth: number, kind: string)}
@@ -184,25 +173,8 @@
 {/snippet}
 
 <div class="roadmaps">
-  {#if !rm.openId}<p class="intro muted">A roadmap is your list of topics to learn, in order. Each day: <strong>1</strong> save today's plan, <strong>2</strong> pick a ready topic, <strong>3</strong> pass an exercise on it with the grader. A topic is Done when you pass two different exercises on two different days, one of them harder than intro.</p>{/if}
+  {#if !rm.openId}<p class="intro muted">A roadmap is your list of topics to learn, in order. Each day: <strong>1</strong> save today's plan on the Today page, <strong>2</strong> pick a ready topic, <strong>3</strong> pass an exercise on it with the grader. A topic is Done when you pass two different exercises on two different days, one of them harder than intro.</p>{/if}
   {#if !rm.openId}
-    {#if homeNext}
-      <div class="next card" aria-label="Do this next">
-        <strong><i class="codicon codicon-arrow-circle-right" aria-hidden="true"></i> Do this next:</strong>
-        <span class="grow">{nodeName(homeNext.roadmap, homeNext.id)} <span class="muted">in {roadmapName(homeNext.roadmap)}{homeNextExercise ? '' : ` (suggested level: ${homeNext.difficulty})`}</span></span>
-        <button type="button" onclick={() => void fromToday(homeNext)}>Open topic</button>
-        {#if homeNextExercise}
-          <div class="full"><ExerciseRow item={homeNextExercise} primary /></div>
-        {:else if !homeNext.open.length}
-          <div class="full">
-            <span class="muted">{exercisesOfNode(homeNext.id).length ? 'You passed every exercise here for this topic. Build a new one:' : 'No exercise for this topic yet.'}</span>
-            {#if unstarted}<div class="muted">Or practise one you already have:</div><ExerciseRow item={unstarted} />{/if}
-            <PromptButtons emphasis node={{ id: homeNext.id, title: nodeName(homeNext.roadmap, homeNext.id), roadmap: { id: homeNext.roadmap, title: roadmapName(homeNext.roadmap) } }} />
-          </div>
-        {/if}
-      </div>
-    {/if}
-    <TodayPanel onPick={(s) => void fromToday(s)} />
     <div class="bar">
       <strong><i class="codicon codicon-map" aria-hidden="true"></i> Your roadmaps</strong>
       <InfoTip label="Your roadmaps" text="Learning plans, one per subject, written by you or an agent. Open one to see its topics as a map and to mark what you know." />
@@ -328,23 +300,26 @@
 </div>
 
 <style>
+  button:where(:not(.chip)) { font: inherit; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:where(:not(.chip)):hover:not(:disabled) { border-color: var(--accent, #3794ff); } button:where(:not(.chip)):disabled { opacity: 0.6; cursor: default; }
+  button:where(:not(.chip)):focus-visible { outline: 2px solid var(--accent, #3794ff); outline-offset: 1px; }
+  .icon-btn { padding: 3px 6px; }
   .roadmaps { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; min-width: 0; container-type: inline-size; }
   .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .side { container-type: inline-size; }
   @container (min-width: 640px) {
     .body.with-drawer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); align-items: start; }
-    .side { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
+    .side { position: sticky; top: calc(var(--menu-h, 0px) + 8px); max-height: calc(100vh - var(--menu-h, 0px) - 100px); overflow-y: auto; }
   }
   /* Narrow panes: the topic panel is a bottom sheet over the map. */
   @container (max-width: 639px) {
     .side { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; max-height: 62vh; overflow-y: auto;
       background: var(--bg, #1e1e1e); border-top: 1px solid var(--border, #8884); box-shadow: 0 -6px 18px #0006; border-radius: 8px 8px 0 0; }
   }
-  .next .full { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
   .bar { display: flex; align-items: center; gap: 8px; }
   .grow { flex: 1; overflow-wrap: anywhere; }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .row { width: 100%; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; text-align: left; }
+  .row { width: 100%; padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; text-align: left; }
   .row .t { font-weight: 600; flex: 1 1 auto; }
   .row .codicon { margin-left: auto; } .hits { flex-basis: 100%; }
   .intro { margin: 0; font-size: 12px; }
@@ -358,7 +333,7 @@
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
   .map { display: flex; flex-direction: column; gap: 10px; }
   .sec { display: flex; flex-direction: column; gap: 3px; }
-  .chip { display: flex; align-items: center; gap: 6px; text-align: left; border: 1px solid transparent; border-radius: 4px; padding: 3px 6px; background: none; max-width: 100%; }
+  .chip { font: inherit; display: flex; align-items: center; gap: 6px; text-align: left; border: 1px solid transparent; border-radius: 4px; padding: 3px 6px; background: none; max-width: 100%; }
   .chip .t { overflow-wrap: anywhere; }
   .chip.kind-milestone { font-weight: 700; }
   .chip.sel { outline: 2px solid var(--accent, #3794ff); }

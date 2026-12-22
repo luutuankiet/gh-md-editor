@@ -597,7 +597,8 @@
 
     const scroller = localView.scrollDOM;
     const updateTop = () => {
-      if (!localView) return;
+      // A hidden editor (an exercise panel in a background tab) has no line boxes, and posAtCoords throws there.
+      if (!localView || !scroller.clientHeight) return;
       const rect = scroller.getBoundingClientRect();
       const pos = localView.posAtCoords({ x: rect.left + 12, y: rect.top + 4 });
       if (pos != null) {

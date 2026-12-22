@@ -5,7 +5,7 @@
   // Given `row`, it renders only the Read and Restore buttons for that one
   // archived row, for the host view:
   //   {#if e.localDeleted}<ArchivedExercises row={e} />{/if}
-  import { fleet, loadFleet, titleOf, ago, type FleetRow } from '../../lib/exercises-home.svelte';
+  import { fleet, loadFleet, openFromHome, titleOf, ago, type FleetRow } from '../../lib/exercises-home.svelte';
   import { restoreBlueprint, forgetBlueprint, blueprintSize } from '../../lib/blueprints';
   import BlueprintDialog from './BlueprintDialog.svelte';
 
@@ -42,7 +42,7 @@
     busy = k; said = ''; failed = { ...failed, [k]: '' };
     try {
       const { path } = await restoreBlueprint(hostOf(e), e.id);
-      window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path } }));
+      openFromHome(path);
       said = `Restored to ${path}`;
       await loadFleet();
     } catch (err) {

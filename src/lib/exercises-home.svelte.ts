@@ -34,9 +34,9 @@ export type DeleteResult = { path: string; ok: boolean; reason: string | null; f
 export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
-  // Shared by By topic, By state, Skill map and Roadmaps (learn-filter.ts).
+  // The Exercises page's filter, in every grouping (learn-filter.ts).
   filter: LearnFilter; sort: 'recent' | 'name'; hereOnly: boolean;
-  view: 'topic' | 'state' | 'host' | 'skills' | 'roadmaps'; toggled: Record<string, boolean>;
+  page: HomePage; group: HomeGroup; toggled: Record<string, boolean>;
   // Lesson cards: compact shows the essentials, full opens every `More`.
   cardDetail: 'compact' | 'full';
   // topic.json per topic folder (`topicPath`), cleaned; absent topics fall back to topicFallback().
@@ -44,8 +44,59 @@ export const home = $state<{
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   filter: emptyFilter(), sort: 'recent', hereOnly: false,
-  view: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
+  page: 'today', group: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
+
+export type HomePage = 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
+export type HomeGroup = 'topic' | 'state' | 'host';
+
+// Each page is a history entry (#view=<page>), so Back and Forward walk them.
+// A grouping of the list has its own address (#view=topic|state|host).
+export function goPage(page: HomePage, group?: HomeGroup) {
+  // With the home closed the address can move on by itself, so it has to agree too.
+  const at = pageOfHash(location.hash);
+  if (home.page === page && (!group || home.group === group) && (!at || at.page === page)) return;
+  // Back from a new grouping returns to the old one, so the entry left behind names it.
+  if (group && home.page === 'exercises' && location.hash === '#view=exercises') history.replaceState(history.state, '', `#view=${home.group}`);
+  home.page = page;
+  if (group) home.group = group;
+  history.pushState(null, '', `${location.pathname}${location.search}#view=${group ?? page}`);
+}
+
+// An exercise opened from the home is a history entry too. The address stays, so a
+// reload works as before; the entry's state says what Back and Forward should show.
+// Only these two write that state: other new entries start with none.
+const askOpen = (path: string) => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path } }));
+export function openFromHome(path: string) {
+  // Reached by its tab from an open exercise, the home already has the entry before this one.
+  if (history.state?.gmdExercise) history.replaceState({ gmdExercise: path }, '');
+  else {
+    history.replaceState({ gmdHome: home.page }, '');
+    history.pushState({ gmdExercise: path }, '');
+  }
+  askOpen(path);
+}
+export function followHistory(showHome: () => void) {
+  const on = () => {
+    if (history.state?.gmdExercise) askOpen(history.state.gmdExercise);
+    else if (history.state?.gmdHome) {
+      // Today can have an empty address, which a home that mounts now cannot read.
+      if (!location.hash) home.page = history.state.gmdHome;
+      showHome();
+    }
+  };
+  window.addEventListener('popstate', on);
+  return () => window.removeEventListener('popstate', on);
+}
+
+// The page an address names, or null when it names none.
+export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup } | null {
+  if (/[#&]skill=/.test(hash)) return { page: 'skills' };
+  if (/[#&]roadmap=/.test(hash)) return { page: 'roadmaps' };
+  const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
+  if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
+  return /^(today|exercises|roadmaps|skills|progress|sync)$/.test(view) ? { page: view as HomePage } : null;
+}
 
 function storedDetail(): 'compact' | 'full' {
   try { return localStorage.getItem('gmd.learn.cardDetail') === 'full' ? 'full' : 'compact'; } catch { return 'compact'; }

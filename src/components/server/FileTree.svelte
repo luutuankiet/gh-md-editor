@@ -791,7 +791,9 @@
   // breadcrumb segment (any element carrying data-ctx-path). The browser also
   // fires its own contextmenu event for those keys, at a guessed position; it
   // is swallowed so the keyboard menu is not reopened at the wrong place.
-  let kbOpenedAt = 0;
+  // Not 0: performance.now() starts at 0 too, so every right-click in the
+  // first 600 ms of the page would count as following a key press.
+  let kbOpenedAt = -Infinity;
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;

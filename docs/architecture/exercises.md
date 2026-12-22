@@ -234,9 +234,11 @@ page change. They are lost when another editor tab is shown, which unmounts the 
 State words are the same in rows, filters, the skill map and the roadmaps: Not
 started, In progress, Done.
 
-Opening an exercise puts the code in front and `.grade/task.md` beside it in a second
-editor group when the window is 900 px or wider (`openTaskBeside`). `MarkdownTab`
-gets `reading` for that file: the rendered page alone, with a button for the source.
+Opening an exercise opens its code file only, in the current editor group, after the
+other files left open in it last time (`openExercise`). `.grade/task.md` is skipped when
+restoring, because older versions opened it themselves; it opens only when the exercise
+has no code file, or by hand from the file tree. `MarkdownTab` gets `reading` for that
+file: the rendered page alone, with a button for the source.
 The markdown renderer links bare text only when it starts with a scheme or `www.`,
 so a file name such as `main.py` is not a link.
 

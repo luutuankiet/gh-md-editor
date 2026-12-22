@@ -9,7 +9,7 @@
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
-  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onOpenTask, onShow, onHome, treeProps }: {
+  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShow, onHome, treeProps }: {
     folder: string;
     // Settles once the saved tabs are back.
     ready: Promise<void>;
@@ -18,8 +18,6 @@
     activePath?: string | null;
     openPaths?: string[];
     onOpen: (path: string, opts: { pinned: boolean }) => Promise<void>;
-    // Show an exercise's task.md beside its code file.
-    onOpenTask: (task: string, code: string | null) => Promise<void>;
     // Bring this view to the front, for a ?exercise= link.
     onShow?: () => void;
     // Open the home tab, which lists every workspace's exercises.
@@ -80,8 +78,12 @@
       const item = await fetchExercise(ex.path, folder).catch(() => null);
       // Older versions kept the list in this browser only. Use that copy once.
       const saved = item?.openFiles.length ? item.openFiles.map((f) => `${ex.path}/${f}`) : lsGet<string[]>(openKey(ex.path), []);
-      for (const p of saved) if (p !== ex.exFile) await onOpen(p, { pinned: true });
+      // Older versions opened task.md themselves, so a saved one is not the learner's choice.
+      const task = `${ex.path}/.grade/task.md`;
+      for (const p of saved) if (p !== ex.exFile && p !== task) await onOpen(p, { pinned: true });
       if (ex.exFile) await onOpen(ex.exFile, { pinned: true });
+      // No code file: show the challenge, so the click still opens something.
+      else if (await fetch(`/api/file?path=${encodeURIComponent(task)}`).then((r) => r.ok, () => false)) await onOpen(task, { pinned: true });
       if (item) try { localStorage.removeItem(openKey(ex.path)); } catch { /* private mode */ }
     } finally {
       opening -= 1;
@@ -142,10 +144,6 @@
       if (!ex) return void refresh(true);
       onShow?.();
       await openExercise(ex);
-      // The code is open; show the challenge beside it, if there is a task.md.
-      const task = `${ex.path}/.grade/task.md`;
-      const found = await fetch(`/api/file?path=${encodeURIComponent(task)}`).then((r) => r.ok, () => false);
-      if (found) await onOpenTask(task, ex.exFile);
     };
     window.addEventListener('gmd:open-exercise', on);
     return () => window.removeEventListener('gmd:open-exercise', on);

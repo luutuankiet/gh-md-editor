@@ -47,7 +47,7 @@ export const home = $state<{
   page: 'today', group: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
+export type HomePage = 'search' | 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
 export type HomeGroup = 'topic' | 'state' | 'host';
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
@@ -91,6 +91,7 @@ export function followHistory(showHome: () => void) {
 
 // The page an address names, or null when it names none.
 export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup } | null {
+  if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
   if (/[#&]skill=/.test(hash)) return { page: 'skills' };
   if (/[#&]roadmap=/.test(hash)) return { page: 'roadmaps' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';

@@ -108,7 +108,7 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
   same modules over the working folder; meaning search then uses saved vectors
   only and never sends the items.
 - **Extra lines:** `weaker matches:` stands before the first weaker hit, and the
-  first line can end in `| next <path> <state>`.
+  best hit can end in `| next <path> <state>`.
 - **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
   defaults to 10, and the text says how many hits were left out. Anything but a
   whole number from 1 up is bad usage (400 on the route).

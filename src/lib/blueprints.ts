@@ -1,0 +1,45 @@
+// Blueprints: the full text copy of an exercise kept by the sync service, so an
+// exercise deleted on its host can still be read, restored into today's tmp/
+// folder of the served project, or removed from the cloud for good. Each call
+// goes through this server, which holds the sync password.
+
+export type BlueprintFile = { path: string; text: string };
+export type Blueprint = {
+  host: string; id: string; name: string; topic: string; path: string;
+  files: BlueprintFile[]; skipped: { path: string; reason: string }[]; legacy: boolean; partial: boolean;
+};
+
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, body === undefined ? undefined : {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+export function readBlueprint(host: string, id: string): Promise<Blueprint> {
+  return call<Blueprint>(`/api/sync/blueprint?${new URLSearchParams({ host, id })}`);
+}
+
+// 409 with a plain reason when the target folder already exists.
+export function restoreBlueprint(host: string, id: string): Promise<{ path: string }> {
+  return call<{ path: string }>('/api/sync/restore', { host, id });
+}
+
+export async function forgetBlueprint(host: string, id: string): Promise<void> {
+  await call('/api/sync/forget', { host, id });
+}
+
+// README first, then the learner's files, then .grade/ ones; alphabetical inside each.
+export function sortFiles(files: BlueprintFile[]): BlueprintFile[] {
+  const rank = (p: string) => (p === 'README.md' ? 0 : p.startsWith('.grade/') ? 2 : 1);
+  return [...files].sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
+}
+
+// `8 files, 34 KB`, or '' when the size is not known (an older service).
+export function blueprintSize(files?: number, bytes?: number): string {
+  if (!files) return '';
+  const kb = bytes ? (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`) : '';
+  return `${files} file${files === 1 ? '' : 's'}${kb ? `, ${kb}` : ''}`;
+}

@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "se", "title": "Software engineering",
+      "children": [
+        { "id": "se.design", "title": "Design", "children": [
+          { "id": "se.design.separation-of-concerns", "title": "Separation of concerns", "blurb": "Each part has one job and one reason to change." },
+          { "id": "se.design.interfaces-and-contracts", "title": "Interfaces and contracts", "blurb": "Callers depend on what a module promises, not on how it does it." },
+          { "id": "se.design.dependency-injection", "title": "Dependency injection", "blurb": "Hand a part what it needs instead of letting it reach out and build it." },
+          { "id": "se.design.immutability", "title": "Immutability", "blurb": "Make a new value instead of changing one someone else may be holding." },
+          { "id": "se.design.error-handling", "title": "Error handling", "blurb": "Fail loudly where it happens, recover only where you know what to do." }
+        ] },
+        { "id": "se.types", "title": "Types and data shapes", "children": [
+          { "id": "se.types.static-typing", "title": "Static typing", "blurb": "Let the type checker catch the wrong shape before the code runs." },
+          { "id": "se.types.validation-at-boundaries", "title": "Validation at boundaries", "blurb": "Check outside data once where it enters, then trust it inside." },
+          { "id": "se.types.schema-evolution", "title": "Schema evolution", "blurb": "Change a data shape without breaking the readers and writers already out there." }
+        ] },
+        { "id": "se.testing", "title": "Testing", "children": [
+          { "id": "se.testing.unit-tests", "title": "Unit tests", "blurb": "Small fast checks that pin one behaviour so a change cannot break it quietly." },
+          { "id": "se.testing.test-doubles", "title": "Test doubles", "blurb": "Fakes, stubs and mocks that stand in for slow or outside parts in a test." },
+          { "id": "se.testing.property-based-tests", "title": "Property-based tests", "blurb": "State a rule that holds for every input and let the tool hunt for a breaking case." }
+        ] },
+        { "id": "se.concurrency", "title": "Concurrency", "children": [
+          { "id": "se.concurrency.async-io", "title": "Async I/O", "blurb": "Wait on many slow calls at once without a thread for each." },
+          { "id": "se.concurrency.race-conditions", "title": "Race conditions", "blurb": "Two actors touch the same thing and the result depends on who goes first." },
+          { "id": "se.concurrency.idempotency", "title": "Idempotency", "blurb": "Doing it twice has the same effect as doing it once, so retries are safe." }
+        ] },
+        { "id": "se.tooling", "title": "Tooling and delivery", "children": [
+          { "id": "se.tooling.version-control", "title": "Version control", "blurb": "Branches, commits, merges and history: change code without losing any of it." },
+          { "id": "se.tooling.packaging-and-dependencies", "title": "Packaging and dependencies", "blurb": "Ship code others can install, and pin what yours relies on." },
+          { "id": "se.tooling.ci-cd", "title": "CI/CD", "blurb": "Every change is built, checked and shipped by a machine, the same way each time." },
+          { "id": "se.tooling.plugins-and-hooks", "title": "Plugins and hooks", "blurb": "Let others extend a program at named points without editing its core." }
+        ] },
+        { "id": "se.frontend", "title": "Front end", "children": [
+          { "id": "se.frontend.rendering-and-animation", "title": "Rendering and animation", "blurb": "How the browser turns state into pixels, and how to keep that smooth." },
+          { "id": "se.frontend.state-management", "title": "State management", "blurb": "Where UI state lives, who may change it and how the view follows." },
+          { "id": "se.frontend.accessibility", "title": "Accessibility", "blurb": "Usable by keyboard, screen reader and everyone else, not just by mouse." }
+        ] }
+      ]
+    },
+    {
+      "id": "de", "title": "Data engineering",
+      "children": [
+        { "id": "de.sql", "title": "SQL", "children": [
+          { "id": "de.sql.joins", "title": "Joins", "blurb": "Combine tables by a key, and know which rows a join keeps, drops or repeats." },
+          { "id": "de.sql.window-functions", "title": "Window functions", "blurb": "Rank, running totals and previous-row values without collapsing the rows." },
+          { "id": "de.sql.ctes-and-temp-tables", "title": "CTEs and temp tables", "blurb": "Break a long query into named steps a reader can follow." },
+          { "id": "de.sql.query-performance", "title": "Query performance", "blurb": "Read the plan, scan less data and make the expensive part cheap." }
+        ] },
+        { "id": "de.modeling", "title": "Data modeling", "children": [
+          { "id": "de.modeling.grain", "title": "Grain", "blurb": "What one row means. Decide it first; every join and sum depends on it." },
+          { "id": "de.modeling.dimensional-modeling", "title": "Dimensional modeling", "blurb": "Facts you measure, dimensions you slice them by: the star schema." },
+          { "id": "de.modeling.slowly-changing-dimensions", "title": "Slowly changing dimensions", "blurb": "Keep or overwrite history when an attribute like a store's region changes." }
+        ] },
+        { "id": "de.pipelines", "title": "Pipelines", "children": [
+          { "id": "de.pipelines.incremental-loads", "title": "Incremental loads", "blurb": "Process only what is new or changed since the last run." },
+          { "id": "de.pipelines.idempotent-loads", "title": "Idempotent loads", "blurb": "A load you can run twice without doubling or losing rows." },
+          { "id": "de.pipelines.late-arriving-data", "title": "Late-arriving data", "blurb": "Rows that show up after their period was processed, and how to fold them in." },
+          { "id": "de.pipelines.orchestration", "title": "Orchestration", "blurb": "Schedule jobs, order them by dependency and recover when one fails." }
+        ] },
+        { "id": "de.storage", "title": "Storage", "children": [
+          { "id": "de.storage.object-storage", "title": "Object storage", "blurb": "Buckets, keys, prefixes and versions: how files live in GCS or S3." },
+          { "id": "de.storage.file-formats", "title": "File formats", "blurb": "CSV, JSON, Parquet and Avro, and what each costs to write and to read." },
+          { "id": "de.storage.partitioning-and-clustering", "title": "Partitioning and clustering", "blurb": "Lay data out so a query reads only the slices it asks for." }
+        ] },
+        { "id": "de.quality", "title": "Data quality", "children": [
+          { "id": "de.quality.data-tests", "title": "Data tests", "blurb": "Assert unique, not null and accepted values on the data itself, every run." },
+          { "id": "de.quality.data-contracts", "title": "Data contracts", "blurb": "An agreed shape and meaning between the team that sends data and the one that reads it." },
+          { "id": "de.quality.lineage", "title": "Lineage", "blurb": "Which source feeds which table, so you know what a change will touch." }
+        ] },
+        { "id": "de.tools", "title": "Tools", "children": [
+          { "id": "de.tools.dbt", "title": "dbt", "blurb": "SQL models with refs, tests and docs, built in dependency order." },
+          { "id": "de.tools.bigquery", "title": "BigQuery", "blurb": "Google's serverless warehouse: slots, bytes scanned and its SQL dialect." },
+          { "id": "de.tools.lookml", "title": "LookML", "blurb": "Looker's modeling language: views, explores and measures over warehouse tables." }
+        ] }
+      ]
+    }
+  ]
+}

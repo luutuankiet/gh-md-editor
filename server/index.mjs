@@ -4429,6 +4429,7 @@ const progressSync = createProgressSync({
   sendJson,
   readBody,
   version: VERSION,
+  broadcastEvent,
 });
 
 async function readExerciseBody(req, res) {

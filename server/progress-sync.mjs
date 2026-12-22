@@ -5,27 +5,41 @@
 //   POST /api/sync/settings  {enabled, endpoint, username, password?, host, openUrl}
 //   POST /api/sync/test      → {health, auth}: the service answers, and takes the login
 //   GET  /api/sync/fleet     → {enabled, host, hosts, exercises, local, error}
+//   GET  /api/sync/blueprint?host=&id= → {host, id, name, topic, path, files, skipped, legacy, partial}
+//   POST /api/sync/restore   {host, id} → {path}: the copy re-created under tmp/<today>/
+//   POST /api/sync/forget    {host, id} → {ok}: an archived exercise removed from the cloud
 //
 // The page never holds the login: this file pushes this host's snapshot
 // (PUT /v1/hosts/{host}/snapshot) and reads the fleet (GET /v1/fleet) for it.
 // Nothing here may throw into a request or stop the server: a failed push is
 // logged once per change of state and tried again on the next timer.
+// After each snapshot, the full text copy (blueprint) of every exercise whose
+// copy changed is uploaded on its own (PUT /v1/blueprints/{host}/{id}).
 // index.mjs passes in what it owns; this file never imports it.
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { collectBlueprint, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const FIRST_PUSH = 5_000;        // after start
 const EVERY = 15 * 60_000;
 const FLEET_TTL = 30_000;
 const TIMEOUT = 10_000;
-const BLUEPRINT_MAX = 32 * 1024;
+const BLUEPRINT_UPLOADS = 4;     // at a time
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
+const ID_RE = /^[a-f0-9]{16}$/;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const EX_ROOT = 'teaching-exercises';
 
 class HttpError extends Error {
   constructor(code, message) { super(message); this.code = code; }
+}
+
+// An error from the service, with its HTTP status (0 when it did not answer).
+class ServiceError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
 }
 
 // os.hostname() as a host name the service accepts: `MacBook-Pro.local` → `macbook-pro`.
@@ -37,9 +51,27 @@ const dayOf = (iso) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-async function capped(file) {
-  const buf = await fs.readFile(file).catch(() => null);
-  return buf ? buf.subarray(0, BLUEPRINT_MAX).toString('utf8') : '';
+// A topic or exercise name safe to use as one folder name.
+function folderName(v, fallback) {
+  const s = String(v ?? '');
+  if (NAME_RE.test(s)) return s;
+  const clean = s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 81);
+  return clean || fallback;
+}
+
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// At most `n` of fn at a time over items, in order.
+async function limited(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
 }
 
 // The login leaves this host only over HTTPS; plain HTTP is allowed to this
@@ -74,13 +106,23 @@ function configProblem(c) {
 }
 
 export function createProgressSync(deps) {
-  const { root, exercises, settings, saveSettings, offReason, sendJson, readBody, version } = deps;
+  const { root, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent } = deps;
   let pushTimer = null;
   let pushing = null;
   let again = false;
   let lastState = '';
   let lastPush = null; // { at, ok, error, upserted, markedDeleted }
   let fleetCache = null; // { key, at, value }
+  // Blueprints the service holds, id → hash, for one endpoint/user/host. The
+  // first push of the process asks the service; later ones compare here.
+  let uploaded = { key: '', asked: false, hashes: new Map() };
+  let blueprintsOff = false; // the service has no blueprint routes; until restart
+  let lastBlueprintState = '';
+  function noteBlueprints(state, line) {
+    if (state === lastBlueprintState) return;
+    lastBlueprintState = state;
+    console.log(`[progress-sync] ${line}`);
+  }
 
   // One line in the server log each time the outcome changes, never one per try.
   function note(state, line) {
@@ -99,16 +141,16 @@ export function createProgressSync(deps) {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT), redirect: 'error',
       });
     } catch (e) {
-      throw new Error(e?.name === 'TimeoutError' ? `no answer in ${TIMEOUT / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
+      throw new ServiceError(0, e?.name === 'TimeoutError' ? `no answer in ${TIMEOUT / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
     }
     const data = await res.json().catch(() => null);
-    if (res.status === 401) throw new Error('the service refused the username or password');
-    if (!res.ok) throw new Error(`the service answered ${res.status}${data?.error ? `: ${data.error}` : ''}`);
+    if (res.status === 401) throw new ServiceError(401, 'the service refused the username or password');
+    if (!res.ok) throw new ServiceError(res.status, `the service answered ${res.status}${data?.error ? `: ${data.error}` : ''}`);
     return data;
   }
 
   // This host's exercises in the shape of API v1. Each also carries the
-  // `clientPath` the page opens it by; that one is never sent.
+  // `clientPath` the page opens it by and its `entry` file; those are never sent.
   async function snapshotItems() {
     const [{ items }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
     const out = [];
@@ -133,7 +175,10 @@ export function createProgressSync(deps) {
         // same thing the home tab counts a streak from.
         finishedDates: day ? [day] : [],
         attempts: i.tries ?? 0,
+        lesson: i.lesson ?? null,
+        restoredFrom: await readRestored(real),
         clientPath: i.path,
+        entry: i.exFile ? path.relative(i.path, i.exFile) : null,
         firstTry: i.firstTry === true,
       });
     }
@@ -148,12 +193,10 @@ export function createProgressSync(deps) {
       note(`config:${problem}`, `not syncing: ${problem}`);
       return;
     }
+    let items;
     try {
-      const items = await snapshotItems();
-      const exercisesOut = await Promise.all(items.map(async ({ clientPath, firstTry, ...e }) => ({
-        ...e,
-        blueprint: { readme: await capped(path.join(e.path, 'README.md')), task: await capped(path.join(e.path, '.grade', 'task.md')) },
-      })));
+      items = await snapshotItems();
+      const exercisesOut = items.map(({ clientPath, entry, firstTry, ...e }) => e);
       const body = { host: c.host, openUrl: c.openUrl, serverVersion: version, sentAt: new Date().toISOString(), exercises: exercisesOut };
       const reply = await call(c, 'PUT', `/v1/hosts/${encodeURIComponent(c.host)}/snapshot`, body);
       lastPush = { at: body.sentAt, ok: true, error: null, upserted: reply?.upserted ?? null, markedDeleted: reply?.markedDeleted ?? null };
@@ -163,7 +206,48 @@ export function createProgressSync(deps) {
       const error = String(e?.message ?? e);
       lastPush = { at: new Date().toISOString(), ok: false, error, upserted: null, markedDeleted: null };
       note(`fail:${error}`, `push failed: ${error}`);
+      return;
     }
+    await pushBlueprints(c, items).catch((e) => noteBlueprints(`fail:${e?.message}`, `blueprint upload failed: ${e?.message ?? e}`));
+  }
+
+  // Uploads the copy of every exercise whose copy the service lacks. A hash
+  // is recorded only after its PUT succeeds, so a failure is retried on the
+  // next push. Runs after the snapshot: the service needs the exercise first.
+  async function pushBlueprints(c, items) {
+    if (blueprintsOff || items.length === 0) return;
+    const key = `${c.endpoint}|${c.username}|${c.host}`;
+    if (uploaded.key !== key) uploaded = { key, asked: false, hashes: new Map() };
+    const copies = await limited(items, BLUEPRINT_UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }));
+    if (!uploaded.asked) {
+      let reply;
+      try {
+        reply = await call(c, 'POST', `/v1/hosts/${encodeURIComponent(c.host)}/blueprints/status`, { items: copies.map(({ id, hash }) => ({ id, hash })) });
+      } catch (e) {
+        if (e?.status === 404) {
+          blueprintsOff = true;
+          noteBlueprints('off', 'the sync service has no blueprint routes (older version); exercise copies are not uploaded until restart');
+          return;
+        }
+        throw e;
+      }
+      const need = new Set(Array.isArray(reply?.need) ? reply.need : []);
+      for (const b of copies) if (!need.has(b.id)) uploaded.hashes.set(b.id, b.hash);
+      uploaded.asked = true;
+    }
+    const todo = copies.filter((b) => uploaded.hashes.get(b.id) !== b.hash);
+    const failed = [];
+    await limited(todo, BLUEPRINT_UPLOADS, async (b) => {
+      try {
+        await call(c, 'PUT', `/v1/blueprints/${encodeURIComponent(c.host)}/${b.id}`, { hash: b.hash, files: b.files, skipped: b.skipped });
+        uploaded.hashes.set(b.id, b.hash);
+      } catch (e) {
+        failed.push(String(e?.message ?? e));
+      }
+    });
+    if (lastPush) lastPush = { ...lastPush, blueprints: { uploaded: todo.length - failed.length, failed: failed.length } };
+    if (failed.length > 0) noteBlueprints(`fail:${failed[0]}`, `${failed.length} of ${todo.length} exercise copies failed to upload: ${failed[0]}`);
+    else if (todo.length > 0) noteBlueprints('ok', `uploaded ${todo.length} exercise copies`);
   }
 
   // Pushes never overlap; a change during a push sends one more after it.
@@ -204,9 +288,11 @@ export function createProgressSync(deps) {
     if (problem) return { ...base, error: problem };
     try {
       const f = await fleet(c);
-      // This host's own rows come back from the cloud too; the local ones are fresher.
+      // This host's own rows come back from the cloud too; the local ones are
+      // fresher. Its deleted ones (localDeleted) exist only in the cloud, and
+      // the Archived list needs them.
       const hosts = (Array.isArray(f?.hosts) ? f.hosts : []).filter((h) => h?.host !== c.host);
-      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && e.host !== c.host);
+      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || e.localDeleted === true));
       return { ...base, hosts, exercises: rows, error: null };
     } catch (e) {
       return { ...base, error: String(e?.message ?? e) };
@@ -265,6 +351,100 @@ export function createProgressSync(deps) {
     return out;
   }
 
+  // The settings a route that talks to the service needs, or a 409 why not.
+  async function ready() {
+    const c = configOf(await settings());
+    if (!c.enabled) throw new HttpError(409, 'sync is off');
+    const problem = configProblem(c);
+    if (problem) throw new HttpError(409, problem);
+    return c;
+  }
+
+  // {host, id} of one cloud exercise, checked.
+  function target(get) {
+    const host = String(get('host') ?? '');
+    const id = String(get('id') ?? '');
+    if (!HOST_RE.test(host)) throw new HttpError(400, 'host must be lowercase letters, digits and dashes, at most 40');
+    if (!ID_RE.test(id)) throw new HttpError(400, 'id must be 16 hex characters');
+    return { host, id };
+  }
+
+  // A service failure as this server's reply: its 400, 404 and 409 pass
+  // through; anything else is a bad gateway.
+  function relay(e) {
+    if (e instanceof ServiceError) return new HttpError([400, 404, 409].includes(e.status) ? e.status : 502, e.message);
+    return e;
+  }
+
+  // One archived exercise with its full copy. An exercise synced before
+  // blueprints existed has only {readme, task}; it becomes those two files.
+  async function blueprintOf(c, host, id) {
+    let ex;
+    try {
+      ex = await call(c, 'GET', `/v1/exercises/${encodeURIComponent(host)}/${id}`);
+    } catch (e) {
+      throw relay(e);
+    }
+    const good = (f) => f && typeof f.path === 'string' && typeof f.text === 'string';
+    let files = Array.isArray(ex?.files) ? ex.files.filter(good).map((f) => ({ path: f.path, text: f.text })) : null;
+    const skipped = Array.isArray(ex?.skipped) ? ex.skipped.filter((s) => typeof s?.path === 'string').map((s) => ({ path: s.path, reason: String(s.reason ?? '') })) : [];
+    let legacy = ex?.legacy === true;
+    if (!files) {
+      legacy = true;
+      files = [];
+      if (typeof ex?.blueprint?.readme === 'string' && ex.blueprint.readme) files.push({ path: 'README.md', text: ex.blueprint.readme });
+      if (typeof ex?.blueprint?.task === 'string' && ex.blueprint.task) files.push({ path: '.grade/task.md', text: ex.blueprint.task });
+    }
+    return {
+      host, id,
+      name: String(ex?.name ?? id), topic: String(ex?.topic ?? ''), path: String(ex?.path ?? ''),
+      files, skipped, legacy, partial: legacy || skipped.length > 0,
+    };
+  }
+
+  async function apiBlueprint(params) {
+    const { host, id } = target((k) => params.get(k));
+    return blueprintOf(await ready(), host, id);
+  }
+
+  // Re-creates an archived exercise under the served folder's
+  // tmp/<today>/teaching-exercises/<topic>/<name>/, never at its old path:
+  // that project may be gone or on another host. It gets a new id there;
+  // `.grade/restored.json` links it back to the archived row.
+  async function apiRestore(body) {
+    const { host, id } = target((k) => body[k]);
+    const bp = await blueprintOf(await ready(), host, id);
+    if (bp.files.length === 0) throw new HttpError(404, 'nothing was saved for this exercise');
+    const rel = path.join('tmp', today(), EX_ROOT, folderName(bp.topic, 'restored'), folderName(bp.name, id));
+    const abs = path.join(root, rel);
+    if (await fs.lstat(abs).catch(() => null)) throw new HttpError(409, `${rel} already exists; delete or rename it first`);
+    try {
+      await restoreBlueprint(abs, bp, { host, id, path: bp.path }, root);
+    } catch (e) {
+      if (e?.code === 'EEXIST') throw new HttpError(409, `${rel} already exists; delete or rename it first`);
+      if (e?.code === 'EUNSAFE') throw new HttpError(400, e.message);
+      throw e;
+    }
+    exercises.scanner?.clear?.();
+    fleetCache = null;
+    changed();
+    broadcastEvent?.({ t: 'exercises' });
+    return { path: rel.split(path.sep).join('/') };
+  }
+
+  async function apiForget(body) {
+    const { host, id } = target((k) => body[k]);
+    const c = await ready();
+    try {
+      await call(c, 'DELETE', `/v1/exercises/${encodeURIComponent(host)}/${id}`);
+    } catch (e) {
+      throw relay(e);
+    }
+    fleetCache = null;
+    if (host === c.host) uploaded.hashes.delete(id);
+    return { ok: true };
+  }
+
   async function jsonBody(req) {
     if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'content-type must be application/json');
     let body = null;
@@ -278,6 +458,9 @@ export function createProgressSync(deps) {
     'POST /api/sync/settings': apiSettingsSave,
     'POST /api/sync/test': apiTest,
     'GET /api/sync/fleet': apiFleet,
+    'GET /api/sync/blueprint': apiBlueprint,
+    'POST /api/sync/restore': apiRestore,
+    'POST /api/sync/forget': apiForget,
   };
 
   // → true when the request was one of the routes above. Every route needs

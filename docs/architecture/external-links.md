@@ -1,12 +1,12 @@
 ---
 title: External links (server mode)
-covers: how every external URL leaves the IDE through one function, what Cmd-click, Shift-click and right click do on every kind of link, which clicks the global click listener takes over, the gh-md-editor.links.openIn setting, why Firefox may still show a tab, how terminal and chat links that wrap over several rows or name another workspace open in this window, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
-verified: 2026-12-18
+covers: how every external URL leaves the IDE through one function, what Cmd-click, Shift-click and right click do on every kind of link, which clicks the global click listener takes over, the gh-md-editor.links.openIn setting, where Firefox puts a Shift- or Cmd-clicked link, how terminal and chat links that wrap over several rows or name another workspace open in this window, how an incoming link to a folder reveals it in the explorer, and what a heading anchor or a link to another file does in the markdown preview
+verified: 2026-12-22
 ---
 
 # External links (server mode)
 
-A plain click on an external URL leaves the IDE through `openExternal(url)` in `src/lib/open-external.ts`. By default it opens a separate browser window sized like the IDE window, so following a link never replaces the IDE tab and never buries it among new tabs.
+A plain click on an external URL leaves the IDE through `openExternal(url)` in `src/lib/open-external.ts`. By default it opens a new browser window, so following a link never replaces the IDE tab and never buries it among new tabs.
 
 ## What each click does
 
@@ -32,16 +32,11 @@ For a drawn link, `offerLinkMenu()` puts a transparent real anchor over the page
 ## The one exit: `openExternal`
 
 - Inside the VS Code webview, `window.open` is blocked, so it posts `{ type: 'openExternal', url }` to the bridge `globalThis.__vscodeApi` and the extension host opens the URL.
-- Otherwise it calls `window.open(url, '_blank', features)`. The caller can pass `tab` or `window` when the click said which; otherwise the setting decides:
+- Otherwise `openViaAnchor()` makes a hidden real anchor (`target=_blank`, `rel=noopener`) and dispatches a click on it with the modifier a person would use: Shift for a window, Cmd (Ctrl off the Mac) for a tab. The caller can pass `tab` or `window` when the click said which; otherwise `gh-md-editor.links.openIn` decides (`window` by default, or `tab`). "Open workspace in new window" uses the same helper.
 
-| `gh-md-editor.links.openIn` | features string |
-|---|---|
-| `window` (default) | `noopener,popup,width=<w>,height=<h>` |
-| `tab` | `noopener` |
+The browser treats that click like a modified click on any web page's link: Firefox opens an ordinary browser window with its own tab strip. So a browser or user setting for new windows applies to links from the IDE as it does elsewhere. It must run inside a user gesture, like any script-made link click.
 
-`popupFeatures()` sizes the window to the IDE window (`window.outerWidth` / `outerHeight`, capped at `screen.availWidth` / `availHeight`, 1280x900 when unknown). "Open workspace in new window" uses the same helper.
-
-A page cannot ask for an ordinary browser window. `popup` gives a separate OS window with an address bar and no tab strip; that is the closest a page gets.
+Do not go back to `window.open(url, '_blank', 'popup,width=..,height=..')`. Firefox then makes a popup window sized from the features, and a userChrome script that resizes new browser windows on their `load` event (a common "fixed new-window size" customization) did not apply to it: Shift-clicked links from the IDE opened big while every other site's links respected the customization. Verified in Firefox: a script-made Shift-click on an anchor opens a normal new window, Ctrl-click a tab.
 
 ## Who calls it
 
@@ -74,9 +69,9 @@ It leaves alone: Cmd-, Ctrl-, Shift- and Alt-clicks, middle-click (that fires `a
 
 The listener runs in the capture phase so a component that stops propagation cannot let a click fall through to a plain navigation. Before it existed, a bare anchor in the preview or a hover navigated the IDE tab itself away.
 
-## Firefox may still show a tab
+## Where Firefox puts the link
 
-Two Firefox preferences decide what `window.open` with a features string does: `browser.link.open_newwindow` (where diverted windows go, `3` means a tab) and `browser.link.open_newwindow.restriction` (which calls are diverted). With restriction `2` (the default) a call with features gets a window; with `0` it can be diverted to a tab. The restriction alone does not settle it: a Firefox 145 reading `0` there still opened separate windows. If links open as tabs in Firefox with `openIn: window`, check both preferences first.
+A Shift-click always means a new window and a Cmd/Ctrl-click a new tab, whatever the preferences. `browser.link.open_newwindow` only decides a plain click on a `target=_blank` link (`3` a tab, `2` a window); the IDE never sends that one.
 
 ## Links inside the markdown preview
 

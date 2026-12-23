@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type ActionIconName = 'beaker' | 'plan' | 'trash' | 'learning' | 'done' | 'skip' | 'clear';
+  export type ActionIconName = 'beaker' | 'plan' | 'trash' | 'learning' | 'done' | 'skip' | 'clear' | 'focus' | 'add' | 'remove' | 'back';
 </script>
 
 <script lang="ts">
@@ -10,8 +10,12 @@
   import done from '@vscode/codicons/src/icons/pass.svg?raw';
   import skip from '@vscode/codicons/src/icons/circle-slash.svg?raw';
   import clear from '@vscode/codicons/src/icons/discard.svg?raw';
+  import focus from '@vscode/codicons/src/icons/target.svg?raw';
+  import add from '@vscode/codicons/src/icons/add.svg?raw';
+  import remove from '@vscode/codicons/src/icons/remove.svg?raw';
+  import back from '@vscode/codicons/src/icons/reply.svg?raw';
   import trash from '@vscode/codicons/src/icons/trash.svg?raw';
-  const ICONS: Record<ActionIconName, string> = { beaker, plan, trash, learning, done, skip, clear };
+  const ICONS: Record<ActionIconName, string> = { beaker, plan, trash, learning, done, skip, clear, focus, add, remove, back };
   let { name }: { name: ActionIconName } = $props();
 </script>
 

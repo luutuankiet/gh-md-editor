@@ -331,7 +331,8 @@
   em { flex: none; font-size: 11px; }
   .more { margin-top: 4px; padding: 0; font: inherit; font-size: 12px; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; }
   footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; font-size: 12px; border-top: 1px solid var(--line, #383838); }
-  footer:not(:has(.acts, .prompts, .said:not(:empty))) { display: none; }
+  footer:not(:has(.acts > *, .prompts, .said:not(:empty))) { display: none; }
+  .acts:not(:has(> *)) { display: none; }
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .marks { display: inline-flex; }
   .marks button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font: inherit; font-size: 12px; color: inherit; background: none; border: 1px solid var(--edge, #757a80); cursor: pointer; }

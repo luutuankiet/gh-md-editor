@@ -7,21 +7,27 @@ import { fleet, home } from './exercises-home.svelte';
 import type { GraphNode, LearningGraph } from './learning-graph';
 
 const KEY = 'gmd.learn.place';
-type Kept = { at: string | null; last: string | null };
+// `work`: the exercise of a focus session that was open last, as `ex:<set>/<name>`.
+type Kept = { at: string | null; last: string | null; work: string | null };
 function stored(): Kept {
   try {
-    const { at, last } = JSON.parse(sessionStorage.getItem(KEY) ?? '{}');
-    return { at: typeof at === 'string' ? at : null, last: typeof last === 'string' ? last : null };
-  } catch { return { at: null, last: null }; }
+    const { at, last, work } = JSON.parse(sessionStorage.getItem(KEY) ?? '{}');
+    return { at: typeof at === 'string' ? at : null, last: typeof last === 'string' ? last : null, work: typeof work === 'string' ? work : null };
+  } catch { return { at: null, last: null, work: null }; }
 }
 // `last`: the folder of the exercise that was open last in this window.
 export const place = $state<Kept>(stored());
 function keep() {
-  try { sessionStorage.setItem(KEY, JSON.stringify({ at: place.at, last: place.last })); } catch { /* private mode */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ at: place.at, last: place.last, work: place.work })); } catch { /* private mode */ }
 }
 export function setPlace(at: string) {
   if (place.at === at) return;
   place.at = at;
+  keep();
+}
+export function setWork(id: string) {
+  if (place.work === id) return;
+  place.work = id;
   keep();
 }
 export function setOpenExercise(dir: string) {

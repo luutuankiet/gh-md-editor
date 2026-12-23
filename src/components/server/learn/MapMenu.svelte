@@ -1,6 +1,7 @@
 <script module lang="ts">
   import type { MapLight } from '../../../lib/map-types';
   import type { Mark } from '../../../lib/map-actions';
+  import type { FocusAct } from '../../../lib/map-focus';
 
   // What the canvas knows about the item and the graph does not.
   export type MapMenuView = {
@@ -12,6 +13,7 @@
     details: (id: string) => void;
     openExercise: (id: string) => void;
     mark: (id: string, mark: Mark | null) => void;   // null clears it
+    focus: (id: string, act: FocusAct) => void;
     copy: (id: string, text: string, what: string) => void;
     deleteExercise: (id: string) => void;
     light: (light: MapLight) => void;
@@ -34,6 +36,7 @@
   import { onMount, tick } from 'svelte';
   import type { LearningGraph } from '../../../lib/learning-graph';
   import { deleteBlocked, markTarget, marksFor, passed, promptsFor, type MarkEntry } from '../../../lib/map-actions';
+  import { focusEntries, focusScope } from '../../../lib/map-focus';
   import ActionIcon, { type ActionIconName } from './ActionIcon.svelte';
   import { mainEdge, parentChoices, roadmapsThrough, sharedBy } from '../../../lib/map-menu';
 
@@ -78,7 +81,8 @@
     if (kind === 'exercise') first.push({ label: 'Open exercise', hint: 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
 
     // The card's buttons, from the same shared list.
-    const does: Entry[] = [];
+    const does: Entry[] = focusEntries(focusScope(graph, node)).map((f) => ({
+      label: f.label, svg: f.act === 'start' ? 'focus' : f.act, run: () => actions.focus(id, f.act) }));
     if (!passed(node)) for (const m of marksFor(markTarget(graph, node))) {
       const on = own?.state === m.mark;
       does.push({ label: on ? `Clear "${m.label}"` : `Mark: ${m.label}`, svg: on ? 'clear' : m.mark, run: () => actions.mark(id, on ? null : m.mark) });

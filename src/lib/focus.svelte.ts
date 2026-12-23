@@ -241,6 +241,18 @@ export function undoDelete(id: string) {
 export const renameFocus = (id: string, title: string) => change({ sessions: { [id]: { title: title.trim().slice(0, 300) } } });
 export const setFocusItems = (id: string, items: string[]) => change({ sessions: { [id]: { items: [...new Set(items)] } } });
 
+/** Undo of a start: the earlier session is active again, and one made by that start goes. */
+export async function undoStart(id: string, before: string | null, made: boolean): Promise<void> {
+  const earlier = before && focus.sessions[before] && !focus.sessions[before].endedAt ? before : null;
+  await change({ ...(made && focus.sessions[id] ? { sessions: { [id]: null } } : {}), ...(focus.active === id ? { active: earlier } : {}) });
+}
+/** Undo of taking out: back at their old places; what was added since stays at the end. */
+export async function putBack(id: string, before: string[], taken: Set<string>): Promise<void> {
+  const now = focus.sessions[id]?.items;
+  if (!now) return;
+  await setFocusItems(id, [...before.filter((x) => taken.has(x) || now.includes(x)), ...now]);
+}
+
 // ---------- notes
 
 export type NotesResult = { ok: true; at: string | null } | { ok: false; why: string } | { ok: false; theirs: string; at: string | null };

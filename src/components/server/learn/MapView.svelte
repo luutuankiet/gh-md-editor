@@ -26,6 +26,9 @@
   import MapMenu from './MapMenu.svelte';
   import { nodeOf, nodeOfPath as nodeAt, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
+  import ActionIcon from './ActionIcon.svelte';
+  import { focus } from '../../../lib/focus.svelte';
+  import { focusEntries, focusLine, focusScope, runFocus, type FocusAct } from '../../../lib/map-focus';
   import MapRoute from './MapRoute.svelte';
 
   let { folder = '', onOpenExercise, onDelete }: {
@@ -99,6 +102,18 @@
   const mark = (id: string, to: Mark | null) => void setMark(id, to && { state: to });
   // From the menu, the card opens too: it is where the result and Undo show.
   function openCard(id: string) { select(id); card = id; }
+  let focusing = false;
+  async function doFocus(id: string, act: FocusAct) {
+    const node = graph?.node(id), scope = node && focusScope(graph!, node);
+    if (!scope || focusing) return;
+    focusing = true;
+    openCard(id);
+    try {
+      const done = await runFocus(act, scope, node);
+      const unsaved = () => (focus.saveError ? ` Not saved yet: ${focus.saveError}.` : '');
+      note = { id, bad: !!focus.saveError, text: done.text + unsaved(), undo: () => void done.undo().then(() => { note = { id, bad: !!focus.saveError, text: `Undone.${unsaved()}` }; }) };
+    } finally { focusing = false; }
+  }
   async function copyPrompt(id: string, text: string, what: string) {
     openCard(id);
     const ok = await toClipboard(text);
@@ -404,7 +419,15 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} ondelete={deleteExercise} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} ondelete={deleteExercise} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
+            {#snippet main(node)}
+              {@const scope = focusScope(graph, node)}
+              {#each focusEntries(scope) as f (f.act)}
+                <button type="button" class="fact" title={f.title} onclick={() => void doFocus(node.id, f.act)}><ActionIcon name={f.act === 'start' ? 'focus' : f.act} />{f.label}</button>
+              {/each}
+              {#if focusLine(scope, node)}<span class="fline">{focusLine(scope, node)}</span>{/if}
+            {/snippet}
+          </MapCard>
         {/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>
@@ -444,6 +467,7 @@
     view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
     actions={{
       details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,
+      focus: (i, act) => void doFocus(i, act),
       mark: (i, to) => { openCard(i); mark(i, to); }, light: (l) => { light = l; },
       only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },
       openAll: (i) => foldInside(i, true), foldAll: (i) => foldInside(i, false),
@@ -454,6 +478,10 @@
 {/if}
 
 <style>
+  .fact { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--edge, #757a80); border-radius: 4px; cursor: pointer; }
+  .fact:hover { border-color: var(--accent, #58a6ff); }
+  .fact:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
+  .fline { color: var(--dim, #a0a0a0); }
   .map { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
   .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }

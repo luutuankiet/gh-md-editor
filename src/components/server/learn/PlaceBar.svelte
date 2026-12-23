@@ -8,6 +8,7 @@
   import { openMove, titleAt, toList, toMap } from '../../../lib/place-moves.svelte';
   import { goTree } from '../../../lib/reveal-item.svelte';
   import MapPath from './MapPath.svelte';
+  import WorkingOn from './WorkingOn.svelte';
 
   let { view, folder = '', on = true, front = true, id: shown, onselect }: {
     view: 'list' | 'map' | 'exercise'; folder?: string;
@@ -40,12 +41,14 @@
   const gone = $derived(!!graph && map.loaded && !map.loading && !id && !!place.at && shown === undefined && asked === place.at);
 </script>
 
+<WorkingOn {on} {inExercise} />
 <div class="place" class:narrow bind:clientWidth={width}>
   <div class="switch" role="group" aria-label="Show the current item in">
     <button type="button" aria-label="Show in Exercises" title={`Show in Exercises${labelSuffix('gmd.exercises.showInList')}`} aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList(id)}>Exercises</button>
     <button type="button" aria-label="Show on Map" title={`Show on Map${labelSuffix('gmd.exercises.showOnMap')}`} aria-pressed={view === 'map'} onclick={() => view !== 'map' && toMap(id)}>Map</button>
     <button type="button" aria-label="Open exercise" title={`${open.title}${labelSuffix('gmd.exercises.openCurrent')}`} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
   </div>
+  {#if id || place.at}<span class="dim tag">Looking at</span>{/if}
   {#if graph && (id || !place.at)}
     <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />
   {:else if gone}
@@ -67,6 +70,7 @@
   .switch button[aria-pressed='true'] { color: var(--accent, #58a6ff); font-weight: 600; cursor: default; }
   .switch button:disabled { opacity: 0.55; cursor: default; }
   .switch button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; }
+  .tag { flex: none; }
   .dim { color: var(--dim, #a0a0a0); }
   .wait { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
   .wait i { width: 90px; height: 6px; border-radius: 3px; background: var(--line, #383838); }

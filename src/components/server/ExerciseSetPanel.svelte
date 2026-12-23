@@ -72,7 +72,7 @@
     if (how === 'ask') { asking = s.path; title = titleOfSet(s); return; }
     asking = null;
     const name = title.trim() || titleOfSet(s);
-    const ids = (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`);
+    const ids = (how === 'first' ? left.slice(0, FIRST) : left).map((e) => `ex:${s.name}/${e.name}`);
     if (how !== 'later') { onStart(s, name, ids); return; }
     saveForLater(name, ids);
     info(`Saved for later: ${name}. It is on the Focus sessions page.`);
@@ -108,6 +108,8 @@
         <div><button type="button" class="fb go" disabled={offline} onclick={() => onResume(going.id)}>Resume focus session ({countOf(rowsOf(going)).left} left)</button></div>
       {:else if left}
         <div><button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'ask')}>Start focus session ({left})</button></div>
+      {:else if s.total}
+        <div>Nothing left to queue in this set.</div>
       {/if}
     {/if}
   </div>

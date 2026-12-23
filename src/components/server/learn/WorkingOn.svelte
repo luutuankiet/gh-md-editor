@@ -15,7 +15,9 @@
   const rows = $derived(session ? rowsOf(session) : []);
   const left = $derived(countOf(rows).left);
   const lastOpen = $derived(place.last ? rows.find((r) => r.here && (sameFolder(r.here.path, place.last!) || r.here.dir === place.last)) : undefined);
-  const current = $derived(session ? rows.find((r) => r.id === wayBack(session.id, rows)) : undefined);
+  // When nothing left can be opened from here, an exercise on a host without an address is shown with its path.
+  const current = $derived(session ? rows.find((r) => r.id === wayBack(session.id, rows))
+    ?? rows.find((r) => !r.here && r.away.length && (r.state === 'progress' || r.state === 'new')) : undefined);
   const isOpen = $derived(inExercise && !!current && lastOpen?.id === current.id);
   // A session made from one exercise has its name: it is said once.
   const sameName = $derived(!!current && !!session && current.title.trim() === session.title.trim());

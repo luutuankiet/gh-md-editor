@@ -34,3 +34,11 @@ export function coachPrompt(node: PromptNode | null): string;
 export function practicePrompt(topic?: string): string;
 /** Look back on the session it is pasted into. */
 export function reviewPrompt(): string;
+export type ScopeKind = 'domain' | 'area' | 'skill' | 'topic' | 'set' | 'exercise' | 'roadmap' | 'principle';
+export type ScopeExercise = { ref: string; state?: string | null; byHand?: boolean; host?: string | null; archived?: boolean };
+export type Scope = {
+  ask: 'practice' | 'plan'; kind: ScopeKind; id: string; title: string;
+  about?: string; path?: string[]; exercises?: ScopeExercise[];
+};
+/** For any item of the Map or an exercise set; null when that kind has no such prompt. */
+export function scopePrompt(scope: Scope): string | null;

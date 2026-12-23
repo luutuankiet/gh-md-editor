@@ -1,0 +1,134 @@
+<script module lang="ts">
+  export type PanelExercise = {
+    name: string; path: string; exFile: string | null;
+    state: 'new' | 'attempted' | 'done';
+    lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;
+  };
+  export type PanelSet = { name: string; path: string; root: string; done: number; total: number; exercises: PanelExercise[] };
+</script>
+
+<script lang="ts">
+  // The left panel without a focus session: the exercise set of the open
+  // exercise, with a filter and a list that reach every other set.
+  import { tick } from 'svelte';
+  import { countOf, focus, rowsOf, sessionFor, unfinished } from '../../lib/focus.svelte';
+  import { home, titleOf } from '../../lib/exercises-home.svelte';
+
+  let { sets, current, visible, offline, onOpen, onCheck, onMenu, onStart, onResume, onSwitch }: {
+    sets: PanelSet[];
+    current: string | null;
+    visible: boolean;
+    offline: boolean;
+    onOpen: (ex: PanelExercise) => void;
+    onCheck: (ex: PanelExercise) => void;
+    onMenu: (e: MouseEvent, ex: PanelExercise) => void;
+    /** `ids` in the order to work on them. */
+    onStart: (set: PanelSet, title: string, ids: string[]) => void;
+    onResume: (id: string) => void;
+    onSwitch: () => void;
+  } = $props();
+
+  // More left than this asks how much to queue.
+  const LARGE = 30;
+  const FIRST = 20;
+  const ALL_KEY = 'ghmd.exercise.allSets';
+  const readAll = () => { try { return sessionStorage.getItem(ALL_KEY) === '1'; } catch { return false; } };
+
+  let query = $state('');
+  let all = $state(readAll());
+  let toggled = $state<Record<string, boolean>>({});
+  let asking = $state<string | null>(null);
+  let root: HTMLElement;
+
+  const titleOfSet = (s: PanelSet) => home.topicMeta[s.path]?.title ?? titleOf(s.name);
+  const openSet = $derived(sets.find((s) => s.exercises.some((e) => e.path === current)) ?? null);
+  const lastUsed = $derived.by(() => {
+    const at = (s: PanelSet) => home.items.reduce((m, i) => (i.topicPath === s.path && (i.lastActivity ?? '') > m ? i.lastActivity! : m), '');
+    return [...sets].sort((a, b) => at(b).localeCompare(at(a)))[0] ?? null;
+  });
+  const main = $derived(openSet ?? lastUsed);
+  const words = $derived(query.trim().toLowerCase());
+  const matches = $derived(!words ? [] : sets.map((s) => ({
+    set: s, rows: s.exercises.filter((e) => `${titleOf(e.name)} ${e.name} ${titleOfSet(s)} ${s.name}`.toLowerCase().includes(words)),
+  })).filter((m) => m.rows.length));
+  const others = $derived(sets.filter((s) => s !== main));
+  const resume = $derived(unfinished());
+  const resumeCount = $derived(resume[0] ? countOf(rowsOf(resume[0])) : null);
+  const shown = $derived(!!openSet);
+
+  $effect(() => { try { sessionStorage.setItem(ALL_KEY, all ? '1' : '0'); } catch { /* private mode */ } });
+  $effect(() => {
+    if (!visible || !current || !shown) return;
+    void tick().then(() => root?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }));
+  });
+
+  const byName = (a: PanelExercise, b: PanelExercise) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  function start(s: PanelSet, how: 'ask' | 'first' | 'all') {
+    const rows = [...s.exercises].sort(byName);
+    const left = rows.filter((e) => e.state !== 'done');
+    if (how === 'ask' && left.length > LARGE) { asking = s.path; return; }
+    asking = null;
+    onStart(s, titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
+  }
+  const word = (e: PanelExercise) => (e.state === 'attempted' ? 'In progress' : e.state === 'new' ? 'Not started'
+    : ({ true: 'Self-marked', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
+</script>
+
+{#snippet list(rows: PanelExercise[])}
+  {#each rows as ex (ex.path)}
+    <li class="fr" class:cur={ex.path === current}>
+      <button type="button" class="fr-open" aria-current={ex.path === current ? 'true' : undefined} title={ex.lastMessage ? `${ex.name}\n\n${ex.lastMessage}` : ex.name}
+        onclick={() => onOpen(ex)} oncontextmenu={(e) => { e.preventDefault(); onMenu(e, ex); }}>
+        <span>{titleOf(ex.name)}</span><small>{word(ex)}</small>
+      </button>
+      {#if ex.path === current}<button type="button" class="fb" disabled={offline} title="Check solution" onclick={() => onCheck(ex)}>Check</button>{/if}
+    </li>
+  {/each}
+{/snippet}
+
+{#snippet head(s: PanelSet, label: string)}
+  {@const left = s.total - s.done}
+  {@const going = sessionFor({ kind: 'set', id: s.name })}
+  <div class="fsec">
+    <h3 title={s.path}>{label}{titleOfSet(s)}</h3>
+    <small>{s.done} of {s.total} cleared</small>
+    {#if focus.loaded && focus.available}
+      {#if asking === s.path}
+        <div>{left} left in {titleOfSet(s)}</div>
+        <div class="fline"><button type="button" class="fb go" onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" onclick={() => start(s, 'all')}>Queue all {left}</button></div>
+      {:else if going}
+        <div><button type="button" class="fb go" disabled={offline} onclick={() => onResume(going.id)}>Resume focus session ({countOf(rowsOf(going)).left} left)</button></div>
+      {:else if left}
+        <div><button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'ask')}>Start focus session ({left})</button></div>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+<section class="fview" aria-label="Exercise set" bind:this={root}>
+  {#if resume[0] && resumeCount}
+    <div class="fsec fline">
+      <button type="button" class="ftitle plain" onclick={() => onResume(resume[0].id)}>Resume: {resume[0].title}, {resumeCount.passed} of {resumeCount.total} passed</button>
+      {#if resume.length > 1}<button type="button" class="fb" onclick={onSwitch}>{resume.length - 1} more</button>{/if}
+    </div>
+  {/if}
+  <div class="fsec"><input class="ftext" type="search" placeholder="Find an exercise" aria-label="Find an exercise" bind:value={query} /></div>
+  <div class="flist">
+    {#if words}
+      {#each matches as m (m.set.path)}<h4 title={m.set.path}>{titleOfSet(m.set)}</h4><ul>{@render list(m.rows)}</ul>
+      {:else}<p class="fempty">No exercise matches "{query.trim()}".</p>{/each}
+    {:else if main}
+      {@render head(main, openSet ? '' : 'Last used: ')}
+      <ul>{@render list(main.exercises)}</ul>
+      {#if others.length}
+        <button type="button" class="ffold" aria-expanded={all} onclick={() => (all = !all)}>{all ? '▾' : '▸'} All sets ({sets.length})</button>
+        {#if all}
+          {#each others as s (s.path)}
+            <button type="button" class="ffold in" title={s.path} aria-expanded={!!toggled[s.path]} onclick={() => (toggled[s.path] = !toggled[s.path])}>{toggled[s.path] ? '▾' : '▸'} {titleOfSet(s)} <small>{s.done}/{s.total}</small></button>
+            {#if toggled[s.path]}{@render head(s, '')}<ul>{@render list(s.exercises)}</ul>{/if}
+          {/each}
+        {/if}
+      {/if}
+    {/if}
+  </div>
+</section>

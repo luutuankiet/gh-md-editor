@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type CardNote = { text: string; bad?: boolean; undo?: () => void };
+  export type CardNote = { text: string; bad?: boolean; undo?: () => void; back?: { label: string; run: () => void } };
 </script>
 
 <script lang="ts">
@@ -282,7 +282,7 @@
         </div>
       {/if}
       {#if prompts?.plan}<PromptButtons compact texts={prompts} emphasis={prompts.empty} />{/if}
-      <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{/if}</div>
+      <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{#if said.back}<button type="button" class="more" onclick={said.back.run}>{said.back.label}</button>{/if}{/if}</div>
     </footer>
   </div>
 {/if}

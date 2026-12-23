@@ -1,7 +1,7 @@
 // Focus sessions from an item of the Map: what would be queued, and the changes with
 // their undo. The preview card and the right-click menu both read this.
 import type { GraphNode, LearningGraph } from './learning-graph';
-import { focus, putBack, sessionFor, setFocusItems, startFocus, undoStart, type FocusSession, type FocusSource } from './focus.svelte';
+import { focus, putBack, resumeFocus, sessionFor, setFocusItems, startFocus, undoStart, type FocusSession, type FocusSource } from './focus.svelte';
 
 export type FocusScope = {
   left: string[];                 // not done, not skipped, not archived, in the Map's order
@@ -81,12 +81,21 @@ export function focusLine(scope: FocusScope | null, node: GraphNode): string {
   return node.kind === 'exercise' ? 'In your focus session' : `${scope.queued.length} of ${scope.left.length} left are in your focus session`;
 }
 
+export type FocusDone = { text: string; undo: () => Promise<void>;
+  /** After a start over another session: makes that one active again and keeps the new one. */
+  back?: { label: string; run: () => Promise<FocusDone> } };
+
 /** Does it, and answers with what to say and how to undo it. */
-export async function runFocus(act: FocusAct, scope: FocusScope, node: GraphNode): Promise<{ text: string; undo: () => Promise<void> }> {
+export async function runFocus(act: FocusAct, scope: FocusScope, node: GraphNode): Promise<FocusDone> {
   if (act === 'start') {
     const before = focus.active, made = !scope.waiting;
     const { session } = await startFocus(sourceOf(node), node.title, scope.left);
-    return { text: made ? `Focus started with ${count(scope.left.length)}.${leftOut(scope)}` : `Working on "${session.title}" again.`, undo: () => undoStart(session.id, before, made) };
+    const old = made ? scope.active : null;
+    return { text: made ? `Focus started with ${count(scope.left.length)}.${leftOut(scope)}${old ? ` "${old.title}" is kept.` : ''}` : `Working on "${session.title}" again.`, undo: () => undoStart(session.id, before, made),
+      back: old ? { label: `Go back to ${old.title}`, run: async () => {
+        await resumeFocus(old.id);
+        return { text: `Working on "${old.title}" again. "${session.title}" is kept.`, undo: () => undoStart(old.id, session.id, false) };
+      } } : undefined };
   }
   const { id, items } = scope.active!;
   const chosen = new Set(act === 'add' ? scope.add : scope.queued);

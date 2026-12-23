@@ -29,7 +29,7 @@
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { focus } from '../../../lib/focus.svelte';
-  import { focusEntries, focusLine, focusScope, runFocus, type FocusAct } from '../../../lib/map-focus';
+  import { focusEntries, focusLine, focusScope, runFocus, type FocusAct, type FocusDone } from '../../../lib/map-focus';
   import MapRoute from './MapRoute.svelte';
 
   let { folder = '', onOpenExercise, onDelete }: {
@@ -110,10 +110,15 @@
     focusing = true;
     openCard(id);
     try {
-      const done = await runFocus(act, scope, node);
-      const unsaved = () => (focus.saveError ? ` Not saved yet: ${focus.saveError}.` : '');
-      note = { id, bad: !!focus.saveError, text: done.text + unsaved(), undo: () => void done.undo().then(() => { note = { id, bad: !!focus.saveError, text: `Undone.${unsaved()}` }; }) };
+      tellFocus(id, await runFocus(act, scope, node));
     } finally { focusing = false; }
+  }
+  function tellFocus(id: string, done: FocusDone) {
+    const unsaved = () => (focus.saveError ? ` Not saved yet: ${focus.saveError}.` : '');
+    const { back } = done;
+    note = { id, bad: !!focus.saveError, text: done.text + unsaved(),
+      undo: () => void done.undo().then(() => { note = { id, bad: !!focus.saveError, text: `Undone.${unsaved()}` }; }),
+      back: back && { label: back.label, run: () => void back.run().then((after) => tellFocus(id, after)) } };
   }
   async function copyPrompt(id: string, text: string, what: string) {
     openCard(id);

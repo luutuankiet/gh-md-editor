@@ -4,6 +4,7 @@
 
 import { tick } from 'svelte';
 import { fleet, goPage, home, loadFleet, treeHash, type HomePage } from './exercises-home.svelte';
+import { itemHash, itemOfHash } from './learn-link';
 import { landing, setPlace } from './learn-place.svelte';
 import { roadmapOf } from './leads-to.svelte';
 import type { ItemKind } from './lineage';
@@ -29,7 +30,9 @@ async function keepFocus() {
 
 // The Map reads its item from the address. pushState is silent, and a Map already on screen listens for hashchange.
 export function goMap(at: Record<string, string>) {
-  const hash = `#${new URLSearchParams(at)}`;
+  const asked = `#${new URLSearchParams(at)}`;
+  const item = itemOfHash(asked);
+  const hash = item ? itemHash('map', item) : asked;
   if (hash !== location.hash || history.state?.gmdExercise) history.pushState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}${hash}`);
   home.page = 'map';
   window.dispatchEvent(new HashChangeEvent('hashchange'));

@@ -2476,7 +2476,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         const hasHome = groups.some((g) => g.tabs.some((t) => t.kind === 'exercises'));
         // A reload keeps the tab the reader was in, whatever page the home left in the address.
         const reloaded = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
-        const deep = /[#&](skill|roadmap|item)=|^#focus=/.test(location.hash);
+        const deep = /[#&](skill|roadmap|item|at|set)=|^#focus=/.test(location.hash);
         if (pageOfHash(location.hash) && (!hasHome || (deep && !reloaded))) openExercisesHome();
         return;
       }

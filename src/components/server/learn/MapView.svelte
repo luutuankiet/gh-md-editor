@@ -6,6 +6,8 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
+  import { itemHash, itemOfHash } from '../../../lib/learn-link';
+  import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
   import { toClipboard } from '../../../lib/clipboard';
   import { activity } from '../../../lib/activity.svelte';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
@@ -24,7 +26,7 @@
   import MapCard, { type CardNote } from './MapCard.svelte';
   import MapForces from './MapForces.svelte';
   import MapMenu from './MapMenu.svelte';
-  import { nodeOf, nodeOfPath as nodeAt, place, setPlace } from '../../../lib/learn-place.svelte';
+  import { nodeOf, nodeOfPath as nodeAt, nodeOfSet, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
@@ -259,13 +261,12 @@
   const kindOf = (id: string | null) => (id ? graph?.node(id)?.kind : undefined);
   function remember(id: string | null) {
     if (id) setPlace(id);
-    const h = new URLSearchParams();
     // A step of the open roadmap keeps the roadmap, so a reload shows both again.
-    if (id && side === 'route' && rm.openId && rm.open.data?.roadmap.nodes.some((n) => n.id === id)) { h.set('roadmap', rm.openId); h.set('node', id); }
-    else if (id && kindOf(id) !== 'roadmap') h.set(kindOf(id) === 'skill' ? 'skill' : 'item', kindOf(id) === 'skill' ? id.replace(/^skills\./, '') : id);
-    else if (side === 'route' && rm.openId) h.set('roadmap', rm.openId);
-    else h.set('view', 'map');
-    if (`#${h}` !== location.hash) history.replaceState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}#${h}`);
+    const roadmap = side === 'route' && rm.openId ? rm.openId : undefined;
+    const step = !!roadmap && !!rm.open.data?.roadmap.nodes.some((n) => n.id === id);
+    const at = id && kindOf(id) !== 'roadmap' ? id : undefined;
+    const hash = itemHash('map', at && !step ? { at } : { roadmap, at });
+    if (hash !== location.hash) history.replaceState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}${hash}`);
   }
 
   // An address, new or from before the Map, lands on its item. What an earlier
@@ -273,18 +274,22 @@
   async function readHash() {
     if (history.state?.gmdExercise) return true;   // Back is opening that exercise, not a Map item
     const h = new URLSearchParams(location.hash.slice(1));
-    const roadmap = h.get('roadmap'), node = h.get('node'), skill = h.get('skill'), item = h.get('item');
+    const { roadmap, at, set } = itemOfHash(location.hash) ?? {};
     card = null; menu = null; problem = ''; lost = false;
-    if (roadmap) {
+    const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no ${what}. It may have been renamed or removed.`; };
+    if (roadmap && roadmap !== SKILLS_ROADMAP_ID && !graph?.node(`roadmap:${roadmap}`)) { side = 'none'; missing(`roadmap "${roadmap}"`); }
+    else if (roadmap) {
+      const node = at;
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
       if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
       else if (node) { await openNode(node); await show(node); }
-    } else if (skill || item) {
+    } else if (at || set) {
       side = 'none';   // the panel of the address before does not belong to this item
-      const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
-      if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; }
-      else { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`; }
+      const id = at ? graph?.resolve(at) ?? nodeOfPath(at) : nodeOfSet(graph, set!);
+      const node = id ? graph?.node(id) : null;
+      if (node) { await show(node.id); if (node.kind !== 'exercise') card = node.id; }
+      else missing(at ? `item "${at.replace(/^skills\./, '')}"` : `exercise set "${set}"`);
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
     else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
     else if (!started && h.get('view') === 'map' && itemAt) await show(itemAt);   // the page tab opens on the current item

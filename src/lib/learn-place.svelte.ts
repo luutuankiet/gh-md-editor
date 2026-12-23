@@ -49,6 +49,12 @@ export function nodeOfPath(graph: LearningGraph | null, path: string): string | 
   return graph?.nodes.find((n) => n.copies?.some((c) => c.path === known || c.id === known))?.id
     ?? graph?.nodes.find((n) => n.kind === 'topic' && (n.id === path || n.set === path))?.id ?? null;
 }
+/** The topic a set of exercises sits under: its own, or the roadmap step that holds them. */
+export function nodeOfSet(graph: LearningGraph | null, set: string): string | null {
+  const own = graph?.nodes.find((n) => n.kind === 'topic' && n.set === set)?.id;
+  const one = own ? null : graph?.nodes.find((n) => n.kind === 'exercise' && n.set === set);
+  return own ?? (one ? graph!.upward(one.id)[1] ?? null : null);
+}
 export const nodeOf = (graph: LearningGraph | null, at: string | null): string | null =>
   (at && graph ? graph.resolve(at) ?? nodeOfPath(graph, at) : null);
 

@@ -6,7 +6,7 @@ import { STATE_WORDS } from './learn-words';
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
-import { focusHash, focusOfHash } from './learn-link';
+import { focusHash, focusOfHash, itemHash, itemOfHash } from './learn-link';
 import { place, sameFolder } from './learn-place.svelte';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
@@ -107,7 +107,7 @@ export function enterExercise(path: string, fromHome: boolean) {
 export function enterHome(at: string | null) {
   if (!history.state?.gmdExercise) return;
   if (home.page === 'focus') { history.pushState({ gmdHome: 'focus' }, '', `${location.pathname}${location.search}${focusHash(home.focusId)}`); return; }
-  const hash = home.page === 'map' && at ? `#${new URLSearchParams({ item: at })}` : home.page === 'exercises' ? groupHash(home.group) : `#view=${viewOf(home.page)}`;
+  const hash = home.page === 'map' && at ? itemHash('map', { at }) : home.page === 'exercises' ? groupHash(home.group) : `#view=${viewOf(home.page)}`;
   history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}${hash}`);
 }
 // Brings the home tab forward, from anywhere.
@@ -141,7 +141,7 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
   // By map, on one item: #view=tree&at=<node id or ex:<folder>/<name>>.
   if (/^#view=tree(&|$)/.test(hash)) return { page: 'exercises', group: 'tree', at: new URLSearchParams(hash.slice(1)).get('at') || undefined };
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
-  if (/[#&](skill|roadmap|item)=/.test(hash) || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
+  if (itemOfHash(hash)?.view === 'map' || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   if (hash === '#view=focus') return { page: 'sessions' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
   if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };

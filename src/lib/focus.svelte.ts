@@ -2,7 +2,7 @@
 // shared by every tab and host. Progress is never stored here; `rowsOf` reads it
 // from the exercise lists each time.
 
-import { fleet, home, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
+import { exerciseUrl, fleet, home, loadFleet, openFromHome, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
 import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
@@ -184,6 +184,28 @@ function opened(id: string) {
   focus.shown += 1;
   const session = focus.sessions[id];
   return { session, next: nextOf(rowsOf(session)) };
+}
+export const urlOfRow = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.find((a) => a.url)?.url ?? null);
+/**
+ * Makes the session active and opens its next exercise. Returns the page the browser
+ * refused to open in a new tab, or null. `still` is false once the reader has moved on.
+ */
+export async function openNext(id: string, still: () => boolean): Promise<{ url: string; title: string } | null> {
+  await resumeFocus(id);
+  const next = () => {
+    const rows = focus.sessions[id] ? rowsOf(focus.sessions[id]) : [];
+    return rows.find((r) => r.id === nextOf(rows));
+  };
+  if (!next()?.here) await loadFleet();
+  const row = next();
+  if (!row || !still()) return null;
+  if (row.here?.inWorkspace) { openFromHome(row.here.path); return null; }
+  const url = urlOfRow(row);
+  if (!url) return null;
+  const tab = window.open(url, '_blank');
+  if (!tab) return { url, title: row.title };
+  tab.opener = null;
+  return null;
 }
 export const leaveFocus = () => change({ active: null });
 export const finishFocus = (id: string) =>

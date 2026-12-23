@@ -11,7 +11,8 @@
   // The left panel without a focus session: the exercise set of the open
   // exercise, with a filter and a list that reach every other set.
   import { tick } from 'svelte';
-  import { countOf, focus, rowsOf, sessionFor, unfinished } from '../../lib/focus.svelte';
+  import { countOf, focus, rowsOf, saveForLater, sessionFor, unfinished } from '../../lib/focus.svelte';
+  import { info } from '../../lib/toasts.svelte';
   import { home, titleOf } from '../../lib/exercises-home.svelte';
 
   let { sets, current, visible, offline, onOpen, onCheck, onMenu, onStart, onResume, onSwitch }: {
@@ -65,12 +66,16 @@
 
   const byName = (a: PanelExercise, b: PanelExercise) => a.name.localeCompare(b.name, undefined, { numeric: true });
   const pickAll = (el: HTMLInputElement) => { el.focus(); el.select(); };
-  function start(s: PanelSet, how: 'ask' | 'first' | 'all') {
+  function start(s: PanelSet, how: 'ask' | 'first' | 'all' | 'later') {
     const rows = [...s.exercises].sort(byName);
     const left = rows.filter((e) => e.state !== 'done');
     if (how === 'ask') { asking = s.path; title = titleOfSet(s); return; }
     asking = null;
-    onStart(s, title.trim() || titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
+    const name = title.trim() || titleOfSet(s);
+    const ids = (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`);
+    if (how !== 'later') { onStart(s, name, ids); return; }
+    saveForLater(name, ids);
+    info(`Saved for later: ${name}. It is on the Focus sessions page.`);
   }
   const word = (e: PanelExercise) => (e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'In progress' : e.state === 'new' ? 'Not started'
     : ({ true: 'Marked done', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
@@ -98,7 +103,7 @@
       {#if asking === s.path}
         <div>{left} left in {titleOfSet(s)}</div>
         <label>Session name <input class="ftext" maxlength="300" bind:value={title} use:pickAll onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); asking = null; } }} /></label>
-        <div class="fline">{#if left > LARGE}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" disabled={offline} onclick={() => start(s, 'all')}>Queue all {left}</button>{:else}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'all')}>Start</button>{/if}<button type="button" class="fb" onclick={() => (asking = null)}>Cancel</button></div>
+        <div class="fline">{#if left > LARGE}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" disabled={offline} onclick={() => start(s, 'all')}>Queue all {left}</button>{:else}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'all')}>Start</button>{/if}<button type="button" class="fb" disabled={offline} onclick={() => start(s, 'later')}>Save for later</button><button type="button" class="fb" onclick={() => (asking = null)}>Cancel</button></div>
       {:else if going}
         <div><button type="button" class="fb go" disabled={offline} onclick={() => onResume(going.id)}>Resume focus session ({countOf(rowsOf(going)).left} left)</button></div>
       {:else if left}

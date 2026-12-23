@@ -1,10 +1,11 @@
 <script lang="ts">
   // The page of one focus session (#focus=<id>). Opening it only shows the session:
   // the active one is shared by every host, so it changes on a click here, never on load.
-  import { onMount } from 'svelte';
-  import { canBeNext, countOf, focus, isCleared, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, type FocusRow } from '../../../lib/focus.svelte';
-  import { exerciseUrl, fleet, goPage, home, loadFleet, loadHome, openFromHome } from '../../../lib/exercises-home.svelte';
+  import { onMount, tick } from 'svelte';
+  import { canBeNext, countOf, deleteFocus, duplicateFocus, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenFocus, rowsOf, setFocusItems, undoDelete, urlOfRow, type FocusRow } from '../../../lib/focus.svelte';
+  import { fleet, goFocus, goPage, home, loadFleet, loadHome, openFromHome } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink } from '../../../lib/learn-link';
+  import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
   import FocusNotes from '../FocusNotes.svelte';
   import LinkField from './LinkField.svelte';
 
@@ -25,27 +26,82 @@
     passed: 'Passed', 'self-marked': 'Marked done', unconfirmed: `Done on ${r.doneOn || 'another host'}`, progress: 'In progress', new: 'Not started',
     archived: 'Archived', missing: 'Not found on any host', unknown: 'Looking on other hosts...',
   })[r.state];
-  const urlOf = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.find((a) => a.url)?.url ?? null);
 
   async function start() {
     const of = id;
     busy = true;
     blocked = null;
     try {
-      await resumeFocus(of);
-      const next = () => { const now = rowsOf(focus.sessions[of]); return now.find((r) => r.id === nextOf(now)); };
-      if (!next()?.here) await loadFleet();
-      const row = next();
-      // The reader may have moved to another session while this waited.
-      if (!row || id !== of) return;
-      if (row.here?.inWorkspace) return openFromHome(row.here.path);
-      const url = urlOf(row);
-      if (!url) return;
-      const tab = window.open(url, '_blank');
-      if (tab) tab.opener = null;
-      else blocked = { id: of, url, title: row.title };
+      const refusedTab = await openNext(of, () => id === of && home.page === 'focus');
+      blocked = refusedTab && { id: of, ...refusedTab };
     } finally { busy = false; }
   }
+
+  let list = $state<HTMLElement | null>(null);
+  let bar = $state<HTMLElement | null>(null);
+  let renaming = $state(false);
+  let draft = $state('');
+  let removed = $state<{ of: string; item: string; at: number; title: string } | null>(null);
+  let dragged = $state<string | null>(null);
+  let over = $state<string | null>(null);
+  $effect(() => { void id; renaming = false; removed = null; });
+  const editable = $derived(!!session && !session.endedAt);
+
+  const selectAll = (el: HTMLInputElement) => { el.focus(); el.select(); };
+  async function focusOn(find: () => HTMLElement | null | undefined) { await tick(); find()?.focus(); }
+  const moreOf = (item: string) => list?.querySelector<HTMLElement>(`[data-item="${CSS.escape(item)}"] .more`);
+  function endRename(save: boolean, refocus: boolean) {
+    if (!renaming) return;
+    renaming = false;
+    if (save && draft.trim() && draft.trim() !== session?.title) void renameFocus(id, draft);
+    if (refocus) void focusOn(() => bar?.querySelector<HTMLElement>('.more'));
+  }
+  /** `to` is the place in the list without the item. */
+  function place(item: string, to: number) {
+    const rest = session!.items.filter((i) => i !== item);
+    if (to < 0 || to > rest.length) return;
+    rest.splice(to, 0, item);
+    void setFocusItems(id, rest);
+  }
+  function move(item: string, by: number) {
+    const on = document.activeElement as HTMLElement | null;
+    const inRow = on?.closest('[data-item]') ? on : null;
+    place(item, session!.items.indexOf(item) + by);
+    // Moving a row in the page drops its keyboard focus.
+    void focusOn(() => inRow ?? moreOf(item));
+  }
+  function drop(on: string) {
+    if (dragged && dragged !== on) place(dragged, session!.items.indexOf(on));
+    dragged = over = null;
+  }
+  function take(r: FocusRow) {
+    removed = { of: id, item: r.id, at: session!.items.indexOf(r.id), title: r.title };
+    void setFocusItems(id, session!.items.filter((i) => i !== r.id));
+    void focusOn(() => document.querySelector<HTMLElement>('.putback'));
+  }
+  function putBack() {
+    const { item, at } = removed!;
+    removed = null;
+    if (!session!.items.includes(item)) place(item, Math.min(at, session!.items.length));
+    void focusOn(() => moreOf(item));
+  }
+  const rowActions = (r: FocusRow, at: number) => [
+    ...(at > 0 ? [{ label: 'Move up', run: () => move(r.id, -1) }] : []),
+    ...(at < rows.length - 1 ? [{ label: 'Move down', run: () => move(r.id, 1) }] : []),
+    { label: 'Remove from session', run: () => take(r) },
+  ];
+  function rowKeys(e: KeyboardEvent, item: string) {
+    if (!editable || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    move(item, e.key === 'ArrowUp' ? -1 : 1);
+  }
+  const actions = $derived([
+    { label: 'Rename', run: () => { draft = session!.title; renaming = true; } },
+    { label: 'Duplicate', run: () => goFocus(duplicateFocus(session!)) },
+    ...(editable ? [{ label: 'Finish session', run: () => void finishFocus(id) }] : []),
+    { label: 'Delete', danger: true, run: () => { deleteFocus(id); goPage('sessions'); } },
+  ]);
   async function copy() {
     const of = id;
     const link = await copyFocusLink(of, session!.title);
@@ -54,14 +110,21 @@
 </script>
 
 {#if session}
+  <p><button type="button" class="open" onclick={() => goPage('sessions')}>All focus sessions</button></p>
+  {#if focus.deleting[id]}<p role="status">Deleted. <button type="button" onclick={() => undoDelete(id)}>Undo</button></p>{/if}
+  {#if renaming}
+    <input class="name" aria-label="Session name" maxlength="300" bind:value={draft} use:selectAll onblur={() => endRename(true, false)}
+      onkeydown={(e) => { if (e.key === 'Enter') endRename(true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(false, true); } }} />
+  {/if}
   <p class="dim">{session.endedAt ? 'Finished' : active ? 'Active' : 'Not active'}{#if count.total}. {count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} marked done` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on another host` : ''}{/if}</p>
-  <div class="acts">
+  <div class="acts" bind:this={bar}>
     {#if session.endedAt}
       <button type="button" class="main" onclick={() => void reopenFocus(id)}>Reopen</button>
     {:else}
       <button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start()}>{begun ? 'Continue' : 'Start'}</button>
     {/if}
     <button type="button" onclick={() => void copy()}>Copy link</button>
+    <ExerciseRowMenu name={session.title} items={actions} />
   </div>
   {#if refused?.id === id}<LinkField link={refused.link} />{/if}
   {#if blocked?.id === id}<p role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></p>{/if}
@@ -70,18 +133,26 @@
   <div class="notebox">{#key id}<FocusNotes {session} />{/key}</div>
 
   <h2>Exercises</h2>
+  {#if editable && rows.length > 1}<p class="dim">Drag a row to reorder, or press Alt+Up and Alt+Down.</p>{/if}
+  {#if removed?.of === id}<p role="status">Removed: {removed.title} <button type="button" class="putback" onclick={putBack}>Undo</button></p>{/if}
   {#if !home.loaded && !home.error}<p class="dim">Loading...</p>
   {:else if !rows.length}<p class="dim">No exercises in this session yet.</p>
   {:else}
-    <ul>
-      {#each rows as r (r.id)}
-        {@const url = urlOf(r)}
+    <ul bind:this={list}>
+      {#each rows as r, at (r.id)}
+        {@const url = urlOfRow(r)}
         {@const far = r.here ? null : (r.away.find((a) => a.url) ?? r.away[0] ?? null)}
-        <li>
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <li data-item={r.id} class:over={over === r.id && dragged !== r.id} draggable={editable} onkeydown={(e) => rowKeys(e, r.id)}
+          ondragstart={(e) => { dragged = r.id; e.dataTransfer?.setData('text/plain', r.title); }} ondragend={() => (dragged = over = null)}
+          ondragover={(e) => { if (dragged) { e.preventDefault(); over = r.id; } }} ondrop={(e) => { e.preventDefault(); drop(r.id); }}>
+          <div class="what">
           {#if r.here?.inWorkspace}<button type="button" class="open" onclick={() => openFromHome(r.here!.path)}>{r.title}</button>
           {:else if url}<a href={url} target="_blank" rel="noopener">{r.title}</a>
           {:else}<span>{r.title}</span>{/if}
           <small class="dim">{r.setTitle}. {wordOf(r)}{far ? `. Only on ${far.host}${far.url ? '' : ', which has no address'}` : ''}</small>
+          </div>
+          {#if editable}<ExerciseRowMenu name={r.title} items={rowActions(r, at)} />{/if}
         </li>
       {/each}
     </ul>
@@ -118,7 +189,10 @@
   .notebox :global(.fb.go) { background: #a85500; border-color: #a85500; color: #fff; }
   .notebox :global(.ffold) { align-self: flex-start; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  li.over { border-top-color: var(--accent); }
+  .what { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
+  .name { box-sizing: border-box; width: 100%; max-width: 420px; padding: 6px 8px; color: inherit; background: var(--ctl); border: 1px solid #757a80; border-radius: 4px; font: inherit; }
   .open { padding: 0; border: 0; background: none; text-align: left; }
   .open, a { color: var(--accent); } .open:hover, a:hover { text-decoration: underline; }
 </style>

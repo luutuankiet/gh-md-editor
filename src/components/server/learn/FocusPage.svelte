@@ -2,9 +2,10 @@
   // Every focus session (#view=focus): find, start, rename, copy, finish, delete.
   // Its groups are read from `active` and `endedAt`; no status is stored.
   import { onMount, tick } from 'svelte';
-  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, isCleared, loadFocus, renameFocus, reopenForLater, rowsOfAll, saveWaiting, undoDelete, type FocusSession } from '../../../lib/focus.svelte';
-  import { ago, goFocus, home, loadFleet, loadHome } from '../../../lib/exercises-home.svelte';
+  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, type FocusSession } from '../../../lib/focus.svelte';
+  import { ago, goFocus, home, loadFleet, loadHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink, focusHash } from '../../../lib/learn-link';
+  import { places } from '../../../lib/reveal-item.svelte';
   import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
   import LinkField from './LinkField.svelte';
 
@@ -19,7 +20,58 @@
 
   $effect(() => { sessionStorage.setItem('gmd.focus.words', words); });
   $effect(() => { sessionStorage.setItem('gmd.focus.finished', showFinished ? '1' : ''); });
-  onMount(() => { void loadFocus(); void loadHome(folder); void loadFleet(); });
+  onMount(() => {
+    void loadHome(folder);
+    void loadFleet();
+    void loadFocus().then(restoreScroll);
+    const keep = () => sessionStorage.setItem('gmd.focus.at', String(places.sessions ?? 0));
+    window.addEventListener('pagehide', keep);
+    return () => window.removeEventListener('pagehide', keep);
+  });
+  // `places` lasts until a reload; this carries the scroll place over one, once.
+  async function restoreScroll() {
+    const at = Number(sessionStorage.getItem('gmd.focus.at'));
+    sessionStorage.removeItem('gmd.focus.at');
+    if (!at || places.sessions) return;
+    await tick();
+    list?.closest('.home')?.scrollTo(0, at);
+  }
+
+  let making = $state(false);
+  let name = $state('');
+  let setId = $state('');
+  let busy = $state(false);
+  let blocked = $state<{ id: string; url: string; title: string } | null>(null);
+  const sets = $derived.by(() => {
+    const by = new Map<string, { title: string; items: string[] }>();
+    for (const i of home.items) {
+      if (i.missing) continue;
+      const set = by.get(i.topic) ?? { title: home.topicMeta[i.topicPath]?.title ?? titleOf(i.topic), items: [] };
+      set.items.push(`ex:${i.topic}/${i.name}`);
+      by.set(i.topic, set);
+    }
+    for (const set of by.values()) set.items.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return by;
+  });
+  async function start(id: string) {
+    busy = true;
+    blocked = null;
+    try {
+      const refusedTab = await openNext(id, () => home.page === 'sessions');
+      blocked = refusedTab && { id, ...refusedTab };
+    } finally { busy = false; }
+  }
+  function make(now: boolean) {
+    const set = sets.get(setId);
+    if (!set) return;
+    const id = saveForLater(name.trim() || set.title, set.items);
+    making = false;
+    name = '';
+    words = '';
+    if (now) void start(id);
+    else void focusRow(id);
+  }
+
 
   const all = $derived(Object.values(focus.sessions).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   const rows = $derived(rowsOfAll(all));
@@ -69,8 +121,9 @@
   function restore(id: string) { undoDelete(id); void focusRow(id); }
   // The delete is sent while the reader may still be on its Undo button.
   $effect.pre(() => {
+    const now = focus.sessions; // read first, or this never runs again
     const on = document.activeElement?.closest<HTMLElement>('[data-session]')?.dataset.session;
-    if (on && !focus.sessions[on]) void focusRow(neighbour(on));
+    if (on && !now[on]) void focusRow(neighbour(on));
   });
   async function copy(s: FocusSession) {
     const link = await copyFocusLink(s.id, s.title);
@@ -97,8 +150,16 @@
   {#if focus.saveError}<p role="alert">Not saved: {focus.saveError}. <button type="button" onclick={() => void saveWaiting()}>Retry</button> <button type="button" onclick={dropUnsaved}>Discard</button></p>{/if}
   {#if !all.length && !focus.error}
     <p>A focus session is a named list of exercises to work through, with your own notes. You can keep several, for example one for Friday and one for Tuesday.</p>
-    <p class="dim">To make one, open an Exercise set in the left panel and press Start focus session.</p>
-  {:else if all.length}
+    <p class="dim">To make one, press New session and choose an Exercise set.</p>
+  {/if}
+  {#if making}
+    <form class="new" onsubmit={(e) => { e.preventDefault(); make(false); }}>
+      <label>Exercise set <select bind:value={setId} required><option value="" disabled>Choose one</option>{#each sets as [id, set] (id)}<option value={id}>{set.title} ({set.items.length})</option>{/each}</select></label>
+      <label>Session name <input maxlength="300" bind:value={name} placeholder={sets.get(setId)?.title ?? ''} use:selectAll /></label>
+      <div class="line"><button type="submit" class="main" disabled={!setId}>Save for later</button> <button type="button" disabled={!setId || busy} onclick={() => make(true)}>Start now</button> <button type="button" onclick={() => (making = false)}>Cancel</button></div>
+    </form>
+  {:else}<p><button type="button" onclick={() => (making = true)}>New session</button></p>{/if}
+  {#if all.length}
     <input id="find-session" type="search" bind:value={words} aria-label="Find a session" placeholder="Find by name, note or exercise" autocomplete="off" spellcheck="false" />
     <div bind:this={list}>
       {#if !found.length}<p class="dim" role="status">No session matches. <button type="button" onclick={() => (words = '')}>Clear</button></p>{/if}
@@ -123,9 +184,10 @@
                       {#if home.loaded && n.total}<span class="bar" aria-hidden="true"><i style:width="{((n.total - n.left) / n.total) * 100}%"></i></span>{/if}
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}
                       {#if refused?.id === s.id}<LinkField link={refused.link} />{/if}
+                      {#if blocked?.id === s.id}<span role="alert">The browser blocked the new tab. <a class="open" href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></span>{/if}
                     </div>
                     {#if s.endedAt}<button type="button" onclick={() => { void reopenForLater(s.id); void focusRow(s.id); }}>Reopen</button>
-                    {:else}<button type="button" class="main" onclick={() => goFocus(s.id)}>{s.id === focus.active || begun(s) ? 'Continue' : 'Start'}</button>{/if}
+                    {:else}<button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start(s.id)}>{s.id === focus.active || begun(s) ? 'Continue' : 'Start'}</button>{/if}
                     <ExerciseRowMenu name={s.title} items={actions(s)} />
                   {/if}
                 </li>
@@ -143,6 +205,11 @@
   button { font: inherit; padding: 4px 12px; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer; }
   .main { background: #a85500; border-color: #a85500; color: #fff; }
   input { box-sizing: border-box; width: 100%; max-width: 420px; padding: 6px 8px; color: inherit; background: var(--ctl); border: 1px solid #757a80; border-radius: 4px; font: inherit; }
+  button:disabled { opacity: 0.6; cursor: default; }
+  .new { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin: 12px 0; }
+  .new label { display: flex; flex-direction: column; gap: 4px; }
+  .line { display: flex; gap: 8px; }
+  select { padding: 6px 8px; color: inherit; background: var(--ctl); border: 1px solid #757a80; border-radius: 4px; font: inherit; }
   h2 { font-size: 15px; margin: 24px 0 8px; }
   .fold { padding: 0; border: 0; background: none; font-weight: inherit; }
   ul { list-style: none; margin: 0; padding: 0; }

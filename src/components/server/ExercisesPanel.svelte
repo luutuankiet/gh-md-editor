@@ -4,7 +4,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
   import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, type HomeExercise } from '../../lib/exercises-home.svelte';
-  import { countOf, dropUnsaved, finished, finishFocus, focus, leaveFocus, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
+  import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
@@ -103,7 +103,6 @@
   // The session on screen. It follows a change made elsewhere only when the panel
   // is shown again, so the list never switches under the reader's hands.
   let heldId = $state<string | null>(null);
-  let switching = $state(false);
   // An exercise of another project whose new tab the browser refused.
   let blocked = $state<{ url: string; title: string } | null>(null);
   let ended = $state<{ id: string; left: number } | null>(null);
@@ -123,7 +122,7 @@
   $effect(() => { void heldId; blocked = null; });
   $effect(() => {
     if (!focus.shown) return;
-    untrack(() => { heldId = focus.active; switching = false; ended = null; onShow?.(); });
+    untrack(() => { heldId = focus.active; ended = null; onShow?.(); });
   });
 
   async function openRow(row: FocusRow | undefined) {
@@ -179,10 +178,7 @@
     void reopenFocus(id);
     heldId = id;
   }
-  function pick(id: string) {
-    switching = false;
-    if (focus.sessions[id]?.endedAt) { heldId = id; void loadRows(); } else void resume(id);
-  }
+  function openSessions() { goPage('sessions'); onHome?.(); }
   function sessionOnMap(row: FocusRow | null) {
     const { kind, id } = session!.source;
     if ((kind === 'node' || kind === 'roadmap') && id) onShowOnMap(id);
@@ -306,25 +302,13 @@
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="xview" onkeydown={moveRow}>
-    {#if switching}
-      <section class="fview" aria-label="Switch session">
-        <div class="fsec fline"><h3 class="fgrow">Switch session</h3><button type="button" class="fb" onclick={() => (switching = false)}>Close</button></div>
-        <div class="flist">
-          {#each [{ name: 'Unfinished', all: unfinished() }, { name: 'Finished', all: finished() }] as part (part.name)}
-            {#if part.all.length}
-              <h4>{part.name}</h4>
-              <ul>{#each part.all as s (s.id)}{@const n = countOf(rowsOf(s))}<li class="fr" class:cur={s.id === heldId}><button type="button" class="fr-open" onclick={() => pick(s.id)}><span>{s.title}</span><small>{n.passed} of {n.total} passed</small></button></li>{/each}</ul>
-            {/if}
-          {/each}
-        </div>
-      </section>
-    {:else if session}
+    {#if session}
       <FocusSessionPanel {session} {openId} {visible} {offline} onOpen={(r) => void openRow(r)} onCheck={(r) => r.here && check(r.here)}
         onMenu={(e, r) => r.here && openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
-        onReopen={() => session && reopen(session.id)} onSwitch={() => (switching = true)} onShowOnMap={sessionOnMap} />
+        onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} />
     {:else if topics.length}
       <ExerciseSetPanel sets={topics} {current} {visible} {offline} onOpen={(ex) => void openExercise(ex)} onCheck={check} onMenu={openMenu}
-        onStart={(set, title, ids) => void startSet(set, title, ids)} onResume={(id) => void resume(id)} onSwitch={() => (switching = true)} />
+        onStart={(set, title, ids) => void startSet(set, title, ids)} onResume={(id) => void resume(id)} onSwitch={openSessions} />
     {:else if !loaded}
       <div class="fghost" aria-label="Loading"><i></i><i></i><i></i></div>
     {:else if !error}

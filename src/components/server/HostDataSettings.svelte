@@ -203,7 +203,7 @@
 
 <div class="host-data" hidden={!shown}>
   <section aria-labelledby={answers ? 'hd-ignored' : 'hd-ignored-set'}>
-    <h2 id={answers ? 'hd-ignored' : 'hd-ignored-set'} tabindex="-1" bind:this={ignoredHead}>Ignored folders</h2>
+    <h2 data-cat="host-data" id={answers ? 'hd-ignored' : 'hd-ignored-set'} tabindex="-1" bind:this={ignoredHead}>Ignored folders</h2>
     <p class="muted">Exercises in these folders stay out of the lists and out of sync on this host. Their files and progress are kept.</p>
     {#if loadError}<p class="bad" role="alert">Could not load this: {loadError} <button type="button" onclick={() => void load()}>Try again</button></p>
     {:else if !info}<p class="muted">Loading…</p>{/if}

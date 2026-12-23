@@ -232,6 +232,7 @@
       {/each}
       <button type="button" class="toc-item" onclick={() => jump('learner-search')}>Search by meaning</button>
       <button type="button" class="toc-item" onclick={() => jump('dbt')}>dbt</button>
+      <button type="button" class="toc-item" onclick={() => jump('host-data')}>Exercise folders</button>
       <button type="button" class="toc-item mod" onclick={() => { query = query.includes('@modified') ? query.replace('@modified', '').trim() : `@modified ${query}`.trim(); }}>
         Modified<span class="toc-n">{modifiedCount || ''}</span>
       </button>

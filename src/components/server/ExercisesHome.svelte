@@ -464,7 +464,7 @@
   {@const t = topicDone.get(i.topicPath)}
   <li>
     <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu}>
-      {#snippet where()}{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]} · {i.projectName}{i.inWorkspace ? ' (open now)' : ''} · {/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
+      {#snippet where()}{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]} · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
         {#if i.missing}<button type="button" class="small" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
         {:else}<ExerciseRowMenu name={i.name} items={actions(i)} />{/if}
@@ -662,7 +662,7 @@
   /* Above the row menus and the graph card, below the narrow roadmap drawer. */
   .top { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; padding: 0 24px; gap: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
   nav { display: flex; flex: 1 1 auto; gap: 4px; align-items: stretch; height: 39px; background: var(--bg); }
-  .find { position: relative; flex: 0 1 440px; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
+  .find { position: relative; flex: 0 1 440px; margin: 6px 0; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
   .find input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 0 12px; }
   nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
@@ -678,7 +678,7 @@
   .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup .go { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
   .streakline:not(.failed) { min-height: 1.5em; } .daynote { color: var(--dim); }
   .daypill { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
-  .card { border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .card > :global(.lineage) { margin: 8px 0 10px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; } .bar label { display: flex; gap: 5px; align-items: center; }
   .bar select { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
   .fwrap { flex-basis: 100%; min-width: 0; }
@@ -702,6 +702,6 @@
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   .go { display: inline-block; background: #a85500; border-color: #a85500; color: #fff; }
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  @container (max-width: 640px) { .meter { display: none; } .top { padding: 0 8px; } nav { gap: 0; } nav button { padding: 0 7px; } .find { flex: 1 1 270px; padding: 0 0 6px; } }
+  @container (max-width: 640px) { .meter { display: none; } .top { padding: 0 8px; } nav { gap: 0; } nav button { padding: 0 7px; } .find { flex: 1 1 270px; } }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); }
 </style>

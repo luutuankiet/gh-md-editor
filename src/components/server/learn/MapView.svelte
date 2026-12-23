@@ -48,6 +48,7 @@
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
   let menu = $state<{ id: string; x: number; y: number } | null>(null);
   let problem = $state('');
+  let lost = $state(false);   // the address names an item that is not here, so no other item stands in for it
   let gone = $state('');  // the exercise that was just deleted
   let canvas = $state<ReturnType<typeof MapCanvas>>();
   let stage = $state<HTMLElement>();
@@ -196,7 +197,7 @@
     ({ opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed } = was);
   }
   function select(id: string | null) {
-    cleared = false;
+    cleared = lost = false;
     map.select(id);
     // A step picked on a lit route keeps the route: the reader is still following it.
     const onRoute = light.kind === 'route' && side === 'route' && (!id || graph?.route(rm.openId ?? '')?.steps.some((s) => s.id === id));
@@ -240,7 +241,7 @@
     if (history.state?.gmdExercise) return true;   // Back is opening that exercise, not a Map item
     const h = new URLSearchParams(location.hash.slice(1));
     const roadmap = h.get('roadmap'), node = h.get('node'), skill = h.get('skill'), item = h.get('item');
-    card = null; menu = null; problem = '';
+    card = null; menu = null; problem = ''; lost = false;
     if (roadmap) {
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
@@ -249,7 +250,8 @@
     } else if (skill || item) {
       side = 'none';   // the panel of the address before does not belong to this item
       const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
-      if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
+      if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; }
+      else { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`; }
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
     else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
     else if (!started && h.get('view') === 'map' && itemAt) await show(itemAt);   // the page tab opens on the current item
@@ -390,7 +392,7 @@
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
-  {#if graph}<PlaceBar view="map" {folder} id={card ?? map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{:else}<WorkingOn />{/if}
+  {#if graph}<PlaceBar view="map" {folder} id={lost ? null : card ?? map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{:else}<WorkingOn />{/if}
 
   {#if asking}
     <p class="note" role="status">

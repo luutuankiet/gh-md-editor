@@ -31,7 +31,7 @@
     <span class="name" title={session.title}>{session.title}</span>
     <span class="dim" title="Exercises in this session that are not done yet.">· {amount}</span>
     {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}{#if !narrow}<span class="dim">(open now)</span>{/if}
-    {:else if current}<button type="button" title="Opens the exercise you were doing in this focus session." onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span></button>{/if}
+    {:else if current}<button type="button" title="Back to {current.title}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span></button>{/if}
   </div>
 {/if}
 

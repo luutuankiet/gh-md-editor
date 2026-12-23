@@ -732,8 +732,9 @@ export function createRoadmaps(deps) {
       const c = syncConfig(conf);
       if (!conf['exercises.enabled'] || !usesCloud(c) || !(await pending.waiting([c.endpoint, c.username]))) return;
       const { plain } = await storeFor(conf);
-      await pending.send([c.endpoint, c.username], plain);
-      note('the state marks made offline were sent');
+      const refused = await pending.send([c.endpoint, c.username], plain);
+      for (const { roadmap, node, message } of refused) console.log(`[roadmaps] the service refused the state mark of ${node} in ${roadmap}: ${message}. It stays in map/pending-marks.json`);
+      note(refused.length > 0 ? 'the other state marks made offline were sent' : 'the state marks made offline were sent');
     } catch (e) {
       note(`state marks wait on this host: ${e?.message ?? e}`);
     } finally { sending = false; }

@@ -3,10 +3,13 @@
 // <config>/map/pending-marks.json = {version: 1, marks: {<key>: {entry: {state, at, source} | null, at}}}
 // key = JSON of [endpoint, username, roadmap, node], so a mark never reaches another account.
 // `entry: null` is a cleared mark. Per node only the latest is kept. A mark leaves the file
-// when the service has taken it, or holds a newer one.
+// when the service has taken it, or holds a newer one. A mark the service refuses for good
+// stays in the file and is tried again after a restart, so it never holds up the others.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { locked, readChecked } from './map-data.mjs';
+
+const REFUSED = [400, 404, 413]; // sending the same mark again gives the same answer
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isTime = (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
@@ -16,6 +19,7 @@ const problemOf = (f) => (isObject(f) && f.version === 1 && isObject(f.marks) &&
 
 // `file` is a function: the config folder is not known yet when the server is set up.
 export function createPendingMarks(file) {
+  const refused = new Map(); // key → the `at` of the mark that was refused
   async function read() {
     const { value, problem } = await readChecked(file(), problemOf);
     if (problem) throw new Error(problem);
@@ -60,18 +64,28 @@ export function createPendingMarks(file) {
   }
 
   // Sends what waits for this account. `store` is the plain one, without `over`.
+  // → [{roadmap, node, message}], the marks refused this time. Any other error stops the round.
   async function send(account, store) {
+    const out = [];
     for (const [key, { entry, at }] of Object.entries(await read())) {
       const [endpoint, username, roadmap, node] = JSON.parse(key);
-      if (endpoint !== account[0] || username !== account[1]) continue;
-      const stored = (await store.getProgress(roadmap))[node];
-      // A service from 1.5.0 on compares the times itself, cleared marks included.
-      if (!newer(stored, at)) await store.setProgress(roadmap, node, entry, { at, keepNewer: true });
+      if (endpoint !== account[0] || username !== account[1] || refused.get(key) === at) continue;
+      try {
+        const stored = (await store.getProgress(roadmap))[node];
+        // A service from 1.5.0 on compares the times itself, cleared marks included.
+        if (!newer(stored, at)) await store.setProgress(roadmap, node, entry, { at, keepNewer: true });
+      } catch (e) {
+        if (!REFUSED.includes(e?.code)) throw e;
+        refused.set(key, at);
+        out.push({ roadmap, node, message: String(e.message ?? e) });
+        continue;
+      }
       await drop(account, roadmap, node, at);
     }
+    return out;
   }
 
-  const waiting = async (account) => Object.keys(await read()).some((key) => { const k = JSON.parse(key); return k[0] === account[0] && k[1] === account[1]; });
+  const waiting = async (account) => Object.entries(await read()).some(([key, { at }]) => { const k = JSON.parse(key); return refused.get(key) !== at && k[0] === account[0] && k[1] === account[1]; });
 
   return { keep, drop, over, send, waiting };
 }

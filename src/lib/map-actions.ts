@@ -20,7 +20,7 @@ export function markTarget(graph: LearningGraph, node: GraphNode): MarkTarget | 
   if (node.kind === 'domain' || node.kind === 'area' || node.kind === 'skill') return node.suggested ? null : { roadmap: 'skills', node: node.id };
   if (node.kind === 'topic') {
     const at = graph.routesOf(node.id).find((r) => r.topic === node.id);
-    return at ? { roadmap: at.roadmap, node: node.id } : null;
+    return at ? { roadmap: at.roadmap.replace(/^roadmap:/, ''), node: node.id } : null;  // the graph's id has a prefix, the stored one has not
   }
   const path = node.kind === 'exercise' ? localPath(node) : null;
   return path ? { path } : null;

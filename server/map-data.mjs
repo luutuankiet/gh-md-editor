@@ -71,7 +71,7 @@ const holds = async (lock, token) => (await fs.readFile(lock, 'utf8').catch(() =
 // Runs `work(save)` under the lock of `file`. `save(target, text)` replaces a
 // file in one step, or throws LockLost when the lock was taken over (a laptop
 // that slept, a very slow disk); then `work` runs again from a fresh read.
-async function locked(file, work) {
+export async function locked(file, work) {
   const lock = `${file}.lock`;
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   for (let tries = 0; tries < 3; tries++) {
@@ -110,7 +110,7 @@ async function dropLeftovers(file) {
 // ---------- reading and checking
 
 // → {value, problem}; both null when there is no file.
-async function readChecked(file, problemOf) {
+export async function readChecked(file, problemOf) {
   let text;
   try { text = await fs.readFile(file, 'utf8'); } catch (e) {
     return e?.code === 'ENOENT' ? { value: null, problem: null } : { value: null, problem: `${file} cannot be read: ${e?.code ?? e}` };
@@ -132,7 +132,7 @@ function settingProblem(key, value) {
 
 const removeProblem = (r) => (isObject(r) && isId(r.from) && isId(r.to) && (r.kind === undefined || EDGE_KINDS.includes(r.kind)) ? null : 'needs {from, to} and a known kind');
 
-function stateProblemOf(s) {
+export function stateProblemOf(s) {
   if (!isObject(s)) return 'is not an object';
   if (s.version !== 1) return 'has a version this gh-md-editor does not know';
   if (!isObject(s.pins) || Object.values(s.pins).some(pinProblem)) return 'has a bad pin';

@@ -20,6 +20,7 @@ import { createLearnerSearch } from './learner-search.mjs';
 import { createKeyPin } from './learner-search-key.mjs';
 import { createMapData } from './map-data.mjs';
 import { parseJsonc, readSettingsFile } from './user-settings.mjs';
+import { createLearnerSync } from './learner-sync.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -1709,7 +1710,10 @@ const server = http.createServer(async (req, res) => {
     if ((url.pathname.startsWith('/api/sync/') || url.pathname.startsWith('/api/host-data')) && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
     if (url.pathname.startsWith('/api/learner-search') && (await learnerSearch.route(req, res, url))) return;
+    if (url.pathname === '/api/map/state' && req.method === 'PATCH') res.once('finish', () => learnerSync.changed());
+    if (url.pathname === '/api/map' && req.method === 'GET') res.once('finish', () => learnerSync.refresh());
     if (url.pathname.startsWith('/api/map') && (await mapData.route(req, res, url))) return;
+    if (url.pathname === '/api/focus' && (await learnerSync.route(req, res, url))) return;
     if (url.pathname === '/api/activity' && (await activity.route(req, res, url))) return;
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
@@ -4699,6 +4703,7 @@ const progressSync = createProgressSync({
 });
 const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
 const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody });
+const learnerSync = createLearnerSync({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, service: progressSync.service, broadcastEvent });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
 const searchKey = createKeyPin(() => path.join(LSP_CONFIG_HOME, 'learner-search-key.json'));
 const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), keyAllowed: searchKey.allowed });
@@ -8396,6 +8401,7 @@ setTimeout(() => {
 watchUserSettings();
 server.listen(port, host, () => {
   progressSync.start();
+  learnerSync.start();
   console.log(`gh-md-editor server mode`);
   console.log(`  root: ${ROOT}`);
   console.log(`  url:  http://${host}:${port}/${auth ? `?token=${auth}` : ''}`);

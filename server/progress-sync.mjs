@@ -214,7 +214,9 @@ export function createProgressSync(deps) {
     const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
       items = await snapshotItems();
-      const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => e);
+      const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => (
+        // null, not left out: the service merges, so a reset exercise must clear the old answer.
+        { ...e, byHand: e.state === 'done' ? byHand : null }));
       const body = { host: c.host, openUrl: c.openUrl, serverVersion: version, sentAt: new Date().toISOString(), exercises: exercisesOut };
       if (!await stillOn(c)) return;
       const reply = await call(c, 'PUT', `/v1/hosts/${encodeURIComponent(c.host)}/snapshot`, body);
@@ -333,7 +335,8 @@ export function createProgressSync(deps) {
       // fresher. Its deleted ones (localDeleted) exist only in the cloud, and
       // the Archived list needs them.
       const hosts = (Array.isArray(f?.hosts) ? f.hosts : []).filter((h) => h?.host !== c.host);
-      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || (e.localDeleted === true && !leaving.has(e.id))));
+      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || (e.localDeleted === true && !leaving.has(e.id))))
+        .map(({ byHand, ...e }) => (typeof byHand === 'boolean' ? { ...e, byHand } : e)); // unknown stays missing, never false
       return { ...base, hosts, exercises: rows, error: null };
     } catch (e) {
       return { ...base, error: String(e?.message ?? e) };
@@ -563,5 +566,8 @@ export function createProgressSync(deps) {
     return true;
   }
 
-  return { route, changed, start, pushNow, snapshotItems };
+  // The service as learner-sync.mjs uses it, so the login and its checks live here only.
+  const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
+
+  return { route, changed, start, pushNow, snapshotItems, service };
 }

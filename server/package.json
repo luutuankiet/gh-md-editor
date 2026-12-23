@@ -22,6 +22,7 @@
     "progress-sync.mjs",
     "roadmaps.mjs",
     "map-data.mjs",
+    "learner-sync.mjs",
     "learner-search.mjs",
     "learner-search-embed.mjs",
     "learner-search-key.mjs",

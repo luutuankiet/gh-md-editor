@@ -179,7 +179,7 @@
         <nav aria-label="Where it sits on the map">
           <ol>
             {#each above as s (s.id)}
-              <li><button type="button" class="step" title="{KIND[s.kind]}: {s.title}" onclick={() => onselect(s.id)}>{s.title}</button></li>
+              <li><button type="button" class="step" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>{s.title}</button></li>
             {/each}
           </ol>
         </nav>
@@ -189,7 +189,7 @@
 
     <div class="body">
       {#if summary}<p class="summary"><InlineCode text={summary} /></p>{:else}<p class="dim">No summary yet.</p>{/if}
-      {#if node.suggested}<p class="why">This {KIND[node.kind].toLowerCase()} is only a suggestion. It is not on your own skill map yet.</p>{/if}
+      {#if node.suggested}<p class="why">This {KIND[node.kind].toLowerCase()} is only a suggestion. You have not added it yourself.</p>{/if}
       {#if guesses.length}
         <section class="why" aria-label="Why it was guessed">
           <h4>Guessed, not written by you</h4>
@@ -256,6 +256,7 @@
   ol li { display: flex; max-width: 100%; }
   ol li:not(:last-child)::after { content: '›'; margin: 0 5px; color: var(--dim, #a0a0a0); }
   .step { min-width: 0; padding: 0; font: inherit; text-align: left; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
+  .step.guess { text-decoration: underline dashed; text-underline-offset: 3px; }
   .step:hover, .more:hover { text-decoration: underline; }
   .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   p { margin: 0; overflow-wrap: anywhere; }

@@ -154,7 +154,7 @@
   summary { font-size: 12px; cursor: pointer; }
   h4 { margin: 14px 0 4px; font-size: 12px; font-weight: 600; color: var(--dim, #a0a0a0); }
   ol { margin: 0 -6px; padding: 0; list-style: none; }
-  li { display: flex; align-items: stretch; margin: 0; border-radius: 4px; box-shadow: inset 2px 0 transparent; }
+  li { display: flex; align-items: stretch; margin: 0; scroll-margin: 32px 0; border-radius: 4px; box-shadow: inset 2px 0 transparent; }
   li.hov { background: var(--ctl, #2a2c2e); }
   li.sel { box-shadow: inset 2px 0 var(--accent, #58a6ff); }
   li.sel .num { color: var(--accent, #58a6ff); }
@@ -169,6 +169,7 @@
   .go .l-learning, .go .l-due, .go .l-rusty { color: var(--warm, #e58520); }
   .ico { display: inline-flex; align-items: center; padding: 3px 5px; color: var(--dim, #a0a0a0); background: none; border: 0; border-radius: 4px; cursor: pointer; }
   .ico:hover { color: var(--fg, #d0d0d0); background: var(--hover, #272a2c); }
+  li .ico { align-items: flex-start; padding-top: 7px; }
   .x { margin-left: auto; }
   .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 2px 0; font: inherit; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; }
   button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: -1px; }

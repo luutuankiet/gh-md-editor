@@ -1,14 +1,14 @@
 {
   "name": "gh-md-editor",
   "private": true,
-  "version": "0.146.1",
+  "version": "0.147.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "serve:api": "node server/index.mjs",
     "dev:server": "vite --config server/vite.config.mts",
-    "build:server": "vite build --config server/vite.config.mts && node scripts/precompress.mjs",
+    "build:server": "vite build --config server/vite.config.mts && vite build --config server/placement.vite.config.mts && node scripts/precompress.mjs",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "build:ext": "bash scripts/ship.sh build ext",

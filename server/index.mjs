@@ -19,6 +19,7 @@ import { createActivity } from './activity.mjs';
 import { createLearnerSearch } from './learner-search.mjs';
 import { createKeyPin } from './learner-search-key.mjs';
 import { createMapData } from './map-data.mjs';
+import { parseJsonc, readSettingsFile } from './user-settings.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -30,23 +31,33 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
 // early because ESM evaluates every import in the file before any statement
 // in it, so daemon.mjs is already loaded here.
 {
-  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade', 'brief', 'search', 'guesses'];
-  // The learner brief loads on demand: a plain server start never pays for it.
-  if (process.argv[2] === 'brief') {
-    const { runBrief } = await import('./learner-cli.mjs');
-    process.exit(await runBrief(process.argv.slice(3)));
-  }
-  if (process.argv[2] === 'search') {
-    const { runSearch } = await import('./learner-cli.mjs');
-    process.exit(await runSearch(process.argv.slice(3)));
-  }
-  if (process.argv[2] === 'guesses') {
-    const { runGuesses } = await import('./learner-cli.mjs');
-    process.exit(await runGuesses(process.argv.slice(3)));
-  }
+  // Every command: name -> run(arguments), which returns the exit code. A new
+  // one is added here and in the `--help` text below. The learner commands load
+  // on demand, so a plain server start never pays for them.
+  const daemon = (name) => (args) => runDaemon(name, args);
+  const learner = (fn) => async (args) => (await import('./learner-cli.mjs'))[fn](args);
+  const map = (fn) => async (args) => (await import('./map-cli.mjs'))[fn](args);
+  const COMMANDS = {
+    up: daemon('up'),
+    down: daemon('down'),
+    ls: daemon('ls'),
+    'list-servers': daemon('list-servers'),
+    upgrade: daemon('upgrade'),
+    brief: learner('runBrief'),
+    search: learner('runSearch'),
+    guesses: map('runGuesses'),
+    unplaced: map('runUnplaced'),
+  };
+  // These came later: a folder of that name was served before, and still is
+  // unless a flag says the command is meant.
+  const FOLDER_FIRST = ['unplaced'];
   const sub = process.argv[2];
-  if (SUBS.includes(sub)) {
-    process.exit(await runDaemon(sub, process.argv.slice(3)));
+  const isFolder = (name) => {
+    try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
+  };
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
+    process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
 
   // Levenshtein, only ever used to turn a mistyped subcommand into a
@@ -73,9 +84,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   // time; a directory that genuinely carries the name still wins, because the
   // existence check comes first.
   if (typeof sub === 'string' && !sub.startsWith('-')) {
-    let exists = false;
-    try { exists = statSync(path.resolve(process.cwd(), sub)).isDirectory(); } catch { /* not a directory */ }
-    const near = exists ? null : SUBS.find((s) => distance(sub, s) <= 2);
+    const near = isFolder(sub) ? null : Object.keys(COMMANDS).find((s) => distance(sub, s) <= 2);
     if (near) {
       console.error(`gh-md-editor: unknown command '${sub}' — did you mean '${near}'?`);
       console.error('  a bare argument is the directory to serve; `--help` lists the commands.');
@@ -183,13 +192,31 @@ let host = '127.0.0.1';
 let port = 8790;
 let auth = null;
 let rootArg = '.';
+const folders = [];
 let tunnel = null;      // 'cloudflared' | 'funnel'
 let tunnelBin = null;   // explicit binary path override
+// A flag this server does not know must stop it: ignored, it starts a server
+// that is missing the very thing that was asked for.
+const badUsage = (message) => {
+  console.error(`gh-md-editor: ${message}`);
+  console.error('  `gh-md-editor --help` lists the flags and commands.');
+  process.exit(2);
+};
+const valueOf = (flag, value) => {
+  // A generated auth token can start with a dash; no other value does.
+  if (value === undefined || (flag !== '--auth' && value.startsWith('-'))) badUsage(`${flag} needs a value`);
+  return value;
+};
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === '--host') host = argv[++i];
-  else if (a === '--port' || a === '-p') port = Number(argv[++i]);
-  else if (a === '--auth') auth = argv[++i];
+  if (a === '--') continue; // npm and npx habits put one before the flags
+  if (a === '--host') host = valueOf(a, argv[++i]);
+  else if (a === '--port' || a === '-p') {
+    const value = valueOf(a, argv[++i]);
+    port = Number(value);
+    if (!/^\d+$/.test(value) || port > 65535) badUsage(`${a} needs a port number, not '${value}'`);
+  }
+  else if (a === '--auth') auth = valueOf(a, argv[++i]);
   else if (a === '--tunnel') {
     // Optional value: bare `--tunnel` means cloudflared — the zero-setup path
     // (no account, real TLS, WebSocket-clean, phone-openable).
@@ -197,9 +224,14 @@ for (let i = 0; i < argv.length; i++) {
       ? argv[++i]
       : 'cloudflared';
   }
-  else if (a === '--tunnel-bin') tunnelBin = argv[++i];
+  else if (a === '--tunnel-bin') tunnelBin = valueOf(a, argv[++i]);
+  else if (a === '--version' || a === '-v') {
+    console.log(VERSION);
+    process.exit(0);
+  }
   else if (a === '--help' || a === '-h') {
     console.log('usage: gh-md-editor [dir] [--host 127.0.0.1] [--port|-p 8790] [--auth <token>] [--tunnel [cloudflared|funnel]] [--tunnel-bin <path>]');
+    console.log('       gh-md-editor --version|-v');
     console.log('');
     console.log('  background mode — outlives the ssh session that started it:');
     console.log('    gh-md-editor up [dir] [-p PORT] […]   start detached, print the url, return');
@@ -208,7 +240,10 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor upgrade [-p PORT]        restart running servers onto this version');
     console.log('    gh-md-editor up --help                more on background mode');
     console.log('');
-    console.log('  gh-md-editor guesses <file>   check a file of guessed links and install it for the Map');
+    console.log('  the Map:');
+    console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
+    console.log('    gh-md-editor guesses <file>              check a file of guessed links and install it');
+    console.log('    gh-md-editor guesses <file> --dry-run    show what the file would change, write nothing');
     console.log('');
     console.log('  --tunnel        public HTTPS URL, auth forced on. Downloads cloudflared once');
     console.log('                  into ~/.cache/gh-md-editor if it is not already installed.');
@@ -217,7 +252,18 @@ for (let i = 0; i < argv.length; i++) {
     console.log('  optional host tools: ripgrep (search + quick open), git (source control),');
     console.log('  a C toolchain (integrated terminal). Everything else works without them.');
     process.exit(0);
-  } else if (!a.startsWith('-')) rootArg = a;
+  } else if (!a.startsWith('-')) folders.push(a);
+  else {
+    const [name, value] = a.split(/=(.*)/s);
+    const known = ['--host', '--port', '--auth', '--tunnel', '--tunnel-bin'].includes(name);
+    badUsage(known && value !== undefined ? `write \`${name} ${name === '--auth' ? '<token>' : value}\`, not \`${name}=…\`` : `unknown flag '${name}'`);
+  }
+}
+// The last folder wins, but an earlier word that is no folder was a command.
+for (const folder of folders) {
+  rootArg = folder;
+  try { if (statSync(path.resolve(process.cwd(), folder)).isDirectory()) continue; } catch { /* reported below */ }
+  break;
 }
 // A tunnel URL is reachable by the whole internet and /api/pty is a shell —
 // force auth on. The token is minted server-side (not user-supplied) so a
@@ -233,6 +279,7 @@ try {
   if (!statSync(ROOT).isDirectory()) throw new Error('not a directory');
 } catch {
   console.error(`gh-md-editor: cannot serve ${ROOT} — no such directory.`);
+  console.error('  a bare argument is the directory to serve; `--help` lists the commands.');
   process.exit(2);
 }
 // Shipped alongside this file and prepended to every integrated shell's PATH,
@@ -4500,26 +4547,8 @@ function settingsFile() {
   return path.join(LSP_CONFIG_HOME, 'settings.json');
 }
 
-// A file that does not parse turns every key back to its default, which used
-// to look like "chat is off" with nothing pointing at the typo; the reason now
-// travels with the settings as `_error`, and the chat refusal quotes it.
-async function readUserSettings() {
-  let text;
-  try {
-    text = await fs.readFile(settingsFile(), 'utf8');
-  } catch (e) {
-    return e.code === 'ENOENT' ? {} : { _error: `${toClientPath(settingsFile())}: ${e.message}` };
-  }
-  try {
-    const v = parseJsonc(text);
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : { _error: `${toClientPath(settingsFile())} is not a JSON object` };
-  } catch (e) {
-    return { _error: `${toClientPath(settingsFile())} does not parse: ${e.message}` };
-  }
-}
-
 async function effectiveSettings() {
-  return { ...SETTINGS_DEFAULTS, ...(await readUserSettings()) };
+  return { ...SETTINGS_DEFAULTS, ...(await readSettingsFile(settingsFile(), toClientPath(settingsFile()))) };
 }
 
 // Why a teaching feature is off, for the refusal message.
@@ -5556,36 +5585,7 @@ function langAssocFiles(wsAbs) {
   return [...vscodeUserSettingsFiles(), userSettingsFile(), workspaceSettingsFile(wsAbs)];
 }
 
-// settings.json is JSONC: comments and trailing commas are allowed. Strings
-// are skipped whole so a `//` inside a glob or URL survives.
 const SECRET_KEYS = new Set(['sync.password', 'learnerSearch.apiKey']);
-
-function parseJsonc(text) {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1);
-      i = j;
-    } else if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i++;
-      out += '\n';
-    } else if (c === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      i = end === -1 ? text.length : end + 1;
-    } else out += c;
-  }
-  try {
-    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
-  } catch (e) {
-    // JSON.parse quotes the text around the mistake, which can be a password or
-    // a key, and callers show this message on the page: keep only the place.
-    const line = /\(line (\d+) column \d+\)/.exec(e.message)?.[1];
-    throw new SyntaxError(line ? `check the commas and quotes near line ${line}` : 'check the commas and quotes');
-  }
-}
 
 // The same files also carry VS Code's scrollbar width, which the overview
 // ruler copies; the prefixed key wins so the two editors can differ.

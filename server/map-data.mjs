@@ -270,13 +270,19 @@ export function createMapData({ configHome, settings, offReason, sendJson, readB
 
 // ---------- installing guesses
 
-// → {file, same, previous, broken}: `previous` and `broken` say where the file
-// that was there went. Throws, with nothing changed, when `source` is not valid.
-export async function installGuesses(configHome, source) {
+// → the file's guesses. Throws when `source` is not valid.
+export async function readGuesses(source) {
   const size = (await fs.stat(source)).size;
   if (size > MAX_GUESSES) throw new Error(`${source} is larger than ${MAX_GUESSES / 1024 / 1024} MB`);
   const { value, problem } = await readChecked(source, guessesProblemOf);
   if (problem) throw new Error(problem);
+  return value;
+}
+
+// → {file, same, previous, broken}: `previous` and `broken` say where the file
+// that was there went. Throws, with nothing changed, when `source` is not valid.
+export async function installGuesses(configHome, source) {
+  const value = await readGuesses(source);
   const file = path.join(configHome, 'map', 'guesses.json');
   const text = JSON.stringify(value, null, 2) + '\n';
   return locked(file, async (save) => {

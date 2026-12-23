@@ -1,6 +1,6 @@
 {
   "name": "@luutuankiet/gh-md-editor",
-  "version": "0.146.1",
+  "version": "0.147.0",
   "description": "Lightweight browser editor served from any folder: markdown cockpit (editor + live preview + outline), code tabs with syntax highlight, git source control, integrated terminal, ripgrep search.",
   "type": "module",
   "bin": {
@@ -32,6 +32,8 @@
     "exercise-prompt.mjs",
     "exercise-prompt.d.mts",
     "learner-cli.mjs",
+    "map-cli.mjs",
+    "user-settings.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "lsp-scripts.mjs",
@@ -47,10 +49,11 @@
     "dbt/functions.mjs",
     "dbt/functions",
     "bin",
+    "dist/map-placement.mjs",
     "dist/web"
   ],
   "scripts": {
-    "prepublishOnly": "test -f dist/web/index.html"
+    "prepublishOnly": "test -f dist/web/index.html && test -f dist/map-placement.mjs"
   },
   "repository": {
     "type": "git",

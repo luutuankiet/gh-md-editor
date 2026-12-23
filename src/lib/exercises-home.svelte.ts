@@ -4,7 +4,7 @@
 
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
-import { asLesson, asTopicMeta, type Lesson, type TopicMeta } from './lesson';
+import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
 export type HomeExercise = {
@@ -105,23 +105,6 @@ function storedDetail(): 'compact' | 'full' {
 export function setCardDetail(d: 'compact' | 'full') {
   home.cardDetail = d;
   try { localStorage.setItem('gmd.learn.cardDetail', d); } catch { /* private mode */ }
-}
-
-// The server may send topic.json as a field on each item or as a map keyed by
-// topic folder; either is accepted and cleaned.
-function topicMetaOf(items: HomeExercise[], map: unknown): Record<string, TopicMeta> {
-  const out: Record<string, TopicMeta> = {};
-  if (map && typeof map === 'object') {
-    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
-      const m = asTopicMeta(v);
-      if (m) out[k] = m;
-    }
-  }
-  for (const i of items) {
-    const m = i.topicMeta ? asTopicMeta(i.topicMeta) : null;
-    if (m && !out[i.topicPath]) out[i.topicPath] = m;
-  }
-  return out;
 }
 
 async function call<T>(url: string, body?: unknown): Promise<T> {

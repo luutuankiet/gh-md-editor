@@ -93,6 +93,13 @@ only draw it. Add an action there first, so the two never differ.
 - `MapView` runs the actions. One taken from the menu opens the card, where the result and
   Undo show. Roadmaps are not drawn on the canvas, so they have a card but no menu.
 - `MapCard` takes a snippet `main(node)`, drawn after Open exercise for every kind.
+  `MapView` draws the focus buttons in it.
+- `src/lib/map-focus.ts` decides the focus entries for the card and the menu: `focusScope`
+  sorts what is inside an item into left, queued and left out (skipped or archived), and
+  `runFocus` makes the change and returns its undo. All of it goes through the one store
+  in `src/lib/focus.svelte.ts`, whose changes never throw: a failed save is in `focus.saveError`.
+- `Start focus` is filled only with no active session, and never on an exercise, where
+  `Open exercise` is the filled button.
 
 ## Icons, progress and the legend
 
@@ -232,6 +239,19 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
   checks and changed files, so it can name an exercise nobody opened.
 - An exercise coming to the front adds one history entry. A `?exercise=` link acts once
   and is then removed from the address, so a reload keeps the place.
+
+### Working on and Looking at
+
+"Working on" (`WorkingOn.svelte`) is the active focus session and its current exercise;
+"Looking at" is the current item above. Only the first survives browsing.
+
+- They show in one place at a time, decided by `homeShown` and `placeInCrumbs` in
+  `App-server.svelte`: the Exercises tab if any editor group shows it, else the left panel,
+  else a compact `PlaceBar` beside the breadcrumbs of the group in use.
+- `place.work` keeps the session exercise opened last. An exercise outside the session
+  does not move it.
+- Opening an exercise or starting a session switches the left panel to Exercises but never
+  opens a panel the reader closed.
 
 ## The By map outline
 

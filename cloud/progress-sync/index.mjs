@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { Firestore, FieldValue } from '@google-cloud/firestore';
 import { authenticate } from './auth.mjs';
 import { roadmapRoutes, linksFor } from './roadmaps.mjs';
+import { learnerRoutes } from './learner.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 5 * 1024 * 1024;
@@ -126,6 +127,10 @@ function cleanExercise(raw, host) {
   // hash, so the deploy rewrites nothing for them. A key that is sent is always written, null
   // included, so a removed lesson clears the stored one (the write merges).
   if ('lesson' in raw) doc.lesson = cleanLesson(raw.lesson);
+  if ('byHand' in raw) {
+    if (raw.byHand !== null && typeof raw.byHand !== 'boolean') throw bad('exercise.byHand must be true, false or null');
+    doc.byHand = raw.byHand; // done without a grader pass; null when not done
+  }
   if ('restoredFrom' in raw) {
     const from = raw.restoredFrom;
     if (from != null && (typeof from !== 'string' || !RESTORED_FROM_RE.test(from))) {
@@ -393,6 +398,7 @@ process.on('SIGTERM', async () => {
 // ---------- routes ----------
 
 const handleRoadmaps = roadmapRoutes({ db, HttpError, readJson, send, userRef, charge });
+const handleLearner = learnerRoutes({ db, HttpError, readJson, send, userRef, charge });
 
 async function putSnapshot(user, host, body) {
   if (!body || typeof body !== 'object') throw bad('body must be an object');
@@ -485,7 +491,7 @@ async function loadFleet(user) {
       .collection('exercises')
       .select('host', 'id', 'path', 'topic', 'name', 'summary', 'state', 'createdAt', 'updatedAt',
         'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted',
-        'lesson', 'restoredFrom', 'blueprintBytes', 'blueprintFiles')
+        'lesson', 'restoredFrom', 'byHand', 'blueprintBytes', 'blueprintFiles')
       .get(),
   ]);
   return {
@@ -609,6 +615,7 @@ async function route(req, res) {
   if (req.method !== 'GET') await checkWriteCap(user);
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'usage') return send(res, 200, await getUsage(user));
   if (await handleRoadmaps(req, res, parts, url, user)) return;
+  if (await handleLearner(req, res, parts, user)) return;
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'fleet') return send(res, 200, await getFleet(user));
   if (req.method === 'GET' && parts.length === 4 && parts[1] === 'exercises') {
     return send(res, 200, await getExercise(user, pathHost(parts[2]), pathId(parts[3])));

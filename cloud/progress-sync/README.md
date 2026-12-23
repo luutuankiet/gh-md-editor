@@ -25,8 +25,11 @@ HTTP Basic auth. Not part of the npm package.
 | `PUT /v1/skill-map` | same body, version rule and answer as `PUT /v1/roadmaps/{rid}`; node ids start with `skills.` |
 | `GET /v1/progress` | progress of every roadmap |
 | `GET /v1/progress/{rid}` | `{ roadmap, nodes: { <nodeId>: { state, at, source } } }` |
-| `POST /v1/progress/{rid}` | `{ node, state, source, at? }` or `{ items: [...] }` (200 max); `state` is `done`, `learning`, `skip` or null to clear; `source` is `exercise`, `manual` or `agent` |
+| `POST /v1/progress/{rid}` | `{ node, state, source, at?, keepNewer? }` or `{ items: [...] }` (200 max); `state` is `done`, `learning`, `skip` or null to clear; `source` is `exercise`, `manual` or `agent` |
 | `DELETE /v1/progress/{rid}` | removes all progress of one roadmap |
+| `GET /v1/learner` | `{ docs: [{ name, version, updatedAt }] }` (since v1.5.0) |
+| `GET /v1/learner/{name}` | `{ name, version, updatedAt, entries }`; `version` 0 when never saved |
+| `PUT /v1/learner/{name}` | `{ version, entries }`, whole document; 409 when `version` is not the stored one |
 | `GET /v1/links?node=` or `?roadmap=` or `?exercise={host}~{id}` | `{ links, next }`; `limit` (500 default, 1000 max) and `after` page through |
 | `POST /v1/links` | `{ nodes, host, exId, result, tries?, at? }`: upserts one link per node (20 max); the exercise is not checked to exist; `result` is `pass`, `fail` or `open` |
 | `DELETE /v1/links/{node}~{host}~{exId}` | removes one link |
@@ -70,6 +73,17 @@ Services before v1.4.0 dropped those three fields. The first snapshot a host sen
 later puts them back: live exercises from the snapshot, archived ones from `.grade/lesson.json` in
 their stored blueprint (only missing fields are added; no blueprint means no repair). The host doc
 then carries `linksRepaired: true` and this never runs again for that host.
+
+### Learner documents and late marks (since v1.5.0)
+
+A learner document holds Map pins and corrections, guesses or focus sessions as
+`entries: { <key>: { t, v } | { t, gone: true } }`. The service only stores it; the hosts merge.
+It is kept gzipped in `users/{user}/learner/{name}`, at most 1,000,000 bytes.
+
+Exercises carry `byHand`: `true` when marked done by hand, `false` when not, `null` when unknown.
+
+With `keepNewer: true` a progress item is dropped when the node was set or cleared after its `at`.
+Hosts use it for marks made while they could not reach the service.
 
 ### Blueprints
 

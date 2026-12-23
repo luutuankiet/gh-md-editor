@@ -256,10 +256,12 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
   function cleanProgressItem(raw, name) {
     if (!isObject(raw)) throw bad(`${name} must be an object`);
     const node = nodeId(raw.node, `${name}.node`);
-    if (raw.state === null) return { node, entry: null };
+    const at = isoTime(raw.at, `${name}.at`) ?? new Date().toISOString();
+    const keepNewer = raw.keepNewer === true;
+    if (raw.state === null) return { node, entry: null, at, keepNewer };
     if (!PROGRESS_STATES.has(raw.state)) throw bad(`${name}.state must be done, learning, skip or null (clear)`);
     if (!PROGRESS_SOURCES.has(raw.source)) throw bad(`${name}.source must be exercise, manual or agent`);
-    return { node, entry: { state: raw.state, at: isoTime(raw.at, `${name}.at`) ?? new Date().toISOString(), source: raw.source } };
+    return { node, entry: { state: raw.state, at, source: raw.source }, at, keepNewer };
   }
 
   async function listProgress(user) {
@@ -274,7 +276,9 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
     return { roadmap: rid, nodes: snap.exists ? snap.get('nodes') ?? {} : {} };
   }
 
-  // One body item `{node, state, source, at?}` or `{items: [...]}`; state null clears the node.
+  // One body item `{node, state, source, at?, keepNewer?}` or `{items: [...]}`; state null clears the node.
+  // `keepNewer` is for a mark sent late: it is dropped when the node was changed after `at`.
+  // `cleared` remembers when a node was cleared, for that comparison only.
   async function postProgress(user, rid, body) {
     if (!isObject(body)) throw bad('body must be an object');
     const rawItems = Array.isArray(body.items) ? body.items : [body];
@@ -285,13 +289,19 @@ export function roadmapRoutes({ db, HttpError, readJson, send, userRef, charge }
     const nodes = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const merged = { ...(snap.exists ? snap.get('nodes') ?? {} : {}) };
-      for (const { node, entry } of items) {
+      const cleared = { ...(snap.exists ? snap.get('cleared') ?? {} : {}) };
+      for (const { node, entry, at, keepNewer } of items) {
+        const last = merged[node]?.at ?? cleared[node];
+        if (keepNewer && last && Date.parse(last) > Date.parse(at)) continue;
+        delete merged[node];
+        delete cleared[node];
         if (entry) merged[node] = entry;
-        else delete merged[node];
+        else cleared[node] = at;
       }
+      const keptClears = Object.fromEntries(Object.entries(cleared).sort(([, a], [, b]) => Date.parse(b) - Date.parse(a)).slice(0, MAX_PROGRESS_NODES));
       if (Object.keys(merged).length > MAX_PROGRESS_NODES) throw bad(`progress holds at most ${MAX_PROGRESS_NODES} nodes per roadmap`);
       // Whole-document set: node ids contain dots, which update() would read as field paths.
-      tx.set(ref, { roadmap: rid, nodes: merged, updatedAt: new Date().toISOString() });
+      tx.set(ref, { roadmap: rid, nodes: merged, cleared: keptClears, updatedAt: new Date().toISOString() });
       return merged;
     });
     await charge(user, 1);

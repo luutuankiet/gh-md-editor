@@ -48,6 +48,7 @@
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
   import ExerciseRow from './learn/ExerciseRow.svelte';
+  import { logged, loggedText } from '../../lib/logged-time.svelte';
   import ActivityHeatmap from './learn/ActivityHeatmap.svelte';
   import FocusReport from './learn/FocusReport.svelte';
   import SearchResults from './learn/SearchResults.svelte';
@@ -329,6 +330,12 @@
   let emptyDay = $state<string | null>(null);
   // The topic or tag picked there that no listed exercise matches.
   let emptyPick = $state('');
+  $effect(() => { if (home.page === 'progress') logged.follow(); });
+  const timeInWeeks = $derived.by(() => {
+    const from = new Date(); from.setDate(from.getDate() - ((from.getDay() + 6) % 7) - 77); // the heatmap's first Monday
+    const first = from.toLocaleDateString('sv');
+    return Object.entries(logged.days).reduce((sum, [d, ms]) => (d >= first ? sum + ms : sum), 0);
+  });
   $effect(() => { if (home.page !== 'progress') { emptyDay = null; emptyPick = ''; } });
   function pickName(name: string, filter: LearnFilter) {
     emptyDay = null; emptyPick = '';
@@ -799,15 +806,15 @@
       {/if}
       {#if activity.data && practice}
         <section class="activity" aria-label="Practice activity">
-          <div class="head"><h2>Practice, last 12 weeks <InfoTip label="Practice" text="One square per day. The darker the square, the more checks you ran and passed that day. Click a day to list the exercises you practised on it." /></h2></div>
+          <div class="head"><h2>Practice, last 12 weeks <InfoTip label="Practice" text="One square per day. The darker the square, the more checks you ran and passed that day. A day with only logged time has the lightest colour. Click a day to list the exercises you practised on it." /></h2>{#if timeInWeeks && !pickedSession}<span class="muted">{loggedText(timeInWeeks)}</span>{/if}</div>
           {#if openSessions.length || lateSessions.length}
             <p class="only"><label>Show <select value={pickedSession?.id ?? ''} onchange={(e) => { onlySession = e.currentTarget.value; emptyDay = null; emptyPick = ''; }}>
               <option value="">All practice</option>
               {#each [...openSessions, ...lateSessions] as s (s.id)}<option value={s.id}>{s.title}</option>{/each}
             </select></label></p>
           {/if}
-          <ActivityHeatmap days={practice.days} selected={emptyDay} onPick={pickDay} />
-          {#if emptyDay}<p class="daynote" role="status">{practice.exercises.some((e) => e.byDay[emptyDay!]) ? `The exercises you practised on ${emptyDay} are no longer in the list.` : `No exercise practised on this host on ${emptyDay}. Practice on another host does not show here.`}</p>{/if}
+          <ActivityHeatmap days={practice.days} selected={emptyDay} onPick={pickDay} logged={pickedSession ? {} : logged.days} />
+          {#if emptyDay}<p class="daynote" role="status">{practice.exercises.some((e) => e.byDay[emptyDay!]) ? `The exercises you practised on ${emptyDay} are no longer in the list.` : !pickedSession && logged.days[emptyDay] ? `${loggedText(logged.days[emptyDay])} on ${emptyDay}. No checks on this host that day.` : `No exercise practised on this host on ${emptyDay}. Practice on another host does not show here.`}</p>{/if}
           {#if emptyPick}<p class="daynote" role="status">The exercises you practised for {emptyPick} are no longer in the list.</p>{/if}
           <FocusReport data={practice} setName={(folder) => setTitle(home.items.find((i) => i.topic === folder)?.topicPath ?? '', folder)} onTopic={(topic) => pickName(topic, { ...emptyFilter(), q: topic })} onTag={(tag) => pickName(tag, { ...emptyFilter(), tags: [tag] })} />
         </section>

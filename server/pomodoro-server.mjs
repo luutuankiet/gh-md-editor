@@ -3,7 +3,7 @@
 //
 //   GET  /api/pomodoro                    the state, see `view`
 //   POST /api/pomodoro/action             {id, do, ...} as in `decide` → the state, `changed`, `key`
-//   GET  /api/pomodoro/hours?month=2026-12 → {rows}, one per item with recorded time
+//   GET  /api/pomodoro/hours?month=2026-12 → {rows, days}: one row per item with recorded time, and the ms of each day
 //   GET  /api/pomodoro/hours?kind=&id=    → {item}, or {item: null}
 //   POST /api/pomodoro/check              a page came back: ask the service soon
 //   POST /api/pomodoro/look               another host calls; index.mjs lets it in without sign-in
@@ -145,7 +145,7 @@ export function createPomodoroServer({ configHome, settings, offReason, sendJson
 
   async function hours(query) {
     totals.update((await store.read()).blocks);
-    if (!query.has('kind')) return { rows: totals.rows(query.get('month') ?? '') };
+    if (!query.has('kind')) return { rows: totals.rows(query.get('month') ?? ''), days: Object.fromEntries(totals.total().days) };
     const kind = query.get('kind') || null;
     const found = totals.item(kind, kind === null ? null : query.get('id'));
     return { item: found && { ...found, days: Object.fromEntries(found.days), months: Object.fromEntries(found.months) } };

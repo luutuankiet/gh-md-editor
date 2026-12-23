@@ -4,11 +4,13 @@
   // need to be present), weeks (default 12), today (optional YYYY-MM-DD, default
   // the local date). Five accent steps by focus (tries + 2 x passes, minutes
   // count as one step); empty days use the border color.
+  import { loggedText } from '../../../lib/logged-time.svelte';
   import { focusOf, type ActivityDay } from '../../../lib/activity.svelte';
 
   // With `onPick` each past day is a button that reports its date; `selected` marks the picked one.
-  let { days, weeks = 12, today = undefined, onPick = undefined, selected = null }: {
+  let { days, weeks = 12, today = undefined, onPick = undefined, selected = null, logged = {} }: {
     days: ActivityDay[]; weeks?: number; today?: string; onPick?: (d: string) => void; selected?: string | null;
+    logged?: Record<string, number>;           // the timer's ms per day: such a day is never empty
   } = $props();
 
   const iso = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
@@ -30,14 +32,14 @@
       for (let r = 0; r < 7; r++) {
         const t = new Date(start); t.setUTCDate(start.getUTCDate() + w * 7 + r);
         const d = iso(t); const day = byDay.get(d);
-        col.push({ d, day, lvl: level(score(day)), future: t > end });
+        col.push({ d, day, lvl: Math.max(level(score(day)), logged[d] ? 1 : 0), future: t > end });
       }
       cols.push(col);
     }
     return cols;
   });
-  const any = $derived(days.some((d) => score(d) > 0));
-  const label = (c: Cell) => `${c.d}: ${c.day?.tries ?? 0} tries, ${c.day?.passes ?? 0} passes${c.day?.minutes ? `, ${c.day.minutes} minutes` : ''}`;
+  const any = $derived(grid.some((col) => col.some((c) => c.lvl > 0)));
+  const label = (c: Cell) => `${c.d}: ${c.day?.tries ?? 0} tries, ${c.day?.passes ?? 0} passes${c.day?.minutes ? `, ${c.day.minutes} minutes` : ''}${logged[c.d] ? `, ${loggedText(logged[c.d])}` : ''}`;
 </script>
 
 <div class="heat">

@@ -20,7 +20,7 @@
 
 <script lang="ts">
   import { exerciseNodeId } from '../../../lib/learning-graph';
-  import { hours, hoursExact } from '../../../lib/hours';
+  import { loggedText, loggedTip } from '../../../lib/logged-time.svelte';
   import { pomodoro as p } from '../../../lib/pomodoro.svelte';
 
   let { path, exerciseDir, folder }: { path: string; exerciseDir: string; folder: string } = $props();
@@ -28,7 +28,7 @@
   let shown = $state<{ path: string; item: LoggedTime | null } | null>(null);
   let scan = $state(0);                        // goes up when an exercise's main file may have changed
   const item = $derived(shown?.path === path ? shown.item : null);
-  const text = $derived(item ? hours(item.ms) : '');
+  const text = $derived(item ? loggedText(item.ms) : '');
 
   $effect(() => {
     const asOf = p.hoursChanged, file = path, dir = exerciseDir;
@@ -55,16 +55,11 @@
     return () => window.removeEventListener('gmd:exercises', on);
   });
 
-  function day(ms: number): string {
-    const at = new Date(ms), now = new Date();
-    if (at.toDateString() === now.toDateString()) return 'today';
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(at.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
-  }
-  const tooltip = $derived(item ? `${hoursExact(item.ms)} on this exercise. First logged ${day(item.first)}, last logged ${day(item.last)}` : '');
+  const tooltip = $derived(item ? loggedTip(item) : '');
 </script>
 
 {#if text}
-  <button type="button" class="hours" title={tooltip} onclick={() => window.dispatchEvent(new CustomEvent('gmd:timer-open'))}>{text} logged</button>
+  <button type="button" class="hours" title={tooltip} onclick={() => window.dispatchEvent(new CustomEvent('gmd:timer-open'))}>{text}</button>
 {/if}
 
 <style>

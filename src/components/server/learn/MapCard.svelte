@@ -12,6 +12,7 @@
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
   import { practiceLine, type Practice } from '../../../lib/map-practice';
   import { deleteBlocked, doneWord, markTarget, marksFor, passed, promptsFor, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import { logged, loggedText, loggedTip } from '../../../lib/logged-time.svelte';
   import PromptButtons from '../roadmaps/PromptButtons.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import InlineCode from './InlineCode.svelte';
@@ -60,6 +61,8 @@
   const out = $derived(links.filter((e) => e.from === id));
   const into = $derived(links.filter((e) => e.to === id));
   const isSkill = (e: GraphEdge) => ['domain', 'area', 'skill'].includes(graph.node(e.to)?.kind ?? '');
+  const time = $derived(node?.kind === 'exercise' ? logged.of(node.id) : null);
+  $effect(() => logged.follow());
   const isLeaf = $derived(node?.kind === 'exercise' || node?.kind === 'topic');
   const skills = $derived(isLeaf ? toItems(out.filter((e) => e.kind === 'trains' || (e.kind === 'in' && isSkill(e))), 'to') : []);
   const alsoIn = $derived(toItems(out.filter((e) => e.kind === 'in' && !e.main && !isSkill(e) && !['roadmap', 'milestone'].includes(graph.node(e.to)?.kind ?? '')), 'to'));
@@ -220,6 +223,7 @@
           <span class="state">No exercises yet</span>
         {/if}
         {#if node.archived}<span class="state">Archived</span>{/if}
+        {#if time}<span class="state" title={loggedTip(time)}>{loggedText(time.ms)}</span>{/if}
         <button type="button" class="more all" aria-haspopup="menu" title="Everything you can do with this item, the same list as a right-click on the Map" onclick={(e) => onmore(id, e.currentTarget)}>More actions</button>
         <button type="button" class="x" aria-label="Close" title="Close (Esc)" onclick={close}><i class="codicon codicon-close" aria-hidden="true"></i></button>
       </div>

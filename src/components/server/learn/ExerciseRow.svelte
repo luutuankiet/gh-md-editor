@@ -26,6 +26,7 @@
   import { exerciseItem, topicIdOf } from '../../../lib/leads-to.svelte';
   import { isRevealed } from '../../../lib/reveal-item.svelte';
   import { toClipboard } from '../../../lib/clipboard';
+  import { logged, loggedText, loggedTip } from '../../../lib/logged-time.svelte';
   import { pickId, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
 
@@ -54,6 +55,8 @@
   const revealed = $derived(isRevealed('exercise', me.id) || (!!awayTopic && isRevealed('topic', awayTopic)));
   // Only in a list that has pickGestures.
   const pick = $derived(pickable && !archived && !item?.missing ? pickId({ topic, name }) : undefined);
+  const time = $derived(logged.ofExercise(topic, name));
+  $effect(() => logged.follow());
   let copied = $state(false);
   let showArchived = $state(false);
 
@@ -93,6 +96,7 @@
         {(item && home.topicMeta[item.topicPath]?.title) ?? titleOf(topic)}{#if item?.lastActivity}{' · '}{ago(item.lastActivity)}{/if}
         {#if item && !item.inWorkspace} · <span class="codicon codicon-link-external"></span> other workspace{/if}
       {/if}
+      {#if time}<span title={loggedTip(time)}>· {loggedText(time.ms)}</span>{/if}
       {#if otherHost}· <span class="hbadge"><span class="codicon codicon-remote"></span> on host {remote?.host}</span>{/if}
       {#if archived}· <span class="hbadge archived">archived</span>
         <InfoTip label="Archived" text="Deleted on its host; the sync service keeps a copy you can read or restore." />{/if}

@@ -8,7 +8,6 @@ export const NUDGE_LATE_MS = 10 * 60_000;    // a hidden tab still plays the nud
 export type TimerNews = { what: 'start' | 'finish'; key: string; at: number; host: string | null };
 export type PageNow = {
   typing: boolean;         // the reader is typing in this page
-  panelShows: boolean;     // the left panel already shows the timer
   overlayOpen: boolean;    // a dialog, a menu or the full form is open
 };
 
@@ -17,7 +16,7 @@ export function showFor(news: TimerNews, now: number, page: PageNow, opts: { own
   const tooOld = now - news.at > (news.what === 'start' ? FRESH_MS : NUDGE_LATE_MS);
   if (tooOld || !opts.popUp || (news.what === 'start' && opts.own)) return 'none';
   if (page.typing) return 'wide';
-  return page.panelShows || page.overlayOpen ? 'none' : 'box';
+  return page.overlayOpen ? 'none' : 'box';
 }
 
 export type Finish = { key: string; at: number; natural: boolean };

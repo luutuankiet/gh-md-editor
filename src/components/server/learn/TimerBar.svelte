@@ -9,14 +9,14 @@
   import TimerCompact from './TimerCompact.svelte';
   import TimerFull from './TimerFull.svelte';
 
-  let { folder, exerciseDir, panelShows, body }: {
+  let { folder, exerciseDir, body }: {
     folder: string;
     exerciseDir: string | null;                // the exercise of the open file
-    panelShows: boolean;                       // the left panel shows the timer
     body: HTMLElement | null;                  // what the finish nudge lifts
   } = $props();
 
   let full = $state(false);
+  let byMouse = $state(false);                 // the chip was last pressed with a pointer
   let bar = $state<HTMLElement>();
   let popover = $state<HTMLElement>();
 
@@ -28,15 +28,16 @@
 
   onMount(() => {
     p.folder = () => folder;
-    p.page = () => ({ panelShows, overlayOpen: full || somethingOnTop() });
+    p.page = () => ({ overlayOpen: full || somethingOnTop() });
     p.colorOf = domainColor;
     const stop = untrack(() => p.start());
     return () => { stop(); p.open = null; p.title = null; p.popUp = false; };
   });
 
   const under = () => `${(bar?.closest('header')?.getBoundingClientRect().bottom ?? 32) + 4}px`;
-  function toggle() {
+  function toggle(e: MouseEvent) {
     full = !full;
+    byMouse = e.detail > 0;                    // 0 for Enter and Space
     p.popUp = false;
   }
   function outside(e: PointerEvent) {
@@ -44,6 +45,8 @@
     if (full && !popover?.contains(at) && !bar?.contains(at)) full = false;
   }
   function escape(e: KeyboardEvent) {
+    // Esc after a click is not a reader moving by keyboard; any other key is.
+    if (e.key !== 'Escape') byMouse = false;
     if (!full || e.key !== 'Escape' || e.defaultPrevented) return;
     if (popover?.contains(document.activeElement)) bar?.querySelector('button')?.focus();
     full = false;
@@ -52,7 +55,7 @@
 
 <svelte:window onpointerdown={outside} onkeydown={escape} />
 
-<div class="bar" bind:this={bar}>
+<div class="bar" class:by-mouse={byMouse} bind:this={bar}>
   <TimerCompact timer={p.view} now={p.now} wide={p.wide} expanded={full} ontoggle={toggle} onopenitem={timerButtons.onopenitem} />
 </div>
 {#if full}
@@ -68,6 +71,7 @@
 
 <style>
   .bar { flex: none; margin-left: auto; }
+  .by-mouse :global(.main:focus-visible) { outline: none; }
   .bar + :global(.layout-toggles) { margin-left: 0; }
   /* Fixed, so the title bar does not clip it; under the dialogs. */
   .over { position: fixed; right: 12px; z-index: 45; white-space: normal; }

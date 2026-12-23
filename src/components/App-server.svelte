@@ -3496,7 +3496,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <span class="cmd-center-label">{folder ? baseName(folder) : 'Search'}</span>
     </button>
     {#if teach.settings['exercises.enabled']}
-      <TimerBar {folder} exerciseDir={activeExerciseDir} panelShows={layout.showLeft && sideView === 'exercises'} body={bodyEl} />
+      <TimerBar {folder} exerciseDir={activeExerciseDir} body={bodyEl} />
     {/if}
     <div class="layout-toggles">
       <button type="button" class:on={layout.showLeft} title={`Toggle explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`} aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>

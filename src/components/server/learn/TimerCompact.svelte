@@ -14,7 +14,7 @@
     now: number;                               // the page's one clock; a new value each second
     wide?: boolean;
     expanded?: boolean;                        // the full form is open
-    ontoggle: () => void;
+    ontoggle: (e: MouseEvent) => void;
     onopenitem?: (e: MouseEvent) => void;      // a plain click; preventDefault to open it in the page
   } = $props();
 

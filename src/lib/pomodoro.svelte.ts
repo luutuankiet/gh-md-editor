@@ -2,7 +2,7 @@
 // decides; this file keeps its last answer, a clock corrected to it, and what only this page
 // knows (what is put away, which pop-up is open). When to show itself: timer-ping.ts.
 import { STEP_MS, LONGEST_MS, type TimerPlace, type TimerView } from '../components/server/learn/timer-view';
-import { fleet, home, loadFleet, loadHome, remoteUrl } from './exercises-home.svelte';
+import { fleet, home, loadFleet, loadHome, remoteUrl, titleOf } from './exercises-home.svelte';
 import { exerciseNodeId } from './learning-graph';
 import { exerciseHref } from './exercise-link';
 import { toClipboard } from './clipboard';
@@ -48,7 +48,7 @@ class Pomodoro {
   /** The exercise open in this page, or null. The id is the Map's: `ex:<folder>/<name>`. */
   open = $state<{ id: string; name: string } | null>(null);
   /** Set by the placer: what else is on screen, and the colour of an exercise's domain. */
-  page: () => { panelShows: boolean; overlayOpen: boolean } = () => ({ panelShows: false, overlayOpen: false });
+  page: () => { overlayOpen: boolean } = () => ({ overlayOpen: false });
   colorOf: (exerciseId: string) => string | null = () => null;
   /** The folder this page shows, for the first look at the exercises of this host. */
   folder: () => string = () => '';
@@ -77,6 +77,7 @@ class Pomodoro {
     const shown = (t.how === 'finished' || t.key === this.#endedHere) && t.key !== this.#closed;
     return shown && this.now - (t.end ?? 0) <= NUDGE_LATE_MS ? t : null;
   });
+  counting = $derived(this.current?.state === 'running' || this.current?.state === 'paused');
   suggested = $derived.by((): Item => {
     if (this.open) return { kind: 'exercise', id: this.open.id, name: this.open.name };
     return this.#state?.timer?.object ?? { kind: null, id: null, name: null };
@@ -88,7 +89,7 @@ class Pomodoro {
     return {
       state: !t ? 'ready' : t.state === 'ended' ? 'finished' : t.state,
       item: item.id === null ? null : {
-        icon: 'exercise', name: item.name ?? item.id, color: this.colorOf(item.id), place: this.#placeOf(item.id, away ? t!.host ?? '' : null),
+        icon: 'exercise', name: this.nameOf(item), color: this.colorOf(item.id), place: this.#placeOf(item.id, away ? t!.host ?? '' : null),
       },
       planned: t?.planned ?? this.planned, left: t?.left ?? this.planned,
       start: t?.start ?? null, endsAt: t ? t.endsAt ?? t.end : null, pausedAt: t?.pausedAt ?? null, logged: t?.logged ?? 0,
@@ -97,6 +98,16 @@ class Pomodoro {
       connected: this.#connected,
     };
   });
+
+  /** An exercise by its title, as the lists show it: `Count`, never the folder name `01-count`. */
+  nameOf(item: { id: string | null; name: string | null }): string {
+    if (item.id?.startsWith('ex:')) return titleOf(item.id.split('/').pop() || item.id);
+    return item.name ?? item.id ?? '';
+  }
+  get #shownName(): string | null {
+    const item = this.#state?.timer?.object;
+    return item ? this.nameOf(item) || null : null;
+  }
 
   /** The timer's exercise on this host, or null. */
   get pathHere(): string | null {
@@ -229,7 +240,7 @@ class Pomodoro {
       if (verdict === 'wait') {
         if (this.#waiting?.key === news.key && this.#waiting.what === 'finish') return;
         this.#waiting = news;
-        this.title = doneTitle(this.#state?.timer?.object.name ?? null);
+        this.title = doneTitle(this.#shownName);
         this.#notify(news);
         return;
       }
@@ -251,7 +262,7 @@ class Pomodoro {
 
   #notify(news: TimerNews) {
     if (!this.switches.notify || this.now - news.at > FRESH_MS) return;
-    const name = this.#state?.timer?.object.name ?? null;
+    const name = this.#shownName;
     try { new Notification(news.what === 'finish' ? doneTitle(name) : `Timer started${name ? `: ${name}` : ''}`, { tag: news.key, silent: true }); } catch { /* not allowed here */ }
   }
 
@@ -278,10 +289,12 @@ class Pomodoro {
   }
 
   // ---------- the buttons of TimerFull
-  onstart = async () => {
+  onstart = () => this.#startOn(this.current?.object ?? this.suggested);
+  /** The left panel's button: always the open exercise, also while Done still shows. */
+  onstartopen = () => this.#startOn(this.suggested);
+  #startOn = async (object: Item) => {
     if (this.#starting) return;
     this.#starting = true;
-    const object = this.current?.object ?? this.suggested;
     await this.#act({ do: 'start', planned: this.planned, tz: -new Date().getTimezoneOffset(), object });
     this.#starting = false;
   };

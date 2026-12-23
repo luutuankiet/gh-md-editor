@@ -1,6 +1,5 @@
 <script lang="ts">
-  // The timer with its buttons. Three places, one component:
-  //   panel    in the left panel, at its width
+  // The timer with its buttons. Two forms, one component:
   //   popover  a 280 px box, opened by the reader from the title bar
   //   brief    a shorter box that opens by itself for a start or a finish. It never takes focus,
   //            has no End, and asks to be folded after 8 s unless the pointer or focus is inside.
@@ -16,12 +15,11 @@
   } from './timer-view';
 
   let {
-    timer, now, place = 'popover', brief = false, offer = false, switches,
+    timer, now, brief = false, offer = false, switches,
     onstart, onpause, oncontinue, onend, onlength, onclear, onfold, onopenitem, oncopylink, onsync, onswitch, onoffer,
   }: {
     timer: TimerView;
     now: number;                               // the page's one clock; a new value each second
-    place?: 'panel' | 'popover';
     brief?: boolean;
     offer?: boolean;                           // ask whether to use system notifications
     switches: TimerSwitches;
@@ -123,8 +121,8 @@
   </button>
 {/snippet}
 
-<div class="timer" class:box={brief || place === 'popover'} class:brief class:paused={timer.state === 'paused'}
-  style:--ink={itemInk(timer)} role={brief || place === 'panel' ? 'group' : 'dialog'} aria-label="Timer"
+<div class="timer" class:brief class:paused={timer.state === 'paused'}
+  style:--ink={itemInk(timer)} role={brief ? 'group' : 'dialog'} aria-label="Timer"
   onpointerenter={() => (pointerInside = true)} onpointerleave={() => (pointerInside = false)}
   onfocusin={() => (focusInside = true)}
   onfocusout={(e) => (focusInside = e.currentTarget.contains(e.relatedTarget as Node | null))}>
@@ -215,10 +213,7 @@
 
 <style>
   .timer {
-    box-sizing: border-box; display: flex; flex-direction: column; padding: 10px 12px 12px;
-    border-bottom: 1px solid var(--line, #383838); color: var(--fg, #d0d0d0); font-size: 13px; line-height: 1.4;
-  }
-  .timer.box {
+    box-sizing: border-box; display: flex; flex-direction: column; padding: 10px 12px 12px; color: var(--fg, #d0d0d0); font-size: 13px; line-height: 1.4;
     width: 280px; border: 1px solid #454545; border-radius: 4px; background: #252526;
     box-shadow: 0 4px 14px rgb(0 0 0 / 0.55);
   }
@@ -290,7 +285,7 @@
   .check { flex: none; width: 14px; height: 17px; display: grid; place-items: center; color: var(--ok, #89d185); }
 
   @media (prefers-reduced-motion: no-preference) {
-    .timer.box { animation: timer-in 160ms ease-out; }
+    .timer { animation: timer-in 160ms ease-out; }
     @keyframes timer-in { from { opacity: 0; transform: translateY(-4px); } }
   }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

@@ -11,9 +11,8 @@
   import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
   import PlaceBar from './learn/PlaceBar.svelte';
-  import TimerFull from './learn/TimerFull.svelte';
+  import TimerStart from './learn/TimerStart.svelte';
   import { pomodoro } from '../../lib/pomodoro.svelte';
-  import { timerButtons } from '../../lib/timer-page.svelte';
   import type { ComponentProps } from 'svelte';
 
   let { folder, ready, pageShown = false, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
@@ -295,7 +294,9 @@
 
 <div class="xpanel">
   {#if !pageShown}<div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} front={!!activeDir} /></div>{/if}
-  <TimerFull place="panel" timer={pomodoro.view} now={pomodoro.now} offer={pomodoro.offer} switches={pomodoro.switches} {...timerButtons} />
+  {#if activeDir && pomodoro.open && pomodoro.loaded && !pomodoro.counting}
+    <TimerStart name={pomodoro.nameOf(pomodoro.open)} planned={pomodoro.planned} connected={pomodoro.view.connected} onstart={pomodoro.onstartopen} />
+  {/if}
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>

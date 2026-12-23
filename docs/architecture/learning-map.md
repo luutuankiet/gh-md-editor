@@ -76,16 +76,25 @@ is an empty function called for each icon in view: the place to draw how much is
 
 ## Saved data
 
-Everything is in `<config home>/map/` on the host and shared by all servers there. It is
-not sent to the sync service.
+Everything is in `<config home>/map/` on the host and shared by all servers there. With
+sync on, pins, corrections, guesses and focus sessions also reach the learner's other hosts
+(`server/learner-sync.mjs`, sync service 1.5.0 or newer; an older one leaves them on this
+host). Settings stay on the host. Why it works entry by entry:
+[decision record 0011](../adr/0011-learner-data-syncs-entry-by-entry.md).
 
 | file | holds | written by |
 |---|---|---|
 | `state.json` | pins, settings, corrections | `PATCH /api/map/state` |
-| `guesses.json` | guessed links, proposed skills, principles | `gh-md-editor guesses <file>` only |
+| `guesses.json` | guessed links, proposed skills, principles | `gh-md-editor guesses <file>`, and sync |
+| `focus.json` | focus sessions, their notes, the active one | `PATCH /api/focus`, and sync |
+| `sync.json` | the ledger: every entry, when it changed or was removed | sync only |
+| `pending-marks.json` | state marks the service could not take yet | `POST /api/roadmaps/<id>/progress` |
 
 - `GET /api/map` answers `{guesses, guessesProblem, state, stateProblem}`. A missing file
   is normal. Both routes answer 403 while `exercises.enabled` is off.
+- A state mark made while the service is away is kept in `pending-marks.json`, shown once
+  roadmaps load again, and sent within 30 seconds of the service being back, unless the
+  node was changed later elsewhere (`server/pending-marks.mjs`).
 - A PATCH carries single entries, with `null` to remove one, never the whole state. Two
   windows that save at once keep each other's pins.
 - A broken `state.json` is never written over: the PATCH answers 409 until it is repaired

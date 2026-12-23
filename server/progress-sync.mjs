@@ -137,7 +137,8 @@ export function createProgressSync(deps) {
     console.log(`[progress-sync] ${line}`);
   }
 
-  async function call(c, method, route, body, auth = true, timeout = TIMEOUT) {
+  // `heard` gets the Date header of any answer, also of a refusal.
+  async function call(c, method, route, body, auth = true, timeout = TIMEOUT, heard) {
     const headers = { accept: 'application/json' };
     if (auth) headers.authorization = `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
@@ -149,6 +150,7 @@ export function createProgressSync(deps) {
     } catch (e) {
       throw new ServiceError(0, e?.name === 'TimeoutError' ? `no answer in ${timeout / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
     }
+    heard?.(res.headers.get('date'));
     const data = await res.json().catch(() => null);
     if (res.status === 401) throw new ServiceError(401, 'the service refused the username or password');
     if (!res.ok) throw new ServiceError(res.status, `the service answered ${res.status}${data?.error ? `: ${data.error}` : ''}`);

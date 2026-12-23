@@ -29,6 +29,7 @@
     "pending-marks.mjs",
     "pomodoro.mjs",
     "pomodoro-store.mjs",
+    "pomodoro-sync.mjs",
     "pomodoro-totals.mjs",
     "learner-search.mjs",
     "learner-search-embed.mjs",

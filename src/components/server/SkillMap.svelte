@@ -173,7 +173,7 @@
     </section>
   {/if}
 
-  <FilterBar bind:filter tags={tagCounts(items)} matchCount={filtering ? hits.size : items.length} states={['all', 'new', 'learning', 'done']} />
+  <FilterBar bind:filter tags={tagCounts(items)} matchCount={filtering ? hits.size : items.length} states={['all', 'new', 'learning', 'done']} searchLabel="Filter skills" placeholder="Filter this map" />
 
   {#if filtering && !hits.size}<p class="muted">No skill matches these filters. <button type="button" class="link" onclick={() => (filter = emptyFilter())}>Clear filters</button></p>{/if}
   {#if !fill.linked}

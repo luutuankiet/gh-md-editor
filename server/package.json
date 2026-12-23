@@ -21,6 +21,7 @@
     "roadmaps.mjs",
     "learner-search.mjs",
     "learner-search-embed.mjs",
+    "learner-search-key.mjs",
     "learner-search-rank.mjs",
     "learner-search-text.mjs",
     "skill-map.json",

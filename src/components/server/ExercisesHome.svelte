@@ -48,7 +48,7 @@
     dirtyPaths: string[];
     // This window confirmed the delete, so its unsaved tabs may go too.
     onDeleted: (paths: string[]) => void;
-    onOpenSettings: () => void;
+    onOpenSettings: (query?: string) => void;
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
@@ -472,7 +472,7 @@
   </nav>
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
     <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
-      onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search exercises and topics ( / )" autocomplete="off" spellcheck="false" />
+      onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search all exercises, roadmaps and skills ( / )" autocomplete="off" spellcheck="false" />
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>
@@ -486,14 +486,14 @@
       <p class="notice bad" role="alert">Could not load the list: {home.error} <button type="button" onclick={() => void loadHome(folder)}>Try again</button></p>
     {/if}
     {#if home.grader && !home.grader.ok && home.items.length && (home.page === 'today' || home.page === 'exercises')}
-      <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises complete. <button type="button" onclick={onOpenSettings}>Open setting</button></p>
+      <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises complete. <button type="button" onclick={() => onOpenSettings()}>Open setting</button></p>
     {/if}
     {#if home.partial && home.page === 'exercises'}
       <p class="notice">The search stopped early to keep the server responsive. Open a smaller workspace to see the rest.</p>
     {/if}
     <div class="sr" aria-live="polite">{said}</div>
 
-    {#if home.page === 'search'}<SearchResults onOpen={openHit} />{/if}
+    {#if home.page === 'search'}<SearchResults onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
       {#if rm.today.data}
@@ -543,7 +543,7 @@
             <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
-          <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" /></div>
+          <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
@@ -646,7 +646,7 @@
   /* Above the row menus and the graph card, below the narrow roadmap drawer. */
   .top { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; padding: 0 24px; gap: 0 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
   nav { display: flex; flex: 1 1 auto; gap: 4px; align-items: stretch; height: 39px; background: var(--bg); }
-  .find { position: relative; flex: 0 1 270px; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 8px; }
+  .find { position: relative; flex: 0 1 440px; } .find input { box-sizing: border-box; width: 100%; font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
   .find input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 0 12px; }
   nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }

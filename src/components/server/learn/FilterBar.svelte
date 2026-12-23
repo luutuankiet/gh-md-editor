@@ -10,6 +10,7 @@
   //   states      optional; which states to offer (default all five; exercises have no 'due')
   import { emptyFilter, isFiltering, toggleTag, type LearnFilter, type LearnState } from '../../../lib/learn-filter';
   import InfoTip from './InfoTip.svelte';
+  import { typeWords } from '../../../lib/learner-search.svelte';
 
   let {
     filter = $bindable(), tags, matchCount, colorBy = $bindable(null), onNext = undefined, searchLabel = 'Search',
@@ -30,8 +31,9 @@
   const pick = (t: string) => (filter = { ...filter, tags: toggleTag(filter.tags, t) });
 </script>
 
-<div class="fbar" role="search">
-  <input type="search" {placeholder} aria-label={searchLabel} value={filter.q}
+<div class="fbar" role="group" aria-label={searchLabel}>
+  <span class="codicon codicon-filter" aria-hidden="true"></span>
+  <input class="narrow" type="search" {placeholder} aria-label={searchLabel} value={filter.q}
     oninput={(e) => (filter = { ...filter, q: (e.currentTarget as HTMLInputElement).value })}
     onkeydown={(e) => { if (e.key === 'Enter' && onNext) { e.preventDefault(); onNext(); } }} />
   <select aria-label="State" value={filter.state}
@@ -47,6 +49,9 @@
     </span>
   {/if}
   <span class="count" aria-live="polite">{matchCount} {matchCount === 1 ? 'match' : 'matches'}</span>
+  {#if filter.q.trim()}
+    <button type="button" class="clear everywhere" onclick={() => typeWords(filter.q.trim())}>Search everything for "{filter.q.trim()}"</button>
+  {/if}
   {#if isFiltering(filter)}
     <button type="button" class="clear" onclick={() => (filter = emptyFilter())}><span class="codicon codicon-close"></span> Clear</button>
   {/if}

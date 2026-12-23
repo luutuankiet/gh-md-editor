@@ -10,7 +10,7 @@ The Exercises page, the Map and the open exercise now share one place: move betw
 
 ## Fixed
 
-- **The Map no longer points at an exercise you never opened.** After you passed an exercise, the path, `Where am I` and `You are here` could jump to another, unfinished one. They now follow the exercise you opened last, finished or not.
+- **The Map no longer points at an exercise you never opened.** After you passed an exercise, the path, `Where am I` and `You are here` could jump to another, unfinished one. `Where am I` and `You are here` now stay on the exercise you opened last, finished or not, also after you select something else on the Map.
 - **A reload keeps your place.** A link to an exercise opens it once; a later reload no longer takes you back to it.
 - **One name per exercise.** The Map and the path use the exercise's title, as the list does.
 

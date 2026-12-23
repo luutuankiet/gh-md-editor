@@ -786,8 +786,8 @@ export function createRoadmaps(deps) {
 
   // This host's exercises as evidence: key, state, tries, last activity, the
   // cleaned lesson card (which keeps `nodes`), and the grader passes.
-  async function localEvidence(host) {
-    const items = await readItems().catch(() => []);
+  async function localEvidence(host, load = null) {
+    const items = await ((load && deps.loadItems?.(load)) || readItems()).catch(() => []);
     return items.map((i) => ({
       key: `${host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
       finishedDates: i.finishedDates ?? [],
@@ -795,8 +795,8 @@ export function createRoadmaps(deps) {
     }));
   }
 
-  async function viewOf(store, host, roadmap, checkin) {
-    const [progress, links, exercises] = await Promise.all([store.getProgress(roadmap.id), store.listLinks({ roadmap: roadmap.id }), localEvidence(host)]);
+  async function viewOf(store, host, roadmap, checkin, load = null) {
+    const [progress, links, exercises] = await Promise.all([store.getProgress(roadmap.id), store.listLinks({ roadmap: roadmap.id }), localEvidence(host, load)]);
     return { progress, links, view: fillRoadmap({ roadmap, progress, exercises, links, checkin }) };
   }
 
@@ -823,9 +823,9 @@ export function createRoadmaps(deps) {
     return r;
   }
 
-  async function apiGet({ store, host }, id) {
+  async function apiGet({ store, host }, id, load = null) {
     const roadmap = await getOr404(store, id);
-    const { progress, links, view } = await viewOf(store, host, roadmap, null);
+    const { progress, links, view } = await viewOf(store, host, roadmap, null, load);
     const linkCount = new Map();
     for (const l of links) linkCount.set(l.node, (linkCount.get(l.node) ?? 0) + 1);
     return { roadmap, progress, nodes: view.nodes.map((n) => ({ id: n.id, state: n.state, readiness: n.readiness, review: n.review, links: linkCount.get(n.id) ?? 0 })) };
@@ -1086,7 +1086,7 @@ export function createRoadmaps(deps) {
     let handler = null;
     let seg;
     if (p === '/api/roadmaps' && m === 'GET') handler = (ctx) => apiList(ctx);
-    else if ((seg = /^\/api\/roadmaps\/([^/]+)$/.exec(p)) && m === 'GET') handler = (ctx) => apiGet(ctx, decodeURIComponent(seg[1]));
+    else if ((seg = /^\/api\/roadmaps\/([^/]+)$/.exec(p)) && m === 'GET') handler = (ctx) => apiGet(ctx, decodeURIComponent(seg[1]), url.searchParams.get('load'));
     else if (seg && m === 'PUT') handler = async (ctx) => apiPut(ctx, decodeURIComponent(seg[1]), await json(req));
     else if (seg && m === 'PATCH') handler = async (ctx) => apiPatch(ctx, decodeURIComponent(seg[1]), await json(req));
     else if ((seg = /^\/api\/roadmaps\/([^/]+)\/progress$/.exec(p)) && m === 'POST') handler = async (ctx) => apiProgress(ctx, decodeURIComponent(seg[1]), await json(req));

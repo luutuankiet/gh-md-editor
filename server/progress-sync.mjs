@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { collectBlueprint, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { createHostData } from './exercise-host-data.mjs';
+import { pool } from './exercise-scan.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const FIRST_PUSH = 5_000;        // after start
@@ -158,15 +159,14 @@ export function createProgressSync(deps) {
   // `clientPath` the page opens it by and its `entry` file; those are never sent.
   async function snapshotItems() {
     const [{ items }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
-    const out = [];
-    for (const i of items) {
-      if (i.missing) continue;
+    const out = await pool(items, 8, async (i) => {
+      if (i.missing) return null;
       const real = await fs.realpath(path.resolve(root, i.path)).catch(() => null);
-      if (!real) continue;
+      if (!real) return null;
       const stat = await fs.stat(real).catch(() => null);
       const created = stat ? (stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs) : null;
       const day = i.doneAt ? dayOf(i.doneAt) : null;
-      out.push({
+      return {
         id: createHash('sha1').update(real).digest('hex').slice(0, 16),
         path: real,
         topic: i.topic,
@@ -187,9 +187,29 @@ export function createProgressSync(deps) {
         firstTry: i.firstTry === true,
         byHand: i.byHand === true,
         passes: Array.isArray(i.passes) ? i.passes : [],
-      });
-    }
-    return out;
+      };
+    });
+    return out.filter(Boolean);
+  }
+
+  // The same rows from the read a page load already started (see `loadOf`), with
+  // only the fields a roadmap needs as evidence. Null when there is no such read.
+  function loadItems(id) {
+    const load = exercises.loadOf(id);
+    if (!load) return null;
+    load.evidence ??= load.read.then(async ({ own }) => (await pool(own, 8, async (i) => {
+      const real = i.missing ? null : await fs.realpath(i.dir).catch(() => null);
+      if (!real) return null;
+      const stat = i.lastActivity ? null : await fs.stat(real).catch(() => null);
+      const created = stat ? new Date(stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs).toISOString() : null;
+      const day = i.doneAt ? dayOf(i.doneAt) : null;
+      return {
+        id: createHash('sha1').update(real).digest('hex').slice(0, 16), topic: i.topic, name: i.name, state: i.state ?? 'new',
+        updatedAt: i.lastActivity ?? created, finishedDates: day ? [day] : [], attempts: i.tries ?? 0, lesson: i.lesson ?? null,
+        firstTry: i.firstTry === true, byHand: i.byHand === true, passes: Array.isArray(i.passes) ? i.passes : [],
+      };
+    })).filter(Boolean));
+    return load.evidence;
   }
 
   // Whether sync is still on for this host name: it can be turned off, by any
@@ -569,5 +589,5 @@ export function createProgressSync(deps) {
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, start, pushNow, snapshotItems, service };
+  return { route, changed, start, pushNow, snapshotItems, loadItems, service };
 }

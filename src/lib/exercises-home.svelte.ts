@@ -170,6 +170,10 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
 let seq = 0;
 let newest: Promise<void> = Promise.resolve();
 let asked: string | null = null;
+// Sent with the list and with the roadmaps asked for in the same load, so the
+// server reads every exercise once for both. New for each load.
+let loadId = '';
+export const currentLoad = () => loadId;
 export async function loadHome(folder: string, fresh = false, join = false) {
   let mine = join ? newest : (newest = load(folder, fresh));
   for (;;) {
@@ -186,10 +190,11 @@ export async function joinHome(folder: string) {
 }
 async function load(folder: string, fresh: boolean) {
   asked = folder;
+  loadId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
   const mine = ++seq;
   home.loading = true;
   try {
-    const q = `workspace=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}`;
+    const q = `workspace=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}&load=${loadId}`;
     const body = await call<{ items: HomeExercise[]; pastWins?: Win[]; partial: boolean; grader: Grader; topicMeta?: unknown }>(`/api/exercises/home?${q}`);
     if (mine !== seq) return;
     const items = body.items.map(withLesson);

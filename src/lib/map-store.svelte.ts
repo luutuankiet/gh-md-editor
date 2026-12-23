@@ -6,7 +6,7 @@
 // and the selection are ids beside it, so a rebuild never touches them.
 
 import { untrack } from 'svelte';
-import { fleet, home, joinHome, loadFleet, loadHome } from './exercises-home.svelte';
+import { currentLoad, fleet, home, joinHome, loadFleet, loadHome } from './exercises-home.svelte';
 import type { NodeState } from './roadmap-fill';
 import { buildLearningGraph, type EdgeKind, type GraphExercise, type Guesses, type LearningGraphInput } from './learning-graph';
 import type { MapOverrides, MapSettings, MapState, Pin } from './map-types';
@@ -233,12 +233,13 @@ class MapStore {
   }
 
   async #loadRoadmaps(): Promise<Loaded> {
+    const load = currentLoad();
     const { roadmaps: list } = await call<{ roadmaps: { id: string; title: string }[] }>('/api/roadmaps');
     const next = new Map<string, Roadmap>();
     const problems: MapMissing[] = [];
     await Promise.all(list.map(async ({ id, title }) => {
       try {
-        const got = await call<{ roadmap: Roadmap; nodes?: { id: string; state: NodeState }[] }>(`/api/roadmaps/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(ONE_ROADMAP_LIMIT) });
+        const got = await call<{ roadmap: Roadmap; nodes?: { id: string; state: NodeState }[] }>(`/api/roadmaps/${encodeURIComponent(id)}?load=${load}`, { signal: AbortSignal.timeout(ONE_ROADMAP_LIMIT) });
         next.set(id, got.roadmap);
         this.#progress.set(id, Object.fromEntries((got.nodes ?? []).map((n) => [n.id, n.state])));
       } catch (e) {

@@ -274,7 +274,23 @@ export function createExercises(deps) {
       };
     });
     const newestFirst = (a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? '') || a.path.localeCompare(b.path);
-    return { partial: scans.some((s) => s.partial), items: items.filter(Boolean).sort(newestFirst) };
+    // `own`: without what only the open workspace, outside the served folder, adds.
+    const own = new Set([...perScan[0], ...recs.keys()]);
+    const listed = items.filter(Boolean).sort(newestFirst);
+    return { partial: scans.some((s) => s.partial), items: listed, own: listed.filter((i) => own.has(i.dir)) };
+  }
+
+  // A page that opens asks for the list and for roadmaps, and both need every
+  // exercise. The page sends one `load` id with those requests and they share one
+  // read. The id is new for each load, so an answer is never older than the load
+  // it belongs to; a request without an id, or with an unknown one, reads again.
+  const LOAD_KEPT = 5000;
+  const loads = new Map();
+  function keepLoad(id, read) {
+    if (!/^[\w-]{8,64}$/.test(id ?? '') || loads.has(id)) return;
+    loads.set(id, { read });
+    const drop = () => setTimeout(() => loads.delete(id), LOAD_KEPT).unref();
+    read.then(drop, drop);
   }
 
   async function apiTopics(params) {
@@ -322,7 +338,9 @@ export function createExercises(deps) {
   }
 
   async function apiHome(params) {
-    const [list, conf] = await Promise.all([listAll(params.get('workspace'), params.get('fresh') === '1'), settings()]);
+    const read = listAll(params.get('workspace'), params.get('fresh') === '1');
+    keepLoad(params.get('load'), read);
+    const [list, conf] = await Promise.all([read, settings()]);
     return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items, topicMeta: await topicMetaOf(list.items), pastWins: await pastWins() };
   }
 
@@ -563,5 +581,5 @@ export function createExercises(deps) {
     return true;
   }
 
-  return { route, append, beginGrade, folderOfSession, exerciseForChat, listAll, scanner, records };
+  return { route, append, beginGrade, folderOfSession, exerciseForChat, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
 }

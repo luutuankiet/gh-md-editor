@@ -40,11 +40,12 @@ const over = $derived.by(() => {
 
 /** 'all' ignores what a parent leaves out, unless there is nothing else under it. */
 export function pickedOf(leaves: string[]): 'all' | 'some' | 'none' {
+  const finished = over;
   let [picked, todo, todoPicked] = [0, 0, 0];
   for (const id of leaves) {
     const has = now.ids.has(id);
     if (has) picked++;
-    if (!over.has(id)) { todo++; if (has) todoPicked++; }
+    if (!finished.has(id)) { todo++; if (has) todoPicked++; }
   }
   if (!picked) return 'none';
   return (todo ? todoPicked === todo : picked === leaves.length) ? 'all' : 'some';
@@ -54,9 +55,10 @@ function add(ids: string[], last: string) {
   now = { ...now, ids: all, left: now.left.filter((id) => !all.has(id)), last };
 }
 function addUnder(leaves: string[], last: string) {
-  const left = new Set([...now.left, ...leaves.filter((id) => over.has(id))]);
+  const finished = over;  // read once: in a click handler every read checks all its sources again
+  const left = new Set([...now.left, ...leaves.filter((id) => finished.has(id))]);
   now = { ...now, left: [...left] };
-  add(leaves.filter((id) => !over.has(id)), last);
+  add(leaves.filter((id) => !finished.has(id)), last);
 }
 function takeOut(ids: string[], last: string) {
   const gone = new Set(ids);

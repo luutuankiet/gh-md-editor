@@ -37,7 +37,8 @@ export type ExerciseState = 'new' | 'attempted' | 'done';
 export type GraphCopy = { host: string | null; id: string | null; path: string | null; archived: boolean };
 export type GraphNode = {
   id: string; kind: GraphKind; title: string;
-  text?: string;                     // blurb or summary
+  text?: string;                     // about, blurb or summary: what the card shows
+  blurb?: string;                    // the short text, for search when `text` is the long one
   tags?: string[];
   suggested?: boolean;               // a skill or principle that is itself only proposed
   // Exercises only.
@@ -237,11 +238,11 @@ export function buildLearningGraph(input: LearningGraphInput) {
   const byId = (a: GraphPrinciple, b: GraphPrinciple) => plain(a.id, b.id);
 
   for (const n of skillItems) {
-    addNode({ id: n.id, kind: n.kind === 'skill' ? 'skill' : n.kind === 'milestone' ? 'domain' : 'area', title: n.title, text: n.blurb, tags: n.tags });
+    addNode({ id: n.id, kind: n.kind === 'skill' ? 'skill' : n.kind === 'milestone' ? 'domain' : 'area', title: n.title, text: n.about || n.blurb, blurb: n.blurb, tags: n.tags });
   }
   for (const p of proposed) addNode({ id: skillNodeId(p.id), kind: p.role === 'area' ? 'area' : 'skill', title: p.title, text: p.blurb ?? p.why, suggested: true });
   for (const r of roadmaps) {
-    for (const n of r.items) addNode({ id: n.id, kind: n.kind === 'milestone' ? 'milestone' : 'topic', title: n.title, text: n.blurb, tags: n.tags });
+    for (const n of r.items) addNode({ id: n.id, kind: n.kind === 'milestone' ? 'milestone' : 'topic', title: n.title, text: n.about || n.blurb, blurb: n.blurb, tags: n.tags });
   }
   const exercises = mergeCopies(input.exercises).map((m) => {
     const { rows } = m;
@@ -720,7 +721,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const ids = !words.length ? [] : nodeList.filter((n) => {
       if (n.kind === 'unplaced') return false;
-      const all = [n.id, n.title, n.text, n.setTitle, n.principleText, ...(n.tags ?? [])].join('\n').toLowerCase();
+      const all = [n.id, n.title, n.text, n.blurb, n.setTitle, n.principleText, ...(n.tags ?? [])].join('\n').toLowerCase();
       return words.every((w) => all.includes(w));
     }).map((n) => n.id);
     const related = new Set<string>();

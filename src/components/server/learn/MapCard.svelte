@@ -20,7 +20,7 @@
   const KIND: Record<GraphKind, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet', roadmap: 'Roadmap', milestone: 'Milestone', principle: 'Principle' };
   const STATE = {
     new: { icon: 'circle-large-outline', label: 'Not started' },
-    attempted: { icon: 'record', label: 'In progress' },
+    attempted: { icon: 'circle-large-outline mark-doing', label: 'In progress' },
     done: { icon: 'pass-filled', label: 'Done' },
   };
   const FIRST = 6;  // rows of "Inside" shown before "Show all"

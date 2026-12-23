@@ -37,7 +37,7 @@
     { key: 'onlyMatches', label: 'Only search matches', hint: 'Off: a search dims the rest instead of hiding it.' },
   ];
 
-  const COLOURS: Switch = { key: 'practiceColours', label: 'Practice colours', hint: 'Stronger colour: more practice in the last 12 weeks, counting everything inside. Compared with items of the same kind.' };
+  const COLOURS: Switch = { key: 'practiceColours', label: 'Heat', hint: 'A wider, stronger band means more work in the last 12 weeks.' };
 
   let asking = $state(false);
   let panel: HTMLElement;

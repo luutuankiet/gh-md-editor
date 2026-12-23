@@ -130,7 +130,7 @@ export function lookOf(n: LearnerNode | undefined, frontier: Set<string>, isLeaf
 export const LOOKS: Record<Look, { icon: string; label: string }> = {
   locked: { icon: 'lock', label: 'Not started (learn earlier topics first)' },
   todo: { icon: 'circle-large-outline', label: 'Not started' },
-  learning: { icon: 'record', label: 'In progress' },
+  learning: { icon: 'circle-large-outline mark-doing', label: 'In progress' },
   claimed: { icon: 'pass', label: 'Done (self-marked)' },
   done: { icon: 'pass-filled', label: 'Done' },
   due: { icon: 'history', label: 'Done, due for review' },

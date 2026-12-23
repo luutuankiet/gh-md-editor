@@ -186,7 +186,7 @@ export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
 // How a state looks on every page: the icon, the word and the action it offers.
 export const STATE_LOOK = {
   new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
-  progress: { icon: 'circle-large-filled', word: 'In progress', verb: 'Continue' },
+  progress: { icon: 'circle-large-outline mark-doing', word: 'In progress', verb: 'Continue' },
   done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
   missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
 } as const;

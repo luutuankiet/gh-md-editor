@@ -13,8 +13,9 @@
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, moreId, moreOf, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
-  import { PRACTICE_INK, type Practice } from '../../../lib/map-practice';
-  import MapPracticeLegend from './MapPracticeLegend.svelte';
+  import type { Practice } from '../../../lib/map-practice';
+  import MapLegend from './MapLegend.svelte';
+  import { countOf, drawMark, markOf, markReach, traceShape } from '../../../lib/map-marks';
 
   type Props = {
     graph: LearningGraph;
@@ -72,7 +73,7 @@
   let tree: MapTree | null = null;
   let laidOut = '';
   let drawn = new Map<string, Drawn>();
-  let theme: Theme;
+  let theme = $state.raw() as Theme;   // empty until readTheme has run
   let tags: Tag[] = [];
   // The name the pointer came in on, and where. While the pointer is on it, the name is
   // written there, not at the spot it would get otherwise: it must not dodge a click.
@@ -106,8 +107,7 @@
       if (node.kind === 'exercise' && hiddenKinds.includes('exercise')) return false;
       if (only && !aboveOnly.has(id) && !graph.upward(id).includes(only)) return false;
       if (status === 'all') return true;
-      const sum = graph.rollUp(id), done = sum.passed + sum.selfDone + sum.doneUnknown;
-      return status === 'done' ? done > 0 : done < sum.total || graph.hasBare(id);
+      return graph.holds(id, status === 'done' ? 'done' : 'left');
     };
   });
   export const canShow = (id: string) => {
@@ -313,19 +313,10 @@
   const sx = (x: number) => x * cam.k + cam.x;
   const sy = (y: number) => y * cam.k + cam.y;
 
-  function shape(c: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number) {
-    c.beginPath();
-    if (kind === 'domain' || kind === 'unplaced') c.roundRect(x - r, y - r, r * 2, r * 2, r * 0.35);
-    else if (kind === 'topic' || kind === 'root' || kind === 'more') c.arc(x, y, r, 0, 7);
-    else if (kind === 'principle') {
-      for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, q = i % 2 ? r * 0.5 : r * 1.15; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
-      c.closePath();
-    } else {
-      const sides = kind === 'area' ? 6 : kind === 'skill' ? 4 : 3, q = kind === 'exercise' ? r * 1.2 : r * 1.1;
-      for (let i = 0; i < sides; i++) { const a = (i * 2 * Math.PI) / sides - Math.PI / 2; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
-      c.closePath();
-    }
-  }
+  const shape = traceShape;
+  const stepOf = (id: string) => practice?.get(id)?.step ?? 0;
+  const reachOf = (d: Drawn) => markReach(sizeOf(d), stepOf(d.t.id));
+  const countAt = (d: Drawn) => (d.g.kind === 'domain' || d.g.kind === 'area' ? countOf(graph.rollUp(d.t.id)) : '');
 
   // Leaves along the parent's direction and arrives along the child's, so a branch fans out without crossing.
   // Adds the curve to the path. False when all of it is outside the view: a curve stays inside its four points.
@@ -366,9 +357,6 @@
   }
 
   const NAME_REACH = 400;
-
-  // The place to draw how much of an item is done. Called for each icon in the view, after its shape and before its rings.
-  function drawProgress(_c: CanvasRenderingContext2D, _d: Drawn, _x: number, _y: number, _r: number) {}
 
   function draw() {
     pointHome();
@@ -420,30 +408,19 @@
       if (v) icons.push({ id, x: x - r, y: y - r, w: r * 2, h: r * 2 });
       const glow = lit.on && lit.nodes.has(id);
       const onPath = glow && (lit.names.has(id) || lit.links.has(id));
-      const ink = onPath ? hot : practice ? theme.dim : hueOf(d);
-      const step = onPath ? 0 : practice?.get(id)?.step ?? 0;
-      const hollow = d.g.suggested || d.t.kind === 'unplaced' || (d.t.kind === 'exercise' && d.g.state !== 'done');
-      c.globalAlpha = 1;
-      shape(c, d.t.kind, x, y, r);
-      c.fillStyle = theme.bg;
-      c.fill();
-      // Practice stays readable next to a lit path. A search still dims what does not match.
-      c.globalAlpha = step && v && light.kind !== 'matches' ? 1 : d.a;
-      c.lineWidth = 1.6;
-      c.strokeStyle = c.fillStyle = ink;
-      c.setLineDash(d.g.suggested || d.t.kind === 'unplaced' ? [3, 2.5] : []);
-      if (step) { c.fillStyle = PRACTICE_INK[theme.dark ? 'dark' : 'light'][step - 1]; c.fill(); }
-      else if (!hollow) { if (practice && !onPath) c.fillStyle = theme.line; c.fill(); }
-      else if (d.g.state === 'attempted') { c.globalAlpha = d.a * 0.4; c.fill(); c.globalAlpha = d.a; }
-      c.stroke();
-      c.setLineDash([]);
-      drawProgress(c, d, x, y, r);
+      const step = stepOf(id), out = markReach(r, step) - r;
+      drawMark(c, {
+        kind: d.t.kind, x, y, r, step, mark: markOf(d.g, graph.rollUp(id)), ink: onPath ? hot : hueOf(d), look: theme,
+        guess: d.g.suggested || d.t.kind === 'unplaced', alpha: d.a,
+        bandAlpha: v && light.kind !== 'matches' ? 1 : d.a,   // heat stays readable next to a lit path; a search dims it
+      });
+      const clear = (least: number) => (step ? Math.max(least, out + 2.5) : least);
       const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
-      if (id === pointed && v) ring(4, theme.dim, 1.5);
-      if (id === marked.selected && v) ring(4.5, theme.fg, 2);
-      if (id === marked.here && v) { ring(8.5, theme.warm, 2); }
-      if (light.kind === 'matches' && id === standsFor(light.current) && v) ring(4.5, theme.warm, 2.5);
-      if (glow && v) blocked.push({ x: x - r - 1, y: y - r - 1, w: r * 2 + 2, h: r * 2 + 2 });
+      if (id === pointed && v) ring(clear(4), theme.dim, 1.5);
+      if (id === marked.selected && v) ring(clear(4.5), theme.fg, 2);
+      if (id === marked.here && v) { ring(clear(4.5) + 4, theme.warm, 2); }
+      if (light.kind === 'matches' && id === standsFor(light.current) && v) ring(clear(4.5), theme.warm, 2.5);
+      if (glow && v) blocked.push({ x: x - r - out - 1, y: y - r - out - 1, w: (r + out) * 2 + 2, h: (r + out) * 2 + 2 });
     }
 
     tags = [];
@@ -554,9 +531,9 @@
       const steps = lit.numbers.get(id) ?? [];
       const number = steps.length > 3 ? `${steps[0]}+` : steps.join(', ');
       const inside = v.matchesInside ? ` (${v.matchesInside} inside)` : '';
-      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + inside;
+      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + (countAt(d) && ` ${countAt(d)}`) + inside;
       const w = textWidth(c, text, font) + 10 + (number ? textWidth(c, number, `700 11px ${family}`) + 14 : 0), h = size + 8;
-      const x = sx(d.x), y = sy(d.y), gap = sizeOf(d) + (id === marked.here ? 13 : 8);
+      const x = sx(d.x), y = sy(d.y), gap = reachOf(d) + (id === marked.here ? 13 : 8);
       const right = { x: x + gap, y: y - h / 2, w, h }, leftward = { x: x - gap - w, y: y - h / 2, w, h };
       const under = { x: x - w / 2, y: y + gap, w, h }, over = { x: x - w / 2, y: y - gap - h, w, h };
       const outward = x >= sx(0) ? [right, leftward] : [leftward, right];
@@ -588,7 +565,10 @@
       const id = d.t.id;
       if (plated.has(id) || !onScreen(d) || cam.k < NAMED_FROM[d.t.kind] * set.labelZoom || (d.t.level <= 2 && cam.k < 0.2)) continue;
       const size = FONT[d.t.kind], font = `${d.t.level === 1 ? 600 : 400} ${size}px ${family}`;
-      const r = sizeOf(d), text = fitName(c, d, font, r), w = textWidth(c, text, font);
+      const r = reachOf(d), name = fitName(c, d, font, r), strong = `600 ${size}px ${family}`;
+      let count = countAt(d) && ` ${countAt(d)}`;
+      const nameW = textWidth(c, name, font);
+      let w = nameW + (count ? textWidth(c, count, strong) : 0);
       const x = sx(d.x), y = sy(d.y);
       const below = d.t.level <= 2 || set.hold < 0.6;
       const badge = badgeOf(c, d);
@@ -600,7 +580,18 @@
         const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2;
         tag = { id, cx: x + Math.cos(d.t.angle) * far, cy: y + Math.sin(d.t.angle) * far, hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) };
       }
-      if (placed.some((p) => tagsHit(p, tag))) continue;
+      const crowded = () => placed.some((p) => tagsHit(p, tag));
+      if (d.t.level === 2 && below && crowded()) {   // an area keeps its name: above or beside the icon when below is taken
+        const { cx, cy } = tag, side = r + 6 + w / 2;
+        const others = [[x, y - r - 5 - size / 2], [x + side, y], [x - side, y]];
+        const free = others.find(([ox, oy]) => { tag.cx = ox; tag.cy = oy; return !crowded(); });
+        if (!free) { tag.cx = cx; tag.cy = cy; }
+      }
+      if (crowded()) {   // the name alone may still fit
+        if (!count) continue;
+        count = ''; w = nameW; tag.hw = w / 2;
+        if (crowded()) continue;
+      }
       placed.push(tag);
       if (shown.has(id)) tags.push(tag);
       c.save();
@@ -612,14 +603,21 @@
       c.lineWidth = 4;
       c.strokeStyle = theme.bg;
       c.globalAlpha = Math.min(1, d.a * 1.4);
-      if (!moving) c.strokeText(text, 0, 0);
+      const write = (how: 'strokeText' | 'fillText') => {
+        if (!count) { c[how](name, 0, 0); return; }
+        c.textAlign = 'left';
+        c.font = font; c[how](name, -w / 2, 0);
+        c.font = strong; c[how](count, nameW - w / 2, 0);
+      };
+      if (!moving) write('strokeText');
       c.globalAlpha = d.a < 0.99 ? d.a * 1.7 > 1 ? 1 : d.a * 1.7 : 1;
       c.fillStyle = d.t.level > 3 ? theme.dim : theme.fg;
-      c.fillText(text, 0, 0);
+      write('fillText');
       c.restore();
     }
 
-    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, taken);
+    const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
+    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, named);
 
     for (const p of plates.reverse()) {
       const { box: b, d } = p, x = sx(d.x), y = sy(d.y);
@@ -673,7 +671,7 @@
   function drawBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[]) {
     const mark = badgeOf(c, d, pointed);
     if (!mark) return;
-    const x = sx(d.x), y = sy(d.y), r = sizeOf(d) + (d.t.id === marked.here ? 6 : 0), out = r + 5 + mark.w / 2;
+    const x = sx(d.x), y = sy(d.y), r = reachOf(d) + (d.t.id === marked.here ? 6 : 0), out = r + 5 + mark.w / 2;
     const spots = [[Math.cos(d.t.angle), Math.sin(d.t.angle)], [0.75, -0.75], [-0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]];
     if (d.t.level <= 2 || set.hold < 0.6) spots.shift();
     const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
@@ -1044,7 +1042,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
-  {#if practice}<MapPracticeLegend {dark} any={practice.size > 0} />{/if}
+  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} />{/key}{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

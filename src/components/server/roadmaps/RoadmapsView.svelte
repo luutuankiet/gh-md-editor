@@ -4,7 +4,8 @@
   import { onMount } from 'svelte';
   import { exercisesOfNode, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
-  import { PRACTICE_INK, practiceLine, type Practice } from '../../../lib/map-practice';
+  import { HEAT_INK } from '../../../lib/map-marks';
+  import { practiceLine, type Practice } from '../../../lib/map-practice';
   import { rm, loadList, openRoadmap, openNode, lookOf, LOOKS, sectionsOf, type Look } from '../../../lib/roadmaps.svelte';
   import type { LearnerView } from '../../../lib/roadmap-fill';
   import type { Roadmap } from '../../../lib/roadmap';
@@ -209,7 +210,7 @@
               </div>
             {:else}
             <button type="button" class="row" onclick={() => void openRoadmap(r.id)} aria-label="Open roadmap {r.title}{heat ? `. Practice in the last 12 weeks: ${practiceLine(heat)}` : ''}">
-              {#if heat}<span class="heat" style:background={PRACTICE_INK[dark ? 'dark' : 'light'][heat.step - 1]}></span>{/if}
+              {#if heat}<span class="heat" style:background={HEAT_INK[dark ? 'dark' : 'light'][heat.step - 1]}></span>{/if}
               <span class="t">{r.title}</span>
 
               <span class="muted">{countsOf(r).done} of {countsOf(r).total} topics done, {countsOf(r).learning} in progress</span>

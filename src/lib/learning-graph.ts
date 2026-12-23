@@ -24,6 +24,7 @@
 // layout depends on it.
 
 import { exerciseTitle } from '../../server/exercise-prompt.mjs';
+import type { NodeState } from './roadmap-fill';
 import { treeOrder } from './roadmap-fill';
 import { SKILLS_ROADMAP_ID, type Roadmap } from './roadmap';
 
@@ -46,6 +47,7 @@ export type GraphNode = {
   set?: string; setTitle?: string;   // the folder it lives in
   state?: ExerciseState; copies?: GraphCopy[]; archived?: boolean;
   byHand?: boolean;                  // of a done item. false: a copy has a grader pass; true: only marked by the owner; missing: no copy says
+  progress?: NodeState;              // topics and skills: what the server says of the item itself
   principleText?: string;
   unknown?: string[];                // ids the lesson names that no loaded map has
 };
@@ -84,6 +86,7 @@ export type GraphOverrides = {
 export type LearningGraphInput = {
   exercises: readonly GraphExercise[];                         // this host's rows and every other host's, together
   roadmaps: readonly Roadmap[];
+  progress?: Readonly<Record<string, NodeState>>;               // of roadmap and skill map items, by id
   skillMap?: Roadmap | null;                                   // else the roadmap with the skill map's id
   topicMeta?: Record<string, { title?: string; nodes?: string[] } | null | undefined>;  // by `topicPath`
   principles?: readonly GraphPrinciple[];
@@ -115,10 +118,11 @@ export type Route = {
 };
 export type Neighbours = { nodes: { id: string; distance: number }[]; edges: string[] };
 
-// The exercises in a whole branch, each counted once under its main parents.
+// What there is to chart in a whole branch, each once under its main parents: topics without topics inside,
+// exercises that have no topic above them, and skills with neither. Skipped and archived ones are left out.
 // passed + selfDone + doneUnknown = all done; add inProgress and not started for the total.
 // doneUnknown: finished, but no copy says how, as with rows of other hosts. For an exercise: itself.
-export type RollUp = { total: number; passed: number; selfDone: number; doneUnknown: number; inProgress: number; guessed: number };
+export type RollUp = { total: number; passed: number; selfDone: number; doneUnknown: number; inProgress: number; guessed: number; leaf?: boolean };   // leaf: it is one such unit, not a sum
 
 export type VisibleNode = {
   node: GraphNode;
@@ -126,7 +130,7 @@ export type VisibleNode = {
   open: boolean; canOpen: boolean;   // open: nothing directly in it is folded away
   folded: number;                    // items directly in it that opening it would draw
   left: number;                      // items directly in it held back by the limit, though it is open
-  inside: { exercises: number; done: number; guessed: number };  // guessed: placed here only by a guess
+  inside: { units: number; done: number; guessed: number };  // guessed: placed here only by a guess
   match: boolean; matchesInside: number;  // folded matches this node stands for
 };
 export type VisibleEdge = {
@@ -496,17 +500,40 @@ export function buildLearningGraph(input: LearningGraphInput) {
 
   // ---------- progress of every branch, added up once
 
+  for (const n of nodeList) if (input.progress?.[n.id] && n.kind !== 'exercise') n.progress = input.progress[n.id];
+
   const rollUps = new Map<string, RollUp>();
-  for (const { id, kind, state, byHand } of nodeList) {
-    const mine = kind === 'exercise' ? 1 : 0, done = mine && state === 'done';
-    rollUps.set(id, { total: mine, passed: done && byHand === false ? 1 : 0, selfDone: done && byHand === true ? 1 : 0, doneUnknown: done && byHand === undefined ? 1 : 0, inProgress: mine && state === 'attempted' ? 1 : 0, guessed: 0 });
+  const unit = (state: 'none' | 'proven' | 'self' | 'unknown' | 'doing' | 'new'): RollUp => ({
+    total: state === 'none' ? 0 : 1, passed: Number(state === 'proven'), selfDone: Number(state === 'self'),
+    doneUnknown: Number(state === 'unknown'), inProgress: Number(state === 'doing'), guessed: 0,
+  });
+  const ownUnit = (id: string, tried: boolean): RollUp => {
+    const now = nodes.get(id)!.progress;
+    return { ...unit(now === 'skip' ? 'none' : now === 'done' ? 'proven' : now === 'claimed' ? 'self' : now === 'learning' || tried ? 'doing' : 'new'), leaf: true };
+  };
+  for (const { id, kind, state, byHand, archived } of nodeList) {
+    const how = byHand === false ? 'proven' : byHand ? 'self' : 'unknown';
+    rollUps.set(id, kind !== 'exercise' ? unit('none') : { ...unit(archived ? 'none' : state === 'done' ? how : state === 'attempted' ? 'doing' : 'new'), leaf: true });
   }
-  const bare = new Set<string>();   // holds, or is, an item with no exercise in it
+  const holdsDone = new Set<string>();  // is, or has inside, something done; exercises under a topic count here
+  const holdsLeft = new Set<string>();  // the same for something still to do
+  const tried = new Set<string>();      // a topic with an exercise that was attempted or finished
   for (let i = nodeList.length - 1; i >= 0; i -= 1) {   // children come after their parent
-    const { id } = nodeList[i], link = mainEdge.get(id);
-    if (!rollUps.get(id)!.total) bare.add(id);
-    if (link && bare.has(id)) bare.add(link.to);
+    const { id, kind, progress, state, archived } = nodeList[i], link = mainEdge.get(id);
+    const alone = kind === 'topic' ? !(kids.get(id) ?? []).some((kid) => kindOf(kid) === 'topic') : kind === 'skill' && !rollUps.get(id)!.total && !(kids.get(id) ?? []).some((kid) => kindOf(kid) !== 'exercise');
+    if (alone) rollUps.set(id, ownUnit(id, tried.has(id)));
+    else if (progress === 'skip') rollUps.set(id, unit('none'));
+    const now = rollUps.get(id)!, finished = now.passed + now.selfDone + now.doneUnknown;
+    if (finished) holdsDone.add(id);
+    if (finished < now.total) holdsLeft.add(id);
+    if (progress === 'skip') holdsLeft.delete(id);
     if (!link) continue;
+    if (holdsDone.has(id)) holdsDone.add(link.to);
+    if (holdsLeft.has(id)) holdsLeft.add(link.to);
+    if (kind === 'exercise' && kindOf(link.to) === 'topic') {   // the topic is what gets charted, not its exercises
+      if ((state === 'attempted' || state === 'done') && !archived) tried.add(link.to);
+      continue;
+    }
     const own = rollUps.get(id)!, up = rollUps.get(link.to)!;
     up.total += own.total; up.passed += own.passed; up.selfDone += own.selfDone; up.doneUnknown += own.doneUnknown; up.inProgress += own.inProgress;
     up.guessed += link.by === 'suggested' ? own.total : own.guessed;
@@ -535,7 +562,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
     /** Progress of the item's whole branch, closed or open. Computed with the graph, so reading it is free. */
     rollUp: (id: string): Readonly<RollUp> => rollUps.get(id) ?? rollUps.get(resolve(id) ?? '') ?? NOTHING,
     /** Whether the branch holds, or is, an item with no exercise in it. */
-    hasBare: (id: string): boolean => bare.has(id),
+    holds: (id: string, what: 'done' | 'left'): boolean => (what === 'done' ? holdsDone : holdsLeft).has(id),
     /** The item itself and its main ancestors, nearest first. */
     upward: (id: string): string[] => { const own = resolve(id); return own ? [own, ...ancestors(own)] : []; },
     children: (id: string): string[] => [...(kids.get(resolve(id) ?? '') ?? [])],
@@ -726,7 +753,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
         node: nodes.get(id)!, under,
         open: inIt.length > 0 && unfolded.length === inIt.length, canOpen: inIt.length > 0,
         folded: inIt.length - unfolded.length, left: unfolded.length - now.length,
-        inside: { exercises: sum.total, done: sum.passed + sum.selfDone + sum.doneUnknown, guessed: sum.guessed },
+        inside: { units: sum.total, done: sum.passed + sum.selfDone + sum.doneUnknown, guessed: sum.guessed },
         match: matches.has(id), matchesInside: 0,
       });
       for (const kid of now) visit(kid, id);

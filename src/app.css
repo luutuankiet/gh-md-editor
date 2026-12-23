@@ -183,3 +183,7 @@ html, body, #app {
 .pl-dark .pl-ml { color: #f2cc60; }
 .pl-dark .pl-mb { color: #c5c8c6; font-weight: 600; }
 .pl-dark .pl-mi { color: #c5c8c6; font-style: italic; }
+
+/* In progress, drawn as on the Map (map-marks.ts): an empty circle with a dot at its upper right. */
+.codicon.mark-doing { position: relative; }
+.codicon.mark-doing::after { content: ''; position: absolute; top: 0; right: 0; width: 0.36em; height: 0.36em; border-radius: 50%; background: currentColor; }

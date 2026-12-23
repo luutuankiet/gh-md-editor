@@ -7,6 +7,7 @@
 
 import { untrack } from 'svelte';
 import { fleet, home, loadFleet, loadHome } from './exercises-home.svelte';
+import type { NodeState } from './roadmap-fill';
 import { buildLearningGraph, type EdgeKind, type GraphExercise, type Guesses, type LearningGraphInput } from './learning-graph';
 import type { MapOverrides, MapSettings, MapState, Pin } from './map-types';
 import type { Roadmap } from './roadmap';
@@ -142,6 +143,7 @@ class MapStore {
   #inputsKey = '';
   #hostRows: GraphExercise[] = [];
   #roadmaps = new Map<string, Roadmap>();
+  #progress = new Map<string, Record<string, NodeState>>();   // by roadmap: the state of each item
   #guesses: Guesses | null = null;
   #stateKnown = false;
   #answers = 0;      // saves the server has answered
@@ -236,7 +238,9 @@ class MapStore {
     const problems: MapMissing[] = [];
     await Promise.all(list.map(async ({ id, title }) => {
       try {
-        next.set(id, (await call<{ roadmap: Roadmap }>(`/api/roadmaps/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(ONE_ROADMAP_LIMIT) })).roadmap);
+        const got = await call<{ roadmap: Roadmap; nodes?: { id: string; state: NodeState }[] }>(`/api/roadmaps/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(ONE_ROADMAP_LIMIT) });
+        next.set(id, got.roadmap);
+        this.#progress.set(id, Object.fromEntries((got.nodes ?? []).map((n) => [n.id, n.state])));
       } catch (e) {
         const silent = (e as Error)?.name === 'TimeoutError';
         const old = this.#roadmaps.get(id);
@@ -268,7 +272,7 @@ class MapStore {
   #accept() {
     const exercises = [...home.items.map(graphRow), ...this.#hostRows];
     const inputs: LearningGraphInput = {
-      exercises, roadmaps: [...this.#roadmaps.values()], topicMeta: $state.snapshot(home.topicMeta) as LearningGraphInput['topicMeta'], guesses: this.#guesses,
+      exercises, roadmaps: [...this.#roadmaps.values()], progress: Object.assign({}, ...[...this.#roadmaps.keys()].map((id) => this.#progress.get(id))), topicMeta: $state.snapshot(home.topicMeta) as LearningGraphInput['topicMeta'], guesses: this.#guesses,
     };
     const key = JSON.stringify(inputs);
     if (key === this.#inputsKey) return;

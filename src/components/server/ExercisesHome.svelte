@@ -617,7 +617,7 @@
           <button type="button" aria-pressed={group === 'state'} onclick={() => chooseGroup('state')}>By state</button>
           {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
-        {#if focus.available}<button type="button" aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
+        {#if focus.available}<button type="button" class:picking={picks.on} aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
         {#if tools}
           {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
             <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} onclick={() => setCardDetail('compact')}>Compact</button>
@@ -788,4 +788,5 @@
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   @container (max-width: 640px) { .meter { display: none; } .top { padding: 0 8px; } nav { gap: 0; } nav button { padding: 0 7px; } .find { flex: 1 1 270px; } }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); }
+  .picking { background: var(--sel, #37414d); border-color: var(--accent, #58a6ff); }
 </style>

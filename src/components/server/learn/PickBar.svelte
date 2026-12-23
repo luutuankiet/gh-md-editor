@@ -90,7 +90,7 @@
 
 {#if picks.showing || said}
   <div class="pickbar" role="region" aria-label="Picked exercises">
-    <span class="n" class:said role="status" title={!said && picks.left.length ? 'Done, skipped or archived exercises are left out' : undefined}>{#if said}{said.text}{:else}{n} picked{#if picks.left.length}<span class="dim">, {picks.left.length} left out<span class="vh"> because they are done, skipped or archived</span></span>{/if}{/if}</span>
+    <span class="n" class:said role="status" title={!said && picks.left.length ? 'Done, skipped or archived exercises are left out' : undefined}>{#if said}{said.text}{:else if !n && !picks.left.length}Click exercises to pick them.{:else}{n} picked{#if picks.left.length}<span class="dim">, {picks.left.length} left out<span class="vh"> because they are done, skipped or archived</span></span>{/if}{/if}</span>
     {#if said}
       {#if said.back}<button type="button" title="Make it the active session again" onclick={() => void goBack(said!.back!)}><ActionIcon name="back" /><span class="cut">{said.back.label}</span></button>{/if}
       <button type="button" title="Undo" onclick={said.undo}><ActionIcon name="clear" />Undo</button>
@@ -104,7 +104,7 @@
         <button type="button" class:go={!active} disabled={busy} title="Make a session of these and start it" onclick={() => void start()}><ActionIcon name="focus" />Start focus</button>
         <button type="button" disabled={busy} title="Make a session of these without starting it" onclick={save}><span class="codicon codicon-bookmark" aria-hidden="true"></span>Save for later</button>
       {/if}
-      <button type="button" title="Clear the picks (Esc)" onclick={clear}><span class="codicon codicon-close" aria-hidden="true"></span>Clear</button>
+      <button type="button" title={n || picks.left.length ? 'Clear the picks (Esc)' : 'Stop picking (Esc)'} onclick={clear}><span class="codicon codicon-close" aria-hidden="true"></span>{n || picks.left.length ? 'Clear' : 'Stop'}</button>
     {/if}
   </div>
 {/if}

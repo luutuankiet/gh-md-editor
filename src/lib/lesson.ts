@@ -94,6 +94,23 @@ export function asTopicMeta(v: unknown): TopicMeta | null {
   return Object.values(m).some((x) => x !== undefined) ? m : null;
 }
 
+// The server may send topic.json as a field on each item or as a map keyed by
+// topic folder; either is accepted and cleaned.
+export function topicMetaOf(items: readonly { topicPath: string; topicMeta?: unknown }[], map: unknown): Record<string, TopicMeta> {
+  const out: Record<string, TopicMeta> = {};
+  if (map && typeof map === 'object') {
+    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
+      const m = asTopicMeta(v);
+      if (m) out[k] = m;
+    }
+  }
+  for (const i of items) {
+    const m = i.topicMeta ? asTopicMeta(i.topicMeta) : null;
+    if (m && !out[i.topicPath]) out[i.topicPath] = m;
+  }
+  return out;
+}
+
 // A topic without topic.json: the union of its exercises' tags (most used
 // first) and the project most of them name.
 export function topicFallback(lessons: (Lesson | null | undefined)[]): TopicMeta {

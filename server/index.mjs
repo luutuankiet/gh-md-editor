@@ -35,6 +35,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   // on demand, so a plain server start never pays for them.
   const daemon = (name) => (args) => runDaemon(name, args);
   const learner = (fn) => async (args) => (await import('./learner-cli.mjs'))[fn](args);
+  const map = (fn) => async (args) => (await import('./map-cli.mjs'))[fn](args);
   const COMMANDS = {
     up: daemon('up'),
     down: daemon('down'),
@@ -43,10 +44,18 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     upgrade: daemon('upgrade'),
     brief: learner('runBrief'),
     search: learner('runSearch'),
-    guesses: learner('runGuesses'),
+    guesses: map('runGuesses'),
+    unplaced: map('runUnplaced'),
   };
+  // These came later: a folder of that name was served before, and still is
+  // unless a flag says the command is meant.
+  const FOLDER_FIRST = ['unplaced'];
   const sub = process.argv[2];
-  if (sub !== undefined && Object.hasOwn(COMMANDS, sub)) {
+  const isFolder = (name) => {
+    try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
+  };
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
     process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
 
@@ -74,9 +83,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   // time; a directory that genuinely carries the name still wins, because the
   // existence check comes first.
   if (typeof sub === 'string' && !sub.startsWith('-')) {
-    let exists = false;
-    try { exists = statSync(path.resolve(process.cwd(), sub)).isDirectory(); } catch { /* not a directory */ }
-    const near = exists ? null : Object.keys(COMMANDS).find((s) => distance(sub, s) <= 2);
+    const near = isFolder(sub) ? null : Object.keys(COMMANDS).find((s) => distance(sub, s) <= 2);
     if (near) {
       console.error(`gh-md-editor: unknown command '${sub}' — did you mean '${near}'?`);
       console.error('  a bare argument is the directory to serve; `--help` lists the commands.');
@@ -231,7 +238,10 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor upgrade [-p PORT]        restart running servers onto this version');
     console.log('    gh-md-editor up --help                more on background mode');
     console.log('');
-    console.log('  gh-md-editor guesses <file>   check a file of guessed links and install it for the Map');
+    console.log('  the Map:');
+    console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
+    console.log('    gh-md-editor guesses <file>              check a file of guessed links and install it');
+    console.log('    gh-md-editor guesses <file> --dry-run    show what the file would change, write nothing');
     console.log('');
     console.log('  --tunnel        public HTTPS URL, auth forced on. Downloads cloudflared once');
     console.log('                  into ~/.cache/gh-md-editor if it is not already installed.');

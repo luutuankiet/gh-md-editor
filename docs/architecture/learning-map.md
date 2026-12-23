@@ -82,8 +82,19 @@ not sent to the sync service.
 - Folds and the selection live in memory only.
 
 `gh-md-editor guesses <file>` checks the whole file first and changes nothing when an
-entry is wrong. It keeps the valid file that was there as `guesses.previous.json`, and a
+entry is wrong. With `--dry-run` it writes nothing and prints what the file would place,
+move, add or leave out, next to the installed one. An install keeps the valid file that was there as `guesses.previous.json`, and a
 broken one as `guesses.broken-<time>.json`. An open Map shows new guesses on its next load.
+
+`gh-md-editor unplaced [--json]` lists what the Map shows under "Not placed yet". A folder
+named `unplaced` is served instead, unless `--json` or `--help` is given.
+
+- Both commands are in `server/map-cli.mjs` and place items with the Map's own code:
+  `src/lib/map-placement.ts`, bundled to `server/dist/map-placement.mjs` by
+  `npm run build:server`. A source checkout needs that build first.
+- They ask a running server, else read the same data in their own process.
+- When other hosts' exercises, corrections or topic details do not load, the text starts
+  with `INCOMPLETE` and the JSON has `complete: false` with the reasons in `missing`.
 
 The smallest useful file (`kind` is `in`, `trains`, `shows`, `needs` or `route`):
 

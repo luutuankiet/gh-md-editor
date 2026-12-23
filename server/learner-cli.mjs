@@ -22,7 +22,6 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
-import { installGuesses } from './map-data.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
@@ -32,7 +31,7 @@ const GLYPH = { done: '+', learning: '~', new: '.', skip: '-', claimed: '?' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
 const MAX_SCAN_DEPTH = 8;
 
-function configHome() {
+export function configHome() {
   if (process.env.GH_MD_EDITOR_HOME) return path.join(process.env.GH_MD_EDITOR_HOME, 'config');
   return path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'gh-md-editor');
 }
@@ -65,7 +64,7 @@ function parseArgs(argv) {
 // The running servers to ask, in order, each with its `base` URL. Only servers
 // whose folder holds the working folder count, nearest first; when there is
 // none, any server does and `elsewhere` is true.
-function serversToAsk() {
+export function serversToAsk() {
   const real = (dir) => { try { return realpathSync(dir); } catch { return dir; } };
   const servers = listServers().map((e) => {
     const host = ['0.0.0.0', '::', '', undefined].includes(e.host) ? '127.0.0.1' : e.host.includes(':') ? `[${e.host}]` : e.host;
@@ -115,7 +114,7 @@ async function fromStore(store, src, exercises) {
   return learner ? { src, root: process.cwd(), items } : null;
 }
 
-async function readSettings() {
+export async function readSettings() {
   try { return JSON.parse(await fs.readFile(path.join(configHome(), 'settings.json'), 'utf8')); } catch { return {}; }
 }
 
@@ -544,24 +543,4 @@ export async function runSearch(argv) {
     console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
     return 0;
   } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
-}
-
-// `gh-md-editor guesses <file>`: installs the Map's guessed links for every
-// server that shares this config folder; an open Map shows them on its next load.
-export async function runGuesses(argv) {
-  if (argv.length !== 1 || argv[0].startsWith('-')) {
-    console.error('usage: gh-md-editor guesses <file>');
-    return 2;
-  }
-  try {
-    const done = await installGuesses(configHome(), path.resolve(argv[0]));
-    if (done.same) { console.log(`already installed: ${done.file}`); return 0; }
-    console.log(`installed: ${done.file}`);
-    if (done.previous) console.log(`the one before: ${done.previous}`);
-    if (done.broken) console.log(`the file that was there is broken and was kept as: ${done.broken}`);
-    return 0;
-  } catch (e) {
-    console.error(`not installed, nothing changed: ${e.message}`);
-    return 1;
-  }
 }

@@ -5,16 +5,15 @@
 // homes. With `hold` at 1 the tree is simply at rest; lower values let it loosen
 // into a free graph.
 //
-// The picture depends only on the graph, the settings and the pins. It is always
-// computed for the WHOLE tree, folded items too, and always from the homes, never
-// from what is on screen. That is why folding moves nothing and why a drop and
-// the next open agree. Pure: no DOM, no drawing.
+// The picture depends only on the drawn items, the settings and the pins, never on
+// what was on screen before, so a drop and the next open agree. Folded items take
+// no room: opening a branch can move the others. Pure: no DOM, no drawing.
 
 import {
   forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY,
   type ForceX, type ForceY, type Simulation, type SimulationLinkDatum,
 } from 'd3-force';
-import { LEVELS, UNPLACED_ID, type GraphKind, type LearningGraph } from './learning-graph';
+import { LEVELS, type FoldedGraph, type GraphKind, type LearningGraph } from './learning-graph';
 import type { MapSettings, Pin } from './map-types';
 
 export const DEFAULT_SETTINGS: MapSettings = {
@@ -41,32 +40,27 @@ const PRINCIPLE_GAP = 44;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** The tree with every home set, before pins. Principles stand in a column left of the circle. */
-export function buildMapTree(graph: LearningGraph): MapTree {
-  const blank = { children: [], guessed: false, hue: -1, ax: 0, ay: 0, angle: 0, hx: 0, hy: 0, pinned: false };
+/** The drawn items with every home set, before pins. Principles stand in a column left of the circle. */
+export function buildMapTree(graph: LearningGraph, drawn: FoldedGraph['nodes'], guessedMain: Set<string>): MapTree {
+  const blank = { guessed: false, hue: -1, ax: 0, ay: 0, angle: 0, hx: 0, hy: 0, pinned: false };
   const root: MapNode = { ...blank, id: '', kind: 'root', level: 0, parent: null, children: [] };
   const nodes: MapNode[] = [];
   const byId = new Map<string, MapNode>();
-  const guessedMain = new Set(graph.edges.filter((e) => e.main && e.by === 'suggested').map((e) => e.from));
-  const add = (id: string, parent: MapNode, hue: number) => {
-    const kind = graph.node(id)!.kind;
+  const hues = new Map(graph.ofKind('domain').map((id, i) => [id, i]));
+  const add = (node: MapNode) => { nodes.push(node); byId.set(node.id, node); };
+  for (const { node: { id, kind }, under } of drawn) {   // parents come first
+    if (kind === 'principle') continue;
+    const parent = under === null ? root : byId.get(under)!;
     const level = kind === 'unplaced' ? 1 : LEVELS.indexOf(kind as (typeof LEVELS)[number]) + 1;
-    const node: MapNode = { ...blank, id, kind, level, parent, children: [], guessed: guessedMain.has(id), hue };
+    const node: MapNode = { ...blank, id, kind, level, parent, children: [], guessed: guessedMain.has(id), hue: under === null ? hues.get(id) ?? -1 : parent.hue };
     parent.children.push(node);
-    nodes.push(node);
-    byId.set(id, node);
-    for (const child of graph.children(id)) add(child, node, hue);
-  };
-  graph.ofKind('domain').forEach((id, i) => add(id, root, i));
-  if (graph.node(UNPLACED_ID)) add(UNPLACED_ID, root, -1);
-
+    add(node);
+  }
   const radius = placeRadially(root);
-  const principles = graph.ofKind('principle');
-  principles.forEach((id, i) => {
+  const principles = drawn.filter((v) => v.node.kind === 'principle');
+  principles.forEach(({ node: { id } }, i) => {
     const y = (i - (principles.length - 1) / 2) * PRINCIPLE_GAP;
-    const node: MapNode = { ...blank, id, kind: 'principle', level: 6, parent: root, children: [], ax: -radius - 260, ay: y, angle: Math.PI };
-    nodes.push(node);
-    byId.set(id, node);
+    add({ ...blank, id, kind: 'principle', level: 6, parent: root, children: [], ax: -radius - 260, ay: y, angle: Math.PI });
   });
   return { root, nodes, byId, radius };
 }

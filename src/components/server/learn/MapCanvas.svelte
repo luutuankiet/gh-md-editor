@@ -2,13 +2,14 @@
   The Map: the learning graph drawn as a tree you can hold on to.
 
   Nothing here stores or fetches. Rules the drawing keeps:
-  - Only dragging a node or changing a force moves a node. Folding, lighting,
-    filtering and resizing change what is drawn, never where.
+  - Only drawn items take room. Folding and filtering lay them out again, and the
+    branch that was opened or closed keeps its place on the screen. Lighting and
+    resizing move nothing.
   - What is lit is written last, level, on a plate, so it can always be read.
 -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
-  import type { GraphNode, LearningGraph, VisibleEdge } from '../../../lib/learning-graph';
+  import { onMount, tick, untrack } from 'svelte';
+  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge } from '../../../lib/learning-graph';
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
@@ -77,7 +78,7 @@
   let localHover: string | null = null;
   let frame = 0;
   let glide: { from: typeof cam; to: typeof cam; at: number } | null = null;
-  let move: { at: number } | null = null;     // nodes easing to their resting place
+  let move: { at: number; hold: string | null } | null = null;   // nodes easing to their resting place; `hold` stays put on the screen
   let fadeAt = 0;
   let settling: MapSimulation | null = null;
   let press: { id: string | null; pointer: number; x: number; y: number; camX: number; camY: number; dx: number; dy: number; moved: boolean; pins: Record<string, Pin>; sim: MapSimulation | null } | null = null;
@@ -159,8 +160,8 @@
 
   $effect(() => {
     const key = JSON.stringify([pins, set.hold, set.center, set.repel, set.link, set.linkDistance]);
-    const g = graph;
-    untrack(() => layOut(g, key));
+    const g = graph, nodes = folded.nodes;
+    untrack(() => layOut(g, nodes, key));
   });
   $effect(() => {
     void [shown, lit];
@@ -175,41 +176,61 @@
     redraw();
   });
 
-  let builtFor: LearningGraph | null = null;
-  function layOut(g: LearningGraph, key: string) {
-    if (builtFor === g && key === laidOut) return;   // our own drop coming back
+  let builtFor: LearningGraph | null = null, builtOf = '';
+  function layOut(g: LearningGraph, nodes: FoldedGraph['nodes'], key: string) {
+    const of = nodes.map((v) => v.node.id).join('\n'), rebuild = builtFor !== g || builtOf !== of;
+    if (!rebuild && key === laidOut) return;   // our own drop coming back
     const first = !tree;
-    if (builtFor !== g) {
-      tree = buildMapTree(g);
+    let hold: string | null = null;
+    if (rebuild) {
+      const was = tree, old = drawn;
+      if (press?.id) { press = null; cursor = 'grab'; }   // the dragged item's tree is gone
+      tree = buildMapTree(g, nodes, guessedMain);
       builtFor = g;
-      const old = drawn;
+      builtOf = of;
+      if (was) {
+        const changed = new Set([...tree.nodes.filter((t) => !was.byId.has(t.id)), ...was.nodes.filter((t) => !tree!.byId.has(t.id))]
+          .map((t) => t.parent!.id).filter((id) => was.byId.has(id) && tree!.byId.has(id)));
+        if (changed.size === 1) [hold] = changed;
+      }
+      // A new item grows out of the nearest item that was there.
+      const origin = (t: MapNode): Drawn | undefined => { for (let up = t.parent; up?.level; up = up.parent) { const d = old.get(up.id); if (d) return d; } };
       drawn = new Map(tree.nodes.map((t) => {
-        const was = old.get(t.id), node = g.node(t.id)!;
-        return [t.id, { t, g: node, x: was?.x ?? NaN, y: was?.y ?? NaN, a: was?.a ?? 0, from: 0, to: 0, label: node.title, lx: 0, ly: 0 }];
+        const was = old.get(t.id), at = was ?? origin(t), node = g.node(t.id)!;
+        return [t.id, { t, g: node, x: at?.x ?? NaN, y: at?.y ?? NaN, a: was?.a ?? 0, from: 0, to: 0, label: node.title, lx: 0, ly: 0 }];
       }));
+      for (const [id, d] of old) if (!drawn.has(id) && d.a > 0.01) drawn.set(id, d);   // fades out, then goes
+      goal.clear();
       aimFades();
     }
     laidOut = key;
     applyPins(tree!, $state.snapshot(pins) as Record<string, Pin>);
     settling = new MapSimulation(tree!, set);
     move = null;
-    if (first && settling.settle(30)) rest();
+    const started = settling;
+    if (settling.settle(30)) rest(hold);
+    // Not at rest yet: views framed meanwhile aim at where things are heading.
+    else if (rebuild) for (const b of started.bodies) goal.set(b.node.id, { x: b.x, y: b.y });
+    if (!first) for (const d of drawn.values()) if (Number.isNaN(d.x)) ({ x: d.x, y: d.y } = goal.get(d.t.id) ?? { x: d.t.hx, y: d.t.hy });
     redraw();
   }
 
-  function rest() {
+  function rest(hold: string | null = null) {
     const places = new Map(settling!.bodies.map((b) => [b.node.id, b]));
     settling = null;
     let far = false;
     const blank = [...drawn.values()].every((d) => Number.isNaN(d.x));
     for (const d of drawn.values()) {
-      const to = places.get(d.t.id) ?? { x: d.t.hx, y: d.t.hy };
+      let t: MapNode | null = d.t;
+      while (t?.level && !tree!.byId.has(t.id)) t = t.parent;   // a leaving item folds into its branch
+      const end = t?.level ? tree!.byId.get(t.id)! : null;
+      const to = !end ? { x: d.x, y: d.y } : places.get(end.id) ?? { x: end.hx, y: end.hy };
       if (Number.isNaN(d.x)) { d.x = to.x; d.y = to.y; }
       d.lx = d.x; d.ly = d.y;
       if (Math.hypot(to.x - d.x, to.y - d.y) > 0.01) far = true;
       goal.set(d.t.id, to);
     }
-    move = far ? { at: performance.now() } : null;
+    move = far ? { at: performance.now(), hold } : null;
     if (move && calm) { move.at = -Infinity; }
     if (blank && width) openView();
   }
@@ -241,11 +262,13 @@
       again = true;
     } else if (move) {
       const t = Math.min(1, (now - move.at) / 260), e = ease(Math.max(0, t));
+      const fixed = move.hold && !glide ? drawn.get(move.hold) : null, x = fixed?.x ?? 0, y = fixed?.y ?? 0;
       for (const [id, d] of drawn) {
-        const to = goal.get(id)!;
+        const to = goal.get(id) ?? d;
         d.x = t >= 1 ? to.x : d.lx + (to.x - d.lx) * e;
         d.y = t >= 1 ? to.y : d.ly + (to.y - d.ly) * e;
       }
+      if (fixed) cam = { ...cam, x: cam.x + (x - fixed.x) * cam.k, y: cam.y + (y - fixed.y) * cam.k };
       if (t < 1) again = true; else move = null;
     }
     if (glide) {
@@ -260,6 +283,7 @@
     const f = Math.max(0, Math.min(1, (now - fadeAt) / 170));
     for (const d of drawn.values()) d.a = d.from + (d.to - d.from) * f;
     if (f < 1) again = true;
+    else for (const id of drawn.keys()) if (!tree?.byId.has(id)) drawn.delete(id);
     draw();
     if (again) redraw();
   }
@@ -336,7 +360,7 @@
     const pointed = localHover ?? marked.hovered;
 
     // Lines of the tree; lit ones on top.
-    const drawnAbove = (t: MapNode) => { let up = t.parent!; while (up.level && !shown.has(up.id) && drawn.get(up.id)!.a < 0.01) up = up.parent!; return up; };
+    const drawnAbove = (t: MapNode) => { let up = t.parent!; while (up.level && !shown.has(up.id) && (drawn.get(up.id)?.a ?? 0) < 0.01) up = up.parent!; return up; };
     for (const pass of [false, true]) {
       for (const d of seen) {
         if (d.t.kind === 'principle' || lit.links.has(d.t.id) !== pass) continue;
@@ -783,7 +807,7 @@
     e.preventDefault();
     act[e.key]();
   }
-  function go(id: string | null, way: 'up' | 'down' | 'left' | 'right') {
+  async function go(id: string | null, way: 'up' | 'down' | 'left' | 'right') {
     const kids = (parent: MapNode) => parent.children.map((n) => n.id);
     let to: string | null | undefined;
     if (!id) to = (marked.here && shown.has(marked.here) ? marked.here : null) ?? kids(tree!.root).find((k) => shown.has(k));
@@ -794,9 +818,9 @@
         while (to && !shown.has(to)) to = tree!.byId.get(to)?.parent?.id;
         if (to) cameFrom.set(to, id);
       } else if (way === 'down') {
-        const all = kids(t), visible = all.filter((k) => shown.has(k)), last = cameFrom.get(id);
-        if (!visible.length && all.length) onfold?.(id, true);
-        const from = visible.length ? visible : all;
+        const last = cameFrom.get(id), inIt = () => kids(tree!.byId.get(id) ?? t).filter((k) => shown.has(k));
+        if (!inIt().length && shown.get(id)?.canOpen) { onfold?.(id, true); await tick(); }
+        const from = inIt();
         to = last && from.includes(last) ? last : from[0];
       } else {
         const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle').map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k));
@@ -811,7 +835,7 @@
   function bringIn(id: string) {
     const d = drawn.get(id);
     if (!d) return;
-    const target = glide?.to ?? cam, x = d.x * target.k + target.x, y = d.y * target.k + target.y;
+    const target = glide?.to ?? cam, p = goal.get(id) ?? d, x = p.x * target.k + target.x, y = p.y * target.k + target.y;
     const mx = Math.min(140, width / 4), my = Math.min(80, height / 4);
     const dx = Math.max(mx - x, 0) + Math.min(width - mx - x, 0), dy = Math.max(my - y, 0) + Math.min(height - my - y, 0);
     if (dx || dy) glideTo({ ...target, x: target.x + dx, y: target.y + dy });

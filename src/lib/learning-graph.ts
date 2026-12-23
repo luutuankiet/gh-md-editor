@@ -116,7 +116,8 @@ export const skillNodeId = (id: string) => (id.startsWith(SKILL_PREFIX) ? id : S
 const STATE_RANK: Record<ExerciseState, number> = { new: 0, attempted: 1, done: 2 };
 const BY_RANK: Record<By, number> = { author: 0, derived: 1, suggested: 2 };
 const FOLDS_AT: Record<FoldLevel, number> = { roadmap: 1, topic: 2, exercise: 3 };
-const byName = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0);
+const names = new Intl.Collator('en', { numeric: true });
+const byName = (a: string, b: string) => names.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 const surest = (a: By, b: By): By => (BY_RANK[a] <= BY_RANK[b] ? a : b);
 
 function addTo<K, V>(map: Map<K, Set<V>>, key: K, value: V) {

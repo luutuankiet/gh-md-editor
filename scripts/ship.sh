@@ -150,7 +150,7 @@ release_web() {
 
   git commit -q -m "release: v$ver"
   git tag -a "v$ver" -m "v$ver"
-  git push origin HEAD
+  git push origin HEAD:main
   git push origin "v$ver"
   ok "pushed. GitHub Pages deploys automatically from the push to main."
 
@@ -185,7 +185,7 @@ release_ext() {
   confirm "commit and push?"
 
   git commit -q -m "release(vscode): v$ver"
-  git push origin HEAD
+  git push origin HEAD:main
   ok "pushed"
 
   if [ "$DO_PUBLISH" = "1" ]; then

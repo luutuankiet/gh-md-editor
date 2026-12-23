@@ -50,7 +50,9 @@ export const home = $state<{
   page: 'today', group: 'topic', focusId: '', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus';
+export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus' | 'sessions';
+// `focus` is one session (#focus=<id>); `sessions` is the page of all of them.
+export const viewOf = (page: HomePage) => (page === 'sessions' ? 'focus' : page);
 export type HomeGroup = 'topic' | 'state' | 'host';
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
@@ -63,7 +65,13 @@ export function goPage(page: HomePage, group?: HomeGroup) {
   if (group && home.page === 'exercises' && location.hash === '#view=exercises') history.replaceState(history.state, '', `#view=${home.group}`);
   home.page = page;
   if (group) home.group = group;
-  history.pushState({ gmdHome: page }, '', `${location.pathname}${location.search}#view=${group ?? page}`);
+  history.pushState({ gmdHome: page }, '', `${location.pathname}${location.search}#view=${group ?? viewOf(page)}`);
+}
+/** The page of one focus session, as a history entry. */
+export function goFocus(id: string) {
+  home.page = 'focus';
+  home.focusId = id;
+  history.pushState({ gmdHome: 'focus' }, '', `${location.pathname}${location.search}${focusHash(id)}`);
 }
 
 // An exercise opened from the home is a history entry too. The address stays, so a
@@ -84,7 +92,7 @@ export function enterExercise(path: string, fromHome: boolean) {
 export function enterHome(at: string | null) {
   if (!history.state?.gmdExercise) return;
   if (home.page === 'focus') { history.pushState({ gmdHome: 'focus' }, '', `${location.pathname}${location.search}${focusHash(home.focusId)}`); return; }
-  const hash = home.page === 'map' && at ? new URLSearchParams({ item: at }) : `view=${home.page === 'exercises' ? home.group : home.page}`;
+  const hash = home.page === 'map' && at ? new URLSearchParams({ item: at }) : `view=${home.page === 'exercises' ? home.group : viewOf(home.page)}`;
   history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}#${hash}`);
 }
 // Brings the home tab forward, from anywhere.
@@ -110,6 +118,7 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
   if (/[#&](skill|roadmap|item)=/.test(hash) || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
+  if (hash === '#view=focus') return { page: 'sessions' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
   if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
   return /^(today|exercises|map|progress|sync)$/.test(view) ? { page: view as HomePage } : null;

@@ -11,7 +11,7 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
-  import { type HomePage, home, goPage, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
@@ -24,6 +24,7 @@
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { focus } from '../../lib/focus.svelte';
   import { focusHash } from '../../lib/learn-link';
+  import FocusPage from './learn/FocusPage.svelte';
   import SessionPage from './learn/SessionPage.svelte';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
@@ -55,7 +56,7 @@
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
-  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']];
+  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['map', 'Map'], ['sessions', 'Focus sessions'], ['progress', 'Progress'], ['sync', 'Sync']];
   let box = $state<HTMLInputElement | null>(null);
   let topH = $state(0);
   // Enter came before the answer to the words in the box: open its first row when it is there.
@@ -171,7 +172,7 @@
     };
     fromHash();
     // Closing the home cleared its address; Back and a reload need it again.
-    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', home.page === 'search' ? hashOf(search.words) : home.page === 'focus' ? focusHash(home.focusId) : `#view=${home.page}`);
+    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', home.page === 'search' ? hashOf(search.words) : home.page === 'focus' ? focusHash(home.focusId) : `#view=${viewOf(home.page)}`);
     window.addEventListener('keydown', slash, true);
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
@@ -493,7 +494,7 @@
   <div class="top" bind:offsetHeight={topH}>
   <nav aria-label="Learning pages">
     {#each PAGES as [page, label] (page)}
-      <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
+      <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page || (page === 'sessions' && home.page === 'focus') ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
     {/each}
   </nav>
   <ExerciseRowMenu name="exercises on this host" items={HOST_ENTRIES.map(([part, label]) => ({ label, run: () => { hostAsk.part = part; goPage('sync'); } }))} />
@@ -522,6 +523,7 @@
     <div class="sr" aria-live="polite">{said}</div>
 
     {#if home.page === 'focus'}<SessionPage id={home.focusId} {folder} />{/if}
+    {#if home.page === 'sessions'}<FocusPage {folder} />{/if}
     {#if home.page === 'search'}<SearchResults onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>

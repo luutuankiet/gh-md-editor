@@ -3,6 +3,7 @@
 // from the exercise lists each time.
 
 import { fleet, home, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
+import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
 export type FocusSession = {
@@ -22,7 +23,8 @@ export type FocusRow = {
   doneOn: string | null;
 };
 
-type Change = { sessions?: Record<string, Partial<FocusSession>>; active?: string | null };
+type Change = { /** null deletes a session. */
+  sessions?: Record<string, Partial<FocusSession> | null>; active?: string | null };
 type Answer = { sessions: Record<string, FocusSession>; active: string | null; sync: unknown };
 
 export const focus = $state<{
@@ -33,7 +35,9 @@ export const focus = $state<{
   saveError: string | null;
   /** Goes up when a session starts or resumes, so the panel opens itself. */
   shown: number;
-}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0 });
+  /** Deleted on screen, and on the server only when the time to undo is over. */
+  deleting: Record<string, true>;
+}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0, deleting: {} });
 
 class FocusError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -58,13 +62,16 @@ let answers = 0;
 function joined(a: Change | null, b: Change | null): Change | null {
   if (!a || !b) return a ?? b;
   const sessions = { ...a.sessions };
-  for (const [id, fields] of Object.entries(b.sessions ?? {})) sessions[id] = { ...sessions[id], ...fields };
+  for (const [id, fields] of Object.entries(b.sessions ?? {})) sessions[id] = fields && { ...sessions[id], ...fields };
   return { ...a, ...b, sessions };
 }
 function show() {
   const change = joined(sending, waiting);
   const sessions = { ...server.sessions };
   for (const [id, fields] of Object.entries(change?.sessions ?? {})) {
+    if (!fields) { delete sessions[id]; continue; }
+    // Part of a session that another host deleted: nothing to show it on.
+    if (!sessions[id] && !fields.id) continue;
     const now = new Date().toISOString();
     const base = sessions[id] ?? { createdAt: now, updatedAt: now, endedAt: null, notes: '', notesAt: null };
     sessions[id] = { ...base, ...fields } as FocusSession;
@@ -108,12 +115,32 @@ export function saveWaiting(): Promise<void> {
       } catch (e) {
         waiting = joined(sending, waiting);
         sending = null;
+        if (await dropGone(e)) continue;
         focus.saveError = reasonOf(e);
         break;
       }
     }
   })().finally(() => { running = null; });
   return running;
+}
+/**
+ * A session deleted on another host refuses every change (409, or 400 for its missing
+ * fields). Drops those changes, so they cannot block the ones to other sessions.
+ */
+async function dropGone(e: unknown): Promise<boolean> {
+  if (![400, 409].includes((e as FocusError).status) || !waiting) return false;
+  try { accept(await request()); } catch { return false; }
+  const all = Object.entries(waiting.sessions ?? {});
+  const kept = all.filter(([id, fields]) => !fields || fields.id || server.sessions[id]);
+  const active = waiting.active;
+  const lostActive = !!active && !server.sessions[active] && !kept.some(([id, fields]) => id === active && fields);
+  if (kept.length === all.length && !lostActive) return false;
+  const rest: Change = { ...waiting, sessions: Object.fromEntries(kept) };
+  if (lostActive) delete rest.active;
+  waiting = kept.length || rest.active !== undefined ? rest : null;
+  show();
+  info('This session was deleted on another host, so the change was not saved.', { key: 'focus-gone' });
+  return true;
 }
 /** Give up on changes the server keeps refusing, and show what it has. */
 export function dropUnsaved() {
@@ -134,8 +161,8 @@ export function sessionFor(source: FocusSource): FocusSession | null {
   return unfinished().find((s) => s.source.kind === source.kind && s.source.id === source.id) ?? null;
 }
 /** Unfinished sessions, the one changed last first. */
-export const unfinished = () => byChange(Object.values(focus.sessions).filter((s) => !s.endedAt));
-export const finished = () => byChange(Object.values(focus.sessions).filter((s) => s.endedAt));
+export const unfinished = () => byChange(Object.values(focus.sessions).filter((s) => !s.endedAt && !focus.deleting[s.id]));
+export const finished = () => byChange(Object.values(focus.sessions).filter((s) => s.endedAt && !focus.deleting[s.id]));
 const byChange = (all: FocusSession[]) => all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
 // crypto.randomUUID is missing on a plain http address, which is how most hosts are opened.
@@ -149,6 +176,7 @@ export async function startFocus(source: FocusSource, title: string, items: stri
   return opened(id);
 }
 export async function resumeFocus(id: string): Promise<{ session: FocusSession; next: string | null }> {
+  undoDelete(id);
   if (focus.active !== id) await change({ active: id });
   return opened(id);
 }
@@ -162,6 +190,32 @@ export const finishFocus = (id: string) =>
   change({ sessions: { [id]: { endedAt: new Date().toISOString() } }, ...(focus.active === null || focus.active === id ? { active: null } : {}) });
 /** Undo of Finish, and Reopen. */
 export const reopenFocus = (id: string) => change({ sessions: { [id]: { endedAt: null } }, active: id });
+/** Back among the unfinished sessions; the active one stays active. */
+export const reopenForLater = (id: string) => change({ sessions: { [id]: { endedAt: null } } });
+/** Makes a session and leaves the active one alone. Returns its id. */
+export function saveForLater(title: string, items: string[]): string {
+  const id = newId();
+  const source: FocusSource = { kind: 'custom', id: null };
+  void change({ sessions: { [id]: { id, title: title.trim().slice(0, 300) || 'Focus session', source, items: [...new Set(items)] } } });
+  return id;
+}
+/** The same exercises in the same order, without the notes. */
+export const duplicateFocus = (s: FocusSession) => saveForLater(`${s.title.slice(0, 295)} copy`, s.items);
+
+// The server refuses a deleted id for good, so Undo has to come before the delete is
+// sent. A window closed before that keeps the session.
+export const UNDO_MS = 10_000;
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+export function deleteFocus(id: string) {
+  undoDelete(id);
+  focus.deleting[id] = true;
+  timers.set(id, setTimeout(() => { void change({ sessions: { [id]: null } }); undoDelete(id); }, UNDO_MS));
+}
+export function undoDelete(id: string) {
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  delete focus.deleting[id];
+}
 export const renameFocus = (id: string, title: string) => change({ sessions: { [id]: { title: title.trim().slice(0, 300) } } });
 export const setFocusItems = (id: string, items: string[]) => change({ sessions: { [id]: { items: [...new Set(items)] } } });
 
@@ -201,11 +255,16 @@ function grouped<T extends { topic: string; name: string }>(all: T[]): Map<strin
 }
 
 export function rowsOf(s: FocusSession): FocusRow[] {
-  const wanted = new Set(s.items);
+  return rowsOfAll([s]).get(s.id)!;
+}
+/** The rows of many sessions, reading the exercise lists once. */
+export function rowsOfAll(all: FocusSession[]): Map<string, FocusRow[]> {
+  const wanted = new Set(all.flatMap((s) => s.items));
   const local = grouped(home.items.filter((i) => !i.missing && wanted.has(idOf(i))));
   const remote = grouped((fleet.enabled ? [...fleet.exercises, ...fleet.local.filter((e) => e.localDeleted)] : []).filter((e) => wanted.has(idOf(e))));
   const allKnown = home.loaded && !home.error && !home.partial && fleet.loaded && !fleet.failed && !fleet.error;
-  return s.items.map((id) => rowOf(id, local.get(id) ?? [], remote.get(id) ?? [], allKnown));
+  const rows = new Map([...wanted].map((id) => [id, rowOf(id, local.get(id) ?? [], remote.get(id) ?? [], allKnown)]));
+  return new Map(all.map((s) => [s.id, s.items.map((id) => rows.get(id)!)]));
 }
 function rowOf(id: string, local: HomeExercise[], remote: FleetRow[], allKnown: boolean): FocusRow {
   const [set, name = ''] = id.slice(3).split(/\/(.*)/s);

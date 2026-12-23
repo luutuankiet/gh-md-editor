@@ -57,7 +57,9 @@ The tree is laid out as rings: a branch is a sector, a level is a ring. That pla
 item's home. It is always computed for the whole tree, folded items too, which is why
 folding moves nothing. With `hold` at 1 (the default) items rest at home and the four
 force settings do nothing. A pin is an offset from the parent's home, so a pinned item
-follows its branch.
+follows its branch. The root's id is empty, so a pin right under it (a domain, the group
+`unplaced`) is saved with the parent `root`: servers up to 0.145.0 refuse a whole
+`state.json` that holds an empty parent.
 
 ## Saved data
 

@@ -95,6 +95,7 @@
       await showRoute(roadmap);
       if (node) { await openNode(node); await show(node); }
     } else if (skill || item) {
+      side = 'none';   // the panel of the address before does not belong to this item
       const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
       if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }

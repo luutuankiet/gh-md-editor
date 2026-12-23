@@ -90,6 +90,8 @@
   $effect(() => {
     const { notes, notesAt } = session;
     if (saving || conflict || text !== base || notes === base) return;
+    // An answer that left the server before our last save can land after it: never go back to it.
+    if ((notesAt ?? '') < (from ?? '')) return;
     untrack(() => arrived(notes, notesAt));
   });
   function arrived(notes: string, at: string | null) {

@@ -4,7 +4,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
   import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, type HomeExercise } from '../../lib/exercises-home.svelte';
-  import { countOf, dropUnsaved, finished, finishFocus, focus, leaveFocus, loadFocus, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
+  import { countOf, dropUnsaved, finished, finishFocus, focus, leaveFocus, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
@@ -103,6 +103,8 @@
   // is shown again, so the list never switches under the reader's hands.
   let heldId = $state<string | null>(null);
   let switching = $state(false);
+  // An exercise of another project whose new tab the browser refused.
+  let blocked = $state<{ url: string; title: string } | null>(null);
   let ended = $state<{ id: string; left: number } | null>(null);
   const session = $derived(heldId ? focus.sessions[heldId] ?? null : null);
   const offline = $derived(!!error || (!!focus.error && focus.available));
@@ -125,20 +127,32 @@
   async function openRow(row: FocusRow | undefined) {
     if (row?.here?.inWorkspace) return openExercise(row.here);
     const url = row?.here ? exerciseUrl(row.here) : row?.away.find((a) => a.url)?.url;
-    if (url) window.open(url, '_blank', 'noopener');
+    if (!url) return;
+    // With 'noopener' the call always returns null, which would hide a blocked tab.
+    const tab = window.open(url, '_blank');
+    if (tab) tab.opener = null;
+    blocked = tab ? null : { url, title: row!.title };
   }
-  // The states of the rows decide what comes first, so they are read before that.
+  // The states of the rows decide what comes first. This host's list is enough for
+  // that when it has a row to open; a slow sync service must not hold up the start.
+  async function openNext(id: string) {
+    const next = () => { const rows = rowsOf(focus.sessions[id]); return rows.find((r) => r.id === nextOf(rows)); };
+    const others = loadFleet();
+    if (!next()?.here) await others;
+    if (heldId === id) await openRow(next());
+  }
   async function startSet(set: Topic, title: string, ids: string[]) {
-    await Promise.all([loadHome(folder), loadFleet()]);
-    const { session: s, next } = await startFocus({ kind: 'set', id: set.name }, title, ids);
-    await openRow(rowsOf(s).find((r) => r.id === next));
+    await loadHome(folder);
+    const { session: s } = await startFocus({ kind: 'set', id: set.name }, title, ids);
+    await tick();
+    await openNext(s.id);
   }
   async function resume(id: string) {
-    await loadRows();
-    const { session: s, next } = await resumeFocus(id);
-    const rows = rowsOf(s);
+    await loadHome(folder);
+    const { session: s } = await resumeFocus(id);
+    await tick();
     // Already on one of its exercises: stay there.
-    if (!activeDir || !rows.some((r) => r.id === openId)) await openRow(rows.find((r) => r.id === next));
+    if (!activeDir || !openId || !s.items.includes(openId)) await openNext(id);
   }
   function leave() {
     if (session && !session.endedAt) void leaveFocus();
@@ -268,6 +282,9 @@
   {/if}
   {#if offline}
     <div class="fnote" role="status">Server not reachable. <button type="button" class="fb" onclick={() => { void refresh(); void loadSessions(); }}>Retry</button></div>
+  {/if}
+  {#if blocked}
+    <div class="fnote" role="status">The browser blocked a new tab. <a href={blocked.url} target="_blank" rel="noopener" onclick={() => (blocked = null)}>Open {blocked.title}</a> <button type="button" class="fb" onclick={() => (blocked = null)}>Close</button></div>
   {/if}
   {#if ended}
     {@const done = ended}

@@ -773,7 +773,7 @@
   }
   function pick(id: string | null) {
     const branch = id && moreOf(id);
-    if (branch) onmore?.(branch); else onselect?.(id);
+    if (branch) onmore?.(branch); else if (id && ondetails) ondetails(id); else onselect?.(id);
   }
   function cancelDrag() {
     if (!press) return;

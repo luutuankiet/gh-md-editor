@@ -21,6 +21,7 @@ import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
+import { installGuesses } from './map-data.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
@@ -536,4 +537,24 @@ export async function runSearch(argv) {
     console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
     return 0;
   } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
+}
+
+// `gh-md-editor guesses <file>`: installs the Map's guessed links for every
+// server that shares this config folder; an open Map shows them on its next load.
+export async function runGuesses(argv) {
+  if (argv.length !== 1 || argv[0].startsWith('-')) {
+    console.error('usage: gh-md-editor guesses <file>');
+    return 2;
+  }
+  try {
+    const done = await installGuesses(configHome(), path.resolve(argv[0]));
+    if (done.same) { console.log(`already installed: ${done.file}`); return 0; }
+    console.log(`installed: ${done.file}`);
+    if (done.previous) console.log(`the one before: ${done.previous}`);
+    if (done.broken) console.log(`the file that was there is broken and was kept as: ${done.broken}`);
+    return 0;
+  } catch (e) {
+    console.error(`not installed, nothing changed: ${e.message}`);
+    return 1;
+  }
 }

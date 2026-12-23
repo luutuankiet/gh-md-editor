@@ -17,6 +17,7 @@ import { createProgressSync } from './progress-sync.mjs';
 import { createRoadmaps } from './roadmaps.mjs';
 import { createActivity } from './activity.mjs';
 import { createLearnerSearch } from './learner-search.mjs';
+import { createMapData } from './map-data.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -28,7 +29,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
 // early because ESM evaluates every import in the file before any statement
 // in it, so daemon.mjs is already loaded here.
 {
-  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade', 'brief', 'search'];
+  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade', 'brief', 'search', 'guesses'];
   // The learner brief loads on demand: a plain server start never pays for it.
   if (process.argv[2] === 'brief') {
     const { runBrief } = await import('./learner-cli.mjs');
@@ -37,6 +38,10 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   if (process.argv[2] === 'search') {
     const { runSearch } = await import('./learner-cli.mjs');
     process.exit(await runSearch(process.argv.slice(3)));
+  }
+  if (process.argv[2] === 'guesses') {
+    const { runGuesses } = await import('./learner-cli.mjs');
+    process.exit(await runGuesses(process.argv.slice(3)));
   }
   const sub = process.argv[2];
   if (SUBS.includes(sub)) {
@@ -201,6 +206,8 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor down [-p PORT] [--all]   stop one, pick from a list, or stop all');
     console.log('    gh-md-editor upgrade [-p PORT]        restart running servers onto this version');
     console.log('    gh-md-editor up --help                more on background mode');
+    console.log('');
+    console.log('  gh-md-editor guesses <file>   check a file of guessed links and install it for the Map');
     console.log('');
     console.log('  --tunnel        public HTTPS URL, auth forced on. Downloads cloudflared once');
     console.log('                  into ~/.cache/gh-md-editor if it is not already installed.');
@@ -1654,6 +1661,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/sync/') && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
     if (url.pathname.startsWith('/api/learner-search') && (await learnerSearch.route(req, res, url))) return;
+    if (url.pathname.startsWith('/api/map') && (await mapData.route(req, res, url))) return;
     if (url.pathname === '/api/activity' && (await activity.route(req, res, url))) return;
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
@@ -4654,6 +4662,7 @@ const progressSync = createProgressSync({
   broadcastEvent,
 });
 const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
+const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
 const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource() });
 

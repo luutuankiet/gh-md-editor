@@ -53,7 +53,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
 | `src/components/server/ExerciseSetPanel.svelte` | | the sidebar without a session: the set of the open exercise, all sets |
 | `src/components/server/FocusSessionPanel.svelte` | | the sidebar in a focus session: the queue, `Next`, rename |
-| `src/components/server/learn/SessionPage.svelte` | `start`, `copy` | the page of one focus session |
+| `src/components/server/learn/FocusPage.svelte` | `make`, `focusRow`, `remove` | the page of all focus sessions: find, make, rename, finish, delete |
+| `src/components/server/learn/SessionPage.svelte` | `start`, `place`, `take` | the page of one focus session: its menu, and the order of its exercises |
 | `src/lib/learn-link.ts` | `focusLink`, `focusOfHash`, `copyFocusLink` | the address of a focus session: building, reading and copying it |
 | `src/components/server/learn/LinkField.svelte` | | the link, selected, when the browser refuses to copy |
 | `src/components/server/FocusNotes.svelte` | `save`, `choose` | the notes of a session: drafts, saving, the three choices |
@@ -176,6 +177,14 @@ the active session with its notes.
   the next save would overwrite the newer text without asking.
 - The open row stays in the queue after a pass, and moves under `cleared` when another exercise
   is opened.
+- **A delete is sent 10 seconds after the click** (`deleteFocus`, `UNDO_MS`). The server and the
+  other hosts refuse a deleted id for good, so Undo can only work before that. The wait is in
+  the page's memory: a tab closed or reloaded in that time keeps the session.
+- `reopenFocus` makes the session active; `reopenForLater`, used by the list, does not.
+  `saveForLater` makes a session and leaves the active one alone; `startFocus` does not.
+- Active, planned and finished are read from `active` and `endedAt`; no status is stored.
+- The list sorts by `updatedAt`, so a rename moves its row. `focusRow` finds the row again by id
+  to keep the keyboard focus.
 - `GET /api/exercises` says `opened` for an exercise with saved open files. The set view shows it
   as `In progress`, as a session does.
 
@@ -298,12 +307,13 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
-| One focus session | `#focus=<id>` | its progress, notes and exercises; not in the menu |
+| Focus sessions | `#view=focus` | all sessions: active, planned, finished; the left panel's `Switch session` opens it |
+| One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus sessions |
 | Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
 
 Opening `#focus=<id>` only shows the session. The active session is one value shared by
-every synced host, so it changes on `Start`, `Continue` or `Reopen`, never on load:
+every synced host, so it changes on `Start`, `Continue` or this page's `Reopen`, never on load:
 otherwise a reload or a restored tab would switch it everywhere. The address holds the
 id, so a rename keeps it working, and `focusLink` leaves the query out, so a copied
 link never carries a token. An unknown id says so and never shows another session.

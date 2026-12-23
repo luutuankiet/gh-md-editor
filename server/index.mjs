@@ -4448,6 +4448,8 @@ const SETTINGS_DEFAULTS = {
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'chat.pairProgramming': false,
   'exercises.enabled': false,
+  // Absolute or ~/ folders whose exercises are left out of every list and of sync.
+  'exercises.ignoredFolders': [],
   'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.model': 'claude-sonnet-5-5',
   'exercises.graderPrompt': '',

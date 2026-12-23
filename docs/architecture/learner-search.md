@@ -1,7 +1,7 @@
 ---
 title: Learner search (server side)
 covers: which module owns collecting, ranking and embeddings for the search over exercises, roadmaps and skills; keyword search versus meaning search; the vector cache and what makes an item be sent again; retries and states; the saved roadmap copy; exactly what text leaves the host and what is stripped first; the learnerSearch settings; known limits
-verified: 2026-12-22
+verified: 2026-12-23
 ---
 
 # Learner search (server side)
@@ -19,6 +19,17 @@ Both take `q` (cut at 300 characters) and an optional `kind`, and answer 403 whi
 
 They are separate so that a slow or broken service cannot delay keyword results.
 
+Two more routes serve the Settings section, under the same 403 rule:
+
+- `GET /api/learner-search/status` only looks. It answers `off`, `waiting` (set up,
+  some items not prepared yet), `building`, `unavailable` with a reason, or `ready`,
+  and never sends anything or starts a build. `ready` means every vector is saved,
+  not that the key still works.
+- `POST /api/learner-search/test` sends the fixed word `hello` with the saved
+  settings and answers `{ ok, reason }`. A refused key, an unknown model and an
+  unreachable address have different reasons. It skips the query cache and the
+  pause after a failure.
+
 ## Files
 
 | file | owns |
@@ -26,6 +37,8 @@ They are separate so that a slow or broken service cannot delay keyword results.
 | `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved roadmap copy, cleaning text before it is sent, the meaning cut-off |
 | `server/learner-search-rank.mjs` | keyword ranking and `ALIAS_GROUPS`; pure functions, no files, no network |
 | `server/learner-search-embed.mjs` | the embeddings client, retries, the vector cache, the per-model table `MODELS` |
+| `server/learner-search-key.mjs` | which address the saved API key may be sent to |
+| `src/components/server/SearchSettings.svelte` | the "Search by meaning" section of the Settings tab |
 | `server/learner-search-text.mjs` | the short text form for agents: joining both answers, the size budget |
 | `runSearch()` in `server/learner-cli.mjs` | `gh-md-editor search` |
 | `roadmapSource()` in `server/roadmaps.mjs` | loads roadmaps with each node's state, and says whether that load calls the sync service |
@@ -200,6 +213,15 @@ Read only from the user's `settings.json`, never from a workspace.
 | `learnerSearch.apiKey` | empty | sent as a bearer token; the page only gets `learnerSearch.apiKeySet` |
 | `learnerSearch.minScore` | `null` | overrides the cut-off |
 | `learnerSearch.dimensions` | `null` | overrides the vector size |
+
+**The key stays with the address it was entered for.** `learner-search-key.json`, next
+to `settings.json`, keeps a hash of the key and the origin of its endpoint. When
+the endpoint moves to another origin, through a route or by hand, the key is not
+sent: the state is `unavailable` with `needsKey` until the key is entered again in
+Settings. Moving back to the old origin works at once. A key that has no record
+yet is tied to the endpoint of its first use, or to the old endpoint when a route
+changes it. One gap follows: a key written into the file by hand and never used
+has no old address to compare with.
 
 The key is plain text in `settings.json`, so opening that file in the editor shows
 it. See [settings secrets](server-http-surface.md#secrets-in-settingsjson).

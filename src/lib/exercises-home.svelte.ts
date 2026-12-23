@@ -15,6 +15,7 @@ export type HomeExercise = {
   path: string; name: string; topic: string; topicPath: string;
   project: string; projectName: string; inWorkspace: boolean; missing: boolean;
   exFile: string | null; state: 'new' | 'attempted' | 'done' | null; opened: boolean;
+  lastOpenedAt?: string | null;   // when a reader opened it; lastActivity also counts checks and changed files
   lastActivity: string | null; task: string | null; summary: string | null;
   doneAt: string | null; tries: number; firstTry: boolean; byHand: boolean;
   lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;

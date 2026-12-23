@@ -52,13 +52,12 @@
   });
   $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
-  // The reader's current item. With none yet: the last exercise touched on this host that is not finished, else the last one touched.
+  // The reader's current item. With none yet: the exercise opened last on this host, finished or not.
   const here = $derived.by(() => {
     if (!graph) return null;
     const at = nodeOf(graph, place.at);
     if (at) return at;
-    const touched = home.items.filter((i) => i.lastActivity && !i.missing).sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!));
-    const row = touched.find((i) => i.state !== 'done') ?? touched[0];
+    const [row] = home.items.filter((i) => i.lastOpenedAt && !i.missing).sort((a, b) => b.lastOpenedAt!.localeCompare(a.lastOpenedAt!));
     return row ? nodeOfPath(row.path) : null;
   });
   function nodeOfPath(path: string): string | null {

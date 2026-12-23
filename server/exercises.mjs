@@ -208,6 +208,7 @@ export function createExercises(deps) {
       exFile: ex.entry ? toClient(path.join(real, ex.entry)) : null,
       state: exerciseState(ex.attempts),
       opened: !!rec,
+      lastOpenedAt: rec?.lastOpenedAt ?? null,
       lastActivity: activity ? new Date(activity).toISOString() : null,
       ...await taskText(real),
       lesson: await readLesson(real),
@@ -268,7 +269,7 @@ export function createExercises(deps) {
         return null;
       }
       return {
-        ...place(real, workspace), missing: true, exFile: null, state: null, opened: true, lastActivity: rec.lastOpenedAt ?? null,
+        ...place(real, workspace), missing: true, exFile: null, state: null, opened: true, lastOpenedAt: rec.lastOpenedAt ?? null, lastActivity: rec.lastOpenedAt ?? null,
         task: null, summary: null, lesson: null, doneAt: null, tries: 0, firstTry: false, byHand: false, lastVerdict: null, lastMessage: null, lastSessionId: null, openFiles: [], chats: [],
       };
     });

@@ -86,6 +86,8 @@
   button:hover { border-color: var(--accent, #58a6ff); }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   input[type=search] { flex: 1 1 180px; min-width: 0; }
+  /* A filter stays smaller than the home's search box, so the two are not mistaken for each other. */
+  input.narrow { flex: 0 1 220px; }
   input::placeholder { color: var(--dim, #a0a0a0); opacity: 1; }
   .seg { display: inline-flex; align-items: center; gap: 4px; } .lbl { color: var(--dim, #a0a0a0); font-size: 12px; }
   button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent, #58a6ff); }

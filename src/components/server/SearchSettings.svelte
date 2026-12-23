@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { loadSettings, teach } from '../../lib/teach.svelte';
   // Settings for searching the learning home by meaning. The key goes to the server
   // and never comes back: the page only learns whether one is saved.
   let { query = '' }: { query?: string } = $props();
@@ -38,10 +39,12 @@
     try { status = await call<Status>('/api/learner-search/status'); problem = ''; }
     catch (e) { status = null; problem = (e as Error).message; }
   }
-  async function load() {
-    try { fill(await call<Saved>('/api/teach/settings')); } catch (e) { problem = (e as Error).message; }
-    await look();
-  }
+  // The store loads again whenever settings.json changes, whoever wrote it.
+  $effect(() => {
+    const s = teach.settings as unknown as Saved;
+    if (!teach.loaded) return;
+    untrack(() => { fill(s); void look(); });
+  });
   async function act(work: () => Promise<string>) {
     busy = true; note = '';
     try { note = await work(); } catch (e) { note = `Failed: ${(e as Error).message}`; }
@@ -65,11 +68,9 @@
   });
 
   onMount(() => {
-    void load();
-    const again = () => void load();
-    window.addEventListener('gmd:settings', again);
+    void loadSettings();
     const timer = setInterval(() => { if (status?.state === 'building') void look(); }, 2000);
-    return () => { window.removeEventListener('gmd:settings', again); clearInterval(timer); };
+    return () => clearInterval(timer);
   });
 </script>
 

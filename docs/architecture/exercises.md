@@ -171,7 +171,8 @@ project and tags (`lessonText`).
 
 The snapshot carries each row's lesson, and the cloud service cleans it with the
 same rules (`cloud/progress-sync/index.mjs`, no shared code). The service does not
-store the lesson `version`; a lesson it cannot read is stored as null.
+store the lesson `version`; a lesson it cannot read is stored as null. It keeps only the
+fields it lists, so a new lesson field needs a service release too, or other hosts never see it.
 
 The **Skill map** view of the home tab (`SkillMap.svelte`) is a tree, domain then
 area then skill, that belongs to the learner: the roadmap `skills`, a starter copy

@@ -102,6 +102,28 @@ check_has old-client-inline-blueprint 'old readme'
 call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(snapshot '{"id":"cccccccccccccccc","path":"/x","name":"c","state":"new","restoredFrom":"bad"}')")"
 check_code restoredFrom-invalid-400 400
 
+# ---------- roadmap links on a lesson ----------
+
+links_snapshot() { # client_version lesson_json
+  printf '{"host":"%s","openUrl":"http://%s:3457","serverVersion":"%s","exercises":[{"id":"%s","path":"/x/demo/01-a","name":"01-a","state":"attempted","lesson":%s},%s]}' \
+    "$HOST" "$HOST" "$1" "$A" "$2" "$(exercise_b)"
+}
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(links_snapshot 0.136.0 '{"principle":"links","nodes":["smoke.a"],"buildsOn":["smoke.b"],"introduces":["smoke.c","Bad Id"]}')")"
+check_code snapshot-with-links 200
+call GET "/v1/fleet"
+check_has links-nodes-stored '"nodes":["smoke.a"]'
+check_has links-builds-on-stored '"buildsOn":["smoke.b"]'
+check_has links-introduces-cleaned '"introduces":["smoke.c"]'
+
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(links_snapshot 0.135.0 '{"principle":"old client"}')")"
+call GET "/v1/exercises/$HOST/$A"
+check_has links-old-client-edit-stored '"principle":"old client"'
+check_has links-kept-for-old-client '"nodes":["smoke.a"]'
+
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(links_snapshot 0.136.0 '{"principle":"new client"}')")"
+call GET "/v1/exercises/$HOST/$A"
+check_lacks links-removed-by-new-client '"smoke.a"'
+
 # ---------- blueprint status, upload, read ----------
 
 README='# Demo

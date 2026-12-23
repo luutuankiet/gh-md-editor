@@ -29,6 +29,9 @@ const LESSON_MAX = 8 * 1024;
 const DIFFICULTIES = new Set(['intro', 'core', 'stretch']);
 const TAG_RE = /^[a-z0-9-]{1,32}$/;
 const SKILL_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+const NODE_RE = /^[a-z0-9-]{1,40}(\.[a-z0-9-]{1,40}){1,7}$/;
+const LINK_FIELDS = ['nodes', 'buildsOn', 'introduces'];
+const LINKS_SINCE = [0, 136, 0]; // first client version that sends LINK_FIELDS
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // GMD_USERS is mounted from Secret Manager: { "<user>": "<scrypt hash>" }
 const USERS = JSON.parse(process.env.GMD_USERS || '{}');
@@ -169,6 +172,10 @@ function dropUndefined(obj) {
   return Object.keys(out).length ? out : undefined;
 }
 
+// Roadmap node ids, each once.
+const cleanNodeIds = (value) =>
+  cleanList(value, 8, (n, i, all) => typeof n === 'string' && n.length <= 160 && NODE_RE.test(n) && all.indexOf(n) === i);
+
 // Whole-value problems (not an object, over 8 KB) are a 400; a single bad field is dropped alone.
 function cleanLesson(raw) {
   if (raw == null) return null;
@@ -184,8 +191,51 @@ function cleanLesson(raw) {
     minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= 240 ? minutes : undefined,
     tags: cleanList(raw.tags, 8, (t) => typeof t === 'string' && TAG_RE.test(t)),
     skills: cleanList(raw.skills, 4, (s) => typeof s === 'string' && s.length <= 200 && SKILL_RE.test(s)),
+    nodes: cleanNodeIds(raw.nodes),
+    buildsOn: cleanNodeIds(raw.buildsOn),
+    introduces: cleanNodeIds(raw.introduces),
   };
   return dropUndefined(lesson) ?? null;
+}
+
+// A client older than LINKS_SINCE (or one that names no version) cannot send the link fields, so
+// their absence says nothing. From a newer client it means the author removed them.
+function sendsLinks(version) {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number);
+  if (!parts) return false;
+  const i = parts.findIndex((n, at) => n !== LINKS_SINCE[at]);
+  return i === -1 || parts[i] > LINKS_SINCE[i];
+}
+
+// `lesson` plus the link fields only `source` has; the same object when there are none to add.
+function withLinksFrom(lesson, source) {
+  const missing = LINK_FIELDS.filter((f) => source?.[f] && !lesson?.[f]);
+  return missing.length ? { ...lesson, ...Object.fromEntries(missing.map((f) => [f, source[f]])) } : lesson;
+}
+
+// Services before 1.4.0 dropped the link fields. A live exercise gets them back with its next
+// snapshot; an archived one is never sent again, so they are read from its blueprint's lesson.json.
+// -> Map of exercise doc id -> repaired lesson, only for rows that gain something.
+async function repairedLessons(user$, rows) {
+  const out = new Map();
+  for (let at = 0; at < rows.length; at += 20) {
+    const batch = rows.slice(at, at + 20);
+    const blueprints = await db.getAll(...batch.map((row) => user$.collection('blueprints').doc(row.id)), { fieldMask: ['files'] });
+    batch.forEach((row, i) => {
+      const text = (blueprints[i].get('files') ?? []).find((f) => f.path === '.grade/lesson.json')?.text;
+      if (!text) return;
+      let saved;
+      try {
+        saved = cleanLesson(JSON.parse(text));
+      } catch {
+        return; // not a readable lesson card
+      }
+      const stored = row.get('lesson') ?? null;
+      const lesson = withLinksFrom(stored, saved);
+      if (lesson !== stored) out.set(row.id, lesson);
+    });
+  }
+  return out;
 }
 
 // ---------- blueprint ----------
@@ -369,32 +419,52 @@ async function putSnapshot(user, host, body) {
   const user$ = userRef(user);
   const hostRef = user$.collection('hosts').doc(host);
   const previous = await hostRef.get();
-  if (previous.exists && previous.get('snapshotHash') === hostDoc.snapshotHash) {
+  // Set once this host's archived rows were repaired; until then no snapshot takes the short way out.
+  const repaired = previous.exists && previous.get('linksRepaired') === true;
+  if (repaired && previous.get('snapshotHash') === hostDoc.snapshotHash) {
     await hostRef.update({ lastSeenAt: FieldValue.serverTimestamp(), sentAt: hostDoc.sentAt });
     await charge(user, 1);
     return { ok: true, upserted: 0, markedDeleted: 0, unchanged: true };
   }
 
-  const existing = await user$.collection('exercises').where('host', '==', host).select('localDeleted', 'hash').get();
+  const existing = await user$.collection('exercises').where('host', '==', host).select('localDeleted', 'hash', 'lesson').get();
   const stored = new Map(existing.docs.map((d) => [d.id.slice(host.length + 1), d]));
+  if (!sendsLinks(hostDoc.serverVersion)) {
+    for (const doc of docs) {
+      if (!('lesson' in doc)) continue;
+      doc.lesson = withLinksFrom(doc.lesson, stored.get(doc.id)?.get('lesson'));
+      doc.hash = contentHash(doc);
+    }
+  }
   const toWrite = docs.filter((doc) => {
     const snap = stored.get(doc.id);
     return !snap || snap.get('hash') !== doc.hash || snap.get('localDeleted') === true;
   });
-  const toMark = existing.docs.filter((d) => !incoming.has(d.id.slice(host.length + 1)) && d.get('localDeleted') !== true);
+  const archived = existing.docs.filter((d) => !incoming.has(d.id.slice(host.length + 1)));
+  const toMark = archived.filter((d) => d.get('localDeleted') !== true);
+  const lessons = repaired ? new Map() : await repairedLessons(user$, archived);
+  hostDoc.linksRepaired = true;
 
   const writer = db.bulkWriter();
-  writer.set(hostRef, hostDoc, { merge: true });
+  const writes = [];
   // mergeFields: each sent field is replaced whole (a lesson that lost its tags loses them here
   // too, where merge: true would keep them), and fields not sent are kept: the old inline
   // blueprint, and blueprintHash/Bytes/Files set by the blueprint route.
   for (const doc of toWrite) {
-    writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) });
+    writes.push(writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) }));
   }
-  for (const snap of toMark) writer.update(snap.ref, { localDeleted: true });
-  await writer.close();
-  await charge(user, 1 + toWrite.length + toMark.length);
+  for (const snap of toMark) writes.push(writer.update(snap.ref, { localDeleted: true }));
+  for (const snap of archived) {
+    if (lessons.has(snap.id)) writes.push(writer.update(snap.ref, { lesson: lessons.get(snap.id) }));
+  }
+  const [results] = await Promise.all([Promise.allSettled(writes), writer.close()]);
+  // The host record goes last: its snapshotHash and linksRepaired say "all of this is stored", so
+  // after a failed write it must stay as it was, and the host's next push tries again.
+  const failed = results.find((r) => r.status === 'rejected');
+  if (!failed) await hostRef.set(hostDoc, { merge: true });
+  await charge(user, writes.length + (failed ? 0 : 1));
   fleetCache.delete(user);
+  if (failed) throw failed.reason;
 
   return { ok: true, upserted: toWrite.length, markedDeleted: toMark.length };
 }

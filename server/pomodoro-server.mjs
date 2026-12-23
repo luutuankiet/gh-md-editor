@@ -22,7 +22,7 @@ const NAP_MS = 5000; // a timeout stands still while the machine sleeps, so wake
 const OTHER_SERVER_MS = 2000;
 const FRESH_MS = 30_000;
 
-export function createPomodoroServer({ configHome, settings, offReason, sendJson, readBody, service, broadcastEvent, pages, nudge }) {
+export function createPomodoroServer({ configHome, settings, offReason, sendJson, readBody, service, broadcastEvent, pages, hostNudge }) {
   const startedAt = Date.now();
   const totals = createTotals();
   let host = 'host'; // set from the sync settings before every use
@@ -37,7 +37,8 @@ export function createPomodoroServer({ configHome, settings, offReason, sendJson
     store, settings: async () => { const conf = await settings(); await learnHost(); return conf; },
     service, host: () => host, pages,
     onChange: ({ documents, news }) => void publish({ documents, news }),
-    onSent: () => void nudge(),
+    onSent: () => void hostNudge.nudge(),
+    onHosts: (names) => void hostNudge.meet(names),
   });
 
   async function learnHost() { host = (await service.config()).host || host; }

@@ -28,12 +28,14 @@ const HOUR_MS = 3_600_000;
 const LOOKS_PER_HOUR = 120;
 const FRESH_MS = 30_000;
 
+const hostsIn = (entries) => new Set(Object.values(entries ?? {}).flatMap((e) => Object.values(e?.v?.events ?? {})).map((e) => e?.host).filter((h) => typeof h === 'string' && h));
 const larger = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
 
 // `host`: as given to the store. `pages()`: how many pages are connected.
 // `onChange({now, timer, documents, news})`: pages should look again. `onSent()`: the service
-// took events made here, so the other hosts should look.
-export function createPomodoroSync({ store, settings, service, host, pages = () => 0, now = Date.now, onChange, onSent }) {
+// took events made here, so the other hosts should look. `onHosts(names)`: hosts that the
+// service's timer document names.
+export function createPomodoroSync({ store, settings, service, host, pages = () => 0, now = Date.now, onChange, onSent, onHosts }) {
   const hostName = typeof host === 'function' ? host : () => host;
   let status = { state: 'waiting', message: null, at: null };
   let running = null;
@@ -62,6 +64,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
       let clock = null;
       const remote = await service.call(c, 'GET', route, undefined, true, undefined, (date) => { clock = [date, sentAt, now()]; });
       if (clock) await learnClock(...clock);
+      if (name === TIMER) onHosts?.(hostsIn(remote?.entries));
       const mine = await store.absorb(name, remote?.entries, { account, serviceVersion: remote?.version ?? 0 });
       if (mine.changed) seen.documents.add(name);
       seen.own += mine.own;

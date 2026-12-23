@@ -4784,7 +4784,7 @@ const progressSync = createProgressSync({
 const hostNudge = createHostNudge({ file: () => path.join(LSP_CONFIG_HOME, 'map', 'pomodoro-hosts.json'), service: progressSync.service });
 const pomodoro = createPomodoroServer({
   configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody,
-  service: progressSync.service, broadcastEvent, pages: () => eventSockets.size, nudge: hostNudge.nudge,
+  service: progressSync.service, broadcastEvent, pages: () => eventSockets.size, hostNudge,
 });
 // This server's own GET answers, for the focus section of /api/learner/brief.
 async function ownRoute(route) {

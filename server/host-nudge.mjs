@@ -2,13 +2,15 @@
 // turn. The call is an empty POST to <Open URL>/api/pomodoro/look: it carries no name, token
 // or timer. Nothing waits for it and nothing is tried again, since every host also asks by
 // itself.
+import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const LOOK_PATH = '/api/pomodoro/look';
 const CALL_MS = 2000;
-const LIST_AGE_MS = 24 * 3_600_000; // reading the fleet costs the service many reads
-const RETRY_LIST_MS = 3_600_000;
+// One read of the fleet costs the service one read per host and one per exercise it stores, so
+// this host does it at most once in this time, also after a restart or a failure.
+const LIST_MS = 10 * 60_000;
 
 const isLoopback = (name) => /(^|\.)localhost$/.test(name) || /^127\./.test(name) || name === '[::1]';
 
@@ -22,28 +24,59 @@ export function originOf(openUrl) {
 
 // `service`: that of progress-sync.mjs. `file()`: where the last known hosts are kept.
 export function createHostNudge({ file, service, now = Date.now, log = console.warn }) {
-  let list = null; // {account, at, hosts: [{host, openUrl}]}
-  let triedAt = null;
+  // {account, at, triedAt, names, hosts: [{host, openUrl}]}. `at`: when any fleet answer was
+  // saved; `triedAt`: when this module last asked for one; `names`: all hosts, also those
+  // without an Open URL.
+  let list = null;
+  let reading = null;
+  const missing = new Set(); // names a read did not bring, so they are no reason for another
   const silent = new Set(); // hosts already reported as not answering
 
   const accountOf = (c) => `${c.endpoint}|${c.username}`;
 
-  async function load() {
-    list ??= await fs.readFile(file(), 'utf8').then(JSON.parse).catch(() => null);
-    if (!Array.isArray(list?.hosts)) list = { account: null, at: 0, hosts: [] };
+  const emptyList = (account = null) => ({ account, at: 0, triedAt: 0, names: [], hosts: [] });
+  const isRecent = (at) => Math.abs(now() - at) < LIST_MS; // a time ahead of the clock ends too
+
+  // From the file each time: another server of this machine may have written it.
+  async function load(account) {
+    const saved = await fs.readFile(file(), 'utf8').then(JSON.parse).catch(() => null);
+    const isOlder = list?.account === saved?.account && (list?.triedAt > (saved?.triedAt ?? 0) || list?.at > saved?.at);
+    if (Array.isArray(saved?.hosts) && !isOlder) {
+      list = { ...emptyList(), names: saved.hosts.map((h) => h.host), ...saved };
+    }
+    if (list?.account !== account) list = emptyList(account);
     return list;
+  }
+
+  async function save() {
+    const text = JSON.stringify(list) + '\n';
+    const target = file();
+    const temporary = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    await fs.writeFile(temporary, text, { mode: 0o600 });
+    await fs.rename(temporary, target);
   }
 
   // Takes any fleet answer the app gets.
   async function remember(c, fleet) {
     if (!Array.isArray(fleet?.hosts)) return;
-    const hosts = fleet.hosts.filter((h) => h?.host && h.openUrl).map(({ host, openUrl }) => ({ host, openUrl }));
-    list = { account: accountOf(c), at: now(), hosts };
-    const target = file();
-    const temporary = `${target}.${process.pid}.tmp`;
-    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    await fs.writeFile(temporary, JSON.stringify(list) + '\n', { mode: 0o600 });
-    await fs.rename(temporary, target);
+    const { triedAt } = await load(accountOf(c));
+    const named = fleet.hosts.filter((h) => h?.host);
+    const hosts = named.filter((h) => h.openUrl).map(({ host, openUrl }) => ({ host, openUrl }));
+    list = { account: accountOf(c), at: now(), triedAt, names: named.map((h) => h.host), hosts };
+    await save();
+  }
+
+  // Resolves to whether the fleet was read, after `list` holds the answer.
+  function readAgain(c) {
+    if (reading || isRecent(list.triedAt)) return reading ?? Promise.resolve(false);
+    list.triedAt = now();
+    reading = (async () => {
+      await save().catch(() => {});
+      await remember(c, await service.call(c, 'GET', '/v1/fleet'));
+      return true;
+    })().catch(() => false).finally(() => { reading = null; });
+    return reading;
   }
 
   async function callHost({ host, origin }) {
@@ -68,18 +101,24 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
       return callHost({ host, origin });
     }));
 
-    const known = await load();
-    const mine = known.account === accountOf(c);
-    const calls = callAll(mine ? known.hosts : []);
-    const isOld = !mine || now() - known.at > LIST_AGE_MS;
-    if (isOld && (triedAt === null || now() - triedAt > RETRY_LIST_MS || !mine)) {
-      triedAt = now();
-      const fleet = await service.call(c, 'GET', '/v1/fleet');
-      await remember(c, fleet);
-      await callAll(list.hosts);
-    }
+    const { hosts, at } = await load(accountOf(c));
+    const calls = callAll(hosts);
+    const isEmpty = !hosts.some((h) => h.host !== c.host);
+    if ((isEmpty || !isRecent(at)) && await readAgain(c)) await callAll(list.hosts);
     await calls;
   }
 
-  return { remember: (c, fleet) => remember(c, fleet).catch(() => {}), nudge: () => nudge().catch(() => {}) };
+  // The service's timer names these hosts. One that is not in the list has joined since.
+  async function meet(names) {
+    const c = await service.config();
+    if (!c.enabled || c.problem) return;
+    await load(accountOf(c));
+    const isNew = (name) => name !== c.host && !list.names.includes(name) && !missing.has(name);
+    const joined = [...names].filter(isNew);
+    if (joined.length === 0 || !await readAgain(c)) return;
+    for (const name of joined.filter(isNew)) missing.add(name);
+  }
+
+  const quiet = (work) => (...args) => work(...args).catch(() => {});
+  return { remember: quiet(remember), nudge: quiet(nudge), meet: quiet(meet) };
 }

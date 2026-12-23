@@ -94,21 +94,30 @@ const wordsOfHash = (hash: string) => new URLSearchParams(hash.slice(1)).get('q'
 // the first rows, and the address stays. `steps` are Enter presses not yet taken.
 export const inMap = $state({ on: false, steps: 0 });
 const nothing = () => ({ words: '', answered: null, found: null, error: null, off: false, meaning: null, lead: false, unfolded: {}, opened: null });
+// The same as inMap.on, for code that runs while the Map is taken off the page:
+// there Svelte still gives a $state the value from before the change.
+let lit = false;
 export function typeInMap(words: string) {
   const same = inMap.on && words.trim() === search.words.trim();
   if (!inMap.on) Object.assign(search, nothing());
-  inMap.on = !!words;
+  inMap.on = lit = !!words;
   search.words = words;
+  if (!words && history.state?.gmdMapSearch) history.replaceState(null, '');
   if (same && words) return;
   inMap.steps = 0;
   ask(KEYWORD_WAIT);
 }
-// The same words as the ordinary results list.
+export function endInMap() {
+  if (lit) typeInMap('');
+}
+// The same words as the ordinary results list. The Map's own history entry keeps them for Back.
 export function listFromMap() {
   const words = search.words;
-  inMap.on = false;
+  endInMap();
+  history.replaceState({ gmdMapSearch: words }, '');
   typeWords(words);
 }
+export const wordsForMap = (): string => (!lit && history.state?.gmdMapSearch) || '';
 
 export function typeWords(words: string) {
   if (home.page !== 'search') {
@@ -130,6 +139,7 @@ export function typeWords(words: string) {
 
 // The address changed under the page: Back, Forward, a link or a reload.
 export function followAddress() {
+  endInMap();
   const words = wordsOfHash(location.hash);
   if (words === search.words && search.answered === words.trim()) {
     if (search.found) void freshenStates(words.trim());

@@ -9,7 +9,7 @@
   import { toClipboard } from '../../../lib/clipboard';
   import { activity } from '../../../lib/activity.svelte';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
-  import { inMap, itemOf, listFromMap, retry, search, typeInMap, type SearchRow } from '../../../lib/learner-search.svelte';
+  import { endInMap, inMap, itemOf, listFromMap, retry, search, typeInMap, wordsForMap, type SearchRow } from '../../../lib/learner-search.svelte';
   import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
@@ -107,7 +107,11 @@
       void tick().then(() => canvas?.framePath(id));
     });
   });
-  onDestroy(() => { if (inMap.on) typeInMap(''); });
+  onDestroy(() => {
+    // Leaving in the middle of a search: the branches it unfolded close again.
+    if (kept) { map.opened = kept.opened; map.closed = kept.closed; }
+    endInMap();
+  });
 
   function select(id: string | null) {
     map.select(id);
@@ -167,7 +171,12 @@
   $effect(() => {
     if (!graph || !canvas || started || !home.loaded) return;
     started = true;
-    void readHash().then((named) => { if (!named && here) void show(here); });
+    void readHash().then(async (named) => {
+      if (!named && here) await show(here);
+      // Back from "Show as a list": the same search is lit again, over the view it would give back.
+      const words = wordsForMap();
+      if (words) typeInMap(words);
+    });
   });
   onMount(() => {
     const on = () => { if (started) void readHash(); };

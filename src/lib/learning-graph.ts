@@ -406,8 +406,10 @@ export function buildLearningGraph(input: LearningGraphInput) {
     edges.set(link, edge);
   }
 
-  // Best first. Written beats counted beats guessed; a guess counts only when it
-  // was offered as the main place, but it may settle a tie between counted ones.
+  // Best first, and a guess counts only when it was offered as the main place.
+  // For a topic: a skill written on it, then a main guess, then the counted skill
+  // (whoever guessed knew the counts), but a guess never lifts a topic out of the
+  // topic it was written into.
   function parentsInOrder(id: string): GraphEdge[] {
     const up = (outOf.get(id) ?? []).filter((e) => e.kind === 'in' || e.kind === 'trains');
     const sorted = up.map((e, i) => ({ e, i })).filter(({ e }) => e.by !== 'suggested' || guessedMain.has(e.id)).sort((a, b) =>
@@ -415,7 +417,13 @@ export function buildLearningGraph(input: LearningGraphInput) {
       || BY_RANK[a.e.by] - BY_RANK[b.e.by] || (b.e.n ?? 0) - (a.e.n ?? 0)
       || Number(guessedMain.has(b.e.id)) - Number(guessedMain.has(a.e.id))
       || sureness(b.e.confidence) - sureness(a.e.confidence) || a.i - b.i).map(({ e }) => e);
-    if (kindOf(id) === 'topic') return [...sorted.filter((e) => e.kind === 'trains' && e.by !== 'suggested'), ...sorted.filter((e) => e.kind === 'in'), ...sorted.filter((e) => e.by === 'suggested')];
+    if (kindOf(id) === 'topic') {
+      const skills = (by: By) => sorted.filter((e) => e.kind === 'trains' && e.by === by);
+      const inside = sorted.filter((e) => e.kind === 'in');
+      return inside.length
+        ? [...skills('author'), ...skills('derived'), ...inside, ...skills('suggested')]
+        : [...skills('author'), ...skills('suggested'), ...skills('derived')];
+    }
     if (kindOf(id) !== 'exercise') return sorted;
     // A topic is a closer place than a skill, even a guessed topic in another
     // branch: whoever guessed it knew the written skill, which stays a link.

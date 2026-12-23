@@ -173,8 +173,9 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
 
 - Opening an exercise in any way sets it (`App-server.svelte`), and so does selecting
   an item on the Map. Folding, filtering and hovering do not.
-- "Where am I", `h` and "You are here" use it. A window with none falls back to the
-  newest `lastOpenedAt` on this host. Do not use `lastActivity` for this: it also counts
+- "Where am I", `h` and "You are here" use `last`, the exercise opened last in this window,
+  so selecting something else on the Map leaves a way back. A window with none falls back
+  to the newest `lastOpenedAt` on this host. Do not use `lastActivity` for this: it also counts
   checks and changed files, so it can name an exercise nobody opened.
 - An exercise coming to the front adds one history entry. A `?exercise=` link acts once
   and is then removed from the address, so a reload keeps the place.

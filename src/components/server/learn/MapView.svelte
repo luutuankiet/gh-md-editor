@@ -52,11 +52,14 @@
   });
   $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
-  // The reader's current item. With none yet: the exercise opened last on this host, finished or not.
+  // The item being looked at, which any selection moves.
+  const itemAt = $derived(nodeOf(graph, place.at));
+  // The way back to the reader's own exercise, so a selection does not move it: the one opened
+  // last in this window. With none yet: the one opened last on this host, finished or not.
   const here = $derived.by(() => {
     if (!graph) return null;
-    const at = nodeOf(graph, place.at);
-    if (at) return at;
+    const last = nodeOf(graph, place.last);
+    if (last) return last;
     const [row] = home.items.filter((i) => i.lastOpenedAt && !i.missing).sort((a, b) => b.lastOpenedAt!.localeCompare(a.lastOpenedAt!));
     return row ? nodeOfPath(row.path) : null;
   });
@@ -175,7 +178,7 @@
       if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
     else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
-    else if (!started && h.get('view') === 'map' && place.at && here) await show(here);   // the page tab opens on the current item
+    else if (!started && h.get('view') === 'map' && itemAt) await show(itemAt);   // the page tab opens on the current item
     else { if (started && h.get('view') === 'map') { side = 'none'; map.select(null); light = { kind: 'none' }; } return false; }
     return true;
   }
@@ -301,7 +304,7 @@
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
-  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
+  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{/if}
 
   {#if asking}
     <p class="note" role="status">

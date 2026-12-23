@@ -5,6 +5,7 @@
   import { canBeNext, countOf, focus, isCleared, nextOf, renameFocus, rowsOf, setFocusItems, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
   import { ago, fleet, home } from '../../lib/exercises-home.svelte';
   import { toClipboard } from '../../lib/clipboard';
+  import FocusNotes from './FocusNotes.svelte';
 
   let { session, openId, visible, offline, onOpen, onCheck, onMenu, onArchived, onLeave, onFinish, onReopen, onSwitch, onShowOnMap }: {
     session: FocusSession;
@@ -132,6 +133,7 @@
     {#if fleet.enabled && fleet.error}<small>Other hosts not reachable.{fleet.settings?.lastPush?.at ? ` Last synced ${ago(fleet.settings.lastPush.at)}.` : ''}</small>{/if}
   </div>
 
+  {#key session.id}<FocusNotes {session} />{/key}
 
   <ul class="flist">
     {#if folded.length}

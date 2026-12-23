@@ -88,9 +88,12 @@ export async function syncedCopy(path: string): Promise<SyncedCopy> {
     if (!fleet.loaded) await loadFleet();
     if (fleet.failed) return 'unknown';
     if (!fleet.enabled) return 'off';
-    const row = fleet.local.find((e) => e.path === path);
+    // A row's `path` is the real absolute one; `clientPath` is the one lists and cards use.
+    const row = fleet.local.find((e) => e.clientPath === path || e.path === path);
     if (!row?.id) return 'unknown';
     const res = await fetch(`/api/sync/blueprint?${new URLSearchParams({ host: fleet.host, id: row.id })}`);
-    return res.ok ? 'stays' : res.status === 404 ? 'none' : 'unknown';
+    if (!res.ok) return res.status === 404 ? 'none' : 'unknown';
+    // A copy with no files cannot be restored, so it counts as none.
+    return (await res.json()).files?.length ? 'stays' : 'none';
   } catch { return 'unknown'; }
 }

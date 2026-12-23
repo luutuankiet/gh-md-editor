@@ -41,8 +41,8 @@
 
   const FATE: Record<SyncedCopy, string> = {
     stays: 'It is removed from this host, with its attempts and chats. A synced copy of its text files stays, so you can restore those from the Exercises page.',
-    none: 'The files, attempts and chats are removed for good. There is no synced copy to restore.',
-    off: 'The files, attempts and chats are removed for good. Sync is off, so nothing can be restored.',
+    none: 'The folder is removed from this host for good, with its attempts and chats. There is no synced copy to restore.',
+    off: 'The folder is removed from this host, with its attempts and chats. Copies on other hosts are not touched.',
     unknown: 'The files, attempts and chats are removed from this host. Could not check for a synced copy, so it may be impossible to restore.',
   };
   let fate = $state('The files, attempts and chats are removed for good.');

@@ -109,6 +109,8 @@ class MapStore {
   waiting = $state.raw<MapSource[]>([]);   // sources that have not settled yet
   opened = $state.raw<string[]>([]);
   closed = $state.raw<string[]>([]);
+  pages = $state.raw<Record<string, number>>({});   // long branches: how many times "show more" was asked
+  revealed = $state.raw<string[]>([]);              // drawn even when a long branch would hold them back
   selected = $state<string | null>(null);
   saveError = $state.raw<MapSaveError | null>(null);
 
@@ -381,6 +383,9 @@ class MapStore {
     this.opened = [...this.opened.filter((o) => o !== id), ...(open ? [id] : [])];
     this.closed = [...this.closed.filter((o) => o !== id), ...(open ? [] : [id])];
   }
+
+  showMore(id: string) { this.pages = { ...this.pages, [id]: (this.pages[id] ?? 0) + 1 }; }
+  reveal(id: string) { if (!this.revealed.includes(id)) this.revealed = [...this.revealed, id]; }
 
   setPin(id: string, pin: Pin) { if (!samePin(this.pins[id], pin)) this.#change({ pins: { [id]: { ...pin } } }); }
   clearPin(id: string) { if (this.pins[id]) this.#change({ pins: { [id]: null } }); }

@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
 };
 
 export type MapNode = {
-  id: string; kind: GraphKind | 'root'; level: number;
+  id: string; kind: GraphKind | 'root' | 'more'; level: number;   // more: stands for the children a long branch holds back
   parent: MapNode | null; children: MapNode[];
   guessed: boolean;        // its place in the tree is a guess
   hue: number;             // which domain it belongs to; -1 for the unplaced group and principles
@@ -39,6 +39,11 @@ const NESTED_GAP = 110;                    // a topic inside a topic sits one st
 const PRINCIPLE_GAP = 44;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+const MORE = 'more:';
+/** The branch a "show more" item belongs to; null for every other id. */
+export const moreId = (id: string) => MORE + id;
+export const moreOf = (id: string) => (id.startsWith(MORE) ? id.slice(MORE.length) : null);
 
 /** The drawn items with every home set, before pins. Principles stand in a column left of the circle. */
 export function buildMapTree(graph: LearningGraph, drawn: FoldedGraph['nodes'], guessedMain: Set<string>): MapTree {
@@ -55,6 +60,14 @@ export function buildMapTree(graph: LearningGraph, drawn: FoldedGraph['nodes'], 
     const node: MapNode = { ...blank, id, kind, level, parent, children: [], guessed: guessedMain.has(id), hue: under === null ? hues.get(id) ?? -1 : parent.hue };
     parent.children.push(node);
     add(node);
+  }
+  for (const { node: { id }, left } of drawn) {
+    const parent = byId.get(id);
+    if (left && parent) {
+      const node: MapNode = { ...blank, id: moreId(id), kind: 'more', level: parent.children[0]?.level ?? Math.min(5, parent.level + 1), parent, children: [], hue: parent.hue };
+      parent.children.push(node);
+      add(node);
+    }
   }
   const radius = placeRadially(root);
   const principles = drawn.filter((v) => v.node.kind === 'principle');

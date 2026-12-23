@@ -79,16 +79,15 @@
   let current = $state<string | null>(null);
   const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
   // What the reader saw before the search, given back when it ends.
-  let kept: { view: { k: number; x: number; y: number }; opened: string[]; closed: string[] } | null = null;
+  let kept: { view: { k: number; x: number; y: number }; opened: string[]; closed: string[]; pages: Record<string, number>; revealed: string[] } | null = null;
   $effect(() => {
     const on = asking;
     untrack(() => {
-      if (on && !kept && canvas) kept = { view: canvas.view(), opened: map.opened, closed: map.closed };
+      if (on && !kept && canvas) kept = { view: canvas.view(), opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed };
       if (on || !kept) return;
       const back = kept;
       kept = current = null;
-      map.opened = back.opened;
-      map.closed = back.closed;
+      unfoldAsIn(back);
       void tick().then(() => canvas?.returnTo(back.view));
     });
   });
@@ -109,10 +108,13 @@
   });
   onDestroy(() => {
     // Leaving in the middle of a search: the branches it unfolded close again.
-    if (kept) { map.opened = kept.opened; map.closed = kept.closed; }
+    if (kept) unfoldAsIn(kept);
     endInMap();
   });
 
+  function unfoldAsIn(was: NonNullable<typeof kept>) {
+    ({ opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed } = was);
+  }
   function select(id: string | null) {
     map.select(id);
     // A step picked on a lit route keeps the route: the reader is still following it.
@@ -123,6 +125,7 @@
   }
   function unfoldTo(id: string) {
     for (const step of graph?.pathUp(id).steps.slice(1) ?? []) map.setFold(step.id, true);
+    map.reveal(id);
   }
   // Opens the branches above an item and frames its whole path. The reader's own
   // exercise is unfolded with it, so every framed view shows it by name.
@@ -232,10 +235,23 @@
     if (at) void toClipboard(at.clientPath ?? at.path).then((ok) => { if (ok && problem === where) problem = `${where} Its path is copied.`; });
   }
   const said = (r: { ok: boolean; why?: string }) => { problem = r.ok ? '' : r.why ?? 'That did not work.'; };
+  const OPEN_AT_ONCE = 600;
   function foldInside(id: string, open: boolean) {
-    const inside = new Set([id]);
-    for (const x of inside) for (const kid of graph?.children(x) ?? []) inside.add(kid);
-    for (const x of inside) if (graph?.children(x).length) map.setFold(x, open);
+    // Nearest levels first. Opening stops at a size the Map can still show; closing takes everything.
+    const inside = new Set([id]), most = open ? OPEN_AT_ONCE : Infinity;
+    const branches: string[] = [];
+    let cut = false;
+    for (const x of inside) {
+      const kids = graph?.children(x) ?? [];
+      if (!kids.length) continue;
+      if (inside.size + Math.min(kids.length, 40) > most) { cut = true; continue; }
+      branches.push(x);
+      for (const kid of kids) inside.add(kid);
+    }
+    const all = new Set(branches);
+    map.opened = [...map.opened.filter((x) => !all.has(x)), ...(open ? branches : [])];
+    map.closed = [...map.closed.filter((x) => !all.has(x)), ...(open ? [] : branches)];
+    problem = cut ? `Only part of this branch was opened: the Map opens about ${OPEN_AT_ONCE} items at a time. Open the rest branch by branch.` : '';
   }
 
   // The card follows its node while the view moves.
@@ -311,7 +327,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

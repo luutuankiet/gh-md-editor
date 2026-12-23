@@ -9,9 +9,9 @@
 -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge } from '../../../lib/learning-graph';
+  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge, VisibleNode } from '../../../lib/learning-graph';
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
-  import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
+  import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, moreId, moreOf, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
   import { PRACTICE_INK, type Practice } from '../../../lib/map-practice';
   import MapPracticeLegend from './MapPracticeLegend.svelte';
@@ -19,6 +19,7 @@
   type Props = {
     graph: LearningGraph;
     opened?: Iterable<string>; closed?: Iterable<string>;
+    pages?: Record<string, number>; revealed?: Iterable<string>;   // long branches: see `foldTo`
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     practice?: Map<string, Practice> | null;  // set: skills and topics are filled by practice, the rest is neutral
@@ -29,14 +30,15 @@
     ondetails?: (id: string) => void;
     onmenu?: (id: string | null, x: number, y: number) => void;  // window coordinates
     onfold?: (id: string, open: boolean) => void;
+    onmore?: (id: string) => void;   // draw more of that branch
     onpins?: (pins: Record<string, Pin>) => void;
     onhover?: (id: string | null) => void;
   };
   let {
-    graph, opened = [], closed = [], light = { kind: 'none' },
+    graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
     settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
-    onselect, ondetails, onmenu, onfold, onpins, onhover, onhere,
+    onselect, ondetails, onmenu, onfold, onmore, onpins, onhover, onhere,
   }: Props = $props();
 
   // What is on screen. `a` is how strongly a node is drawn; it fades, its place does not.
@@ -47,13 +49,15 @@
   type Theme = Record<'bg' | 'fg' | 'dim' | 'line' | 'accent' | 'warm', string> & { dark: boolean; font: string };
 
   const FADED = 0.2;
-  const SIZE: Record<string, number> = { root: 5, domain: 11, area: 9, unplaced: 10, skill: 7, topic: 5, exercise: 4.5, principle: 7 };
-  const FONT: Record<string, number> = { domain: 15, area: 13, unplaced: 13, skill: 12, topic: 11.5, exercise: 11.5, principle: 12 };
-  const NAMED_FROM: Record<string, number> = { domain: 0, area: 0, unplaced: 0, skill: 0.36, topic: 0.72, exercise: 0.72, principle: 0.3 };
+  const SIZE: Record<string, number> = { root: 5, domain: 11, area: 9, unplaced: 10, skill: 7, topic: 5, exercise: 4.5, more: 4.5, principle: 7 };
+  const FONT: Record<string, number> = { domain: 15, area: 13, unplaced: 13, skill: 12, topic: 11.5, exercise: 11.5, more: 11.5, principle: 12 };
+  const NAMED_FROM: Record<string, number> = { domain: 0, area: 0, unplaced: 0, skill: 0.36, topic: 0.72, exercise: 0.72, more: 0.3, principle: 0.3 };
   const HUES = {
     dark: ['#8ab4ff', '#7fd6a4', '#d3a6f5', '#f0b98a', '#7fd3dc', '#e7a0b8'],
     light: ['#2f62c9', '#1c8050', '#8440b8', '#a4581a', '#137685', '#b03565'],
   };
+
+  const LIMIT = 40;   // most items drawn in one branch before "show more"
 
   let box: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -113,11 +117,20 @@
     const matches = light.kind === 'matches' ? light.ids : [];
     const near = set.onlyMatches && light.kind === 'matches' ? new Set([...matches, ...(here ? [here] : [])].flatMap(graph.upward)) : null;
     return graph.foldTo('area', opened, {
-      closedIds: closed, matches, principles: set.showPrinciples, accept: near ? (id) => near.has(id) && passes(id) : passes,
+      closedIds: closed, limit: LIMIT, pages, revealed, matches, principles: set.showPrinciples, accept: near ? (id) => near.has(id) && passes(id) : passes,
     });
   });
   const standsFor = (id: string | null | undefined) => (id ? folded.shownAs(id) : null);
-  const shown = $derived(new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind)).map((v) => [v.node.id, v])));
+  const shown = $derived.by(() => {
+    const items = new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind)).map((v) => [v.node.id, v]));
+    for (const v of [...items.values()]) if (v.left) items.set(moreId(v.node.id), moreItem(v));
+    return items;
+  });
+  // Drawn, hovered and clicked like an item, but never selected, dragged or pinned.
+  const moreItem = (v: VisibleNode): VisibleNode => ({
+    ...v, node: { ...v.node, id: moreId(v.node.id), kind: 'exercise', title: `${v.left} more`, suggested: false, state: undefined },
+    under: v.node.id, open: false, canOpen: false, folded: 0, left: 0, match: false, matchesInside: 0,
+  });
 
   // Which nodes and lines are lit, and the number a route puts on its steps.
   const lit = $derived.by(() => {
@@ -178,7 +191,7 @@
 
   let builtFor: LearningGraph | null = null, builtOf = '';
   function layOut(g: LearningGraph, nodes: FoldedGraph['nodes'], key: string) {
-    const of = nodes.map((v) => v.node.id).join('\n'), rebuild = builtFor !== g || builtOf !== of;
+    const of = nodes.map((v) => (v.left ? `${v.node.id} +${v.left}` : v.node.id)).join('\n'), rebuild = builtFor !== g || builtOf !== of;
     if (!rebuild && key === laidOut) return;   // our own drop coming back
     const first = !tree;
     let hold: string | null = null;
@@ -196,7 +209,7 @@
       // A new item grows out of the nearest item that was there.
       const origin = (t: MapNode): Drawn | undefined => { for (let up = t.parent; up?.level; up = up.parent) { const d = old.get(up.id); if (d) return d; } };
       drawn = new Map(tree.nodes.map((t) => {
-        const was = old.get(t.id), at = was ?? origin(t), node = g.node(t.id)!;
+        const was = old.get(t.id), at = was ?? origin(t), node = g.node(t.id) ?? moreItem(nodes.find((v) => v.node.id === moreOf(t.id))!).node;
         return [t.id, { t, g: node, x: at?.x ?? NaN, y: at?.y ?? NaN, a: was?.a ?? 0, from: 0, to: 0, label: node.title, lx: 0, ly: 0 }];
       }));
       for (const [id, d] of old) if (!drawn.has(id) && d.a > 0.01) drawn.set(id, d);   // fades out, then goes
@@ -300,7 +313,7 @@
   function shape(c: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number) {
     c.beginPath();
     if (kind === 'domain' || kind === 'unplaced') c.roundRect(x - r, y - r, r * 2, r * 2, r * 0.35);
-    else if (kind === 'topic' || kind === 'root') c.arc(x, y, r, 0, 7);
+    else if (kind === 'topic' || kind === 'root' || kind === 'more') c.arc(x, y, r, 0, 7);
     else if (kind === 'principle') {
       for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, q = i % 2 ? r * 0.5 : r * 1.15; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
       c.closePath();
@@ -686,7 +699,7 @@
   function hover(id: string | null) {
     if (id === localHover) return;
     localHover = id;
-    onhover?.(id);
+    onhover?.(id && moreOf(id) !== null ? null : id);
     redraw();
   }
 
@@ -717,7 +730,7 @@
     cursor = 'grabbing';
     before = null;
     const d = press.id ? drawn.get(press.id)! : null;
-    if (d && d.t.kind !== 'principle') {
+    if (d && d.t.kind !== 'principle' && d.t.kind !== 'more') {
       if (!press.sim) {
         settling = null;
         move = null;
@@ -742,8 +755,12 @@
       settling = new MapSimulation(tree!, set);
       onpins?.(was.pins);
       redraw();
-    } else if (!was.moved && e.button === 0) onselect?.(was.id);
+    } else if (!was.moved && e.button === 0) pick(was.id);
     else redraw();
+  }
+  function pick(id: string | null) {
+    const branch = id && moreOf(id);
+    if (branch) onmore?.(branch); else onselect?.(id);
   }
   function cancelDrag() {
     if (!press) return;
@@ -758,14 +775,15 @@
   }
   function double(e: MouseEvent) {
     const p = at(e), id = badgeAt(p) ? null : nodeAt(p);
-    if (id) ondetails?.(id);
+    if (id && moreOf(id) === null) ondetails?.(id);
   }
   let menuKeyAt = -Infinity;
   function menu(e: MouseEvent) {
     e.preventDefault();
     if (performance.now() - menuKeyAt < 400) return;   // the key's own event already asked
     const p = at(e);
-    onmenu?.(badgeAt(p)?.id ?? nodeAt(p), e.clientX, e.clientY);
+    const id = badgeAt(p)?.id ?? nodeAt(p);
+    onmenu?.(id && (moreOf(id) ?? id), e.clientX, e.clientY);
   }
   function zoomAt(x: number, y: number, by: number) {
     const k = Math.min(4, Math.max(0.15, cam.k * by)), f = k / cam.k;
@@ -823,12 +841,12 @@
         const from = inIt();
         to = last && from.includes(last) ? last : from[0];
       } else {
-        const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle').map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k));
+        const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle').map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k) && (way === 'right' || moreOf(k) === null));
         to = row[(row.indexOf(id) + (way === 'right' ? 1 : row.length - 1)) % row.length];
       }
     }
     if (!to) return;
-    onselect?.(to);
+    pick(to);
     bringIn(to);
   }
   // Pans only when the node is outside the view or close to its edge.

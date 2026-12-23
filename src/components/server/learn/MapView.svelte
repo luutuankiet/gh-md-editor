@@ -243,7 +243,7 @@
         {#if card && graph.node(card)}
           <MapCard {graph} id={card} {anchor} practised={practice} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
         {/if}
-      {:else}<p class="note">Loading the Map…</p>{/if}
+      {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>
     {#if side !== 'none' && graph}
       <aside class="side {side}" aria-label="Map panel">

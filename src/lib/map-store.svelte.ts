@@ -32,6 +32,7 @@ type Loaded = { problems: MapMissing[]; commit: () => void };
 const SAVE_AFTER = 400;
 const RETRY_AFTER = [1000, 2000, 5000, 15000, 30000];
 const LOAD_LIMIT = 15000;
+const ONE_ROADMAP_LIMIT = 12000;   // under LOAD_LIMIT, so one silent roadmap does not hide the others
 const SAVE_LIMIT = 10000;
 const KEEPALIVE_BYTES = 60000;   // browsers refuse a keepalive body over 64 KiB
 const SOURCE_NAME: Record<MapSource, string> = {
@@ -54,7 +55,9 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   if (data === null) throw new Error('The answer was not readable.');
   return data as T;
 }
-const messageOf = (e: unknown) => String((e as Error)?.message ?? e);
+// Browsers word "no connection" each in their own way; the reader gets one sentence.
+const plain = (why: string) => (/^(Failed to fetch|NetworkError|Load failed)/.test(why) ? 'This server could not be reached.' : why);
+const messageOf = (e: unknown) => plain(String((e as Error)?.message ?? e));
 
 // ---------- the saved state and changes to it
 
@@ -103,6 +106,7 @@ class MapStore {
   // ---------- what the screen draws
   loading = $state(false);
   loaded = $state(false);
+  waiting = $state.raw<MapSource[]>([]);   // sources that have not settled yet
   opened = $state.raw<string[]>([]);
   closed = $state.raw<string[]>([]);
   selected = $state<string | null>(null);
@@ -155,6 +159,7 @@ class MapStore {
     this.#folder = folder;
     this.#watch();
     this.loading = true;
+    this.waiting = Object.keys(SOURCE_NAME) as MapSource[];
     await Promise.all([
       this.#load(mine, ['home'], async () => { await loadHome(folder); return this.#readHome(); }),
       this.#load(mine, ['hosts'], async () => { await loadFleet(); return this.#readHosts(); }),
@@ -191,7 +196,9 @@ class MapStore {
     });
     await Promise.race([work, limit]);
     clearTimeout(timer);
+    if (mine === this.#seq) this.waiting = this.waiting.filter((s) => !sources.includes(s));
   }
+  waitingFor = $derived(this.waiting.map((s) => SOURCE_NAME[s]).join(', '));
 
   #problem(source: MapSource, why: string, what = SOURCE_NAME[source]): MapMissing {
     const kept = { home: home.items.length > 0, hosts: this.#hostRows.length > 0, roadmaps: this.#roadmaps.size > 0, guesses: this.#guesses !== null, state: this.#stateKnown }[source];
@@ -202,7 +209,7 @@ class MapStore {
   }
 
   #readHome(): Loaded {
-    return { problems: home.error ? [this.#problem('home', home.error)] : [], commit: () => {} };
+    return { problems: home.error ? [this.#problem('home', plain(home.error))] : [], commit: () => {} };
   }
 
   // A sync service that is down still answers with an empty list, plus an
@@ -227,11 +234,12 @@ class MapStore {
     const problems: MapMissing[] = [];
     await Promise.all(list.map(async ({ id, title }) => {
       try {
-        next.set(id, (await call<{ roadmap: Roadmap }>(`/api/roadmaps/${encodeURIComponent(id)}`)).roadmap);
+        next.set(id, (await call<{ roadmap: Roadmap }>(`/api/roadmaps/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(ONE_ROADMAP_LIMIT) })).roadmap);
       } catch (e) {
+        const silent = (e as Error)?.name === 'TimeoutError';
         const old = this.#roadmaps.get(id);
         if (old) next.set(id, old);
-        problems.push({ ...this.#problem('roadmaps', messageOf(e), `Roadmap "${title}"`), kept: !!old });
+        problems.push({ ...this.#problem('roadmaps', silent ? `No answer after ${ONE_ROADMAP_LIMIT / 1000} seconds.` : messageOf(e), `Roadmap "${title}"`), kept: !!old });
       }
     }));
     // In the list's order, not in the order the answers came.
@@ -352,12 +360,18 @@ class MapStore {
 
   // The "Try again" and "Discard" buttons beside `saveError`.
   retrySave(): Promise<void> { return this.#save(); }
+  // A try may be on its way: it is dropped too. The server may already have
+  // taken it, so what is really saved is read again.
   discardUnsaved() {
-    if (this.#request) return;
+    const open = this.#request;
+    this.#request = null;
+    open?.abort();
     clearTimeout(this.#timer);
+    this.#sending = {};
     this.#unsent = {};
     this.#tries = 0;
     this.saveError = null;
+    if (open) void this.refresh();
   }
 
   // ---------- actions

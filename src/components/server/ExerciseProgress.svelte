@@ -28,7 +28,7 @@
   <div class="tile">
     <div class="num">{p.total}</div>
     <div class="grow"><b>finished</b>
-      <div class="track" role="progressbar" aria-label="Exercises on this server" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><i style="width:{pct}%"></i></div>
+      <div class="track" role="progressbar" aria-label="Exercises finished on this host" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><i style="width:{pct}%"></i></div>
       <small>{done} of the {total} here now</small>
       <small>{p.today} today, {p.week} this week{p.firstTry ? `, ${p.firstTry} on the first check` : ''}</small></div>
   </div>

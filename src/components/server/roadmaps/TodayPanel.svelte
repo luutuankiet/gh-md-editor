@@ -59,7 +59,7 @@
     <strong><i class="codicon codicon-calendar" aria-hidden="true"></i> Today's study plan</strong>
     <InfoTip label="Today's study plan" text="Plan how much you will study today. Your plan decides which topics are suggested below." />
     {#if t}<span class="muted">{t.date}</span>{/if}
-    <button type="button" class="icon-btn" title="Reload today's plan" aria-label="Reload today's plan" disabled={rm.today.loading} onclick={() => void loadToday()}>
+    <button type="button" class="icon-btn" title="Reads your plan and the suggestions again." aria-label="Reload today's plan" disabled={rm.today.loading} onclick={() => void loadToday()}>
       <i class="codicon codicon-refresh" class:codicon-modifier-spin={rm.today.loading} aria-hidden="true"></i>
     </button>
   </div>
@@ -76,7 +76,7 @@
             <InfoTip label="energy" text="On a low-energy day (1 or 2) suggestions stay at core level and go no harder. On a high-energy day harder exercises can be suggested." /></legend>
           <span class="seg" role="group" aria-label="Energy, 1 low to 5 high">
             {#each [1, 2, 3, 4, 5] as n (n)}
-              <button type="button" class="en" class:on={energy === n} aria-pressed={energy === n} title="{n}: {ENERGY_WORDS[n]}" onclick={() => (energy = n)}>{n}</button>
+              <button type="button" class="en" class:on={energy === n} aria-pressed={energy === n} aria-label="Energy {n}, {ENERGY_WORDS[n]}" title="{n}: {ENERGY_WORDS[n]}" onclick={() => (energy = n)}>{n}</button>
             {/each}
           </span>
           <span class="muted">{energy}: {ENERGY_WORDS[energy]}</span>

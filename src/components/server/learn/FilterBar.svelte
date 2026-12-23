@@ -8,17 +8,19 @@
   //   colorBy     bindable 'progress' | 'focus' | null; null hides the switch (list views)
   //   onNext      optional; Enter in the search box calls it (graph views pan to the next match)
   //   foldTags    optional; keeps the tags behind a button, for narrow panels (picked tags stay visible)
+  //   explain     optional; tooltips on the box and the state choice (the Exercises list)
   //   states      optional; which states to offer (default all five; exercises have no 'due')
   import { emptyFilter, isFiltering, toggleTag, type LearnFilter, type LearnState } from '../../../lib/learn-filter';
   import InfoTip from './InfoTip.svelte';
+  import { tip } from '../../../lib/tip';
   import { typeWords } from '../../../lib/learner-search.svelte';
 
   let {
-    filter = $bindable(), tags, matchCount, colorBy = $bindable(null), onNext = undefined, foldTags = false, searchLabel = 'Search',
+    filter = $bindable(), tags, matchCount, colorBy = $bindable(null), onNext = undefined, foldTags = false, explain = false, searchLabel = 'Search',
     states = ['all', 'new', 'learning', 'done', 'due'], placeholder = 'Search name, topic, pattern, tag',
   }: {
     filter: LearnFilter; tags: [string, number][]; matchCount: number;
-    colorBy?: 'progress' | 'focus' | null; onNext?: () => void; foldTags?: boolean; states?: LearnState[]; searchLabel?: string; placeholder?: string;
+    colorBy?: 'progress' | 'focus' | null; onNext?: () => void; foldTags?: boolean; explain?: boolean; states?: LearnState[]; searchLabel?: string; placeholder?: string;
   } = $props();
 
   const LABEL: Record<LearnState, string> = { all: 'All', new: 'Not started', learning: 'In progress', done: 'Done', due: 'Due review', skip: 'Skipped' };
@@ -36,10 +38,10 @@
 
 <div class="fbar" role="group" aria-label={searchLabel}>
   <span class="codicon codicon-filter" aria-hidden="true"></span>
-  <input class="narrow" type="search" {placeholder} aria-label={searchLabel} value={filter.q}
+  <input class="narrow" type="search" {placeholder} aria-label={searchLabel} value={filter.q} use:tip={explain ? 'Hides every row that does not contain these words.' : ''}
     oninput={(e) => (filter = { ...filter, q: (e.currentTarget as HTMLInputElement).value })}
     onkeydown={(e) => { if (e.key === 'Enter' && onNext) { e.preventDefault(); onNext(); } }} />
-  <select aria-label="State" value={filter.state}
+  <select aria-label="State" value={filter.state} use:tip={explain ? 'Shows only exercises that are this far along.' : ''}
     onchange={(e) => (filter = { ...filter, state: (e.currentTarget as HTMLSelectElement).value as LearnState })}>
     {#each states as s (s)}<option value={s}>{LABEL[s]}</option>{/each}
   </select>

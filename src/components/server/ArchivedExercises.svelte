@@ -66,8 +66,8 @@
 </script>
 
 {#snippet readRestore(e: FleetRow)}
-  <button type="button" aria-label="Read the saved copy of {e.name}" onclick={() => (reading = e)}>Read</button>
-  <button type="button" aria-label="Restore {e.name} into this project" disabled={busy === keyOf(e)} onclick={() => void restore(e)}>{busy === keyOf(e) ? 'Restoring…' : 'Restore'}</button>
+  <button type="button" aria-label="Read the saved copy of {titleOf(e.name)}" onclick={() => (reading = e)}>Read</button>
+  <button type="button" aria-label="Restore {titleOf(e.name)} into this workspace" disabled={busy === keyOf(e)} onclick={() => void restore(e)}>{busy === keyOf(e) ? 'Restoring…' : 'Restore'}</button>
 {/snippet}
 
 {#if row}
@@ -76,14 +76,14 @@
 {:else if archived.length}
   <details class="archived">
     <summary><h2>Archived ({archived.length})</h2></summary>
-    <p class="muted">Deleted on their host; the sync service still keeps a copy of each.</p>
+    <p class="muted">Deleted on their host. Restore puts a copy in the folder open here.</p>
     <ul>
       {#each archived as e (keyOf(e))}
         {@const k = keyOf(e)}
         {@const sz = blueprintSize(e.blueprintFiles, e.blueprintBytes)}
         <li class="arow">
           <span class="name" title={e.path}><b>{titleOf(e.name)}</b>
-            <small>{e.topic} · <span class="hbadge">{hostOf(e)}</span> · {finished(e)}{sz ? ` · ${sz}` : ''}{e.updatedAt ? ` · ${ago(e.updatedAt)}` : ''}</small>
+            <small>{titleOf(e.topic)} · <span class="hbadge">{hostOf(e)}</span> · {finished(e)}{sz ? ` · ${sz}` : ''}{e.updatedAt ? ` · ${ago(e.updatedAt)}` : ''}</small>
             {#if failed[k]}<small class="bad" role="alert">{failed[k]}</small>{/if}
           </span>
           <span class="acts">
@@ -93,7 +93,7 @@
               <button type="button" onclick={() => (confirming = null)}>Keep</button>
             {:else}
               {@render readRestore(e)}
-              <button type="button" aria-label="Remove {e.name} from the cloud" disabled={busy === k} onclick={() => (confirming = k)}>Remove from cloud…</button>
+              <button type="button" aria-label="Remove the saved copy of {titleOf(e.name)}" disabled={busy === k} onclick={() => (confirming = k)}>Remove from cloud…</button>
             {/if}
           </span>
         </li>

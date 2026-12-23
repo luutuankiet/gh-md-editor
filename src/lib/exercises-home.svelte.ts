@@ -2,6 +2,7 @@
 // server, and the calls that change it. The state lives here and not in the
 // tab, so switching tabs keeps the rows, the search and the filters.
 
+import { STATE_WORDS } from './learn-words';
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
@@ -230,10 +231,10 @@ export const deleteExercises = (items: PreviewItem[], onlyDone: boolean) =>
 
 // How a state looks on every page: the icon, the word and the action it offers.
 export const STATE_LOOK = {
-  new: { icon: 'circle-large-outline', word: 'Not started', verb: 'Start' },
-  progress: { icon: 'circle-large-outline mark-doing', word: 'In progress', verb: 'Continue' },
-  done: { icon: 'pass-filled', word: 'Done', verb: 'Review' },
-  missing: { icon: 'warning', word: 'Missing', verb: 'Open' },
+  new: { icon: 'circle-large-outline', word: STATE_WORDS.new.word, verb: 'Start' },
+  progress: { icon: 'circle-large-outline mark-doing', word: STATE_WORDS.progress.word, verb: 'Continue' },
+  done: { icon: 'pass-filled', word: STATE_WORDS.done.word, verb: 'Review' },
+  missing: { icon: 'warning', word: STATE_WORDS.missing.word, verb: 'Open' },
 } as const;
 export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing' =>
   i.missing ? 'missing' : i.state === 'done' ? 'done' : i.state === 'attempted' || i.opened ? 'progress' : 'new';

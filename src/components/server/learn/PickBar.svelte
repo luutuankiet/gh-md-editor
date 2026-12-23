@@ -99,7 +99,7 @@
       {#if picks.left.length}<button type="button" title="Pick the done, skipped or archived ones too" onclick={includeLeft}><ActionIcon name="add" />Include</button>{/if}
       {#if n}
         {#if active}<button type="button" disabled={busy} title="Add these to the end of {active.title}" onclick={addTo}><ActionIcon name="add" />Add to focus</button>{/if}
-        <input type="text" aria-label="Title of the new session" title="Title of the new session" maxlength="300" value={title} disabled={busy}
+        <input type="text" aria-label="Title of the new session" title="Name it so you recognise it in Focus sessions." maxlength="300" value={title} disabled={busy}
           oninput={(e) => (typed = e.currentTarget.value)} onkeydown={(e) => { if (e.key === 'Escape') { typed = null; e.currentTarget.blur(); e.preventDefault(); e.stopPropagation(); } else if (e.key === 'Enter' && !e.isComposing) void start(); }} />
         <button type="button" class:go={!active} disabled={busy} title="Make a session of these and start it" onclick={() => void start()}><ActionIcon name="focus" />Start focus</button>
         <button type="button" disabled={busy} title="Make a session of these without starting it" onclick={save}><span class="codicon codicon-bookmark" aria-hidden="true"></span>Save for later</button>

@@ -14,6 +14,8 @@
 // through its clientPath; defaults to remote.host === fleet.host).
   // primary fills the button: at most one row per screen, the suggested one.
   // State shows as icon plus word; the verb is Start, Continue or Review.
+  import { STATE_WORDS, doneKind } from '../../../lib/learn-words';
+  import { tip } from '../../../lib/tip';
   import type { Snippet } from 'svelte';
   import { STATE_LOOK as ST, exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import type { Difficulty } from '../../../lib/lesson';
@@ -42,6 +44,7 @@
   // With a body (the lesson card shows the pattern itself) only the summary shows here.
   const summary = $derived(item?.summary || remote?.summary || (children ? '' : lesson?.pattern ?? ''));
   const archived = $derived(!!remote?.localDeleted);
+  const words = $derived(STATE_WORDS[archived ? 'archived' : st === 'done' ? doneKind(item ? item.byHand : remote?.byHand) : st]);
   const isLocal = $derived(local ?? (!!remote && (!remote.host || remote.host === fleet.host)));
   const otherHost = $derived(!!remote && !archived && !isLocal);
   const hostUrl = $derived(remote ? remoteUrl(remote) : null);
@@ -80,7 +83,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-pick={pick} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} {oncontextmenu}>
-  <span class="st" title={ST[st].word}>{#if pick && picks.showing}<PickBox id={pick} name={titleOf(name)} />{/if}<span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{archived ? 'Archived' : ST[st].word}</span></span>
+  <span class="st">{#if pick && picks.showing}<PickBox id={pick} name={titleOf(name)} />{/if}<span class="look" use:tip={words.means}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{words.word}</span></span></span>
   <div class="name">
     <button type="button" class="title" onclick={open} disabled={item?.missing}
       title={item && !item.inWorkspace ? 'Opens in its own workspace, in a new tab' : undefined}><b>{titleOf(name)}</b></button>
@@ -103,7 +106,7 @@
       {#if hostUrl}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
       <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
     {:else if archived}
-      <button type="button" class="act" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'Hide' : 'Read or restore'}</button>
+      <button type="button" class="act" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'Hide' : 'Open its saved copy'}</button>
     {:else if remote && !remote.clientPath && !hostUrl}
       <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
     {:else if !item?.missing}

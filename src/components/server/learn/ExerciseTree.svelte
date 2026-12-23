@@ -9,6 +9,8 @@
 <script lang="ts">
   // The Exercises page as an outline of the tree the Map draws. Only open
   // branches become rows. Folding never changes the current item.
+  import { STATE_WORDS, doneKind } from '../../../lib/learn-words';
+  import { tip } from '../../../lib/tip';
   import { tick, untrack } from 'svelte';
   import { fleet, openFromHome, remoteUrl, exerciseUrl, titleOf, treeHash, STATE_LOOK } from '../../../lib/exercises-home.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
@@ -146,11 +148,11 @@
     e.preventDefault();
     e.stopPropagation();
   }
-  const stateOf = (n: GraphNode) => (n.state === 'done' ? { icon: STATE_LOOK.done.icon, word: n.byHand ? 'Marked done' : n.byHand === false ? 'Passed' : 'Done' }
-    : n.state === 'attempted' ? STATE_LOOK.progress : STATE_LOOK.new);
+  const stateOf = (n: GraphNode) => (n.state === 'done' ? { icon: STATE_LOOK.done.icon, ...STATE_WORDS[doneKind(n.byHand)] }
+    : n.state === 'attempted' ? { icon: STATE_LOOK.progress.icon, ...STATE_WORDS.progress } : { icon: STATE_LOOK.new.icon, ...STATE_WORDS.new });
 </script>
 
-<label class="empties"><input type="checkbox" bind:checked={showEmpty} /> Show empty</label>
+<label class="empties" use:tip={'Also list areas, skills and topics that have no exercises yet.'}><input type="checkbox" bind:checked={showEmpty} /> Show empty</label>
 <div class="tree" role="tree" aria-label="Exercises by map" bind:this={box}>
   {#each rows as r, i (r.more ? `more:${r.node.id}` : r.node.id)}
     {@const n = r.node}
@@ -169,17 +171,17 @@
         {#if picks.showing}<PickBox id={n.id} leaves={leaf ? undefined : () => leaves(n.id)} name={title} />{/if}
         {#if leaf}
           {@const st = stateOf(n)}
-          <i class="codicon codicon-{st.icon} st" class:done={n.state === 'done'} title={st.word}></i>
+          <i class="codicon codicon-{st.icon} st" class:done={n.state === 'done'} role="img" aria-label={st.word} use:tip={`${st.word}. ${st.means}`}></i>
         {:else}
           <svg width="14" height="14" viewBox="0 0 16 16" role="img" aria-label={kindOf(n)}><title>{kindOf(n)}</title>
             {#if SHAPE[n.kind]}<polygon points={SHAPE[n.kind]} />{:else if n.kind === 'topic'}<circle cx="8" cy="8" r="5.5" />{:else}<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />{/if}</svg>
         {/if}
         <span class="title" {title}>{title}</span>
-        {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em title="Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.">Guess</em>{/if}
+        {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em use:tip={'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.'}>Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
         {#if at?.host}<span class="dim" title={at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url ? 'on' : 'Only on'} {at.host}</span>{/if}
         {#if sum}{#if sum.total}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet</span>{/if}{/if}
-        <button type="button" class="tomap" tabindex="-1" aria-label="Show {title} on Map" title="Show on Map" onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
+        <button type="button" class="tomap" tabindex="-1" aria-label="Show {title} on Map" use:tip={'Go to this item on the Map, to see what is around it.'} onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
       </div>
     {/if}
   {/each}

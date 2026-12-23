@@ -1,10 +1,11 @@
 <script lang="ts">
   // The "more actions" button of one exercise row, with the usual menu keys.
+  import { tip } from '../../lib/tip';
   import { tick } from 'svelte';
 
   let { name, items }: {
     name: string;
-    items: { label: string; danger?: boolean; run: () => void }[];
+    items: { label: string; tip?: string; danger?: boolean; run: () => void }[];
   } = $props();
 
   let open = $state(false);
@@ -43,7 +44,7 @@
   {#if open}
     <div class="menu" role="menu" tabindex="-1" aria-label="Actions for {name}" bind:this={menu} {onkeydown}>
       {#each items as i (i.label)}
-        <button type="button" role="menuitem" tabindex="-1" class:danger={i.danger} onclick={() => { close(true); i.run(); }}>{i.label}</button>
+        <button type="button" role="menuitem" tabindex="-1" class:danger={i.danger} use:tip={i.tip} onclick={() => { close(true); i.run(); }}>{i.label}</button>
       {/each}
     </div>
   {/if}

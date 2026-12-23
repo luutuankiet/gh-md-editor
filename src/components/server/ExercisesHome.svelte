@@ -10,6 +10,8 @@
   // workspace holds it.
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
+  import { SET_MEANS, STATE_WORDS, doneKind } from '../../lib/learn-words';
+  import { tip } from '../../lib/tip';
   import { onMount, tick, untrack } from 'svelte';
   import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
@@ -64,6 +66,11 @@
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
+  const PAGE_TIPS: Partial<Record<HomePage, string>> = {
+    today: 'What to do next, and your plan for the day.', exercises: 'Every exercise, grouped the way you choose.',
+    sessions: 'Short lists of exercises you picked to do together.', progress: 'How much you have finished, and on which days.',
+    sync: 'Shares your progress between your computers.',
+  };
   const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['map', 'Map'], ['sessions', 'Focus sessions'], ['progress', 'Progress'], ['sync', 'Sync']];
   let box = $state<HTMLInputElement | null>(null);
   let topH = $state(0);
@@ -283,8 +290,9 @@
     if (home.items.some((i) => paths.has(i.dir ?? i.path))) showPicked(emptyFilter(), d);
     else emptyDay = d;
   }
-  const GROUPS = [['progress', 'In progress'], ['new', 'Not started'], ['done', 'Done'], ['missing', 'Not available']] as const;
-  const STATE = { progress: 'in progress', new: 'not started', done: 'done', missing: 'not available' } as const;
+  const GROUPS = [['progress', STATE_WORDS.progress.word], ['new', STATE_WORDS.new.word], ['done', STATE_WORDS.done.word], ['missing', STATE_WORDS.missing.word]] as const;
+  const stateWord = (i: HomeExercise) => STATE_WORDS[i.state === 'done' && !i.missing ? doneKind(i.byHand) : groupOf(i)].word;
+  const setTitle = (path: string, name: string) => home.topicMeta[path]?.title ?? titleOf(name);
   // The streak is the Today panel's (check-in saved or exercise passed), once /api/today answered.
   const prog = $derived.by(() => {
     const p = progress();
@@ -438,12 +446,12 @@
   }
   const actions = (i: HomeExercise) => [
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
-    ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${i.name} marked complete`)) }]),
-    ...(i.state === 'done' && i.byHand ? [{ label: 'Mark not complete', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${i.name} marked not complete`)) }] : []),
+    ...(i.state === 'done' ? [] : [{ label: 'Mark done without checking', tip: 'It counts as done, but not as passed.', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${titleOf(i.name)} marked done. It does not count as passed.`)) }]),
+    ...(i.state === 'done' && i.byHand ? [{ label: 'Undo marked done', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${titleOf(i.name)} is no longer marked done`)) }] : []),
     { label: 'Show on Map', run: () => { goMap({ item: i.path }); void focusPage(); } },
     { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
-    { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
+    { label: `Delete set ${setTitle(i.topicPath, i.topic)}…`, danger: true, run: () => askTopic(i) },
   ];
 
   // By host: this host's rows (Local) and every other host's, from the sync store.
@@ -494,17 +502,17 @@
 {#snippet hostView()}
   <div class="bar">
     <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
-    <select aria-label="Sort hosts list" bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
+    <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
   </div>
-  {#if fleet.error}<p class="notice">Other hosts could not be loaded: {fleet.error}</p>{/if}
+  {#if fleet.error}<p class="notice">Other hosts not reachable: {fleet.error}. Your work here is saved.</p>{/if}
   {#each hostGroups as [name, rows] (name)}
     <section data-host={name}>
-      {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `Local (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
+      {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `This host (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
       <ul>
         {#each rows as e (`${e.hostName}~${e.id}`)}
           <li>
             <ExerciseRow remote={e} local={e.local} pickable>
-              {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span> {e.topic} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
+              {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'This host' : e.hostName}</span> {titleOf(e.topic)} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
               {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
             </ExerciseRow>
           </li>
@@ -512,14 +520,14 @@
       </ul>
     </section>
   {/each}
-  {#if !hostAll.length}<p class="empty">Nothing here yet.</p>{/if}
+  {#if !hostAll.length}<p class="empty">No exercises on any host yet. Ask your coding agent for one.</p>{/if}
 {/snippet}
 
 {#snippet open(i: HomeExercise, label: string, cls: string)}
   {#if i.inWorkspace}
-    <button type="button" class={cls} aria-label="{label} {i.name}" onclick={() => openHere(i)}>{label}</button>
+    <button type="button" class={cls} aria-label="{label} {titleOf(i.name)}" onclick={() => openHere(i)}>{label}</button>
   {:else}
-    <a class="btn {cls}" href={exerciseUrl(i)} target="_blank" aria-label="{label} {i.name} in {i.projectName}, new tab" title="Opens {i.projectName} in a new tab">{label} ↗</a>
+    <a class="btn {cls}" href={exerciseUrl(i)} target="_blank" aria-label="{label} {titleOf(i.name)} in {i.projectName}, new tab" title="Opens {i.projectName} in a new tab">{label} ↗</a>
   {/if}
 {/snippet}
 
@@ -527,10 +535,10 @@
   {@const t = topicDone.get(i.topicPath)}
   <li>
     <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable>
-      {#snippet where()}{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]} · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
+      {#snippet where()}{#if withTopic}{setTitle(i.topicPath, i.topic)} <span use:tip={`${t?.[0]} of ${t?.[1]} exercises in this set are done.`}>{t?.[0]}/{t?.[1]}</span> · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
-        {#if i.missing}<button type="button" class="small" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
-        {:else}<ExerciseRowMenu name={i.name} items={actions(i)} />{/if}
+        {#if i.missing}<button type="button" class="small" aria-label="Forget {titleOf(i.name)}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${titleOf(i.name)} forgotten`))}>Forget</button>
+        {:else}<ExerciseRowMenu name={titleOf(i.name)} items={actions(i)} />{/if}
       {/snippet}
       {#if !i.missing && i.lesson}
         <LessonCard lesson={i.lesson} fallback={concept(i)} shown={i.summary ?? ''} prereq={prereqOf(i)} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />
@@ -544,7 +552,7 @@
   <div class="top" bind:offsetHeight={topH}>
   <nav aria-label="Learning pages">
     {#each PAGES as [page, label] (page)}
-      <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page || (page === 'sessions' && home.page === 'focus') ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
+      <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page || (page === 'sessions' && home.page === 'focus') ? 'page' : undefined} use:tip={PAGE_TIPS[page]} onclick={() => goPage(page)}>{label}</button>
     {/each}
   </nav>
   <ExerciseRowMenu name="exercises on this host" items={HOST_ENTRIES.map(([part, label]) => ({ label, run: () => { hostAsk.part = part; goPage('sync'); } }))} />
@@ -558,14 +566,14 @@
     {#if home.page !== 'map'}<PlaceBar view={home.page === 'exercises' ? 'list' : 'page'} {folder} />{/if}
     <header>
       <h1 tabindex="-1">{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
-      {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
+      {#if home.page !== 'search'}<button type="button" disabled={home.loading} use:tip={'Looks again for new exercises and progress, here and on your other computers.'} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
     </header>
 
     {#if home.error && (home.page === 'today' || home.page === 'exercises' || home.page === 'progress')}
       <p class="notice bad" role="alert">Could not load the list: {home.error} <button type="button" onclick={() => void loadHome(folder)}>Try again</button></p>
     {/if}
     {#if home.grader && !home.grader.ok && home.items.length && (home.page === 'today' || home.page === 'exercises')}
-      <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises complete. <button type="button" onclick={() => onOpenSettings()}>Open setting</button></p>
+      <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises done yourself. <button type="button" onclick={() => onOpenSettings()}>Open setting</button></p>
     {/if}
     {#if home.partial && home.page === 'exercises'}
       <p class="notice">The search stopped early to keep the server responsive. Open a smaller workspace to see the rest.</p>
@@ -586,7 +594,7 @@
           <button type="button" class:go={!nextExercise} onclick={() => void openStep(next)}>{nextExercise ? 'See topic on its roadmap' : 'Open topic'}</button>
           {#if !nextExercise && unstarted}<div class="muted alt">No open exercise for this topic. Or practise one you already have:</div><ExerciseRow item={unstarted} />{/if}
         {:else}
-          <p>Nothing suggested yet.</p>
+          <p>No suggestion yet. Pick a topic on the Map to start.</p>
           <button type="button" onclick={() => { goPage('map'); void focusPage(); }}>Open the Map</button>
         {/if}
       </section>
@@ -595,7 +603,7 @@
     {#if resume && (rm.today.data || rm.today.error) && resume.path !== nextExercise?.path}
       <section class="card" aria-label="Pick back up">
         <div class="muted">Pick back up</div>
-        <div><strong class="big">{titleOf(resume.name)}</strong> <span class="muted">{resume.topic}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
+        <div><strong class="big">{titleOf(resume.name)}</strong> <span class="muted">{setTitle(resume.topicPath, resume.topic)}, in {resume.projectName}, {ago(resume.lastActivity)}</span></div>
         {#if resume.summary || resume.task}<p>{resume.summary ?? concept(resume)}</p>{/if}
         {#if resume.lesson?.principle && resume.lesson.principle !== (resume.summary ?? concept(resume))}<p class="muted principle">{resume.lesson.principle}</p>{/if}
         {#if resume.lastMessage}<p class="muted">Last hint: <InlineCode text={resume.lastMessage} /></p>{/if}
@@ -608,26 +616,27 @@
     <AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />
     {:else if home.page === 'exercises'}
       {#if home.loaded && !home.error && !home.items.length && group !== 'host'}
-      <p class="empty"><strong>No exercises here yet</strong><br />Ask your agent for one while you work. It appears here when its folder exists.</p>
+      <p class="empty"><strong>No exercises yet</strong><br />Ask your coding agent for one. It appears here when it is ready.</p>
+      <AskAgent />
     {/if}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
-          <button type="button" aria-pressed={group === 'tree'} onclick={() => chooseGroup('tree')}>By map</button>
-          <button type="button" aria-pressed={group === 'topic'} onclick={() => chooseGroup('topic')}>By set</button>
-          <button type="button" aria-pressed={group === 'state'} onclick={() => chooseGroup('state')}>By state</button>
-          {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => chooseGroup('host')}>By host</button>{/if}
+          <button type="button" aria-pressed={group === 'tree'} use:tip={'Follows your Map: domain, area, skill, topic, then exercises.'} onclick={() => chooseGroup('tree')}>By map</button>
+          <button type="button" aria-pressed={group === 'topic'} use:tip={SET_MEANS} onclick={() => chooseGroup('topic')}>By set</button>
+          <button type="button" aria-pressed={group === 'state'} use:tip={'Splits the list by how far you got: in progress, not started, done.'} onclick={() => chooseGroup('state')}>By state</button>
+          {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} use:tip={'Shows the exercises on all your computers, this one and the others.'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
         {#if focus.available}<button type="button" class:picking={picks.on} aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
         {#if tools}
           {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
-            <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} onclick={() => setCardDetail('compact')}>Compact</button>
-            <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} onclick={() => setCardDetail('full')}>Full</button>
+            <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} use:tip={'Shows the main idea and tags of each exercise.'} onclick={() => setCardDetail('compact')}>Compact</button>
+            <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} use:tip={'Adds the story, what to do first, and the level.'} onclick={() => setCardDetail('full')}>Full</button>
           </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />{/if}
           {#if group !== 'host'}
-            {#if group !== 'tree'}<select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
+            {#if group !== 'tree'}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
-          <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
+          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
@@ -644,8 +653,8 @@
       {:else if group === 'topic' || group === 'tree'}
       {#if group === 'tree'}<p class="daypill" role="status">The Map could not be loaded, so exercises are listed by set. <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Retry</button></p>{/if}
       {#if topics.length > 1}
-        <div class="head"><h2>Topics ({topics.length})</h2>
-          <button type="button" class="small" disabled={filtering} title={filtering ? 'A filter opens every topic with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
+        <div class="head"><h2>Exercise sets ({topics.length}) <InfoTip label="Exercise sets" text="A set is a folder of exercises made together. Its place on the Map may have another name." /></h2>
+          <button type="button" class="small" disabled={filtering} title={filtering ? 'A filter opens every set with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
       {/if}
       {#each topics as t (t.path)}
         {@const open_ = isOpen(t)}
@@ -655,13 +664,13 @@
             {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} name={meta.title ?? titleOf(t.name)} />{/if}
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
-              <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span title="Topic finished"> 🏆</span>{/if}
+              <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span class="muted"> 🏆 Set done</span>{/if}
                 <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
             </button></h2>
-            <span class="meter" role="progressbar" aria-label="{t.name} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
-              {#each t.rows as i (i.path)}<i class={groupOf(i)} title="{i.name}: {STATE[groupOf(i)]}"></i>{/each}
+            <span class="meter" role="progressbar" aria-label="{meta.title ?? titleOf(t.name)} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
+              {#each t.rows as i (i.path)}<i class={groupOf(i)} title="{titleOf(i.name)}: {stateWord(i)}"></i>{/each}
             </span>
-            <span class="count">{t.done}/{t.total}</span>
+            <span class="count" use:tip={`${t.done} of ${t.total} exercises in this set are done.`}>{t.done}/{t.total}</span>
             {#if t.next}{@render open(t.next, groupOf(t.next) === 'progress' ? 'Continue' : t.done ? 'Next' : 'Start', '')}{/if}
           </div>
           {#if meta.about || meta.tags?.length || meta.origin}
@@ -684,6 +693,7 @@
       {#if lost.length}
         <section data-group="missing">
           <div class="head"><h2 tabindex="-1">Not available ({lost.length})</h2></div>
+          <p class="muted">Their folders are gone from this host. Forget removes only the entry in this list.</p>
           <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>
         </section>
       {/if}
@@ -715,7 +725,7 @@
       {:catch}<p class="empty" role="alert">Could not load the Map. Reload the page to try again.</p>{/await}
     {:else if home.page === 'progress'}
       {#if home.items.length || remote.total}<div class="progwrap" class:nodays={!!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>
-      {:else if home.loaded && !home.error}<p class="empty">No progress yet. It fills in after you check your first exercise.</p>{/if}
+      {:else if home.loaded && !home.error}<p class="empty">No progress yet. Check your first exercise to start.</p>{/if}
       {#if activity.data}
         <section class="activity" aria-label="Practice activity">
           <div class="head"><h2>Practice, last 12 weeks <InfoTip label="Practice" text="One square per day. The darker the square, the more checks you ran and passed that day. Click a day to list the exercises you practised on it." /></h2></div>

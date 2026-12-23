@@ -33,13 +33,16 @@ const bandWidth = (r: number, step: number) => step * Math.min(1.5, Math.max(0.7
 /** How far the icon and its band reach from the centre. Rings and names start outside it. */
 export const markReach = (r: number, step: number) => (step ? r + EDGE + GAP + bandWidth(r, step) : r);
 
-function corners(kind: string, x: number, y: number, r: number): [number, number][] {
-  const star = kind === 'principle', n = star ? 10 : kind === 'area' ? 6 : kind === 'skill' ? 4 : 3;
-  return Array.from({ length: n }, (_, i) => {
-    const a = (i * 2 * Math.PI) / n - Math.PI / 2, q = star ? (i % 2 ? r * 0.5 : r * 1.15) : kind === 'exercise' ? r * 1.2 : r * 1.1;
-    return [x + Math.cos(a) * q, y + Math.sin(a) * q];
-  });
-}
+// Corners for r = 1 around 0, worked out once: this runs for every icon in every frame.
+const ring = (n: number, reach: (i: number) => number) => Array.from({ length: n }, (_, i): [number, number] => {
+  const a = (i * 2 * Math.PI) / n - Math.PI / 2;
+  return [Math.cos(a) * reach(i), Math.sin(a) * reach(i)];
+});
+const TRIANGLE = ring(3, () => 1.2);
+const CORNERS: Record<string, [number, number][]> = {
+  principle: ring(10, (i) => (i % 2 ? 0.5 : 1.15)), area: ring(6, () => 1.1), skill: ring(4, () => 1.1), exercise: TRIANGLE,
+};
+const cornersOf = (kind: string) => CORNERS[kind] ?? TRIANGLE;
 const isBox = (kind: string) => kind === 'domain' || kind === 'unplaced';
 const isDisc = (kind: string) => kind === 'topic' || kind === 'root' || kind === 'more';
 
@@ -48,7 +51,7 @@ export function traceShape(c: CanvasRenderingContext2D, kind: string, x: number,
   c.beginPath();
   if (isBox(kind)) c.roundRect(x - r, y - r, r * 2, r * 2, r * 0.35);
   else if (isDisc(kind)) c.arc(x, y, r, 0, 7);
-  else { for (const [px, py] of corners(kind, x, y, r)) c.lineTo(px, py); c.closePath(); }
+  else { for (const p of cornersOf(kind)) c.lineTo(x + p[0] * r, y + p[1] * r); c.closePath(); }
 }
 
 // The part of the shape below `top`, as one plain path: a clip per icon would be slow.
@@ -56,7 +59,7 @@ function traceBelow(c: CanvasRenderingContext2D, kind: string, x: number, y: num
   c.beginPath();
   if (isDisc(kind)) { const a = Math.asin(Math.max(-1, Math.min(1, (top - y) / r))); c.arc(x, y, r, a, Math.PI - a); return; }
   if (isBox(kind)) { const q = Math.min(r * 0.35, y + r - top); c.roundRect(x - r, top, r * 2, y + r - top, [0, 0, q, q]); return; }
-  const p = corners(kind, x, y, r);
+  const p = cornersOf(kind).map(([px, py]): [number, number] => [x + px * r, y + py * r]);
   p.forEach((a, i) => {
     const b = p[(i + 1) % p.length];
     if (a[1] >= top) c.lineTo(a[0], a[1]);
@@ -72,6 +75,7 @@ export type MarkDrawing = {
 /** Draws band, gauge, outline, centre dot or slash, and the in-progress dot. */
 export function drawMark(c: CanvasRenderingContext2D, d: MarkDrawing) {
   const { kind, x, y, r, mark, ink, look, step = 0, alpha = 1 } = d;
+  let traced = !step;   // the path in hand is the plain outline
   if (step) {
     const grow = (px: number) => r + px / (FLAT[kind] ?? 1);
     c.globalAlpha = 1; c.fillStyle = look.bg;
@@ -89,7 +93,7 @@ export function drawMark(c: CanvasRenderingContext2D, d: MarkDrawing) {
     const part = (share: number, strength: number) => {
       if (share <= 0) return;
       const top = bottom - Math.min(high - least, Math.max(least, share * high));
-      if (share >= 1) traceShape(c, kind, x, y, r); else traceBelow(c, kind, x, y, r, top);
+      if (share < 1) { traceBelow(c, kind, x, y, r, top); traced = false; } else if (!traced) { traceShape(c, kind, x, y, r); traced = true; }
       c.globalAlpha = alpha * strength; c.fill();
       if (strength < 1 && share < 1 && r >= 7) {   // pale on the background is hard to see without an edge
         const half = isBox(kind) ? r : isDisc(kind) ? Math.sqrt(Math.max(0, r * r - (top - y) ** 2)) : 0;
@@ -101,7 +105,8 @@ export function drawMark(c: CanvasRenderingContext2D, d: MarkDrawing) {
   }
   c.globalAlpha = alpha; c.lineWidth = 1.6;
   c.setLineDash(d.guess ? [3, 2.5] : []);
-  traceShape(c, kind, x, y, r); c.stroke();
+  if (!traced) traceShape(c, kind, x, y, r);
+  c.stroke();
   c.setLineDash([]);
   if (disc) { c.beginPath(); c.arc(x, y, Math.max(1.3, r * 0.42), 0, 7); c.fill(); }
   if (mark.skipped) { c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - r * 1.25, y + r * 1.25); c.lineTo(x + r * 1.25, y - r * 1.25); c.stroke(); }

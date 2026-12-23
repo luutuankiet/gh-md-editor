@@ -698,18 +698,20 @@
   const asTag = (b: Box): Tag => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
   type SessionMark = { d: Drawn; box: Box; text: string; cleared: boolean };
   const SESSION_FONT = () => `600 10px ${theme.font}`;
-  // A count that would touch another icon or a count placed before it shrinks to the bare pennant.
+  // A count that would touch another icon, pennant or count shrinks to the bare pennant. Selected and lit
+  // branches come first and give way only to each other: theirs is the count being looked at.
   // Items off the screen take part too, so panning never changes which counts show.
   function sessionMarksOf(c: CanvasRenderingContext2D, marks: SessionMarks, seen: Drawn[]): SessionMark[] {
     const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : lit.on && lit.nodes.has(d.t.id) ? 1 : 2);
     const order = seen.filter((d) => shown.has(d.t.id) && (marks.inside.has(d.t.id) || marks.flags.has(d.t.id)))
       .sort((a, b) => rank(a) - rank(b) || a.t.level - b.t.level || (a.t.id < b.t.id ? -1 : 1));
     const counts: Box[] = [];
-    const around = seen.filter((d) => shown.has(d.t.id)).map((d) => { const r = sizeOf(d); return { id: d.t.id, x: sx(d.x) - r, y: sy(d.y) - r, w: r * 2, h: r * 2 }; });   // `icons` stops at the screen edge
+    const around = seen.filter((d) => shown.has(d.t.id)).map((d) => { const r = reachOf(d); return { id: d.t.id, x: sx(d.x) - r, y: sy(d.y) - r, w: r * 2, h: r * 2 }; });   // `icons` stops at the screen edge
+    const pennants = order.flatMap((d) => { const m = sessionMark(c, marks, d, true); return m ? [{ id: d.t.id, ...m.box }] : []; });
     return order.flatMap((d) => {
       const full = sessionMark(c, marks, d);
       if (!full?.text) return full ?? [];
-      const tight = counts.some((b) => hits(b, full.box)) || around.some((i) => i.id !== d.t.id && hits(i, full.box));
+      const tight = counts.some((b) => hits(b, full.box)) || (rank(d) === 2 && [...around, ...pennants].some((i) => i.id !== d.t.id && hits(i, full.box)));
       if (tight) return sessionMark(c, marks, d, true) ?? [];
       counts.push(full.box);
       return full;

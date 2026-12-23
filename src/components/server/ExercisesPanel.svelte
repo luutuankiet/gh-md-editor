@@ -105,8 +105,8 @@
   type MenuTarget = { path: string; name: string };
   let menu = $state<{ x: number; y: number; ex: MenuTarget; row?: FocusRow } | null>(null);
 
-  // The session on screen. It follows a change made elsewhere only when the panel
-  // is shown again, so the list never switches under the reader's hands.
+  // The session on screen: the active one, wherever it was changed. Only a session that
+  // was just finished stays without being active, until it is closed or another one starts.
   let heldId = $state<string | null>(null);
   // An exercise of another project whose new tab the browser refused.
   let blocked = $state<{ url: string; title: string } | null>(null);
@@ -125,6 +125,17 @@
     await loadRows();
   }
   $effect(() => { if (visible) untrack(() => void loadSessions()); });
+  $effect(() => {
+    const active = focus.active;
+    if (!focus.loaded) return;
+    untrack(() => {
+      if (active === heldId || (!active && session?.endedAt)) return;
+      heldId = active;
+      // Its Undo would push the session that is active now aside.
+      if (active) ended = null;
+      if (visible) void loadRows();
+    });
+  });
   $effect(() => { void heldId; blocked = null; });
   $effect(() => {
     if (!focus.shown) return;

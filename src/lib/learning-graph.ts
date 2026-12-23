@@ -43,7 +43,7 @@ export type GraphNode = {
   // Exercises only.
   set?: string; setTitle?: string;   // the folder it lives in
   state?: ExerciseState; copies?: GraphCopy[]; archived?: boolean;
-  byHand?: boolean;                  // done, but only because the owner marked it; no copy has a grader pass
+  byHand?: boolean;                  // of a done item. false: a copy has a grader pass; true: only marked by the owner; missing: no copy says
   principleText?: string;
   unknown?: string[];                // ids the lesson names that no loaded map has
 };
@@ -114,8 +114,9 @@ export type Route = {
 export type Neighbours = { nodes: { id: string; distance: number }[]; edges: string[] };
 
 // The exercises in a whole branch, each counted once under its main parents.
-// total = passed + selfDone + inProgress + not started. For an exercise: itself.
-export type RollUp = { total: number; passed: number; selfDone: number; inProgress: number; guessed: number };
+// passed + selfDone + doneUnknown = all done; add inProgress and not started for the total.
+// doneUnknown: finished, but no copy says how, as with rows of other hosts. For an exercise: itself.
+export type RollUp = { total: number; passed: number; selfDone: number; doneUnknown: number; inProgress: number; guessed: number };
 
 export type VisibleNode = {
   node: GraphNode;
@@ -127,12 +128,16 @@ export type VisibleNode = {
   match: boolean; matchesInside: number;  // folded matches this node stands for
 };
 export type VisibleEdge = {
-  id: string; from: string; to: string; kind: EdgeKind; by: By; main: boolean;
+  id: string; from: string; to: string; kind: EdgeKind; by: By;
   count: number;                     // items behind the line
   edges: string[];                   // the graph edges it stands for
 };
 export type FoldedGraph = {
-  nodes: VisibleNode[]; edges: VisibleEdge[];
+  nodes: VisibleNode[];
+  // Links beside the tree, joined between the drawn nodes that stand for their
+  // ends. Asked for by link or by drawn node, so a fold does not walk them all.
+  linesOf: (edges: Iterable<string>) => VisibleEdge[];
+  linesAt: (id: string) => VisibleEdge[];
   shownAs: (id: string) => string | null;  // any item: the drawn node that stands for it
   matchesElsewhere: string[];        // matches that are not drawn on the tree: roadmaps, principles
 };
@@ -164,6 +169,9 @@ const collator = new Intl.Collator('en', { numeric: true });
 const plain = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const byName = (a: string, b: string) => collator.compare(a, b) || plain(a, b);
 const surest = (a: By, b: By): By => (BY_RANK[a] <= BY_RANK[b] ? a : b);
+// One grader pass among the done copies proves the exercise. Copies that do not say prove nothing.
+const howDone = (done: readonly GraphExercise[]): boolean | undefined =>
+  done.some((r) => r.byHand === false) ? false : done.some((r) => r.byHand === true) ? true : undefined;
 const levelOf = (kind: GraphKind) => LEVELS.indexOf(kind as Level);  // -1: not a level
 const sureness = (c: Confidence | undefined) => (typeof c === 'number' ? c : { high: 0.9, medium: 0.6, low: 0.3 }[c ?? ''] ?? 0);
 
@@ -267,7 +275,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
       text: rows.find((r) => r.summary)?.summary ?? undefined,
       tags: union(rows, (l) => l.tags),
       state: states.reduce((a, b) => (STATE_RANK[b] > STATE_RANK[a] ? b : a)),
-      byHand: states.includes('done') && rows.every((r) => r.state !== 'done' || !!r.byHand),
+      byHand: howDone(rows.filter((r) => r.state === 'done')),
       copies: rows.map((r) => ({ host: r.host ?? null, id: r.id ?? null, path: r.path ?? r.clientPath ?? null, archived: !!r.localDeleted })),
       archived: rows.every((r) => r.localDeleted),
       principleText: rows.find((r) => r.lesson?.principle)?.lesson?.principle,
@@ -489,7 +497,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
   const rollUps = new Map<string, RollUp>();
   for (const { id, kind, state, byHand } of nodeList) {
     const mine = kind === 'exercise' ? 1 : 0, done = mine && state === 'done';
-    rollUps.set(id, { total: mine, passed: done && !byHand ? 1 : 0, selfDone: done && byHand ? 1 : 0, inProgress: mine && state === 'attempted' ? 1 : 0, guessed: 0 });
+    rollUps.set(id, { total: mine, passed: done && byHand === false ? 1 : 0, selfDone: done && byHand === true ? 1 : 0, doneUnknown: done && byHand === undefined ? 1 : 0, inProgress: mine && state === 'attempted' ? 1 : 0, guessed: 0 });
   }
   const bare = new Set<string>();   // holds, or is, an item with no exercise in it
   for (let i = nodeList.length - 1; i >= 0; i -= 1) {   // children come after their parent
@@ -498,15 +506,13 @@ export function buildLearningGraph(input: LearningGraphInput) {
     if (link && bare.has(id)) bare.add(link.to);
     if (!link) continue;
     const own = rollUps.get(id)!, up = rollUps.get(link.to)!;
-    up.total += own.total; up.passed += own.passed; up.selfDone += own.selfDone; up.inProgress += own.inProgress;
+    up.total += own.total; up.passed += own.passed; up.selfDone += own.selfDone; up.doneUnknown += own.doneUnknown; up.inProgress += own.inProgress;
     up.guessed += link.by === 'suggested' ? own.total : own.guessed;
   }
-  const NOTHING: RollUp = { total: 0, passed: 0, selfDone: 0, inProgress: 0, guessed: 0 };
+  const NOTHING: RollUp = { total: 0, passed: 0, selfDone: 0, doneUnknown: 0, inProgress: 0, guessed: 0 };
 
-  // What folding needs of the whole graph, found once: where drawing starts, and
-  // the links beside the tree. A counted link repeats its exercises' own links.
+  // Where drawing starts.
   const tops = nodeList.filter((n) => !mainOf.has(n.id) && (n.kind === 'domain' || n.kind === 'unplaced' || n.kind === 'principle'));
-  const crossEdges = edgeList.filter((e) => !e.main && e.by !== 'derived');
 
   // Main ancestors, nearest first.
   function ancestors(id: string, used?: Set<string>): string[] {
@@ -712,13 +718,13 @@ export function buildLearningGraph(input: LearningGraphInput) {
       const unfolded = closed.has(id) ? [] : opened.has(id) ? inIt : inIt.filter((kid) => levelAt(kid) <= deepest);
       const room = limit * (1 + (options.pages?.[id] ?? 0));
       const now = unfolded.length <= room ? unfolded : unfolded.filter((kid, i) => i < room || forced.has(kid));
-      const sum = rollUps.get(id)!;
+      const sum = kindOf(id) === 'exercise' ? NOTHING : rollUps.get(id)!;
       drawn.add(id);
       visible.push({
         node: nodes.get(id)!, under,
         open: inIt.length > 0 && unfolded.length === inIt.length, canOpen: inIt.length > 0,
         folded: inIt.length - unfolded.length, left: unfolded.length - now.length,
-        inside: { exercises: sum.total, done: sum.passed + sum.selfDone, guessed: sum.guessed },
+        inside: { exercises: sum.total, done: sum.passed + sum.selfDone + sum.doneUnknown, guessed: sum.guessed },
         match: matches.has(id), matchesInside: 0,
       });
       for (const kid of now) visit(kid, id);
@@ -745,26 +751,36 @@ export function buildLearningGraph(input: LearningGraphInput) {
     }
     for (const v of visible) v.matchesInside = hiddenMatches.get(v.node.id) ?? 0;
 
-    const lines = new Map<string, { edge: VisibleEdge; items: Set<string> }>();
-    for (const { node, under } of visible) {
-      const e = under && mainEdge.get(node.id);
-      if (e) lines.set(e.id, { edge: { id: e.id, from: e.from, to: e.to, kind: e.kind, by: e.by, main: true, count: 0, edges: [e.id] }, items: new Set([e.from]) });
-    }
-    for (const e of crossEdges) {
-      const from = shownAs(e.from), to = shownAs(e.to);
-      if (!from || !to || from === to) continue;
-      const exact = from === e.from && to === e.to;
-      // The tree already says this one: the other end holds the item.
-      if (e.kind !== 'needs' && ancestors(from).includes(to)) continue;
-      const id = edgeId(from, e.kind, to);
-      const line = lines.get(id) ?? lines.set(id, { edge: { id, from, to, kind: e.kind, by: 'suggested', main: false, count: 0, edges: [] }, items: new Set() }).get(id)!;
-      line.edge.by = surest(line.edge.by, !exact && e.by === 'author' ? 'derived' : e.by);
-      line.edge.edges.push(e.id);
-      line.items.add(e.from);
-    }
-    const drawnEdges = [...lines.values()].map(({ edge, items }) => ({ ...edge, count: items.size })).sort((a, b) =>
-      at(a.from) - at(b.from) || Number(b.main) - Number(a.main) || at(a.to) - at(b.to) || plain(a.kind, b.kind));
-    return { nodes: visible, edges: drawnEdges, shownAs, matchesElsewhere: sorted(elsewhere) };
+    const linesOf = (wanted: Iterable<string>): VisibleEdge[] => {
+      const lines = new Map<string, { edge: VisibleEdge; items: Set<string> }>();
+      for (const e of [...wanted].flatMap((id) => edges.get(id) ?? [])) {
+        if (e.main || e.by === 'derived') continue;   // a counted link repeats its exercises' own links
+        const from = shownAs(e.from), to = shownAs(e.to);
+        if (!from || !to || from === to) continue;
+        const exact = from === e.from && to === e.to;
+        // The tree already says this one: the other end holds the item.
+        if (e.kind !== 'needs' && ancestors(from).includes(to)) continue;
+        const id = edgeId(from, e.kind, to);
+        const line = lines.get(id) ?? lines.set(id, { edge: { id, from, to, kind: e.kind, by: 'suggested', count: 0, edges: [] }, items: new Set() }).get(id)!;
+        line.edge.by = surest(line.edge.by, !exact && e.by === 'author' ? 'derived' : e.by);
+        line.edge.edges.push(e.id);
+        line.items.add(e.from);
+      }
+      return [...lines.values()].map(({ edge, items }) => ({ ...edge, count: items.size })).sort((a, b) =>
+        at(a.from) - at(b.from) || at(a.to) - at(b.to) || plain(a.kind, b.kind));
+    };
+    const asked = new Map<string, VisibleEdge[]>();
+    const linesAt = (id: string): VisibleEdge[] => {
+      if (!drawn.has(id)) return [];
+      let lines = asked.get(id);
+      if (!lines) {
+        const held = [id, ...descendants(id)].filter((x) => shownAs(x) === id);
+        lines = linesOf(new Set(held.flatMap((x) => [...outs(x), ...ins(x)].map((e) => e.id))));
+        asked.set(id, lines);
+      }
+      return lines;
+    };
+    return { nodes: visible, linesOf, linesAt, shownAs, matchesElsewhere: sorted(elsewhere) };
   }
 
   // ---------- filtering

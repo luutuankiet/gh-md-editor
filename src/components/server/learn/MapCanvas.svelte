@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge, VisibleNode } from '../../../lib/learning-graph';
+  import type { GraphNode, LearningGraph, VisibleEdge } from '../../../lib/learning-graph';
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
@@ -99,7 +99,7 @@
       if (node.kind === 'exercise' && hiddenKinds.includes('exercise')) return false;
       if (only && !aboveOnly.has(id) && !graph.upward(id).includes(only)) return false;
       if (status === 'all') return true;
-      const sum = graph.rollUp(id), done = sum.passed + sum.selfDone;
+      const sum = graph.rollUp(id), done = sum.passed + sum.selfDone + sum.doneUnknown;
       return status === 'done' ? done > 0 : done < sum.total || graph.hasBare(id);
     };
   });
@@ -117,12 +117,12 @@
   });
   const standsFor = (id: string | null | undefined) => (id ? folded.shownAs(id) : null);
   const shown = $derived(new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind)).map((v) => [v.node.id, v])));
-  const extra = $derived(folded.edges.filter((e) => !e.main && shown.has(e.from) && shown.has(e.to)));
 
   // Which nodes and lines are lit, and the number a route puts on its steps.
   const lit = $derived.by(() => {
     const nodes = new Set<string>(), links = new Set<string>(), names = new Set<string>();
     const numbers = new Map<string, number[]>();
+    let across: VisibleEdge[] = [];   // lit links beside the tree
     const add = (id: string) => { const at = standsFor(id); if (at) nodes.add(at); return at; };
     const addPath = (id: string | null) => {
       for (const s of id ? graph.pathUp(id).steps : []) { nodes.add(s.id); links.add(s.id); }
@@ -130,7 +130,9 @@
     if (light.kind === 'lineage') {
       const line = graph.lineage(light.id);
       line.all.forEach(add);
-      for (const e of folded.edges) if (e.edges.some((x) => line.edges.has(x))) links.add(e.main ? e.from : e.id);
+      for (const id of line.edges) { const e = graph.edge(id); if (e?.main && standsFor(e.from) === e.from) links.add(e.from); }
+      across = folded.linesOf(line.edges).filter((e) => shown.has(e.from) && shown.has(e.to));
+      for (const e of across) links.add(e.id);
       for (const id of [light.id, ...line.above]) { const at = standsFor(id); if (at) names.add(at); }
     } else if (light.kind === 'route') {
       for (const step of graph.route(light.roadmap)?.steps ?? []) {
@@ -143,7 +145,7 @@
       const at = standsFor(light.current);
       if (at) { names.add(at); addPath(at); }
     }
-    return { on: light.kind !== 'none', nodes, links, names, numbers };
+    return { on: light.kind !== 'none', nodes, links, names, numbers, across };
   });
   const marked = $derived({ selected: standsFor(selected), here: standsFor(here), hovered: standsFor(hovered) });
   const spoken = $derived.by(() => {
@@ -169,7 +171,7 @@
     untrack(() => { if (withPrinciples !== null && withPrinciples !== on && width) framePrinciples(on); withPrinciples = on; });
   });
   $effect(() => {
-    void [marked, set, extra];
+    void [marked, set];
     redraw();
   });
 
@@ -348,9 +350,9 @@
       }
     }
     // Other links cross the whole picture, so they show only for what is lit or pointed at.
-    for (const e of extra) {
+    const beside = pointed ? folded.linesAt(pointed).filter((e) => !lit.links.has(e.id) && shown.has(e.from) && shown.has(e.to)) : [];
+    for (const e of [...beside, ...lit.across]) {
       const isLit = lit.links.has(e.id);
-      if (!isLit && e.from !== pointed && e.to !== pointed) continue;
       const a = drawn.get(e.from)!, b = drawn.get(e.to)!;
       cross(c, e, a, b, isLit ? hot : theme.dim, isLit ? 0.8 : 0.55, thick);
     }

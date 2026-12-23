@@ -174,7 +174,8 @@
     void readHash().then(async (named) => {
       if (!named && here) await show(here);
       // Back from "Show as a list": the same search is lit again, over the view it would give back.
-      const words = wordsForMap();
+      while (canvas && !canvas.measured()) await new Promise(requestAnimationFrame);
+      const words = canvas ? wordsForMap() : '';
       if (words) typeInMap(words);
     });
   });

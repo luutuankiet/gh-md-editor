@@ -915,6 +915,7 @@
     return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: sizeOf(d) } : null;
   }
   /** The view now, and back to one kept earlier. In window coordinates: the canvas may have moved in between. */
+  export const measured = () => width > 0;   // before that there is no view to keep
   export function view(): View { const v = glide?.to ?? cam; return { k: v.k, x: v.x + left, y: v.y + top }; }
   export function returnTo(to: View) { before = framing = null; glideTo({ k: to.k, x: to.x - left, y: to.y - top }); }
   /** Out to the whole field; asked again, back to exactly where the reader was. */

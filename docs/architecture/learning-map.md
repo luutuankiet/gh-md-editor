@@ -248,6 +248,10 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
   `aria-current=location`, so a check that takes the first match measures the path.
 - An exercise's id is `ex:<topic>/<name>`. For a row from another host the name is the one
   that host sent.
+- One page load reads the exercises once. The page sends the same new `load` id with the list and
+  with each roadmap (`currentLoad`), and the server shares that read (`keepLoad` in
+  `server/exercises.mjs`, `loadItems` in `server/progress-sync.mjs`). No id, or an unknown one,
+  reads again. A folder open outside the served one adds rows to the list, never to a roadmap.
 - `src/lib/place-moves.svelte.ts` holds the three moves (list, Map, exercise) that the bar's
   buttons and the keys `Alt+L`, `Alt+M` and `Alt+O` share. The keys are in
   `keybindings.svelte.ts`; on macOS `textFieldFocus` leaves them to a text field or an editor.

@@ -9,6 +9,8 @@ The Exercises page can now show your exercises in the same order as the Map, and
 
 ## Changed
 
+- **The Exercises page now opens grouped `By map`.** To go back to the old grouping, press `By set`. The browser remembers the grouping you press and opens the page with it next time.
+- With many exercises, the server answers the exercise list and the roadmaps sooner, because it reads the exercises once for both.
 - Pressing a step of the path keeps you in the view you are in. On the Exercises page it moves the list; on the Map it moves the Map.
 - `Back` from an exercise returns to its row, at the same scroll place.
 

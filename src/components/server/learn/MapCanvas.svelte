@@ -59,7 +59,9 @@
   let drawn = new Map<string, Drawn>();
   let theme: Theme;
   let tags: Tag[] = [];
+  let icons: (Box & { id: string })[] = [];
   let badges: { id: string; open: boolean; box: Box }[] = [];
+  let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
   let localHover: string | null = null;
   let frame = 0;
   let glide: { from: typeof cam; to: typeof cam; at: number } | null = null;
@@ -349,10 +351,12 @@
     shape(c, 'root', sx(0), sy(0), SIZE.root);
     c.fill();
     badges = [];
-    const blocked: Box[] = [];
+    icons = [];
+    const blocked: Box[] = held ? [{ x: held.x - 16, y: held.y - 8, w: 32, h: 16 }] : [];
     for (const d of seen) {
       const id = d.t.id, r = sizeOf(d), x = sx(d.x), y = sy(d.y), v = shown.get(id);
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
+      if (v) icons.push({ id, x: x - r, y: y - r, w: r * 2, h: r * 2 });
       const glow = lit.on && lit.nodes.has(id);
       const ink = glow && (lit.names.has(id) || lit.links.has(id)) ? hot : hueOf(d);
       const hollow = d.g.suggested || d.t.kind === 'unplaced' || (d.t.kind === 'exercise' && d.g.state !== 'done');
@@ -526,7 +530,8 @@
     const spots = [[Math.cos(d.t.angle), Math.sin(d.t.angle)], [0.75, -0.75], [-0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]];
     if (d.t.level <= 2 || set.hold < 0.6) spots.shift();
     const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
-    const b = boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s))) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
+    const onIcon = (s: Box) => icons.some((i) => i.id !== d.t.id && hits(i, s));
+    const b = held?.id === d.t.id ? { x: held.x - mark.w / 2, y: held.y - 7, w: mark.w, h: 14 } : boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s)) && !onIcon(s)) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
     if (!b) return;
     c.globalAlpha = Math.max(d.a, 0.35);
     c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7);
@@ -540,7 +545,7 @@
   // ---------- pointer
 
   const at = (e: MouseEvent) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  const badgeAt = (p: { x: number; y: number }) => badges.slice().reverse().find(({ box: b }) => p.x >= b.x - 3 && p.x <= b.x + b.w + 3 && p.y >= b.y - 3 && p.y <= b.y + b.h + 3);
+  const badgeAt = (p: { x: number; y: number }) => (icons.some((i) => p.x > i.x && p.x < i.x + i.w && p.y > i.y && p.y < i.y + i.h) ? undefined : badges.slice().reverse().find(({ box: b }) => p.x >= b.x - 3 && p.x <= b.x + b.w + 3 && p.y >= b.y - 3 && p.y <= b.y + b.h + 3));
   function nodeAt(p: { x: number; y: number }): string | null {
     let best: string | null = null, near = Infinity;
     for (const id of shown.keys()) {
@@ -567,6 +572,7 @@
     if (e.button === 1) e.preventDefault();
     const id = e.button === 0 ? nodeAt(p) : null, d = id ? drawn.get(id)! : null;
     glide = null;
+    held = null;
     press = { id, pointer: e.pointerId, ...p, camX: cam.x, camY: cam.y, dx: d ? sx(d.x) - p.x : 0, dy: d ? sy(d.y) - p.y : 0, moved: false, pins: $state.snapshot(pins) as Record<string, Pin>, sim: null };
     canvas.setPointerCapture(e.pointerId);
   }
@@ -575,6 +581,9 @@
     if (!press) {
       const mark = badgeAt(p), id = mark?.id ?? nodeAt(p);
       cursor = id ? 'pointer' : 'grab';
+      const was = held;
+      held = !mark ? null : held?.id === mark.id ? held : { id: mark.id, x: mark.box.x + mark.box.w / 2, y: mark.box.y + 7 };
+      if (held !== was) redraw();
       return hover(id);
     }
     if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
@@ -634,6 +643,7 @@
   function zoomAt(x: number, y: number, by: number) {
     const k = Math.min(4, Math.max(0.15, cam.k * by)), f = k / cam.k;
     glide = null;
+    held = null;
     before = null;
     cam = { k, x: x - (x - cam.x) * f, y: y - (y - cam.y) * f };
     redraw();
@@ -706,6 +716,7 @@
   // ---------- the view
 
   function glideTo(to: typeof cam) {
+    held = null;
     if (calm) { cam = to; glide = null; } else glide = { from: { ...cam }, to, at: performance.now() };
     redraw();
   }
@@ -741,6 +752,7 @@
   function measure() {
     const r = box.getBoundingClientRect(), first = !width, ratio = window.devicePixelRatio || 1;
     if (!r.width || !r.height) return;
+    held = null;
     // Keep every node where it is on the screen, even when the left edge is what moved.
     if (!first) { cam = { ...cam, x: cam.x + left - r.left, y: cam.y + top - r.top }; glide = null; }
     ({ width, height, left, top } = r);
@@ -798,7 +810,7 @@
     bind:this={canvas} tabindex="0" role="application" style:cursor
     aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details."
     onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
-    onpointerleave={() => { if (!press) hover(null); }}
+    onpointerleave={() => { if (!press) { held = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys}
   ></canvas>
   <span class="spoken" aria-live="polite">{spoken}</span>

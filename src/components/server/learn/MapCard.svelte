@@ -5,12 +5,14 @@
   // is the one control that opens something. Esc closes it and gives focus back.
   import { onMount, tick, untrack } from 'svelte';
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
+  import type { Practice } from '../../../lib/map-practice';
   import InlineCode from './InlineCode.svelte';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, practised = null, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
+    practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
     onselect: (id: string) => void; onopen: (id: string) => void; onclose: () => void;
     returnTo?: () => HTMLElement | SVGElement | null;  // who gets focus on close; default: whoever had it before
   } = $props();
@@ -66,6 +68,11 @@
     else if (!route) walk(id);
     const all = [...seen].map((x) => graph.node(x)).filter((n) => n?.kind === 'exercise');
     return { all: all.length, done: all.filter((n) => n?.state === 'done').length };
+  });
+  const tried = $derived.by(() => {
+    if (!practised || (node?.kind !== 'skill' && node?.kind !== 'topic')) return '';
+    const p = practised.get(id);
+    return p ? `Practice in the last 12 weeks: ${p.tries} ${p.tries === 1 ? 'try' : 'tries'}, ${p.passes} passed.` : 'No practice in the last 12 weeks.';
   });
   const summary = $derived(node?.text?.trim() || node?.principleText?.trim() || '');
   const copies = $derived(node?.copies ?? []);
@@ -188,6 +195,7 @@
     </header>
 
     <div class="body">
+      {#if tried}<p class="dim">{tried}</p>{/if}
       {#if summary}<p class="summary"><InlineCode text={summary} /></p>{:else}<p class="dim">No summary yet.</p>{/if}
       {#if node.suggested}<p class="why">This {KIND[node.kind].toLowerCase()} is only a suggestion. You have not added it yourself.</p>{/if}
       {#if guesses.length}

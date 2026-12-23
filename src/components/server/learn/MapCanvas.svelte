@@ -12,11 +12,15 @@
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
+  import { PRACTICE_INK, type Practice } from '../../../lib/map-practice';
+  import MapPracticeLegend from './MapPracticeLegend.svelte';
+
   type Props = {
     graph: LearningGraph;
     opened?: Iterable<string>; closed?: Iterable<string>;
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
+    practice?: Map<string, Practice> | null;  // set: skills and topics are filled by practice, the rest is neutral
     selected?: string | null; hovered?: string | null;
     onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
@@ -30,7 +34,7 @@
   let {
     graph, opened = [], closed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    settings = {}, pins = {}, selected = null, hovered = null, here = null,
+    settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -53,6 +57,7 @@
   let box: HTMLDivElement;
   let canvas: HTMLCanvasElement;
   let cursor = $state('grab');
+  let dark = $state(true);
   let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
   let before: typeof cam | null = null; // the view to come back to
   let width = 0, height = 0, left = 0, top = 0;
@@ -62,6 +67,10 @@
   let drawn = new Map<string, Drawn>();
   let theme: Theme;
   let tags: Tag[] = [];
+  // The name the pointer came in on, and where. While the pointer is on it, the name is
+  // written there, not at the spot it would get otherwise: it must not dodge a click.
+  let grip: { tag: Tag; px: number; py: number; k: number; x: number; y: number } | null = null;
+  const gripped = () => (grip && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y ? grip : null);
   let icons: (Box & { id: string })[] = [];
   let badges: { id: string; open: boolean; box: Box }[] = [];
   let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
@@ -261,6 +270,8 @@
     if (again) redraw();
   }
 
+  $effect(() => { void practice; redraw(); });
+
   // ---------- drawing
 
   const hueOf = (d: Drawn) => (d.t.hue < 0 ? theme.dim : HUES[theme.dark ? 'dark' : 'light'][d.t.hue % 6]);
@@ -366,7 +377,9 @@
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
       if (v) icons.push({ id, x: x - r, y: y - r, w: r * 2, h: r * 2 });
       const glow = lit.on && lit.nodes.has(id);
-      const ink = glow && (lit.names.has(id) || lit.links.has(id)) ? hot : hueOf(d);
+      const onPath = glow && (lit.names.has(id) || lit.links.has(id));
+      const ink = onPath ? hot : practice ? theme.dim : hueOf(d);
+      const step = onPath ? 0 : practice?.get(id)?.step ?? 0;
       const hollow = d.g.suggested || d.t.kind === 'unplaced' || (d.t.kind === 'exercise' && d.g.state !== 'done');
       c.globalAlpha = 1;
       shape(c, d.t.kind, x, y, r);
@@ -376,7 +389,8 @@
       c.lineWidth = 1.6;
       c.strokeStyle = c.fillStyle = ink;
       c.setLineDash(d.g.suggested || d.t.kind === 'unplaced' ? [3, 2.5] : []);
-      if (!hollow) c.fill();
+      if (step) { c.fillStyle = PRACTICE_INK[theme.dark ? 'dark' : 'light'][step - 1]; c.fill(); }
+      else if (!hollow) { if (practice && !onPath) c.fillStyle = theme.line; c.fill(); }
       else if (d.g.state === 'attempted') { c.globalAlpha = d.a * 0.4; c.fill(); c.globalAlpha = d.a; }
       c.stroke();
       c.setLineDash([]);
@@ -462,6 +476,14 @@
     }
   }
 
+  // A level name in the place of the one the pointer is on, moved only as far as keeps it under the pointer.
+  function underPointer({ tag, px, py }: NonNullable<typeof grip>, w: number, h: number): Box {
+    const inset = tag.angle ? 5 : 0;
+    const keep = (middle: number, pointer: number, size: number, most: number) =>
+      Math.max(2, Math.min(most - size - 2, Math.max(pointer - size + inset, Math.min(pointer - inset, middle - size / 2))));
+    return { x: keep(tag.cx, px, w, width), y: keep(tag.cy, py, h, height), w, h };
+  }
+
   function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
@@ -471,7 +493,8 @@
     const isStep = (id: string) => onRoute && lit.numbers.has(id) && id !== marked.here && drawn.get(id)!.t.level > 3;
     const above = onRoute ? [...lit.nodes].filter((id) => (drawn.get(id)?.t.level ?? 9) <= 3) : [];
     const must = new Set([marked.selected, current, pointed, marked.here, ...lit.names, ...above].filter((id): id is string => !!id && shown.has(id) && !isStep(id)));
-    const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
+    const grabbed = gripped();
+    const rank = (d: Drawn) => (d.t.id === grabbed?.tag.id ? -1 : d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
     const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
@@ -494,7 +517,7 @@
       const options = d.t.level <= 2 ? [under, over, ...outward] : Math.abs(Math.cos(d.t.angle)) < 0.25 ? [Math.sin(d.t.angle) > 0 ? under : over, ...outward] : [...outward, under, over];
       const fits = (b: Box, edge: boolean) => (!edge || (b.x >= 2 && b.y >= 2 && b.x + b.w <= width - 2 && b.y + b.h <= height - 2)) && !taken.some((t) => hits(t, b));
       const free = (b: Box) => !blocked.some((t) => hits(t, b));
-      let spot = options.find((b) => fits(b, true) && free(b));
+      let spot = grabbed?.tag.id === id ? underPointer(grabbed, w, h) : options.find((b) => fits(b, true) && free(b));
       let pull = false;
       if (!spot && need) {
         for (let n = 1; n <= 9 && !spot; n++) {
@@ -630,11 +653,16 @@
       const d = drawn.get(id)!, far = Math.hypot(sx(d.x) - p.x, sy(d.y) - p.y);
       if (far < Math.max(sizeOf(d) + 4, 9) && far < near) { best = id; near = far; }
     }
-    if (best) return best;
-    return tags.slice().reverse().find((t) => {
+    if (best) { grip = null; return best; }
+    const over = (t: Tag) => {
       const dx = p.x - t.cx, dy = p.y - t.cy, cos = Math.cos(t.angle), sin = Math.sin(t.angle);
       return Math.abs(dx * cos + dy * sin) <= t.hw && Math.abs(dy * cos - dx * sin) <= t.hh;
-    })?.id ?? null;
+    };
+    const kept = gripped();
+    if (kept && shown.has(kept.tag.id) && over(kept.tag)) return kept.tag.id;
+    const tag = tags.slice().reverse().find(over);
+    grip = tag ? { tag, px: p.x, py: p.y, ...cam } : null;
+    return tag?.id ?? null;
   }
   function hover(id: string | null) {
     if (id === localHover) return;
@@ -666,6 +694,7 @@
     }
     if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
     press.moved = true;
+    grip = null;   // a dragged item takes its name along
     cursor = 'grabbing';
     before = null;
     const d = press.id ? drawn.get(press.id)! : null;
@@ -918,7 +947,7 @@
     probe.fillStyle = bg;
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
-    const dark = r * 0.3 + g * 0.6 + b * 0.1 < 128;
+    dark = r * 0.3 + g * 0.6 + b * 0.1 < 128;
     theme = {
       bg, dark, font: css.fontFamily, fg: get('--fg', dark ? '#d0d0d0' : '#1f2328'), dim: get('--dim', dark ? '#a0a0a0' : '#59636e'),
       line: dark ? '#565c66' : '#b4bac3', accent: get('--accent', dark ? '#58a6ff' : '#0969da'), warm: get('--warm', dark ? '#e58520' : '#b35900'),
@@ -951,7 +980,7 @@
     bind:this={canvas} tabindex="0" role="application" style:cursor
     aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details."
     onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
-    onpointerleave={() => { if (!press) { held = null; hover(null); } }}
+    onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys}
   ></canvas>
   {#if away && onhere}
@@ -959,6 +988,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
+  {#if practice}<MapPracticeLegend {dark} any={practice.size > 0} />{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

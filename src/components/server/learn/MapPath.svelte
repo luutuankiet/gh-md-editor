@@ -34,7 +34,8 @@
 </nav>
 
 <style>
-  .path { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
+  /* One height with or without steps, so the canvas below never moves. */
+  .path { display: flex; align-items: center; flex: none; height: 24px; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
   ol { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 2px; list-style: none; }
   li { display: flex; align-items: center; flex: 0 1 auto; min-width: 44px; margin: 0; }
   li.last { flex-shrink: 0.05; min-width: 0; }   /* the item itself is cut last */

@@ -73,7 +73,7 @@
   });
 
   const wordOf = (r: FocusRow) => ({
-    passed: 'Passed', 'self-marked': 'Self-marked', unconfirmed: `Done on ${r.doneOn || 'another host'}`, progress: 'In progress', new: 'Not started',
+    passed: 'Passed', 'self-marked': 'Marked done', unconfirmed: `Done on ${r.doneOn || 'another host'}`, progress: 'In progress', new: 'Not started',
     archived: 'Archived', missing: 'Not found on any host', unknown: 'Looking on other hosts...',
   })[r.state];
   async function copyLink() {
@@ -138,7 +138,7 @@
     {#if refused}<LinkField link={refused} />{/if}
     {#if count.total}
       <div class="fbar" aria-hidden="true"><i style="width: {(count.passed / count.total) * 100}%"></i><b style="width: {(count.selfMarked / count.total) * 100}%"></b></div>
-      <div>{count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} self-marked` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on ${doneHosts.join(', ') || 'another host'}` : ''}</div>
+      <div>{count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} marked done` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on ${doneHosts.join(', ') || 'another host'}` : ''}</div>
     {/if}
     {#if fleet.enabled && fleet.error}<small>Other hosts not reachable.{fleet.settings?.lastPush?.at ? ` Last synced ${ago(fleet.settings.lastPush.at)}.` : ''}</small>{/if}
   </div>
@@ -163,7 +163,7 @@
       {#if count.total === 0 || count.left === 0}
         <div class="fline">
           <span class="fgrow">{count.total === 0 ? (session.items.length ? 'Nothing left in this session.' : 'No exercises yet. An agent can build one.')
-            : count.selfMarked || count.unconfirmed ? `All cleared: ${[`${count.passed} passed`, count.selfMarked && `${count.selfMarked} self-marked`, count.unconfirmed && `${count.unconfirmed} done on another host`].filter(Boolean).join(', ')}`
+            : count.selfMarked || count.unconfirmed ? `All cleared: ${[`${count.passed} passed`, count.selfMarked && `${count.selfMarked} marked done`, count.unconfirmed && `${count.unconfirmed} done on another host`].filter(Boolean).join(', ')}`
             : `All ${count.total} passed`}</span>
           <button type="button" class="fb go" onclick={() => onFinish(0)}>Finish session</button>
         </div>

@@ -67,8 +67,7 @@
   {#if blocked?.id === id}<p role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></p>{/if}
   {#if focus.saveError}<p role="alert">Not saved yet: {focus.saveError}</p>{/if}
 
-  <h2>Notes</h2>
-  {#key id}<FocusNotes {session} />{/key}
+  <div class="notebox">{#key id}<FocusNotes {session} />{/key}</div>
 
   <h2>Exercises</h2>
   {#if !home.loaded && !home.error}<p class="dim">Loading...</p>
@@ -109,6 +108,15 @@
   button:disabled { opacity: 0.6; cursor: default; }
   .main { background: #a85500; border-color: #a85500; color: #fff; }
   h2 { font-size: 15px; margin: 24px 0 8px; }
+  /* FocusNotes takes its look from the left panel, which is not around it here. */
+  .notebox { max-width: 640px; margin-top: 24px; }
+  .notebox :global(.fsec) { display: flex; flex-direction: column; gap: 8px; max-height: none; }
+  .notebox :global(.fline) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .notebox :global(.fgrow) { flex: 1 1 100px; min-width: 0; }
+  .notebox :global(.ftext) { box-sizing: border-box; width: 100%; padding: 8px; color: inherit; background: var(--ctl); border: 1px solid #757a80; border-radius: 4px; font: inherit; }
+  .notebox :global(.fb) { font: inherit; padding: 4px 12px; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer; }
+  .notebox :global(.fb.go) { background: #a85500; border-color: #a85500; color: #fff; }
+  .notebox :global(.ffold) { align-self: flex-start; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   .open { padding: 0; border: 0; background: none; text-align: left; }

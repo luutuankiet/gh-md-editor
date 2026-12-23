@@ -73,7 +73,7 @@
     onStart(s, title.trim() || titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
   }
   const word = (e: PanelExercise) => (e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'In progress' : e.state === 'new' ? 'Not started'
-    : ({ true: 'Self-marked', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
+    : ({ true: 'Marked done', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
 </script>
 
 {#snippet list(rows: PanelExercise[])}

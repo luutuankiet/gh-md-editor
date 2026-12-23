@@ -38,6 +38,7 @@
   let all = $state(readAll());
   let toggled = $state<Record<string, boolean>>({});
   let asking = $state<string | null>(null);
+  let title = $state('');
   let root: HTMLElement;
 
   const titleOfSet = (s: PanelSet) => home.topicMeta[s.path]?.title ?? titleOf(s.name);
@@ -63,12 +64,13 @@
   });
 
   const byName = (a: PanelExercise, b: PanelExercise) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const pickAll = (el: HTMLInputElement) => { el.focus(); el.select(); };
   function start(s: PanelSet, how: 'ask' | 'first' | 'all') {
     const rows = [...s.exercises].sort(byName);
     const left = rows.filter((e) => e.state !== 'done');
-    if (how === 'ask' && left.length > LARGE) { asking = s.path; return; }
+    if (how === 'ask') { asking = s.path; title = titleOfSet(s); return; }
     asking = null;
-    onStart(s, titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
+    onStart(s, title.trim() || titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
   }
   const word = (e: PanelExercise) => (e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'In progress' : e.state === 'new' ? 'Not started'
     : ({ true: 'Self-marked', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
@@ -95,7 +97,8 @@
     {#if focus.loaded && focus.available}
       {#if asking === s.path}
         <div>{left} left in {titleOfSet(s)}</div>
-        <div class="fline"><button type="button" class="fb go" onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" onclick={() => start(s, 'all')}>Queue all {left}</button></div>
+        <label>Session name <input class="ftext" maxlength="300" bind:value={title} use:pickAll onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); asking = null; } }} /></label>
+        <div class="fline">{#if left > LARGE}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" disabled={offline} onclick={() => start(s, 'all')}>Queue all {left}</button>{:else}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'all')}>Start</button>{/if}<button type="button" class="fb" onclick={() => (asking = null)}>Cancel</button></div>
       {:else if going}
         <div><button type="button" class="fb go" disabled={offline} onclick={() => onResume(going.id)}>Resume focus session ({countOf(rowsOf(going)).left} left)</button></div>
       {:else if left}

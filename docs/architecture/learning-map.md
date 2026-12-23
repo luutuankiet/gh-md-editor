@@ -131,7 +131,9 @@ without a session, and then nothing is worked out or drawn. `sessionMarksOf` in
 branches come first, then lit ones, then the rest by level; the rest give way to any icon,
 flag or count they would touch, while a selected or lit one gives way only to a count
 placed before it. Items off the screen take part, so panning never changes which counts
-show. A mark never moves from the top left of its icon; names and fold marks move instead.
+show. A mark never moves from the top left of its icon. Fold marks are placed first, as if
+there were no session: a count that touches one shrinks to the flag, and a flag that still
+touches one is left out. Names that touch a session mark move out, lose their count or go.
 
 ## Saved data
 

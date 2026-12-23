@@ -606,8 +606,9 @@
       const write = (how: 'strokeText' | 'fillText') => {
         if (!count) { c[how](name, 0, 0); return; }
         c.textAlign = 'left';
-        c.font = font; c[how](name, -w / 2, 0);
+        c[how](name, -w / 2, 0);   // setting a font is slow, so only the count changes it
         c.font = strong; c[how](count, nameW - w / 2, 0);
+        if (how === 'strokeText') c.font = font;
       };
       if (!moving) write('strokeText');
       c.globalAlpha = d.a < 0.99 ? d.a * 1.7 > 1 ? 1 : d.a * 1.7 : 1;

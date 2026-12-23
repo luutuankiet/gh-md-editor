@@ -37,6 +37,7 @@
   $effect(() => { void node?.id; void texts?.plan; toast = ''; });
 
   async function copy(k: Kind) {
+    preview = k;   // a refused copy sends the reader to the preview
     failed = !(await toClipboard(textOf(k)));
     toast = !failed
       ? `${k === 'practice' ? 'Practice' : 'Planning'} prompt copied. Paste it into Claude Code.`

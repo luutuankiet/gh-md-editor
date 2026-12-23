@@ -1,9 +1,9 @@
 <script lang="ts">
   // "Working on": the active focus session, its current exercise and one click back
   // to it. The same line in every view. Looking around never changes it.
-  import { countOf, focus, loadFocus, nextOf, rowsOf, urlOfRow } from '../../../lib/focus.svelte';
+  import { countOf, focus, loadFocus, rowsOf, urlOfRow, wayBack } from '../../../lib/focus.svelte';
   import { openFromHome } from '../../../lib/exercises-home.svelte';
-  import { place, sameFolder, setWork } from '../../../lib/learn-place.svelte';
+  import { place, sameFolder } from '../../../lib/learn-place.svelte';
   import ActionIcon from './ActionIcon.svelte';
 
   let { on = true, inExercise = false, narrow = false }: { on?: boolean; inExercise?: boolean; narrow?: boolean } = $props();
@@ -13,10 +13,7 @@
   const rows = $derived(session ? rowsOf(session) : []);
   const left = $derived(countOf(rows).left);
   const lastOpen = $derived(place.last ? rows.find((r) => r.here && (sameFolder(r.here.path, place.last!) || r.here.dir === place.last)) : undefined);
-  // An exercise outside the session does not move it.
-  $effect(() => { if (lastOpen) setWork(lastOpen.id); });
-  const worked = $derived(lastOpen ?? rows.find((r) => r.id === place.work));
-  const current = $derived(worked && (worked.state === 'progress' || worked.state === 'new') ? worked : rows.find((r) => r.id === nextOf(rows)));
+  const current = $derived(session ? rows.find((r) => r.id === wayBack(session.id, rows)) : undefined);
   const isOpen = $derived(inExercise && !!current && lastOpen?.id === current.id);
   // A session made from one exercise has its name: it is said once.
   const sameName = $derived(!!current && !!session && current.title.trim() === session.title.trim());

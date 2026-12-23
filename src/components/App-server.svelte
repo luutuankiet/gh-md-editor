@@ -1136,6 +1136,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
   import { toastState, info as toastInfo } from '../lib/toasts.svelte';
+  import { focus, openedInSession } from '../lib/focus.svelte';
   import { place, setOpenExercise } from '../lib/learn-place.svelte';
   import { goMap, revealItem } from '../lib/reveal-item.svelte';
   import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
@@ -2429,6 +2430,11 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let tabsBack = $state(false);
   void sessionReady.then(() => { tabsBack = true; });
   let frontWas: 'home' | 'exercise' | null = null;
+  // Follows the exercise in front and the active session, not its queue: adding to the queue opens nothing.
+  $effect(() => {
+    const dir = activeExerciseDir;
+    if (tabsBack && dir && focus.active) untrack(() => openedInSession(dir));
+  });
   $effect(() => {
     const dir = activeExerciseDir, isHome = activeTab?.kind === 'exercises';
     if (!tabsBack || !teach.settings['exercises.enabled']) return;

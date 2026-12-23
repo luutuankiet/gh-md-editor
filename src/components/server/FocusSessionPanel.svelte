@@ -2,7 +2,8 @@
   // The left panel while a focus session is shown: its queue only, what comes
   // next, and leaving or finishing it. Opening is always the reader's click.
   import { tick, untrack } from 'svelte';
-  import { canBeNext, countOf, focus, isCleared, nextOf, renameFocus, rowsOf, setFocusItems, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
+  import { canBeNext, countOf, focus, isCleared, nextOf, renameFocus, rowsOf, setFocusItems, wayBack, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
+  import { place } from '../../lib/learn-place.svelte';
   import { ago, fleet, home } from '../../lib/exercises-home.svelte';
   import { toClipboard } from '../../lib/clipboard';
   import { copyFocusLink } from '../../lib/learn-link';
@@ -33,8 +34,10 @@
   const folded = $derived(cleared.filter((r) => r.id !== openId));
   const queue = $derived(rows.filter((r) => !isCleared(r) || r.id === openId));
   const openRow = $derived(rows.find((r) => r.id === openId) ?? null);
-  const currentId = $derived(openRow?.id ?? nextOf(rows));
-  const next = $derived(rows.find((r) => r.id === nextOf(rows, openRow?.id)) ?? null);
+  // An exercise that was already open when it was queued is not where the reader is in this session.
+  const at = $derived(openRow && openRow.id === place.work[session.id] ? openRow.id : null);
+  const currentId = $derived(at ?? wayBack(session.id, rows));
+  const next = $derived(rows.find((r) => r.id === (at ? nextOf(rows, at) : currentId)) ?? null);
   const nextHost = $derived(next && !next.here ? next.away.find((a) => a.url)?.host : null);
   const skipped = $derived(queue.filter((r) => r.away.length > 0 && !r.here && !canBeNext(r)));
   const doneHosts = $derived([...new Set(cleared.flatMap((r) => (r.state === 'unconfirmed' && r.doneOn ? [r.doneOn] : [])))]);

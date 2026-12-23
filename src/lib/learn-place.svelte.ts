@@ -7,13 +7,13 @@ import { fleet, home } from './exercises-home.svelte';
 import type { GraphNode, LearningGraph } from './learning-graph';
 
 const KEY = 'gmd.learn.place';
-// `work`: the exercise of a focus session that was open last, as `ex:<set>/<name>`.
-type Kept = { at: string | null; last: string | null; work: string | null };
+// `work`: for each focus session, the exercise of it the reader opened last, as `ex:<set>/<name>`.
+type Kept = { at: string | null; last: string | null; work: Record<string, string> };
 function stored(): Kept {
   try {
     const { at, last, work } = JSON.parse(sessionStorage.getItem(KEY) ?? '{}');
-    return { at: typeof at === 'string' ? at : null, last: typeof last === 'string' ? last : null, work: typeof work === 'string' ? work : null };
-  } catch { return { at: null, last: null, work: null }; }
+    return { at: typeof at === 'string' ? at : null, last: typeof last === 'string' ? last : null, work: work && typeof work === 'object' ? work : {} };
+  } catch { return { at: null, last: null, work: {} }; }
 }
 // `last`: the folder of the exercise that was open last in this window.
 export const place = $state<Kept>(stored());
@@ -25,9 +25,10 @@ export function setPlace(at: string) {
   place.at = at;
   keep();
 }
-export function setWork(id: string) {
-  if (place.work === id) return;
-  place.work = id;
+/** Only for an exercise opened while it is in the session: queueing one that is already open must not move the way back. */
+export function setWork(session: string, id: string) {
+  if (place.work[session] === id) return;
+  place.work[session] = id;
   keep();
 }
 export function setOpenExercise(dir: string) {

@@ -5,7 +5,7 @@
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
   import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { setPlace } from '../../lib/learn-place.svelte';
-  import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
+  import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
@@ -140,7 +140,7 @@
   // The states of the rows decide what comes first. This host's list is enough for
   // that when it has a row to open; a slow sync service must not hold up the start.
   async function openNext(id: string) {
-    const next = () => { const rows = rowsOf(focus.sessions[id]); return rows.find((r) => r.id === nextOf(rows)); };
+    const next = () => { const rows = rowsOf(focus.sessions[id]); return rows.find((r) => r.id === wayBack(id, rows)); };
     const others = loadFleet();
     if (!next()?.here) await others;
     if (heldId === id) await openRow(next());

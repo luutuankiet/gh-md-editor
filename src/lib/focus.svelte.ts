@@ -3,6 +3,7 @@
 // from the exercise lists each time.
 
 import { exerciseUrl, fleet, home, loadFleet, openFromHome, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
+import { place, setWork } from './learn-place.svelte';
 import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
@@ -183,7 +184,7 @@ export async function resumeFocus(id: string): Promise<{ session: FocusSession; 
 function opened(id: string) {
   focus.shown += 1;
   const session = focus.sessions[id];
-  return { session, next: nextOf(rowsOf(session)) };
+  return { session, next: wayBack(id, rowsOf(session)) };
 }
 export const urlOfRow = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.find((a) => a.url)?.url ?? null);
 /**
@@ -194,7 +195,7 @@ export async function openNext(id: string, still: () => boolean): Promise<{ url:
   await resumeFocus(id);
   const next = () => {
     const rows = focus.sessions[id] ? rowsOf(focus.sessions[id]) : [];
-    return rows.find((r) => r.id === nextOf(rows));
+    return rows.find((r) => r.id === wayBack(id, rows));
   };
   if (!next()?.here) await loadFleet();
   const row = next();
@@ -331,6 +332,16 @@ export function countOf(rows: FocusRow[]): { total: number; passed: number; self
   const total = rows.length - n('archived') - n('missing');
   const [passed, selfMarked, unconfirmed] = [n('passed'), n('self-marked'), n('unconfirmed')];
   return { total, passed, selfMarked, unconfirmed, left: total - passed - selfMarked - unconfirmed };
+}
+/** Where "Back to" goes: the exercise of this session the reader opened last while it is left, else the first one left. */
+export function wayBack(session: string, rows: FocusRow[]): string | null {
+  const worked = rows.find((r) => r.id === place.work[session]);
+  return worked && (worked.state === 'progress' || worked.state === 'new') ? worked.id : nextOf(rows);
+}
+/** The reader has this exercise folder in front: it is what they work on, if the active session has it. */
+export function openedInSession(dir: string) {
+  const id = `ex:${dir.split('/').slice(-2).join('/')}`;
+  if (focus.active && focus.sessions[focus.active]?.items.includes(id)) setWork(focus.active, id);
 }
 /** The first row after `after` that can be worked on, then from the top; never `after` itself. */
 export function nextOf(rows: FocusRow[], after?: string): string | null {

@@ -2,12 +2,13 @@
   // Every focus session (#view=focus): find, start, rename, copy, finish, delete.
   // Its groups are read from `active` and `endedAt`; no status is stored.
   import { onMount, tick } from 'svelte';
-  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, workedSince, type FocusSession } from '../../../lib/focus.svelte';
+  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, undoReopen, workedSince, type FocusSession } from '../../../lib/focus.svelte';
   import { ago, goFocus, home, loadFleet, loadHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink, focusHash } from '../../../lib/learn-link';
   import { places } from '../../../lib/reveal-item.svelte';
   import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
   import LinkField from './LinkField.svelte';
+  import ReopenedLine from './ReopenedLine.svelte';
 
   let { folder }: { folder: string } = $props();
 
@@ -118,6 +119,17 @@
     void finishFocus(s.id);
     void focusRow(near);
   }
+  let reopened = $state<{ id: string; endedAt: string } | null>(null);
+  function reopen(s: FocusSession) {
+    reopened = { id: s.id, endedAt: s.endedAt! };
+    void reopenForLater(s.id);
+    void focusRow(s.id);
+  }
+  function finishAgain(id: string) {
+    void undoReopen(id, reopened!.endedAt);
+    reopened = null;
+    void focusRow(id);
+  }
   function remove(s: FocusSession) { deleteFocus(s.id); void focusRow(s.id); }
   function restore(id: string) { undoDelete(id); void focusRow(id); }
   // The delete is sent while the reader may still be on its Undo button.
@@ -184,10 +196,11 @@
                       <!-- always there, so rows keep their height when progress loads and a reload lands on the same row -->
                       <span class="bar" aria-hidden="true"><i style:width="{home.loaded && n.total ? ((n.total - n.left) / n.total) * 100 : 0}%"></i></span>
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}
+                      {#if reopened?.id === s.id}<ReopenedLine session={s} paused={begun(s)} busy={busy || !home.loaded} onUndo={() => finishAgain(s.id)} onContinue={() => void start(s.id)} />{/if}
                       {#if refused?.id === s.id}<LinkField link={refused.link} />{/if}
                       {#if blocked?.id === s.id}<span role="alert">The browser blocked the new tab. <a class="open" href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></span>{/if}
                     </div>
-                    {#if s.endedAt}<button type="button" onclick={() => { void reopenForLater(s.id); void focusRow(s.id); }}>Reopen</button>
+                    {#if s.endedAt}<button type="button" onclick={() => reopen(s)}>Reopen</button>
                     {:else}<button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start(s.id)}>{s.id === focus.active || begun(s) ? 'Continue' : 'Start'}</button>{/if}
                     <ExerciseRowMenu name={s.title} items={actions(s)} />
                   {/if}

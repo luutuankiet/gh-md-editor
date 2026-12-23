@@ -324,6 +324,9 @@
   {#if blocked}
     <div class="fnote" role="status">The browser blocked a new tab. <a href={blocked.url} target="_blank" rel="noopener" onclick={() => (blocked = null)}>Open {blocked.title}</a> <button type="button" class="fb" onclick={() => (blocked = null)}>Close</button></div>
   {/if}
+  {#if focus.replaced && session && focus.replaced.by === session.id && focus.active === session.id}
+    <div class="fnote" role="status">Working on "{session.title}". "{focus.replaced.title}" is kept, and you can resume it later. <button type="button" class="fb" onclick={() => (focus.replaced = null)}>Close</button></div>
+  {/if}
   {#if ended}
     {@const done = ended}
     <div class="fnote" role="status">Session finished.{done.left ? ` ${done.left} ${done.left === 1 ? 'was' : 'were'} left.` : ''} <button type="button" class="fb" onclick={() => reopen(done.id)}>Undo</button></div>

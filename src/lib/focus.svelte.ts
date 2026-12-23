@@ -42,7 +42,9 @@ export const focus = $state<{
   shown: number;
   /** Deleted on screen, and on the server only when the time to undo is over. */
   deleting: Record<string, true>;
-}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0, deleting: {} });
+  /** The session that Continue on a page put aside, named in the panel. */
+  replaced: { by: string; title: string } | null;
+}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0, deleting: {}, replaced: null });
 
 class FocusError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -196,6 +198,8 @@ export const urlOfRow = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.
  * refused to open in a new tab, or null. `still` is false once the reader has moved on.
  */
 export async function openNext(id: string, still: () => boolean, pick?: typeof todayNext): Promise<{ url: string; title: string } | null> {
+  const before = focus.active !== id && focus.active ? focus.sessions[focus.active] : null;
+  focus.replaced = before && !before.endedAt ? { by: id, title: before.title } : null;
   await resumeFocus(id);
   const next = () => {
     const rows = focus.sessions[id] ? rowsOf(focus.sessions[id]) : [];
@@ -219,6 +223,8 @@ export const finishFocus = (id: string) =>
 export const reopenFocus = (id: string) => change({ sessions: { [id]: { endedAt: null } }, active: id });
 /** Back among the unfinished sessions; the active one stays active. */
 export const reopenForLater = (id: string) => change({ sessions: { [id]: { endedAt: null } } });
+/** Undo of that: finished again, at the time it was finished before. */
+export const undoReopen = (id: string, endedAt: string) => change({ sessions: { [id]: { endedAt } } });
 /** Makes a session and leaves the active one alone. Returns its id. */
 export function saveForLater(title: string, items: string[]): string {
   const id = newId();

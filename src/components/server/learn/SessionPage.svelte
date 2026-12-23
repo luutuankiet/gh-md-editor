@@ -2,12 +2,13 @@
   // The page of one focus session (#focus=<id>). Opening it only shows the session:
   // the active one is shared by every host, so it changes on a click here, never on load.
   import { onMount, tick } from 'svelte';
-  import { canBeNext, countOf, deleteFocus, duplicateFocus, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenFocus, rowsOf, setFocusItems, undoDelete, urlOfRow, type FocusRow } from '../../../lib/focus.svelte';
+  import { canBeNext, countOf, deleteFocus, duplicateFocus, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenForLater, rowsOf, setFocusItems, undoDelete, undoReopen, urlOfRow, workedSince, type FocusRow } from '../../../lib/focus.svelte';
   import { fleet, goFocus, goPage, home, loadFleet, loadHome, openFromHome } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink } from '../../../lib/learn-link';
   import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
   import FocusNotes from '../FocusNotes.svelte';
   import LinkField from './LinkField.svelte';
+  import ReopenedLine from './ReopenedLine.svelte';
 
   let { id, folder }: { id: string; folder: string } = $props();
 
@@ -19,6 +20,18 @@
   let busy = $state(false);
   let refused = $state<{ id: string; link: string } | null>(null);
   let blocked = $state<{ id: string; url: string; title: string } | null>(null);
+
+  let reopened = $state<{ id: string; endedAt: string } | null>(null);
+  function reopen() {
+    reopened = { id, endedAt: session!.endedAt! };
+    void reopenForLater(id);
+    void focusOn(() => document.querySelector<HTMLElement>('.undo'));
+  }
+  function finishAgain() {
+    void undoReopen(id, reopened!.endedAt);
+    reopened = null;
+    void focusOn(() => bar?.querySelector<HTMLElement>('.main'));
+  }
 
   onMount(() => { void loadFocus(); void loadHome(folder); void loadFleet(); });
 
@@ -119,13 +132,14 @@
   <p class="dim">{session.endedAt ? 'Finished' : active ? 'Active' : 'Not active'}{#if count.total}. {count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} marked done` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on another host` : ''}{/if}</p>
   <div class="acts" bind:this={bar}>
     {#if session.endedAt}
-      <button type="button" class="main" onclick={() => void reopenFocus(id)}>Reopen</button>
+      <button type="button" class="main" onclick={reopen}>Reopen</button>
     {:else}
       <button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start()}>{begun ? 'Continue' : 'Start'}</button>
     {/if}
     <button type="button" onclick={() => void copy()}>Copy link</button>
     <ExerciseRowMenu name={session.title} items={actions} />
   </div>
+  {#if reopened?.id === id}<ReopenedLine {session} paused={workedSince(session, rows)} busy={busy || !home.loaded} onUndo={finishAgain} onContinue={() => void start()} />{/if}
   {#if refused?.id === id}<LinkField link={refused.link} />{/if}
   {#if blocked?.id === id}<p role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></p>{/if}
   {#if focus.saveError}<p role="alert">Not saved yet: {focus.saveError}</p>{/if}

@@ -4,8 +4,9 @@
 //
 // The copy is the folder as the learner last left it, `.grade/` included so a
 // restore can be graded again. Left out, each named in `skipped` with a
-// reason: `.grade/attempts.jsonl`, symlinks, build and tool folders and any
-// hidden folder but `.grade` (`excluded`), files with a NUL byte or that are
+// reason: `.grade/attempts.jsonl`, symlinks, build and tool folders, any
+// hidden folder but `.grade`, hidden files and files named like secrets
+// (`excluded`), files with a NUL byte or that are
 // not UTF-8 (`binary`), files over 64 KB (`too-large`), and whatever does not
 // fit in 256 KB / 200 files / 6 levels (`over-cap`). The cloud service checks
 // the same caps and path rules (cloud/progress-sync/index.mjs).
@@ -22,6 +23,9 @@ const MAX_WALK = 5000;   // entries looked at before the rest of a huge tree is 
 const MAX_SKIPPED = 200;
 const SNIFF = 8 * 1024;
 const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', 'dist', 'build']);
+// Files that usually hold secrets, by name only: every hidden file, .env and key
+// files, credentials and secrets files. They never leave the host.
+const SECRET_FILE = /^\.|\.(env|pem|key|p12|pfx|jks|keystore)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(credentials?|secrets?|service[-_]?account)([-_.].*)?\.(json|ya?ml|toml|ini|txt)$/i;
 const RESTORED = '.grade/restored.json';
 const RESTORED_RE = /^[a-z0-9-]{1,40}~[a-f0-9]{16}$/;
 
@@ -69,6 +73,7 @@ async function walk(exAbs) {
         continue;
       }
       if (!e.isFile()) continue;
+      if (SECRET_FILE.test(e.name)) { skipped.push({ path: p, reason: 'excluded' }); continue; }
       if (p === '.grade/attempts.jsonl') { skipped.push({ path: p, reason: 'excluded' }); continue; }
       if (pathProblem(p)) { skipped.push({ path: p.replace(/[\\\0]/g, '?').slice(0, MAX_PATH), reason: 'excluded' }); continue; }
       files.push({ path: p, abs: path.join(dirAbs, e.name) });

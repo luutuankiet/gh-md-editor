@@ -49,7 +49,7 @@
   type Drawn = { t: MapNode; g: GraphNode; x: number; y: number; a: number; to: number; from: number; label: string; lx: number; ly: number };
   type Box = { x: number; y: number; w: number; h: number };
   type Tag = { id: string; cx: number; cy: number; hw: number; hh: number; angle: number };
-  type Plate = { d: Drawn; box: Box; text: string; font: string; pull: boolean; number: string };
+  type Plate = { d: Drawn; box: Box; text: string; font: string; pull: boolean; number: string; others?: Box[] };   // others: free places it may move to
   type Theme = Record<'bg' | 'fg' | 'dim' | 'line' | 'accent' | 'warm', string> & { dark: boolean; font: string };
 
   const FADED = 0.2;
@@ -78,7 +78,8 @@
   let grip: { tag: Tag; px: number; py: number; k: number; x: number; y: number } | null = null;
   const gripped = () => (grip && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y ? grip : null);
   let icons: (Box & { id: string })[] = [];
-  let badges: { id: string; open: boolean; box: Box }[] = [];
+  type Badge = { id: string; open: boolean; box: Box; d: Drawn; text: string };
+  let badges: Badge[] = [];
   let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
   let localHover: string | null = null;
   let frame = 0;
@@ -519,11 +520,6 @@
     const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
-    // A session mark has one fixed place, so names and fold marks give way to it.
-    const flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
-    const flagOf = new Map(flagged.map((m) => [m.d.t.id, asTag(m.box)]));
-    blocked = [...blocked, ...flagged.filter((m) => m.d.a > 0.9).map((m) => m.box)];
-
     // Place the level labels first: they get the room, the rest give way.
     const plates: Plate[] = [];
     const taken: Box[] = [];
@@ -556,14 +552,16 @@
       }
       if (!spot) continue;
       taken.push(spot);
-      plates.push({ d, box: spot, text, font, pull, number });
+      const others = grabbed?.tag.id === id ? [] : options.filter((b) => fits(b, true) && free(b));
+      plates.push({ d, box: spot, text, font, pull, number, others });
     }
     if (onRoute) writeSteps(c, seen.filter((d) => shown.has(d.t.id) && isStep(d.t.id) && onScreen(d)), pointed, plates, taken, blocked);
 
     // Everything else: along its branch, or below when it is a big or a loose one.
     const moving = !!(press?.moved || settling || move || glide);   // outlining 200 names is most of a frame's cost
     const placed: Tag[] = taken.map((b) => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 }));
-    placed.push(...flagOf.values());
+    type Name = { d: Drawn; tag: Tag; name: string; count: string; font: string; strong: string; nameW: number; along: ((out: number) => Tag) | null };
+    const names: Name[] = [];
     const plated = new Set(plates.map((p) => p.d.t.id));
     for (const d of seen.slice().sort((a, b) => a.t.level - b.t.level)) {
       const id = d.t.id;
@@ -576,15 +574,14 @@
       const x = sx(d.x), y = sy(d.y);
       const below = d.t.level <= 2 || set.hold < 0.6;
       const badge = badgeOf(c, d);
-      let tag: Tag, flip = false;
+      let tag: Tag, flip = false, along: Name['along'] = null;
       if (d.t.kind === 'principle') tag = { id, cx: x - r - 6 - w / 2, cy: y, hw: w / 2, hh: size / 2 + 1, angle: 0 };
       else if (below) tag = { id, cx: x, cy: y + r + 5 + size / 2, hw: w / 2, hh: size / 2 + 1, angle: 0 };
       else {
         flip = Math.cos(d.t.angle) < 0;
-        const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2, flag = flagOf.get(id);
-        const along = (out: number): Tag => ({ id, cx: x + Math.cos(d.t.angle) * out, cy: y + Math.sin(d.t.angle) * out, hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) });
-        tag = along(far);
-        for (let more = 4; flag && more <= 48 && tagsHit(flag, tag); more += 4) tag = along(far + more);   // starts beyond its own session mark
+        const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2;
+        along = (more) => ({ id, cx: x + Math.cos(d.t.angle) * (far + more), cy: y + Math.sin(d.t.angle) * (far + more), hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) });
+        tag = along(0);
       }
       const crowded = () => placed.some((p) => tagsHit(p, tag));
       if (d.t.level === 2 && below && crowded()) {   // an area keeps its name: above or beside the icon when below is taken
@@ -599,7 +596,35 @@
         if (crowded()) continue;
       }
       placed.push(tag);
-      if (shown.has(id)) tags.push(tag);
+      names.push({ d, tag, name, count, font, strong, nameW, along });
+    }
+
+    // Controls win over information: fold marks take the places they have without a session, session marks
+    // keep clear of them, and names that touch a session mark move out, lose their count or go.
+    const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
+    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) placeBadge(c, d, pointed, named);
+    const flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
+    const flags = flagged.map((m) => asTag(m.box)), folds = flagged.length ? badges.map((b) => asTag(b.box)) : [];
+    if (flagged.length) for (const p of plates) {
+      const solid = flagged.filter((m) => m.d.a > 0.9);
+      if (!p.others || !solid.some((m) => hits(m.box, p.box))) continue;
+      const free = p.others.find((b) => ![...solid, ...badges].some((m) => hits(m.box, b)) && !plates.some((o) => o !== p && hits(o.box, b)) && !names.some((n) => tagsHit(n.tag, asTag(b))));
+      if (free) { p.box = free; p.pull = false; }
+    }
+    for (const n of names) {
+      const { d, name, font, strong, nameW, along } = n;
+      let { tag, count } = n;
+      if (flags.some((f) => tagsHit(f, tag))) {
+        const clear = (t: Tag) => ![...flags, ...folds].some((f) => tagsHit(f, t)) && !placed.some((p) => p !== n.tag && tagsHit(p, t));
+        const outward = along ? Array.from({ length: 12 }, (_, i) => along((i + 1) * 4)) : [];
+        const bare = { ...tag, hw: nameW / 2 };
+        const free = outward.find(clear) ?? (count && clear(bare) ? bare : null);
+        if (!free) continue;
+        if (free === bare) count = '';
+        placed[placed.indexOf(n.tag)] = tag = free;
+      }
+      const w = tag.hw * 2;
+      if (shown.has(d.t.id)) tags.push(tag);
       c.save();
       c.translate(tag.cx, tag.cy);
       c.rotate(tag.angle);
@@ -623,8 +648,7 @@
       c.restore();
     }
 
-    const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
-    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, [...named, ...flagged.map((m) => m.box)]);
+    for (const b of badges) drawBadge(c, b);
     for (const m of flagged) drawSession(c, m);
 
     for (const p of plates.reverse()) {
@@ -676,7 +700,7 @@
     const text = v.folded ? `+${v.folded}` : '−';
     return { text, w: Math.max(15, textWidth(c, text, `600 10px ${theme.font}`) + 8), open: !v.folded };
   }
-  function drawBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[]) {
+  function placeBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[]) {
     const mark = badgeOf(c, d, pointed);
     if (!mark) return;
     const x = sx(d.x), y = sy(d.y), r = reachOf(d) + (d.t.id === marked.here ? 6 : 0), out = r + 5 + mark.w / 2;
@@ -685,14 +709,15 @@
     const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
     const onIcon = (s: Box) => icons.some((i) => i.id !== d.t.id && hits(i, s));
     const b = held?.id === d.t.id ? { x: held.x - mark.w / 2, y: held.y - 7, w: mark.w, h: 14 } : boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s)) && !onIcon(s)) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
-    if (!b) return;
+    if (b) badges.push({ id: d.t.id, open: mark.open, box: b, d, text: mark.text });
+  }
+  function drawBadge(c: CanvasRenderingContext2D, { d, box: b, text }: Badge) {
     c.globalAlpha = Math.max(d.a, 0.35);
     c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7);
     c.fillStyle = theme.bg; c.fill();
     c.strokeStyle = hueOf(d); c.lineWidth = 1; c.stroke();
     c.fillStyle = theme.fg; c.font = `600 10px ${theme.font}`; c.textAlign = 'center';
-    c.fillText(mark.text, b.x + b.w / 2, b.y + 7.5);
-    badges.push({ id: d.t.id, open: mark.open, box: b });
+    c.fillText(text, b.x + b.w / 2, b.y + 7.5);
   }
 
   const asTag = (b: Box): Tag => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
@@ -700,6 +725,7 @@
   const SESSION_FONT = () => `600 10px ${theme.font}`;
   // A count that would touch another icon, pennant or count shrinks to the bare pennant. Selected and lit
   // branches come first and give way only to each other: theirs is the count being looked at.
+  // A fold mark is never covered: next to one the count shrinks too, and a pennant that still touches it is left out.
   // Items off the screen take part too, so panning never changes which counts show.
   function sessionMarksOf(c: CanvasRenderingContext2D, marks: SessionMarks, seen: Drawn[]): SessionMark[] {
     const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : lit.on && lit.nodes.has(d.t.id) ? 1 : 2);
@@ -708,11 +734,13 @@
     const counts: Box[] = [];
     const around = seen.filter((d) => shown.has(d.t.id)).map((d) => { const r = reachOf(d); return { id: d.t.id, x: sx(d.x) - r, y: sy(d.y) - r, w: r * 2, h: r * 2 }; });   // `icons` stops at the screen edge
     const pennants = order.flatMap((d) => { const m = sessionMark(c, marks, d, true); return m ? [{ id: d.t.id, ...m.box }] : []; });
+    const onFold = (m: SessionMark) => badges.some((b) => hits(b.box, m.box));
+    const pennant = (d: Drawn) => { const m = sessionMark(c, marks, d, true); return m && !onFold(m) ? m : []; };
     return order.flatMap((d) => {
       const full = sessionMark(c, marks, d);
-      if (!full?.text) return full ?? [];
-      const tight = counts.some((b) => hits(b, full.box)) || (rank(d) === 2 && [...around, ...pennants].some((i) => i.id !== d.t.id && hits(i, full.box)));
-      if (tight) return sessionMark(c, marks, d, true) ?? [];
+      if (!full?.text) return pennant(d);
+      const tight = onFold(full) || counts.some((b) => hits(b, full.box)) || (rank(d) === 2 && [...around, ...pennants].some((i) => i.id !== d.t.id && hits(i, full.box)));
+      if (tight) return pennant(d);
       counts.push(full.box);
       return full;
     });
@@ -723,7 +751,7 @@
     const x = sx(d.x), y = sy(d.y), here = id === marked.here;
     if (part && !bare) {
       const text = partText(part), w = textWidth(c, text, SESSION_FONT()) + 17;
-      const off = 0.75 * (reachOf(d) + (here ? 6 : 0) + 15);   // drawBadge's top right spot, for a "+3" 20 wide
+      const off = 0.75 * (reachOf(d) + (here ? 6 : 0) + 15);   // placeBadge's top right spot, for a "+3" 20 wide
       return { d, text, cleared: part.cleared === part.total, box: { x: x - off + 10 - w, y: y - off - 7, w, h: 14 } };
     }
     if (!state && !part) return null;

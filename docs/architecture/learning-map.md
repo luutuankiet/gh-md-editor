@@ -54,12 +54,25 @@ are ids kept beside it, so a rebuild does not touch them.
 ## Layout
 
 The tree is laid out as rings: a branch is a sector, a level is a ring. That place is the
-item's home. It is always computed for the whole tree, folded items too, which is why
-folding moves nothing. With `hold` at 1 (the default) items rest at home and the four
+item's home. It is computed only for the items that are drawn, and again each time that set
+changes. Opening a branch gives it a larger sector, so its neighbours can move; the camera
+shifts so that the branch you opened or closed stays where it was on the screen. With `hold` at 1 (the default) items rest at home and the four
 force settings do nothing. A pin is an offset from the parent's home, so a pinned item
 follows its branch. The root's id is empty, so a pin right under it (a domain, the group
 `unplaced`) is saved with the parent `root`: servers up to 0.145.0 refuse a whole
 `state.json` that holds an empty parent.
+
+## Folding and long branches
+
+The first view shows domains and areas. The rest is drawn when its branch is opened, or when
+a search, a roadmap or a link needs it. A branch draws 40 items (`LIMIT` in
+`MapCanvas.svelte`), then an "N more" item with the id `more:<parent id>`, which cannot be dragged,
+pinned or selected. "Open everything inside" stops near 600 items (`OPEN_AT_ONCE` in
+`MapView.svelte`) and says so. Counts come from `rollUp`, which covers folded items too.
+
+Lines, icons and names outside the view are skipped. At rest the Map asks for no frames;
+`onframe` tells `MapView` to move the card after a frame. `drawProgress` in `MapCanvas.svelte`
+is an empty function called for each icon in view: the place to draw how much is done.
 
 ## Saved data
 

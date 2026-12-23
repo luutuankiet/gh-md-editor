@@ -148,6 +148,15 @@
     shownId = now;
   });
 
+  // Answering one guess moves the next one up under the pointer, so the second press of a double click must do nothing.
+  let answeredAt = -Infinity;
+  function answer(run: () => void) {
+    const now = performance.now();
+    if (now - answeredAt < 400) return;
+    answeredAt = now;
+    run();
+  }
+
   // A pressed button can go away with the guess or the note it belonged to; keep the keyboard in the card.
   let settled = false;
   $effect(() => {
@@ -236,10 +245,10 @@
           {#if n === 0}<p class="dim">This is only about its place on the Map, not about your progress.</p>{/if}
           <div class="acts">
             {#if g.main}
-              <button type="button" class="small" title="Keep it under {parent}. The link becomes your own and is no longer dashed." onclick={() => onkeep(id, g.to)}>Right place</button>
-              <button type="button" class="small" aria-haspopup="dialog" title="Choose another place for it on the Map" onclick={(e) => onmove(id, e.currentTarget)}>Move it</button>
+              <button type="button" class="small" title="Keep it under {parent}. The link becomes your own and is no longer dashed." onclick={() => answer(() => onkeep(id, g.to))}>Right place</button>
+              <button type="button" class="small" aria-haspopup="dialog" title="Choose another place for it on the Map" onclick={(e) => { const from = e.currentTarget; answer(() => onmove(id, from)); }}>Move it</button>
             {/if}
-            <button type="button" class="small" title={g.main ? 'Drop this guess. The item goes to its next known place, or to "Not placed yet".' : 'Drop this link. The item stays where it is.'} onclick={() => onunguess(g)}>Remove guess</button>
+            <button type="button" class="small" title={g.main ? 'Drop this guess. The item goes to its next known place, or to "Not placed yet".' : 'Drop this link. The item stays where it is.'} onclick={() => answer(() => onunguess(g))}>Remove guess</button>
           </div>
         </section>
       {/each}

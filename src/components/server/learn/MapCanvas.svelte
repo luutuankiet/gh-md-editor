@@ -418,7 +418,7 @@
       const steps = lit.numbers.get(id) ?? [];
       const number = steps.length > 3 ? `${steps[0]}+` : steps.join(', ');
       const inside = v.matchesInside ? ` (${v.matchesInside} inside)` : '';
-      const text = short(d.g.title, id === pointed || id === marked.selected ? 90 : 44) + inside;
+      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + inside;
       const w = textWidth(c, text, font) + 10 + (number ? textWidth(c, number, `700 11px ${family}`) + 14 : 0), h = size + 8;
       const x = sx(d.x), y = sy(d.y), gap = sizeOf(d) + (id === marked.here ? 13 : 8);
       const right = { x: x + gap, y: y - h / 2, w, h }, leftward = { x: x - gap - w, y: y - h / 2, w, h };
@@ -730,7 +730,11 @@
     }
     if (x0 === Infinity) return cam;
     const padX = Math.min(110, width * 0.1), padY = 30;
-    const k = Math.min(1.4, Math.max(0.15, Math.min((width - padX * 2) / (x1 - x0 || 1), (height - padY * 2) / (y1 - y0 || 1))));
+    const scale = (px: number, py: number) => Math.min(1.4, Math.max(0.15, Math.min((width - px * 2) / (x1 - x0 || 1), (height - py * 2) / (y1 - y0 || 1))));
+    // Close enough for the outer names to be written: leave them room, or stay just below that.
+    const named = NAMED_FROM.topic * set.labelZoom;
+    let k = scale(padX, padY);
+    if (k >= named) k = Math.max(scale(200, 190), Math.min(k, named - 0.01));
     return { k, x: width / 2 - ((x0 + x1) / 2) * k, y: height / 2 - ((y0 + y1) / 2) * k };
   }
   /** Shows everything that is drawn. */

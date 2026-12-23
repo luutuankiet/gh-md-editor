@@ -6,7 +6,7 @@
   // The action icons of the Map card and its menu, as real SVG.
   import beaker from '@vscode/codicons/src/icons/beaker.svg?raw';
   import plan from '@vscode/codicons/src/icons/comment-discussion.svg?raw';
-  import learning from '@vscode/codicons/src/icons/circle-large-outline.svg?raw';
+  import learning from '@vscode/codicons/src/icons/circle-large.svg?raw';
   import done from '@vscode/codicons/src/icons/pass.svg?raw';
   import skip from '@vscode/codicons/src/icons/circle-slash.svg?raw';
   import clear from '@vscode/codicons/src/icons/discard.svg?raw';

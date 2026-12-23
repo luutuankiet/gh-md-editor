@@ -302,6 +302,8 @@
   .stage { flex: 1; min-width: 0; position: relative; }
   .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; flex: none; }
   .side.skills, .side.roadmaps { width: 440px; padding: 10px; box-sizing: border-box; }
+  /* The skills list picks its layout by this panel's width, not the page's. */
+  .side.skills { container-type: inline-size; }
   .note { margin: 0; padding: 4px 8px; }
   .bad { color: var(--danger, #e5534b); }
 </style>

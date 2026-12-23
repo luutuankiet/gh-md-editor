@@ -182,7 +182,9 @@ the active session with its notes.
   the page's memory: a tab closed or reloaded in that time keeps the session.
 - `reopenFocus` makes the session active; `reopenForLater`, used by the list, does not.
   `saveForLater` makes a session and leaves the active one alone; `startFocus` does not.
-- Active, planned and finished are read from `active` and `endedAt`; no status is stored.
+- Active and finished are read from `active` and `endedAt`; no status is stored. Of the rest, paused is a
+  session with an exercise opened or cleared after `createdAt` (`workedSince`), and planned is every other.
+  That a session was active once is not stored, so one started and left with nothing opened reads planned.
 - The list sorts by `updatedAt`, so a rename moves its row. `focusRow` finds the row again by id
   to keep the keyboard focus.
 - `GET /api/exercises` says `opened` for an exercise with saved open files. The set view shows it
@@ -307,7 +309,7 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
-| Focus sessions | `#view=focus` | all sessions: active, planned, finished; the left panel's `Switch session` opens it |
+| Focus sessions | `#view=focus` | all sessions: active, paused, planned, finished; the left panel's `Switch session` opens it |
 | One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus sessions |
 | Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |

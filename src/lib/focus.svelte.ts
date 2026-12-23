@@ -22,6 +22,8 @@ export type FocusRow = {
   away: { host: string; path: string; url: string | null }[];
   /** Where it was done, for a state no grader pass confirms. */
   doneOn: string | null;
+  /** When it was opened or cleared, on any host: full times, or a bare day where only that is known. */
+  worked: string[];
 };
 
 type Change = { /** null deletes a session. */
@@ -321,10 +323,16 @@ function rowOf(id: string, local: HomeExercise[], remote: FleetRow[], allKnown: 
     here: here[0] ?? null, others: here.slice(1),
     away: live.map((e) => ({ host: e.host ?? '', path: e.path, url: remoteUrl(e) })),
     doneOn: state === 'unconfirmed' ? unsure!.host : null,
+    worked: [...local.flatMap((i) => [i.lastOpenedAt, i.doneAt]), ...remote.flatMap((e) => [e.lastOpenedAt, ...e.finishedDates])].filter((t): t is string => !!t),
   };
 }
 
 export const isCleared = (r: FocusRow) => r.state === 'passed' || r.state === 'self-marked' || r.state === 'unconfirmed';
+/** Worked on since the session was made. A bare day counts only when it is a later day, so earlier work never does. */
+export function workedSince(s: FocusSession, rows: FocusRow[]): boolean {
+  const made = new Date(s.createdAt), day = made.toLocaleDateString('sv');
+  return rows.some((r) => r.worked.some((t) => (t.length === 10 ? t > day : Date.parse(t) > made.getTime())));
+}
 export const canBeNext = (r: FocusRow) => (r.state === 'progress' || r.state === 'new') && (!!r.here || r.away.some((a) => a.url));
 
 export function countOf(rows: FocusRow[]): { total: number; passed: number; selfMarked: number; unconfirmed: number; left: number } {

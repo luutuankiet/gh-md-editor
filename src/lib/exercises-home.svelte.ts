@@ -313,6 +313,7 @@ export function size(bytes: number): string {
 export type FleetRow = {
   id: string; path: string; topic: string; name: string; summary: string;
   state: 'new' | 'attempted' | 'done'; createdAt: string | null; updatedAt: string | null;
+  lastOpenedAt?: string | null;
   finishedDates: string[]; attempts: number;
   host?: string; localDeleted?: boolean; clientPath?: string; firstTry?: boolean;
   lesson?: Lesson | null; restoredFrom?: string | null;

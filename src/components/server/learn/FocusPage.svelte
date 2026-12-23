@@ -2,7 +2,7 @@
   // Every focus session (#view=focus): find, start, rename, copy, finish, delete.
   // Its groups are read from `active` and `endedAt`; no status is stored.
   import { onMount, tick } from 'svelte';
-  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, type FocusSession } from '../../../lib/focus.svelte';
+  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, workedSince, type FocusSession } from '../../../lib/focus.svelte';
   import { ago, goFocus, home, loadFleet, loadHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink, focusHash } from '../../../lib/learn-link';
   import { places } from '../../../lib/reveal-item.svelte';
@@ -85,12 +85,13 @@
   });
   const groups = $derived([
     { name: 'Active', all: found.filter((s) => !s.endedAt && s.id === focus.active) },
-    { name: 'Planned', all: found.filter((s) => !s.endedAt && s.id !== focus.active) },
+    { name: 'Paused', all: found.filter((s) => !s.endedAt && s.id !== focus.active && begun(s)) },
+    { name: 'Planned', all: found.filter((s) => !s.endedAt && s.id !== focus.active && !begun(s)) },
     { name: 'Finished', all: found.filter((s) => s.endedAt) },
   ]);
   const finishedOpen = $derived(showFinished || !!words.trim());
 
-  const begun = (s: FocusSession) => rows.get(s.id)!.some((r) => isCleared(r) || r.state === 'progress');
+  const begun = (s: FocusSession) => workedSince(s, rows.get(s.id)!);
   const lineOf = (notes: string) => notes.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
 
   // Moving or removing a row drops the keyboard focus, so it is put back by session id.
@@ -165,7 +166,7 @@
       {#if !found.length}<p class="dim" role="status">No session matches. <button type="button" onclick={() => (words = '')}>Clear</button></p>{/if}
       {#each groups as g (g.name)}
         {#if g.all.length}
-          <h2>{#if g.name === 'Finished'}<button type="button" class="fold" aria-expanded={finishedOpen} onclick={() => (showFinished = !showFinished)}><i class="codicon codicon-chevron-{finishedOpen ? 'down' : 'right'}" aria-hidden="true"></i> Finished ({g.all.length})</button>{:else}{g.name}{g.name === 'Planned' ? ` (${g.all.length})` : ''}{/if}</h2>
+          <h2>{#if g.name === 'Finished'}<button type="button" class="fold" aria-expanded={finishedOpen} onclick={() => (showFinished = !showFinished)}><i class="codicon codicon-chevron-{finishedOpen ? 'down' : 'right'}" aria-hidden="true"></i> Finished ({g.all.length})</button>{:else}{g.name}{g.name === 'Planned' || g.name === 'Paused' ? ` (${g.all.length})` : ''}{/if}</h2>
           {#if g.name !== 'Finished' || finishedOpen}
             <ul aria-label={g.name}>
               {#each g.all as s (s.id)}

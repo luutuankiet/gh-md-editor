@@ -184,7 +184,7 @@
       const item = itemOfHash(location.hash);
       linked = item?.view === 'tree' ? item : null;
       const to = pageOfHash(location.hash);
-      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); if (!history.state?.gmdLanded) landing.n++; } if (to.page === 'search') followAddress(); }
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); if (!history.state?.gmdLanded && !to.at.startsWith('roadmap:')) landing.n++; } if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
@@ -241,7 +241,7 @@
   // A link to a roadmap keeps the list to the exercises of its steps; a link to a set opens and marks it.
   let linked = $state<{ roadmap?: string; set?: string } | null>(null);
   const route = $derived(linked?.roadmap && home.page === 'exercises' && group === 'tree' ? map.graph?.node(`roadmap:${linked.roadmap}`) ?? null : null);
-  const routeIds = $derived(route ? new Set(leavesUnder(map.graph!, route.id)) : null);
+  const routeIds = $derived(route ? new Set(map.graph!.nodes.filter((n) => n.kind === 'exercise' && map.graph!.routesOf(n.id).some((r) => r.roadmap === route.id || r.roadmap === linked?.roadmap)).map((n) => n.id)) : null);
   const linkedSet = $derived(home.page === 'exercises' && group === 'topic' ? linked?.set : undefined);
   $effect(() => {
     if (!linkedSet) return;

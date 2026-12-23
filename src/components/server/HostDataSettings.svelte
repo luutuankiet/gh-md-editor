@@ -50,6 +50,10 @@
     void fleet.settings;
     if (active) untrack(() => void load());
   });
+  // Back with a dialog open: hidden with its page, it would still block every click.
+  $effect(() => {
+    if (!active) { previewDialog.close(); removeDialog.close(); }
+  });
   // A removal still running (started before a reload, or in another window) ends without a message here.
   $effect(() => {
     if (!info?.removal?.running || busy === 'remove') return;
@@ -75,7 +79,7 @@
       preview = await previewFolder(target.trim());
       dialogError = '';
       await tick();
-      previewDialog.showModal();
+      if (active) previewDialog.showModal();
     } catch (e) {
       note = text(e); noteBad = true;
     } finally { busy = ''; }
@@ -131,7 +135,7 @@
     await load();
     busy = '';
     await tick();
-    if (!info || loadError || whyNot || pending) return;
+    if (!active || !info || loadError || whyNot || pending) return;
     removeNote = ''; dialogError = '';
     removeDialog.showModal();
   }

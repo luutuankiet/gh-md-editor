@@ -212,6 +212,8 @@
     const rows = onDay.filter((i) => (!home.hereOnly || !mixed || i.inWorkspace) && matches(home.filter, learnItem(i)));
     return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
   });
+  let cleared = $state(false);   // a filter was dropped to bring an item on screen
+  const filtered = () => !!day || home.hereOnly || JSON.stringify(home.filter) !== JSON.stringify(emptyFilter());
   const clear = () => { home.filter = emptyFilter(); home.hereOnly = false; day = null; };
   // Exercises have no due review: progress maps to `learning`.
   const LEARN_STATE = { progress: 'learning', new: 'new', done: 'done', missing: 'missing' } as const;
@@ -293,6 +295,7 @@
     if (!away && !find()) await loadHome(folder, true);
     if (reveal.waiting !== want) return;
     const item = away ? undefined : find();
+    cleared = filtered();
     clear();
     left = null;
     if (item) home.toggled[item.topicPath] = true;
@@ -569,6 +572,7 @@
           <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
+      {#if cleared && !filtered()}<p class="daypill" role="status">Filter cleared to show this item.</p>{/if}
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
       {#if group === 'host' ? hostAll.length && !hostRows.length : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 

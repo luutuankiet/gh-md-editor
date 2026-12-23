@@ -34,6 +34,7 @@
   let side = $state<Side>('none');
   let light = $state<MapLight>({ kind: 'none' });
   let filter = $state<MapFilter>(noFilter());
+  let cleared = $state(false);   // said until the next item or filter
   let hovered = $state<string | null>(null);
   let card = $state<string | null>(null);
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
@@ -119,6 +120,7 @@
     ({ opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed } = was);
   }
   function select(id: string | null) {
+    cleared = false;
     map.select(id);
     // A step picked on a lit route keeps the route: the reader is still following it.
     const onRoute = light.kind === 'route' && side === 'route' && (!id || graph?.route(rm.openId ?? '')?.steps.some((s) => s.id === id));
@@ -136,8 +138,10 @@
     if (!graph?.node(id)) return;
     unfoldTo(id);
     if (here) unfoldTo(here);
+    const had = narrowed || filter.hiddenKinds.length > 0;
     filter = noFilter();
     select(id);
+    cleared = had;
     await tick();
     canvas?.framePath(id);
   }
@@ -292,6 +296,7 @@
     <button type="button" aria-pressed={side === 'roadmaps' || side === 'route'} onclick={() => pickSide(side === 'route' ? 'route' : 'roadmaps')}><i class="codicon codicon-milestone" aria-hidden="true"></i> Roadmaps</button>
     <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
     <span class="grow"></span>
+    {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>

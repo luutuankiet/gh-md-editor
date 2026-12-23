@@ -9,6 +9,7 @@ export type FocusScope = {
   queued: string[];               // left, and in the active session
   skipped: number; archived: number;  // not done, and kept out of the queue
   active: FocusSession | null;
+  own: boolean;                   // the active session was made from this item
   waiting: FocusSession | null;   // an unfinished session made from this item earlier, not the active one
 };
 
@@ -47,7 +48,7 @@ export function focusScope(graph: LearningGraph, node: GraphNode): FocusScope | 
   const active = (focus.active && focus.sessions[focus.active]) || null;
   const inQueue = new Set(active?.items);
   const earlier = sessionFor(sourceOf(node));
-  return { skipped: all.length - kept.length, archived: kept.length - left.length, left, active, add: left.filter((id) => !inQueue.has(id)), queued: left.filter((id) => inQueue.has(id)),
+  return { skipped: all.length - kept.length, archived: kept.length - left.length, left, active, own: !!active && earlier?.id === active.id, add: left.filter((id) => !inQueue.has(id)), queued: left.filter((id) => inQueue.has(id)),
     waiting: earlier && earlier.id !== active?.id ? earlier : null };
 }
 
@@ -61,12 +62,12 @@ function leftOut({ skipped, archived }: FocusScope): string {
 }
 export function focusEntries(scope: FocusScope | null, node: GraphNode): FocusEntry[] {
   if (!scope?.left.length) return [];
-  const { active, waiting, left, add, queued } = scope;
+  const { active, own, waiting, left, add, queued } = scope;
   const entries: FocusEntry[] = [], lead = !active && node.kind !== 'exercise', out = leftOut(scope);
   if (active && add.length) entries.push({ act: 'add', label: `Add to focus (${add.length})`, title: `Adds ${count(add.length)} to "${active.title}".${out}` });
   if (waiting) entries.push({ act: 'start', label: 'Resume focus', lead, title: `Go back to the session "${waiting.title}"` });
-  // The whole active session is this item already: starting it again would change nothing.
-  else if (!active || add.length || active.items.length > left.length) entries.push({ act: 'start', label: `Start focus (${left.length})`, lead, title: `A new session with the ${count(left.length)} left here.${out}${active ? ` "${active.title}" is kept for later.` : ''}` });
+  // Made from this item, or holding just this item: starting again would change nothing and still say it did.
+  else if (!active || (!own && (add.length || active.items.length > left.length))) entries.push({ act: 'start', label: `Start focus (${left.length})`, lead, title: `A new session with the ${count(left.length)} left here.${out}${active ? ` "${active.title}" is kept for later.` : ''}` });
   if (active && queued.length) entries.push({ act: 'remove', label: `Take out (${queued.length})`, title: `Takes ${count(queued.length)} out of "${active.title}"` });
   return entries;
 }

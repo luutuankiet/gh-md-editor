@@ -37,17 +37,20 @@ export function startEvents() {
   const connect = () => {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
-    ws.onopen = () => { delay = 1000; };
+    const tellOpen = (open: boolean) => window.dispatchEvent(new CustomEvent('gmd:events', { detail: { open } }));
+    ws.onopen = () => { delay = 1000; tellOpen(true); };
     ws.onmessage = (ev) => {
       let msg: { t?: string; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'focus') window.dispatchEvent(new CustomEvent('gmd:focus'));
+      else if (msg.t === 'pomodoro') window.dispatchEvent(new CustomEvent('gmd:pomodoro', { detail: msg }));
       else if (msg.t === 'settings') void loadSettings();
       else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
     };
     ws.onclose = () => {
+      tellOpen(false);
       setTimeout(connect, delay);
       delay = Math.min(delay * 2, 30000);
     };

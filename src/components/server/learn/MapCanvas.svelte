@@ -519,6 +519,11 @@
     const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
+    // A session mark has one fixed place, so names and fold marks give way to it.
+    const flagged = session ? seen.filter((d) => shown.has(d.t.id) && onScreen(d)).flatMap((d) => sessionMark(c, session, d) ?? []).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
+    const flagOf = new Map(flagged.map((m) => [m.d.t.id, asTag(m.box)]));
+    blocked = [...blocked, ...flagged.filter((m) => m.d.a > 0.9).map((m) => m.box)];
+
     // Place the level labels first: they get the room, the rest give way.
     const plates: Plate[] = [];
     const taken: Box[] = [];
@@ -558,6 +563,7 @@
     // Everything else: along its branch, or below when it is a big or a loose one.
     const moving = !!(press?.moved || settling || move || glide);   // outlining 200 names is most of a frame's cost
     const placed: Tag[] = taken.map((b) => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 }));
+    placed.push(...flagOf.values());
     const plated = new Set(plates.map((p) => p.d.t.id));
     for (const d of seen.slice().sort((a, b) => a.t.level - b.t.level)) {
       const id = d.t.id;
@@ -575,8 +581,10 @@
       else if (below) tag = { id, cx: x, cy: y + r + 5 + size / 2, hw: w / 2, hh: size / 2 + 1, angle: 0 };
       else {
         flip = Math.cos(d.t.angle) < 0;
-        const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2;
-        tag = { id, cx: x + Math.cos(d.t.angle) * far, cy: y + Math.sin(d.t.angle) * far, hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) };
+        const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2, flag = flagOf.get(id);
+        const along = (out: number): Tag => ({ id, cx: x + Math.cos(d.t.angle) * out, cy: y + Math.sin(d.t.angle) * out, hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) });
+        tag = along(far);
+        for (let more = 4; flag && more <= 48 && tagsHit(flag, tag); more += 4) tag = along(far + more);   // starts beyond its own session mark
       }
       const crowded = () => placed.some((p) => tagsHit(p, tag));
       if (d.t.level === 2 && below && crowded()) {   // an area keeps its name: above or beside the icon when below is taken
@@ -616,8 +624,8 @@
     }
 
     const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
-    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, named);
-    if (session) drawSession(c, session, seen.filter((d) => shown.has(d.t.id) && onScreen(d)), [...placed, ...named.slice(taken.length).map(asTag)]);
+    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, [...named, ...flagged.map((m) => m.box)]);
+    for (const m of flagged) drawSession(c, m);
 
     for (const p of plates.reverse()) {
       const { box: b, d } = p, x = sx(d.x), y = sy(d.y);
@@ -688,35 +696,36 @@
   }
 
   const asTag = (b: Box): Tag => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
-  // Written last, in the room that is left: a session mark gives way to names, counts, fold marks and dots.
-  function drawSession(c: CanvasRenderingContext2D, marks: SessionMarks, seen: Drawn[], names: Tag[]) {
-    const busy = [...names, ...badges.map((b) => asTag(b.box)), ...icons.map(asTag)];
-    const font = `600 10.5px ${theme.font}`;
-    for (const d of seen) {
-      const id = d.t.id, state = marks.flags.get(id), part = marks.inside.get(id);
-      if (!state && !part) continue;
-      const text = part ? partText(part) : '';
-      const w = FLAG.w + (text ? textWidth(c, text, font) + 11 : 0), h = text ? 16 : FLAG.h;
-      const x = sx(d.x), y = sy(d.y), r = reachOf(d) + (id === marked.here ? 6 : 0);
-      const doing = markOf(d.g, graph.rollUp(id)).doing;
-      // Around the icon, the top left first; further out only when all of that is taken.
-      const spots = [2, 10, 20, 32].flatMap((gap) => {
-        const far = r + gap, near = far * 0.7;
-        const corners = [[x - near - w, y - near - h], [x - near - w, y + near], [x + near, y + near], [x + near + (doing ? 6 : 0), y - near - h - (doing ? 3 : 0)]];
-        return [...corners, [x - w / 2, y - far - h], [x - far - w, y - h / 2], [x + far, y - h / 2], [x - w / 2, y + far]];
-      });
-      const boxes = spots.map(([bx, by]): Box => ({ x: bx, y: by, w, h }));
-      const box = boxes.find((b) => { const t = asTag(b); return !busy.some((o) => tagsHit(o, t)); }) ?? boxes[0];
-      busy.push(asTag(box));
-      const alpha = Math.max(d.a, 0.45);
-      if (!part) { drawFlag(c, box.x, box.y, state === 'cleared', theme, alpha); continue; }
-      const done = part.cleared === part.total;
-      c.globalAlpha = alpha; c.fillStyle = theme.bg;
-      c.beginPath(); c.roundRect(box.x, box.y, w, h, 4); c.fill();
-      drawFlag(c, box.x + 3, box.y + 2, done, theme, alpha);
-      c.globalAlpha = alpha; c.fillStyle = done ? theme.dim : theme.fg; c.font = font; c.textAlign = 'left';
-      c.fillText(text, box.x + FLAG.w + 6, box.y + h / 2 + 0.5);
+  type SessionMark = { d: Drawn; box: Box; text: string; cleared: boolean };
+  const SESSION_FONT = () => `600 10px ${theme.font}`;
+  // Always the top left of the icon: a branch's count mirrors its "+3", an exercise's flag clears the selection ring.
+  function sessionMark(c: CanvasRenderingContext2D, marks: SessionMarks, d: Drawn): SessionMark | null {
+    const id = d.t.id, part = marks.inside.get(id), state = marks.flags.get(id);
+    const x = sx(d.x), y = sy(d.y), here = id === marked.here;
+    if (part) {
+      const text = partText(part), w = textWidth(c, text, SESSION_FONT()) + 17;
+      const off = 0.75 * (reachOf(d) + (here ? 6 : 0) + 15);   // drawBadge's top right spot, for a "+3" 20 wide
+      return { d, text, cleared: part.cleared === part.total, box: { x: x - off + 10 - w, y: y - off - 7, w, h: 14 } };
     }
+    if (!state) return null;
+    const off = 0.71 * (Math.max(sizeOf(d) + 4.5, reachOf(d) + 2.5) + (here ? 4 : 0) + 1) + 1;
+    return { d, text: '', cleared: state === 'cleared', box: { x: x - off - FLAG.w, y: y - off - FLAG.h, w: FLAG.w, h: FLAG.h } };
+  }
+  function drawSession(c: CanvasRenderingContext2D, { d, box: b, text, cleared }: SessionMark) {
+    const alpha = Math.max(d.a, 0.45);
+    if (!text) { drawFlag(c, b.x, b.y, cleared, theme, alpha); return; }
+    c.globalAlpha = alpha;
+    c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7);
+    c.fillStyle = theme.bg; c.fill();
+    c.save();
+    c.translate(b.x + 4, b.y + 2.2); c.scale(0.8, 0.8);
+    drawFlag(c, 0, 0, cleared, theme, alpha);
+    c.restore();
+    c.globalAlpha = alpha;
+    c.strokeStyle = hueOf(d); c.lineWidth = 1;
+    c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7); c.stroke();
+    c.fillStyle = cleared ? theme.dim : theme.fg; c.font = SESSION_FONT(); c.textAlign = 'left';
+    c.fillText(text, b.x + 12.5, b.y + 7.5);
     c.globalAlpha = 1;
   }
 

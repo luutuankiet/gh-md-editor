@@ -155,7 +155,7 @@ class Pomodoro {
     const on = { signal: off.signal, capture: true };
     window.addEventListener('gmd:pomodoro', (e) => this.#hear((e as CustomEvent<Message>).detail), on);
     window.addEventListener('gmd:events', (e) => {
-      if ((e as CustomEvent<{ open: boolean }>).detail.open) { this.#newest = 0; void this.refresh(); }
+      if ((e as CustomEvent<{ open: boolean }>).detail.open) { this.#newest = 0; this.hoursChanged++; void this.refresh(); }
       else this.#connected = false;
     }, on);
     window.addEventListener('gmd:exercises', () => void loadFleet(), on);

@@ -34,6 +34,12 @@
     return () => { stop(); p.open = null; p.title = null; p.popUp = false; };
   });
 
+  $effect(() => {
+    const open = () => { full = true; p.popUp = false; };
+    window.addEventListener('gmd:timer-open', open);
+    return () => window.removeEventListener('gmd:timer-open', open);
+  });
+
   const under = () => `${(bar?.closest('header')?.getBoundingClientRect().bottom ?? 32) + 4}px`;
   function toggle(e: MouseEvent) {
     full = !full;

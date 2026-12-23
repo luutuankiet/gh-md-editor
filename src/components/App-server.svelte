@@ -1152,6 +1152,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import { hostAsk, HOST_ENTRIES } from '../lib/host-data.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
   import TimerBar from './server/learn/TimerBar.svelte';
+  import HoursLogged from './server/learn/HoursLogged.svelte';
   import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
@@ -3859,6 +3860,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
               {/if}
             {/if}
             {#if placeInCrumbs && g.id === activeGroupId}<div class="crumb-place"><PlaceBar view="exercise" compact {folder} front={!!activeExerciseDir} /></div>{/if}
+            {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled') && teach.settings['exercises.enabled']}
+              {@const exDir = exerciseDirOf(at.path)}
+              {#if exDir}<HoursLogged path={at.path} exerciseDir={exDir} {folder} />{/if}
+            {/if}
             </div>
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div

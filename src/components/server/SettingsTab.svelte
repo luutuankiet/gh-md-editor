@@ -36,6 +36,7 @@
 
   let scope = $state<Scope>('user');
   let query = $state('');
+  let searchShown = $state(true);
   $effect(() => { if (preset) query = preset; });
   let data = $state<View | null>(null);
   let loadError = $state<string | null>(null);
@@ -357,11 +358,11 @@
           {/each}
         </section>
       {:else}
-        <div class="note">No settings match "{query}".</div>
+        {#if !searchShown}<div class="note">No settings match "{query}".</div>{/if}
       {/each}
     {/if}
     <!-- dbt launch settings: their own per-workspace store, not the User/Workspace files above. -->
-    <SearchSettings {query} />
+    <SearchSettings {query} bind:shown={searchShown} />
     <DbtSettings {query} />
   </div>
   </div>

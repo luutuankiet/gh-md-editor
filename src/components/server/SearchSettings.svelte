@@ -3,7 +3,8 @@
   import { loadSettings, teach } from '../../lib/teach.svelte';
   // Settings for searching the learning home by meaning. The key goes to the server
   // and never comes back: the page only learns whether one is saved.
-  let { query = '' }: { query?: string } = $props();
+  let { query = '', shown = $bindable(true) }: { query?: string; shown?: boolean } = $props();
+  $effect(() => { shown = show; });
   type Status = { state: 'off' | 'waiting' | 'building' | 'ready' | 'unavailable'; reason?: string; done?: number; total?: number; needsKey?: boolean };
   type Saved = Record<string, unknown>;
 
@@ -104,9 +105,9 @@
 
 <style>
   h2 { font-size: 18px; font-weight: 500; margin: 24px 0 8px; }
-  .ss { display: grid; gap: 8px; max-width: 640px; } p { margin: 0; color: var(--dim); } .state { color: var(--fg); } .warn { color: var(--fg); border-left: 3px solid var(--accent); padding-left: 8px; }
+  .ss { display: grid; gap: 8px; max-width: 640px; } p { margin: 0; color: var(--dim, #a0a0a0); } .state { color: var(--fg); } .warn { color: var(--fg); border-left: 3px solid var(--accent, #58a6ff); padding-left: 8px; }
   label { display: flex; flex-direction: column; gap: 3px; } .row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
-  input:not([type=checkbox]) { font: inherit; background: var(--ctl); color: var(--fg); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
-  button { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
+  input:not([type=checkbox]) { font: inherit; background: var(--ctl, #2a2c2e); color: var(--fg); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 4px 8px; }
+  button { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent, #58a6ff); } button:disabled { opacity: 0.6; cursor: default; }
 </style>

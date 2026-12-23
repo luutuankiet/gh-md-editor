@@ -12,6 +12,7 @@
   import { SETTINGS, settingError, type SettingDef } from '../../lib/settings-schema.svelte';
   import DbtSettings from './dbt/DbtSettings.svelte';
   import SearchSettings from './SearchSettings.svelte';
+  import HostDataSettings from './HostDataSettings.svelte';
 
   type Scope = 'user' | 'workspace';
   type Layer = { file: string; scope: Scope | 'vscode'; values: Record<string, unknown>; error?: string };
@@ -364,6 +365,7 @@
     <!-- dbt launch settings: their own per-workspace store, not the User/Workspace files above. -->
     <SearchSettings {query} bind:shown={searchShown} />
     <DbtSettings {query} />
+    <HostDataSettings {query} />
   </div>
   </div>
 </div>

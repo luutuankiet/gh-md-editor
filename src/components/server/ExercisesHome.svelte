@@ -20,6 +20,8 @@
   import RoadmapsView from './roadmaps/RoadmapsView.svelte';
   import TodayPanel from './roadmaps/TodayPanel.svelte';
   import SyncSettings from './SyncSettings.svelte';
+  import HostDataSettings from './HostDataSettings.svelte';
+  import { hostAsk, HOST_ENTRIES } from '../../lib/host-data.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
@@ -482,6 +484,7 @@
       <button type="button" class:quiet={page === 'sync'} aria-current={home.page === page ? 'page' : undefined} onclick={() => goPage(page)}>{label}</button>
     {/each}
   </nav>
+  <ExerciseRowMenu name="exercises on this host" items={HOST_ENTRIES.map(([part, label]) => ({ label, run: () => { hostAsk.part = part; goPage('sync'); } }))} />
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
     <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
       onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search all exercises, roadmaps and skills ( / )" autocomplete="off" spellcheck="false" />
@@ -645,7 +648,7 @@
       {:else if activity.error}<p class="notice bad" role="alert">Could not load your practice: {activity.error} <button type="button" onclick={() => void activity.load(84)}>Try again</button></p>{/if}
     {/if}
     <!-- Hidden, not removed, so half-typed settings survive a look at another page. -->
-    <div hidden={home.page !== 'sync'}><SyncSettings /></div>
+    <div hidden={home.page !== 'sync'}><SyncSettings /><HostDataSettings answers active={home.page === 'sync'} onChanged={() => void loadHome(folder, true)} /></div>
   </main>
 </div>
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}

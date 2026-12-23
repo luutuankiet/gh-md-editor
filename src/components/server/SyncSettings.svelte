@@ -11,9 +11,17 @@
   // The values last filled in: a reload of the store must not replace what is being typed.
   let filled = $state('');
   const unsaved = $derived(!!filled && JSON.stringify(form) !== filled);
+  let serverEnabled: boolean | null = null;
   $effect(() => {
     const s = fleet.settings;
-    if (!s || untrack(() => unsaved)) return;
+    if (!s) return;
+    const switched = serverEnabled !== null && serverEnabled !== s.enabled;
+    serverEnabled = s.enabled;
+    if (untrack(() => unsaved)) {
+      // Removing this host's data turned sync off: a stale tick would turn it on again with the next Save.
+      if (switched) untrack(() => { form.enabled = s.enabled; filled = JSON.stringify({ ...JSON.parse(filled), enabled: s.enabled }); });
+      return;
+    }
     form = { enabled: s.enabled, endpoint: s.endpoint ?? '', username: s.username ?? '', password: '', host: s.host ?? '', openUrl: s.openUrl ?? '' };
     filled = untrack(() => JSON.stringify(form));
   });

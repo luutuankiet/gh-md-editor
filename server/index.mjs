@@ -1652,7 +1652,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
     // A change to an exercise reaches the cloud once the answer is sent, so a grading counts.
     if (req.method === 'POST' && url.pathname.startsWith('/api/exercises/')) res.once('finish', () => progressSync.changed());
-    if (url.pathname.startsWith('/api/sync/') && (await progressSync.route(req, res, url))) return;
+    if ((url.pathname.startsWith('/api/sync/') || url.pathname.startsWith('/api/host-data')) && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
     if (url.pathname.startsWith('/api/learner-search') && (await learnerSearch.route(req, res, url))) return;
     if (url.pathname === '/api/activity' && (await activity.route(req, res, url))) return;
@@ -4449,6 +4449,8 @@ const SETTINGS_DEFAULTS = {
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'chat.pairProgramming': false,
   'exercises.enabled': false,
+  // Absolute or ~/ folders whose exercises are left out of every list and of sync.
+  'exercises.ignoredFolders': [],
   'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
   'exercises.model': 'claude-sonnet-5-5',
   'exercises.graderPrompt': '',
@@ -4648,6 +4650,7 @@ function redactSettings(settings) {
 
 const progressSync = createProgressSync({
   root: ROOT,
+  configHome: () => LSP_CONFIG_HOME,
   exercises,
   settings: effectiveSettings,
   saveSettings: patchUserSettings,

@@ -1,6 +1,6 @@
 ---
 title: Exercises, grading and chat (server mode)
-covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
 verified: 2026-12-23
 ---
 
@@ -39,6 +39,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
 | `src/lib/exercises-home.svelte.ts` | `goPage`, `pageOfHash`, `HomePage`, `HomeGroup` | the home tab's pages: moving between them, and which page an address names |
 | `server/progress-sync.mjs` | `createProgressSync`, `snapshotItems`, `route` | fleet sync: pushes this host's snapshot to the sync service and proxies the fleet list to the page |
+| `server/exercise-ignore.mjs` | `ignoredFolders`, `isIgnored` | reads `exercises.ignoredFolders` and matches paths against it |
+| `server/exercise-host-data.mjs` | `createHostData`, `suggestFolders`, `removeHost` | the `/api/host-data` routes: ignoring folders, and removing this host's cloud rows |
 | `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
 | `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
 | `src/lib/lineage.ts` | `buildLineage`, `itemOfNode` | what an exercise, topic, skill or roadmap item is related to; no framework |
@@ -70,6 +72,7 @@ as `deps`. Every `server/*.mjs` file must also be listed under `files` in
 | `exercises.enabled` | `false` | the sidebar view, the home tab, Check solution, and the Sessions list |
 | `chat.enabled` | `false` | the Chat view and starting a chat terminal |
 | `exercises.graderCommand`, `exercises.model`, `exercises.graderPrompt` | Claude Code, see `SETTINGS_DEFAULTS` | what grades, and the prompt when the exercise has none |
+| `exercises.ignoredFolders` | `[]` | folders left out of the lists and of sync, see [Ignored folders](#ignored-folders) |
 | `chat.command`, `chat.resumeCommand` | `claude`, `claude --resume {sessionId}` | what a new and a resumed chat run |
 | `chat.pairProgramming` | `false` | a chat about an exercise gets `PAIR_PROGRAMMING_WATCH`, see [Pair programming](#pair-programming) |
 
@@ -111,6 +114,21 @@ Every "Copy link" (home tab row, sidebar row, explorer, and the palette command
 `gmd.exercises.copyLink`) builds the same `?folder=&exercise=` address through
 `src/lib/exercise-link.ts`, which the sidebar opens on load. An exercise under a
 dated `tmp/` folder is named by its full path, since another day may reuse the name.
+
+### Ignored folders
+
+`exercises.ignoredFolders` is a list of folders whose exercises this host leaves
+out, for a served folder that also holds other machines' files (a mirror, a
+container's home). An entry is absolute or starts with `~/`; a relative path and `/`
+are refused, and a bad entry in `settings.json` is skipped. Whole folder names only:
+`/a/dev` leaves `/a/dev-two` alone. Each entry also counts as its real path, because
+exercises are compared by real path.
+
+The filter sits in `listAll`, so it covers the home tab, the Sessions list, the sync
+snapshot, and what reads that snapshot (skill map, activity, learner search). It runs
+before anything is read: records are kept, and an exercise comes back unchanged when
+its folder is no longer ignored. The sidebar's topic list (`apiTopics`) is **not**
+filtered, because it lists a folder the user opened.
 
 ## Records and resume
 
@@ -160,6 +178,58 @@ browser has opened that host once before: the `gmd_token_<port>` cookie is
 
 With sync off, `/api/sync/fleet` answers `{enabled:false}`: By host and the archived
 copies are not shown, and the Sync page still offers the form.
+
+## Ignoring folders and removing this host's cloud data
+
+`server/exercise-host-data.mjs` answers these, behind `exercises.enabled`;
+`server/progress-sync.mjs` hands it the few service calls it may make.
+
+| route | why it exists |
+|---|---|
+| `GET /api/host-data` | the ignored folders with counts, suggestions, what the service holds under this host's name, and an unfinished removal; it works with sync off while the login is saved |
+| `POST /api/host-data/ignore/preview` | shows what ignoring a folder takes away, before anything changes |
+| `POST /api/host-data/ignore` | adds the folder and records its cloud rows for cleanup |
+| `POST /api/host-data/unignore` | removes the folder, and drops cleanup entries no other ignored folder covers |
+| `POST /api/host-data/remove` | turns sync off and deletes this host's cloud rows; the body names the host the user confirmed, and a rename since then answers 409 |
+
+`exercise-host-data.json` in the settings folder holds what must survive a restart:
+
+| key | why |
+|---|---|
+| `cleanup` | the rows (`id`, `path`) to delete because their folder was ignored |
+| `removal` | a removal that has not finished, with its error, so the page can offer it again |
+| `epoch` | changes when a removal ends, so every server process of this user forgets which copies it thought the service held |
+
+**Suggestions.** `suggestFolders` offers a folder when at least 3 exercises, and 80%
+of those under it, are copies of another host's: the same path from
+`tmp/<date>/teaching-exercises/` down. The copy with the deeper path is taken as the
+mirror, so the original host is not told to ignore its own work.
+
+**Cleanup of ignored rows.** The next snapshot no longer lists the exercises, so the
+service marks them `localDeleted`; `cleanUp` then deletes the recorded rows still
+marked so. Rows that were already archived are recorded only when another host has
+the same exercise: the last copy is kept. Only the ignore route records rows, so a
+folder added by hand in `settings.json` is ignored but its rows show as Archived.
+The rows go with a later push, not with the click; the server then sends the
+`exercises` event, and an open page reads its row count again.
+
+**Removal order** (`removeHost`):
+
+1. write `removal` to the file;
+2. set `sync.enabled` to false, so a later failure uploads nothing again;
+3. wait for the running push of this process; other processes check the setting
+   before each upload;
+4. send `DELETE /v1/hosts/<host>` until a repeat finds no exercises or copies, at most
+   4 times. The repeat catches what another process was still writing;
+5. clear `removal`. On an error it stays with the reason, and the user runs the
+   removal again; nothing retries by itself. Turning sync on drops it.
+
+The service needs no change for this: version 1.3.0 already has both DELETE routes.
+Exercise folders and records on disk are never touched.
+
+The page side is `src/components/server/HostDataSettings.svelte`, shown in the
+Settings tab and on the home's Sync page, with entries in the palette and the home
+menu.
 
 ## Lesson cards and the skill map
 
@@ -489,3 +559,7 @@ stay open, except in the window where the user confirmed.
   listed and resumed through the settings, and is counted as kept.
 - A folder with a visible file but no `.grade/` is listed as `new`, and cannot be
   deleted from the editor.
+- A removed or ignored row can come back. Another machine, or a server with a different
+  settings folder, that syncs under the same `sync.host` does not see this host's
+  settings and uploads its own list; a version without `exercises.ignoredFolders`
+  uploads the ignored exercises too. Stopping that needs a change in the sync service.

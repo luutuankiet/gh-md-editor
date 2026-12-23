@@ -18,6 +18,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
+import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -133,8 +134,11 @@ async function loadData(cards, days) {
 
 // Lesson cards under `root`: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
 // Folders matching */tmp/*/ws/ are scratch copies and skipped.
+// So are the folders in the exercises.ignoredFolders setting.
 async function scanCards(root) {
   const out = [];
+  const folders = ignoredFolders((await readSettings())['exercises.ignoredFolders']);
+  const ignored = [...folders, ...await Promise.all(folders.map((f) => fs.realpath(f).catch(() => f)))];
   const walk = async (dir, depth) => {
     if (depth > MAX_SCAN_DEPTH || /\/tmp\/[^/]+\/ws(\/|$)/.test(dir)) return;
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -145,6 +149,7 @@ async function scanCards(root) {
         const lesson = await readCard(dir);
         if (lesson && path.basename(path.dirname(path.dirname(dir))) === 'teaching-exercises') {
           const real = await fs.realpath(dir).catch(() => dir);
+          if (isIgnored(real, ignored)) continue;
           out.push({
             id: createHash('sha1').update(real).digest('hex').slice(0, 16), ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
             topic: path.basename(path.dirname(dir)), lesson, dir: real, readme: await readmeOf(real, null), archived: false,

@@ -15,6 +15,8 @@
     "exercise-records.mjs",
     "exercise-chats.mjs",
     "exercise-delete.mjs",
+    "exercise-ignore.mjs",
+    "exercise-host-data.mjs",
     "exercise-lesson.mjs",
     "exercise-blueprint.mjs",
     "progress-sync.mjs",

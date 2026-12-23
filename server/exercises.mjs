@@ -17,6 +17,7 @@ import path from 'node:path';
 import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
+import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
 import { readLesson, readTopicMeta } from './exercise-lesson.mjs';
 
@@ -236,15 +237,26 @@ export function createExercises(deps) {
     };
   }
 
+  // The ignored folders, each also as its real path: exercises are compared by
+  // real path, and the setting may name a symlink.
+  async function ignored() {
+    const folders = ignoredFolders((await settings())['exercises.ignoredFolders']);
+    const reals = await Promise.all(folders.map((f) => fs.realpath(f).catch(() => f)));
+    return [...new Set([...folders, ...reals])];
+  }
+
   // Everything under the served folder and the open workspace, plus whatever
   // was opened before anywhere else.
-  async function listAll(workspaceParam, fresh) {
+  async function listAll(workspaceParam, fresh, { withIgnored = false } = {}) {
     const workspace = await realOf(workspaceParam || '.');
     const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
     const recs = await records.all();
     // A start inside a tree lists only what is under it, never its sibling topics.
     const perScan = await pool(scans, 2, async (s) => (await pool(s.roots, 8, exercisesIn)).flat().filter((ex) => withinScope(ex, s.only)));
-    const reals = new Set([...perScan.flat(), ...recs.keys()]);
+    // Left out before anything is read, so an ignored exercise keeps its record
+    // and comes back unchanged when its folder is no longer ignored.
+    const skip = withIgnored ? [] : await ignored();
+    const reals = new Set([...perScan.flat(), ...recs.keys()].filter((abs) => !isIgnored(abs, skip)));
     const items = await pool([...reals], 8, async (real) => {
       const rec = recs.get(real) ?? null;
       const item = await describe(real, rec, workspace);

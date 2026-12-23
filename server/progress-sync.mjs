@@ -21,12 +21,15 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { collectBlueprint, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
+import { createHostData } from './exercise-host-data.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const FIRST_PUSH = 5_000;        // after start
 const EVERY = 15 * 60_000;
 const FLEET_TTL = 30_000;
 const TIMEOUT = 10_000;
+const REMOVE_TIMEOUT = 60_000;    // one request deletes every row of the host
+const REMOVE_CHECK_DELAY = 1_500;
 const BLUEPRINT_UPLOADS = 4;     // at a time
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const ID_RE = /^[a-f0-9]{16}$/;
@@ -106,7 +109,7 @@ function configProblem(c) {
 }
 
 export function createProgressSync(deps) {
-  const { root, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent } = deps;
+  const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent } = deps;
   let pushTimer = null;
   let pushing = null;
   let again = false;
@@ -116,6 +119,8 @@ export function createProgressSync(deps) {
   // Blueprints the service holds, id → hash, for one endpoint/user/host. The
   // first push of the process asks the service; later ones compare here.
   let uploaded = { key: '', asked: false, hashes: new Map() };
+  let epoch = null; // the last removal of this host's data that `uploaded` knows of
+  let cleaned = ''; // the ignored rows already looked for in the service
   let blueprintsOff = false; // the service has no blueprint routes; until restart
   let lastBlueprintState = '';
   function noteBlueprints(state, line) {
@@ -131,17 +136,17 @@ export function createProgressSync(deps) {
     console.log(`[progress-sync] ${line}`);
   }
 
-  async function call(c, method, route, body, auth = true) {
+  async function call(c, method, route, body, auth = true, timeout = TIMEOUT) {
     const headers = { accept: 'application/json' };
     if (auth) headers.authorization = `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res;
     try {
       res = await fetch(`${c.endpoint}${route}`, {
-        method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT), redirect: 'error',
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout), redirect: 'error',
       });
     } catch (e) {
-      throw new ServiceError(0, e?.name === 'TimeoutError' ? `no answer in ${TIMEOUT / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
+      throw new ServiceError(0, e?.name === 'TimeoutError' ? `no answer in ${timeout / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
     }
     const data = await res.json().catch(() => null);
     if (res.status === 401) throw new ServiceError(401, 'the service refused the username or password');
@@ -187,6 +192,16 @@ export function createProgressSync(deps) {
     return out;
   }
 
+  // Whether sync is still on for this host name: it can be turned off, by any
+  // server process of this user, while a push is under way.
+  async function stillOn(c) {
+    const now = configOf(await settings());
+    return now.enabled && now.host === c.host && now.endpoint === c.endpoint && !hostData.isRemoving();
+  }
+
+  const takeBack = (c, removedBefore) => hostData.takeBack(c, removedBefore)
+    .catch((e) => note(`back:${e?.message}`, `could not check for a removal of this host's data: ${e?.message ?? e}`));
+
   async function push() {
     const c = configOf(await settings());
     if (!c.enabled) return;
@@ -196,10 +211,12 @@ export function createProgressSync(deps) {
       return;
     }
     let items;
+    const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
       items = await snapshotItems();
       const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => e);
       const body = { host: c.host, openUrl: c.openUrl, serverVersion: version, sentAt: new Date().toISOString(), exercises: exercisesOut };
+      if (!await stillOn(c)) return;
       const reply = await call(c, 'PUT', `/v1/hosts/${encodeURIComponent(c.host)}/snapshot`, body);
       lastPush = { at: body.sentAt, ok: true, error: null, upserted: reply?.upserted ?? null, markedDeleted: reply?.markedDeleted ?? null };
       fleetCache = null;
@@ -208,9 +225,27 @@ export function createProgressSync(deps) {
       const error = String(e?.message ?? e);
       lastPush = { at: new Date().toISOString(), ok: false, error, upserted: null, markedDeleted: null };
       note(`fail:${error}`, `push failed: ${error}`);
+      await takeBack(c, removedBefore); // it may have arrived without an answer
       return;
     }
+    await takeBack(c, removedBefore);
+    await cleanIgnored(c).catch((e) => note(`clean:${e?.message}`, `could not remove the rows of ignored folders: ${e?.message ?? e}`));
     await pushBlueprints(c, items).catch((e) => noteBlueprints(`fail:${e?.message}`, `blueprint upload failed: ${e?.message ?? e}`));
+  }
+
+  // Rows of ignored folders leave the service once the snapshot has marked them
+  // as gone. Looked for again only when the list or the marks changed.
+  async function cleanIgnored(c) {
+    const key = [c.endpoint, c.host, ...await hostData.cleanupIds()].join('|');
+    if (cleaned === key && !lastPush?.markedDeleted) return;
+    if (!await stillOn(c)) return;
+    cleaned = ''; // a failure is tried again on the next push
+    const { removed, waiting } = await hostData.cleanUp(c);
+    cleaned = waiting === 0 ? key : '';
+    if (removed > 0) {
+      console.log(`[progress-sync] removed ${removed} rows of ignored folders`);
+      broadcastEvent?.({ t: 'exercises' }); // a page showing this host's row count reads it again
+    }
   }
 
   // Uploads the copy of every exercise whose copy the service lacks. A hash
@@ -219,7 +254,9 @@ export function createProgressSync(deps) {
   async function pushBlueprints(c, items) {
     if (blueprintsOff || items.length === 0) return;
     const key = `${c.endpoint}|${c.username}|${c.host}`;
-    if (uploaded.key !== key) uploaded = { key, asked: false, hashes: new Map() };
+    const seen = await hostData.epoch();
+    if (uploaded.key !== key || seen !== epoch) uploaded = { key, asked: false, hashes: new Map() };
+    epoch = seen;
     const copies = await limited(items, BLUEPRINT_UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }));
     if (!uploaded.asked) {
       let reply;
@@ -241,6 +278,7 @@ export function createProgressSync(deps) {
     const failed = [];
     await limited(todo, BLUEPRINT_UPLOADS, async (b) => {
       try {
+        if (!await stillOn(c)) return;
         await call(c, 'PUT', `/v1/blueprints/${encodeURIComponent(c.host)}/${b.id}`, { hash: b.hash, files: b.files, skipped: b.skipped });
         uploaded.hashes.set(b.id, b.hash);
       } catch (e) {
@@ -273,9 +311,9 @@ export function createProgressSync(deps) {
     setInterval(() => void pushNow(), EVERY).unref();
   }
 
-  async function fleet(c) {
+  async function fleet(c, fresh = false) {
     const key = `${c.endpoint}|${c.username}|${c.password}`;
-    if (fleetCache?.key === key && Date.now() - fleetCache.at < FLEET_TTL) return fleetCache.value;
+    if (!fresh && fleetCache?.key === key && Date.now() - fleetCache.at < FLEET_TTL) return fleetCache.value;
     const value = await call(c, 'GET', '/v1/fleet');
     fleetCache = { key, at: Date.now(), value };
     return value;
@@ -286,6 +324,7 @@ export function createProgressSync(deps) {
     if (!c.enabled) return { enabled: false };
     const problem = configProblem(c);
     const local = await snapshotItems().catch(() => []);
+    const leaving = await hostData.cleanupIds().catch(() => new Set());
     const base = { enabled: true, host: c.host, local, lastPush, hosts: [], exercises: [] };
     if (problem) return { ...base, error: problem };
     try {
@@ -294,7 +333,7 @@ export function createProgressSync(deps) {
       // fresher. Its deleted ones (localDeleted) exist only in the cloud, and
       // the Archived list needs them.
       const hosts = (Array.isArray(f?.hosts) ? f.hosts : []).filter((h) => h?.host !== c.host);
-      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || e.localDeleted === true));
+      const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || (e.localDeleted === true && !leaving.has(e.id))));
       return { ...base, hosts, exercises: rows, error: null };
     } catch (e) {
       return { ...base, error: String(e?.message ?? e) };
@@ -329,6 +368,10 @@ export function createProgressSync(deps) {
       try { u = new URL(next['sync.openUrl']); } catch { /* reported below */ }
       if (!u || !/^https?:$/.test(u.protocol)) throw new HttpError(400, 'open URL must be an http:// or https:// address');
       if (u.search || u.hash) throw new HttpError(400, 'open URL must be the bare address, with no ?token= or other query');
+    }
+    if (next['sync.enabled']) {
+      if (hostData.isRemoving()) throw new HttpError(409, 'this host\'s data is being removed from the cloud; turn sync on when that has finished');
+      await hostData.dropRemoval();
     }
     await saveSettings(next);
     fleetCache = null;
@@ -455,6 +498,46 @@ export function createProgressSync(deps) {
     return body;
   }
 
+  // What exercise-host-data.mjs may do with the service.
+  const hostData = createHostData({
+    root, configHome, settings, saveSettings, exercises, offReason, sendJson, jsonBody, HttpError, broadcastEvent,
+    sync: {
+      config: configOf, problem: configProblem, fleet, changed,
+      async forgetRow(c, id) {
+        try {
+          await call(c, 'DELETE', `/v1/exercises/${encodeURIComponent(c.host)}/${id}`);
+        } catch (e) {
+          if (e?.status === 409) return false; // live again: an older server uploaded it
+          if (e?.status !== 404) throw e;
+        }
+        fleetCache = null;
+        uploaded.hashes.delete(id);
+        return true;
+      },
+      // Returns once no push of this process is running or waiting.
+      async stop() {
+        clearTimeout(pushTimer);
+        again = false;
+        while (pushing) { await pushing; again = false; }
+      },
+      // The second request finds what a push of another process, already under
+      // way when sync went off, wrote meanwhile; it must find nothing.
+      async deleteHost(c) {
+        const total = { exercises: 0, copies: 0, links: 0 };
+        for (let i = 0; i < 4; i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, REMOVE_CHECK_DELAY));
+          const d = await call(c, 'DELETE', `/v1/hosts/${encodeURIComponent(c.host)}`, undefined, true, REMOVE_TIMEOUT);
+          total.exercises += d?.deletedExercises ?? 0;
+          total.copies += d?.deletedBlueprints ?? 0;
+          total.links += d?.deletedLinks ?? 0;
+          fleetCache = null;
+          if (i > 0 && !d?.deletedExercises && !d?.deletedBlueprints) return total;
+        }
+        throw new ServiceError(0, `rows of ${c.host} keep coming back: another server still syncs under this name`);
+      },
+    },
+  });
+
   const routes = {
     'GET /api/sync/settings': apiSettingsGet,
     'POST /api/sync/settings': apiSettingsSave,
@@ -469,7 +552,7 @@ export function createProgressSync(deps) {
   // exercises.enabled: sync lives on the exercises home tab.
   async function route(req, res, url) {
     const handler = routes[`${req.method} ${url.pathname}`];
-    if (!handler) return false;
+    if (!handler) return hostData.route(req, res, url);
     try {
       const conf = await settings();
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));

@@ -396,6 +396,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
     // The page is set first: the home reads the address when it mounts.
     ...HOME_PAGES.map(([page, name]) => ({ id: `gmd.exercises.${page}`, label: `Exercises: ${name}`, run: () => { goPage(page); openExercisesHome(); } })),
+    // The Sync page scrolls to the part asked for; removing still needs its own confirmation there.
+    ...HOST_ENTRIES.map(([part, label]) => ({ id: `gmd.exercises.hostData.${part}`, label, run: () => { hostAsk.part = part; goPage('sync'); openExercisesHome(); } })),
     { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
     { id: 'gmd.exercises.reveal', label: 'Exercises: Reveal current exercise in home', run: () => revealCurrentExercise() },
   ];
@@ -1138,6 +1140,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import TerminalPanel from './server/TerminalPanel.svelte';
   import ExercisesPanel from './server/ExercisesPanel.svelte';
   import ExercisesHome from './server/ExercisesHome.svelte';
+  import { hostAsk, HOST_ENTRIES } from '../lib/host-data.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';

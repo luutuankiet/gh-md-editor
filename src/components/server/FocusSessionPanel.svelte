@@ -5,7 +5,9 @@
   import { canBeNext, countOf, focus, isCleared, nextOf, renameFocus, rowsOf, setFocusItems, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
   import { ago, fleet, home } from '../../lib/exercises-home.svelte';
   import { toClipboard } from '../../lib/clipboard';
+  import { copyFocusLink } from '../../lib/learn-link';
   import FocusNotes from './FocusNotes.svelte';
+  import LinkField from './learn/LinkField.svelte';
 
   let { session, openId, visible, offline, onOpen, onCheck, onMenu, onArchived, onLeave, onFinish, onReopen, onSwitch, onShowOnMap }: {
     session: FocusSession;
@@ -46,6 +48,7 @@
   let renaming = $state(false);
   let draft = $state('');
   let copied = $state('');
+  let refused = $state<string | null>(null);
   let root: HTMLElement;
 
   function rename() { menuOpen = false; draft = session.title; renaming = true; }
@@ -61,7 +64,7 @@
     if (!visible || !currentId || !session.id) return;
     void tick().then(() => root?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }));
   });
-  $effect(() => { void session.id; untrack(() => { renaming = false; menuOpen = false; showCleared = false; }); });
+  $effect(() => { void session.id; untrack(() => { renaming = false; menuOpen = false; showCleared = false; refused = null; }); });
   $effect(() => {
     if (!menuOpen) return;
     const close = () => { menuOpen = false; };
@@ -73,6 +76,11 @@
     passed: 'Passed', 'self-marked': 'Self-marked', unconfirmed: `Done on ${r.doneOn || 'another host'}`, progress: 'In progress', new: 'Not started',
     archived: 'Archived', missing: 'Not found on any host', unknown: 'Looking on other hosts...',
   })[r.state];
+  async function copyLink() {
+    const id = session.id;
+    const link = await copyFocusLink(id, session.title);
+    if (id === session.id) refused = link;
+  }
   async function copyPath(r: FocusRow) {
     if (await toClipboard(r.away[0].path)) copied = r.id;
   }
@@ -120,12 +128,14 @@
           <div class="fmenu" role="menu">
             <button type="button" role="menuitem" onclick={rename}>Rename</button>
             <button type="button" role="menuitem" onclick={() => onShowOnMap(rows.find((r) => r.id === currentId) ?? null)}>Show on Map</button>
+            <button type="button" role="menuitem" onclick={() => void copyLink()}>Copy link</button>
             <button type="button" role="menuitem" onclick={onSwitch}>Switch session</button>
             {#if !session.endedAt}<button type="button" role="menuitem" onclick={() => onFinish(count.left)}>Finish session</button>{/if}
           </div>
         {/if}
       </div>
     </div>
+    {#if refused}<LinkField link={refused} />{/if}
     {#if count.total}
       <div class="fbar" aria-hidden="true"><i style="width: {(count.passed / count.total) * 100}%"></i><b style="width: {(count.selfMarked / count.total) * 100}%"></b></div>
       <div>{count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} self-marked` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on ${doneHosts.join(', ') || 'another host'}` : ''}</div>

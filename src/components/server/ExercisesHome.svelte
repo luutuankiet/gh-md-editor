@@ -22,6 +22,9 @@
   import { hostAsk, HOST_ENTRIES } from '../../lib/host-data.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
+  import { focus } from '../../lib/focus.svelte';
+  import { focusHash } from '../../lib/learn-link';
+  import SessionPage from './learn/SessionPage.svelte';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
   import Lineage from './learn/Lineage.svelte';
@@ -163,12 +166,12 @@
     // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
       const to = pageOfHash(location.hash);
-      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.page === 'search') followAddress(); }
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
     // Closing the home cleared its address; Back and a reload need it again.
-    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', home.page === 'search' ? hashOf(search.words) : `#view=${home.page}`);
+    if (!location.hash && home.page !== 'today') history.replaceState(history.state, '', home.page === 'search' ? hashOf(search.words) : home.page === 'focus' ? focusHash(home.focusId) : `#view=${home.page}`);
     window.addEventListener('keydown', slash, true);
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
@@ -503,7 +506,7 @@
   <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
     {#if home.page === 'exercises'}<PlaceBar view="list" {folder} />{/if}
     <header>
-      <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search'}</h1>
+      <h1 tabindex="-1">{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
     </header>
 
@@ -518,6 +521,7 @@
     {/if}
     <div class="sr" aria-live="polite">{said}</div>
 
+    {#if home.page === 'focus'}<SessionPage id={home.focusId} {folder} />{/if}
     {#if home.page === 'search'}<SearchResults onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>

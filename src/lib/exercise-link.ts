@@ -58,7 +58,7 @@ export async function copyExerciseLink(path: string, opts: { full?: boolean } = 
     return false;
   }
   try {
-    await toClipboard(link);
+    if (!(await toClipboard(link))) throw new Error(`the browser did not allow it. The link is ${link}`);
   } catch (e) {
     error(`Could not copy the link: ${(e as Error)?.message ?? e}`, [], { key: 'exercise-link' });
     return false;

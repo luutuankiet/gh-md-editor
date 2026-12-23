@@ -5,6 +5,7 @@
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
+import { focusHash, focusOfHash } from './learn-link';
 import { sameFolder } from './learn-place.svelte';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
@@ -38,7 +39,7 @@ export const home = $state<{
   loaded: boolean; loading: boolean; error: string | null;
   // The Exercises page's filter, in every grouping (learn-filter.ts).
   filter: LearnFilter; sort: 'recent' | 'name'; hereOnly: boolean;
-  page: HomePage; group: HomeGroup; toggled: Record<string, boolean>;
+  page: HomePage; group: HomeGroup; focusId: string; toggled: Record<string, boolean>;
   // Lesson cards: compact shows the essentials, full opens every `More`.
   cardDetail: 'compact' | 'full';
   // topic.json per topic folder (`topicPath`), cleaned; absent topics fall back to topicFallback().
@@ -46,10 +47,10 @@ export const home = $state<{
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   filter: emptyFilter(), sort: 'recent', hereOnly: false,
-  page: 'today', group: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
+  page: 'today', group: 'topic', focusId: '', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync';
+export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus';
 export type HomeGroup = 'topic' | 'state' | 'host';
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
@@ -82,6 +83,7 @@ export function enterExercise(path: string, fromHome: boolean) {
 // The home came to the front by its own tab: an entry too, naming its page.
 export function enterHome(at: string | null) {
   if (!history.state?.gmdExercise) return;
+  if (home.page === 'focus') { history.pushState({ gmdHome: 'focus' }, '', `${location.pathname}${location.search}${focusHash(home.focusId)}`); return; }
   const hash = home.page === 'map' && at ? new URLSearchParams({ item: at }) : `view=${home.page === 'exercises' ? home.group : home.page}`;
   history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}#${hash}`);
 }
@@ -102,7 +104,9 @@ export function followHistory(toFront: () => void) {
 }
 
 // The page an address names, or null when it names none.
-export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup } | null {
+export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; focus?: string } | null {
+  const session = focusOfHash(hash);
+  if (session) return { page: 'focus', focus: session };
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
   if (/[#&](skill|roadmap|item)=/.test(hash) || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };

@@ -24,6 +24,7 @@
   const away = $derived(!copies.here && copies.away ? copies.away : null);
   const awayRow = $derived(away ? fleetRowOf(away) : undefined);
   const awayUrl = $derived(awayRow ? remoteUrl(awayRow) : null);
+  // Only a folder reads as a name; an id such as skills.de.x waits for the Map.
   const titleAt = (path: string) => titleOf(path.split('/').pop() ?? path);
 
   // The Map loads its own data. Here it is loaded once, after the view has drawn,
@@ -79,7 +80,7 @@
   {:else if gone}
     <span class="dim">This item is no longer here. It may have been renamed or removed.</span>
   {:else if place.at}
-    <span class="wait"><span>{titleAt(place.at)}</span>
+    <span class="wait">{#if rowOf(place.at) || place.at.includes('/')}<span>{titleAt(place.at)}</span>{/if}
       {#if map.loaded && !map.loading && !graph}<button type="button" onclick={() => void map.refresh(folder)}>Retry</button>{:else}<i aria-label="Loading its place on the Map"></i>{/if}</span>
   {:else}
     <span class="dim">Open an exercise to see where it sits.</span>

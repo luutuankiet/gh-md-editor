@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "principle": "Every item has a level above it.",
+  "difficulty": "intro",
+  "minutes": 1,
+  "skills": [
+    "start.first-steps.finding-your-way"
+  ]
+}

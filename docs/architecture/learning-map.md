@@ -155,6 +155,12 @@ broken one as `guesses.broken-<time>.json`. An open Map shows new guesses on its
 `gh-md-editor unplaced [--json]` lists what the Map shows under "Not placed yet". A folder
 named `unplaced` is served instead, unless `--json` or `--help` is given.
 
+`gh-md-editor demo` opens the practice space (`server/demo-space.mjs`): a second server whose config
+home and folder are both under `demo/` in the cache home. Unlike the two commands around it, it wins over
+a folder of that name. The marker file `.gmd-demo` keeps its exercises out of an ordinary server's
+list, and `--remove` deletes nothing without it. `IS_DEMO` switches off sync, search by meaning,
+the version check and the schema catalogue, so a new outside request needs the same guard.
+
 `gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
 the state of every item. A folder named `focus` is served instead, by the same rule. The code is
 `server/focus-cli.mjs`, and it writes nothing:

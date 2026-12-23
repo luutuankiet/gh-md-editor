@@ -1,0 +1,38 @@
+{
+  "id": "skills",
+  "title": "Skill map",
+  "summary": "The practice space.",
+  "version": 1,
+  "updatedAt": "1970-01-01T00:00:00.000Z",
+  "nodes": [
+    {
+      "id": "skills.start",
+      "title": "Learning here",
+      "kind": "domain",
+      "order": 0,
+      "aliases": [
+        "start"
+      ]
+    },
+    {
+      "id": "skills.start.first-steps",
+      "title": "First steps",
+      "kind": "area",
+      "order": 0,
+      "parent": "skills.start",
+      "aliases": [
+        "start.first-steps"
+      ]
+    },
+    {
+      "id": "skills.start.first-steps.finding-your-way",
+      "title": "Finding your way",
+      "kind": "skill",
+      "order": 0,
+      "parent": "skills.start.first-steps",
+      "aliases": [
+        "start.first-steps.finding-your-way"
+      ]
+    }
+  ]
+}

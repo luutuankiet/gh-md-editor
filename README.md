@@ -83,6 +83,16 @@ npx -y @luutuankiet/gh-md-editor focus                         # the active focu
 
 Only `guesses` without `--dry-run` changes anything. `focus --json` is for a script or an agent, and `brief` shows a short form of the same session. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
 
+### A practice space
+
+```bash
+npx -y @luutuankiet/gh-md-editor demo            # four small exercises, separate from your own
+npx -y @luutuankiet/gh-md-editor demo --reset    # start it over
+npx -y @luutuankiet/gh-md-editor demo --remove   # stop it and delete it
+```
+
+It runs a second server with its own folder and settings, so your exercises, Map and sync are not touched. To serve a folder of yours named `demo`, write `gh-md-editor ./demo`.
+
 ### What the host needs
 
 Node ≥ 20. That is the whole list — no compiler, no Python, no Xcode command line tools, nothing to `apt-get` or `brew install` first. The terminal and search both need native binaries, and both ship as prebuilts for macOS and Linux (x64 and arm64), so npm downloads the one matching the host and nothing gets built.

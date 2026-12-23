@@ -4,10 +4,21 @@
 // timer. Only the places are cached, never what is in them: the caller reads
 // topics and attempts from disk each time, so a verdict is never stale.
 import { promises as fs } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 export const EX_SKIP = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
 export const EX_ROOT = 'teaching-exercises';
+// The practice space of `gh-md-editor demo` holds this file. Only a server whose
+// own home is in there may list its exercises.
+export const DEMO_MARKER = '.gmd-demo';
+export function inDemoSpace(abs) {
+  for (let dir = path.resolve(abs); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, DEMO_MARKER))) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+export const IS_DEMO = !!process.env.GH_MD_EDITOR_HOME && existsSync(path.join(process.env.GH_MD_EDITOR_HOME, '..', DEMO_MARKER));
 const DATED = /^\d{8}$/;
 const LIMITS = { depth: 10, parallel: 16, reads: 20_000, ms: 2_000, ttl: 60_000, folders: 50 };
 
@@ -74,7 +85,9 @@ export function createScanner(overrides = {}) {
       await pool(level, limits.parallel, async (dir) => {
         if (reads >= limits.reads || Date.now() > deadline) { partial = true; return; }
         reads += 1;
-        for (const e of await readDir(dir)) {
+        const entries = await readDir(dir);
+        if (!IS_DEMO && entries.some((e) => e.name === DEMO_MARKER)) return;
+        for (const e of entries) {
           // isDirectory() is false for a symlink, so links are never followed.
           if (!e.isDirectory() || EX_SKIP.has(e.name)) continue;
           const abs = path.join(dir, e.name);
@@ -93,6 +106,7 @@ export function createScanner(overrides = {}) {
   // looked at again (the start folder, its tmp/, and every tmp/ the walk saw):
   // a few reads, and an exercise created a second ago is there.
   async function find(start, fresh = false) {
+    if (!IS_DEMO && inDemoSpace(start)) return { roots: [], partial: false };
     // Inside a tree the answer comes from the path alone: no walk, no cache.
     const scope = treeScope(start);
     if (scope) return { roots: [scope.root], partial: false, only: scope.only };

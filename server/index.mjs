@@ -21,6 +21,8 @@ import { createKeyPin } from './learner-search-key.mjs';
 import { createMapData } from './map-data.mjs';
 import { parseJsonc, readSettingsFile } from './user-settings.mjs';
 import { createLearnerSync } from './learner-sync.mjs';
+import { demoServer } from './demo-space.mjs';
+import { IS_DEMO, inDemoSpace } from './exercise-scan.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -49,6 +51,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     guesses: map('runGuesses'),
     unplaced: map('runUnplaced'),
     focus: async (args) => (await import('./focus-cli.mjs')).runFocus(args),
+    demo: async (args) => (await import('./demo-space.mjs')).runDemo(args),
   };
   // These came later: a folder of that name was served before, and still is
   // unless a flag says the command is meant.
@@ -245,6 +248,9 @@ for (let i = 0; i < argv.length; i++) {
     console.log('  learning:');
     console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
     console.log('');
+    console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');
+    console.log('    gh-md-editor demo --reset | --remove     start it over, or stop and delete it');
+    console.log('');
     console.log('  the Map:');
     console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
     console.log('    gh-md-editor guesses <file>              check a file of guessed links and install it');
@@ -289,6 +295,7 @@ try {
 }
 // Shipped alongside this file and prepended to every integrated shell's PATH,
 // which is what makes `code-gh` resolve inside the terminal and nowhere else.
+const DEMO = demoServer(ROOT);
 const BIN_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'bin');
 
 // --- helpers ---------------------------------------------------------------
@@ -1407,6 +1414,7 @@ const UPGRADE_LOG = path.join(CACHE_HOME, 'logs', 'upgrade.log');
 // Reported by GET /api/version so the badge can explain itself, and enforced
 // again by POST /api/upgrade so a stale client cannot talk its way past it.
 function upgradeBlocker() {
+  if (IS_DEMO) return 'this is a practice space; upgrade from your own.';
   if (!PUBLISHED_TREE) {
     return 'running from a source checkout — upgrading would replace it with the published build. Use git.';
   }
@@ -1657,6 +1665,7 @@ async function serveStatic(req, res, urlPath) {
 // --- server ----------------------------------------------------------------
 
 const server = http.createServer(async (req, res) => {
+  if (DEMO?.handle(req, res)) return;
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Tunnel hygiene: the auth token can ride in the URL — never leak it via Referer.
   res.setHeader('referrer-policy', 'no-referrer');
@@ -4603,7 +4612,10 @@ function settingsFile() {
 }
 
 async function effectiveSettings() {
-  return { ...SETTINGS_DEFAULTS, ...(await readSettingsFile(settingsFile(), toClientPath(settingsFile()))) };
+  const settings = { ...SETTINGS_DEFAULTS, ...(await readSettingsFile(settingsFile(), toClientPath(settingsFile()))) };
+  // A practice space never syncs or calls a search service, whatever its file says.
+  if (IS_DEMO) for (const key of Object.keys(settings)) if (/^(sync|learnerSearch)\./.test(key)) settings[key] = SETTINGS_DEFAULTS[key];
+  return settings;
 }
 
 // Why a teaching feature is off, for the refusal message.
@@ -4790,6 +4802,10 @@ async function readExerciseBody(req, res) {
   }
   const abs = typeof body.path === 'string' ? resolveSafe(body.path) : null;
   const exAbs = abs ? exerciseDirOf(abs) : null;
+  if (exAbs && !IS_DEMO && inDemoSpace(exAbs)) {
+    sendJson(res, 403, { error: 'this exercise belongs to the practice space: run `gh-md-editor demo`' });
+    return null;
+  }
   if (!exAbs) {
     sendJson(res, 400, { error: 'not inside teaching-exercises/<topic>/<exercise>/' });
     return null;
@@ -5437,6 +5453,7 @@ let schemaCatalogFetch = null;
 // The SchemaStore catalog, cached on disk under the config home and refreshed
 // after a week; a stale copy is used when the network is down.
 async function lspSchemaCatalog() {
+  if (IS_DEMO) throw new Error('a practice space asks nothing from the network');
   if (schemaCatalogMem && Date.now() - schemaCatalogMem.at < SCHEMA_CATALOG_MAX_AGE) return schemaCatalogMem.data;
   const file = path.join(LSP_CONFIG_HOME, 'cache', 'schemastore-catalog.json');
   if (!schemaCatalogMem) {
@@ -8461,6 +8478,7 @@ setTimeout(() => {
 
 watchUserSettings();
 server.listen(port, host, () => {
+  DEMO?.stopWhenIdle(server);
   progressSync.start();
   learnerSync.start();
   console.log(`gh-md-editor server mode`);

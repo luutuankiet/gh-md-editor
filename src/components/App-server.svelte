@@ -2409,6 +2409,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     void revealItem('exercise', dir);
     openExercisesHome();
   }
+  // The exercise whose last check was a miss: its green button reads "Check again".
+  let missedDir = $state<string | null>(null);
   function showOnMap(exercise: string) {
     goMap({ item: exercise });
     openExercisesHome();
@@ -4033,16 +4035,16 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   />
 </div>
 
-  <GradeDialog saveFirst={saveExercise} onHome={openExercisesHome} />
+  <GradeDialog {folder} saveFirst={saveExercise} onHome={openExercisesHome} onMap={showOnMap} bind:missed={missedDir} />
   {#if activeExerciseDir}
     <button
       type="button"
       class="check-solution"
       style:bottom={layout.showBottom || guideHeight ? `${(layout.showBottom ? layout.bottomH : 0) + guideHeight + 40}px` : undefined}
       style:right={layout.showRight ? `${layout.rightW + 24}px` : undefined}
-      title="Ask the grader to review this exercise"
+      title="The grader agent reads your saved work in this exercise and answers with a pass or a hint."
       onclick={() => window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: activeExerciseDir, name: activeExerciseDir.split('/').pop() } }))}
-    >Check solution</button>
+    >{missedDir === activeExerciseDir ? 'Check again' : 'Check solution'}</button>
   {/if}
 {#if saveAs}
   <SaveAsModal

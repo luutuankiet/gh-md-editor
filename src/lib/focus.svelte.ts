@@ -346,6 +346,11 @@ export function wayBack(session: string, rows: FocusRow[]): string | null {
   const worked = rows.find((r) => r.id === place.work[session]);
   return worked && (worked.state === 'progress' || worked.state === 'new') ? worked.id : nextOf(rows, worked?.id);
 }
+/** What comes after `done`, which was just passed and may still be listed as unfinished: the panel's "Next". */
+export function nextAfter(session: string, rows: FocusRow[], done: string): FocusRow | null {
+  const id = place.work[session] === done ? nextOf(rows, done) : wayBack(session, rows.filter((r) => r.id !== done));
+  return rows.find((r) => r.id === id) ?? null;
+}
 /** The reader has this exercise folder in front: it is what they work on, if the active session has it. */
 export function openedInSession(dir: string) {
   const id = `ex:${dir.split('/').slice(-2).join('/')}`;

@@ -62,9 +62,10 @@
   let drawn = new Map<string, Drawn>();
   let theme: Theme;
   let tags: Tag[] = [];
-  // The name the pointer came in on. Pointing at or selecting an item writes its name
-  // elsewhere, so the old spot still counts as the item until the pointer leaves it.
-  let grip: { tag: Tag; k: number; x: number; y: number } | null = null;
+  // The name the pointer came in on, and where. While the pointer is on it, the name is
+  // written there, not at the spot it would get otherwise: it must not dodge a click.
+  let grip: { tag: Tag; px: number; py: number; k: number; x: number; y: number } | null = null;
+  const gripped = () => (grip && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y ? grip : null);
   let icons: (Box & { id: string })[] = [];
   let badges: { id: string; open: boolean; box: Box }[] = [];
   let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
@@ -465,6 +466,14 @@
     }
   }
 
+  // A level name in the place of the one the pointer is on, moved only as far as keeps it under the pointer.
+  function underPointer({ tag, px, py }: NonNullable<typeof grip>, w: number, h: number): Box {
+    const inset = tag.angle ? 5 : 0;
+    const keep = (middle: number, pointer: number, size: number, most: number) =>
+      Math.max(2, Math.min(most - size - 2, Math.max(pointer - size + inset, Math.min(pointer - inset, middle - size / 2))));
+    return { x: keep(tag.cx, px, w, width), y: keep(tag.cy, py, h, height), w, h };
+  }
+
   function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
@@ -474,7 +483,8 @@
     const isStep = (id: string) => onRoute && lit.numbers.has(id) && id !== marked.here && drawn.get(id)!.t.level > 3;
     const above = onRoute ? [...lit.nodes].filter((id) => (drawn.get(id)?.t.level ?? 9) <= 3) : [];
     const must = new Set([marked.selected, current, pointed, marked.here, ...lit.names, ...above].filter((id): id is string => !!id && shown.has(id) && !isStep(id)));
-    const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
+    const grabbed = gripped();
+    const rank = (d: Drawn) => (d.t.id === grabbed?.tag.id ? -1 : d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
     const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
@@ -497,7 +507,7 @@
       const options = d.t.level <= 2 ? [under, over, ...outward] : Math.abs(Math.cos(d.t.angle)) < 0.25 ? [Math.sin(d.t.angle) > 0 ? under : over, ...outward] : [...outward, under, over];
       const fits = (b: Box, edge: boolean) => (!edge || (b.x >= 2 && b.y >= 2 && b.x + b.w <= width - 2 && b.y + b.h <= height - 2)) && !taken.some((t) => hits(t, b));
       const free = (b: Box) => !blocked.some((t) => hits(t, b));
-      let spot = options.find((b) => fits(b, true) && free(b));
+      let spot = grabbed?.tag.id === id ? underPointer(grabbed, w, h) : options.find((b) => fits(b, true) && free(b));
       let pull = false;
       if (!spot && need) {
         for (let n = 1; n <= 9 && !spot; n++) {
@@ -638,9 +648,10 @@
       const dx = p.x - t.cx, dy = p.y - t.cy, cos = Math.cos(t.angle), sin = Math.sin(t.angle);
       return Math.abs(dx * cos + dy * sin) <= t.hw && Math.abs(dy * cos - dx * sin) <= t.hh;
     };
-    if (grip && shown.has(grip.tag.id) && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y && over(grip.tag)) return grip.tag.id;
+    const kept = gripped();
+    if (kept && shown.has(kept.tag.id) && over(kept.tag)) return kept.tag.id;
     const tag = tags.slice().reverse().find(over);
-    grip = tag ? { tag, ...cam } : null;
+    grip = tag ? { tag, px: p.x, py: p.y, ...cam } : null;
     return tag?.id ?? null;
   }
   function hover(id: string | null) {
@@ -673,6 +684,7 @@
     }
     if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
     press.moved = true;
+    grip = null;   // a dragged item takes its name along
     cursor = 'grabbing';
     before = null;
     const d = press.id ? drawn.get(press.id)! : null;
@@ -955,7 +967,7 @@
     bind:this={canvas} tabindex="0" role="application" style:cursor
     aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details."
     onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
-    onpointerleave={() => { if (!press) { held = null; hover(null); } }}
+    onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys}
   ></canvas>
   {#if away && onhere}

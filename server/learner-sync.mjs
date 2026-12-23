@@ -12,6 +12,8 @@
 // {t, gone: true}). A pass compares each file with the ledger: what differs was changed on
 // this host, by whatever wrote the file (this server, the CLI, an older gh-md-editor).
 // Two ledgers merge entry by entry: the later `t` wins.
+// Each document in the ledger also names its `account` ([endpoint, username]; none before the
+// first sync) and `seen`, the time of the file when it was last compared.
 // index.mjs passes in what it owns; this file never imports it.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -220,6 +222,20 @@ function noteChanges(doc, entries, value, fileTime) {
   return out;
 }
 
+// The entries to bring into another account: what this host holds. Removals stay behind,
+// since they were never meant for the entries of that account.
+function forNewAccount(doc, entries, value) {
+  const held = value && doc.read(value);
+  return Object.fromEntries(Object.entries(entries).filter(([key, entry]) => !entry.gone && (!held || held.has(key))));
+}
+
+// A file older than the one last compared is a copy put back: what it lacks was not removed.
+// Those entries are forgotten here, and the service gives them back.
+function forgetMissing(doc, entries, value) {
+  const held = doc.read(value);
+  return Object.fromEntries(Object.entries(entries).filter(([key, entry]) => entry.gone || held.has(key) || !usable(doc, key, entry)));
+}
+
 // ---------- the module
 
 export function createLearnerSync({ configHome, settings, offReason, sendJson, readBody, service, broadcastEvent }) {
@@ -246,28 +262,46 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     return work(ledger, () => save(ledgerFile(), JSON.stringify(ledger)));
   });
 
+  const saveCopy = (name, value) => fs.writeFile(at(name), JSON.stringify(value), { mode: 0o600 });
+
   // Takes this host's changes of one file into the ledger and `theirs` into both.
   // → {entries, changed}. Throws when the file is broken; nothing is written then.
-  const absorb = (name, theirs = {}) => withLedger((ledger, saveLedger) => {
+  // `account`: whose entries `theirs` are. The first merge with an account keeps a copy of
+  // the file and of the ledger. `recordOnly`: the file is only read.
+  const absorb = (name, { theirs = {}, account = null, recordOnly = false } = {}) => withLedger((ledger, saveLedger) => {
     const doc = DOCS[name];
     const file = at(doc.file);
     return locked(file, async (save) => {
       const { value, problem } = await readChecked(file, doc.problemOf);
       if (problem) throw new Error(problem);
-      const before = ledger.docs[name]?.entries ?? {};
+      const known = ledger.docs[name];
+      const before = known?.entries ?? {};
+      if (recordOnly && !value) return { entries: before, changed: false };
+      const seen = value ? (await fs.stat(file)).mtimeMs : known?.seen;
+      const putBack = value && seen < known?.seen;
       // A missing file is not "everything was deleted": a broken one may have been moved
       // away. It is written again from the ledger.
-      const mine = value ? noteChanges(doc, before, value, Math.floor((await fs.stat(file)).mtimeMs)) : before;
+      const start = putBack ? forgetMissing(doc, before, value) : before;
+      let mine = value ? noteChanges(doc, start, value, Math.floor(seen)) : start;
+      const joining = account !== null && canon(known?.account ?? null) !== canon(account);
+      if (joining) {
+        mine = forNewAccount(doc, mine, value);
+        const stamp = Date.now();
+        if (value) await fs.copyFile(file, at(`${name}.before-sync-${stamp}.json`));
+        if (known) await saveCopy(`sync.before-${name}-${stamp}.json`, ledger);
+      }
       const entries = mergeEntries(mine, theirs);
       const shown = Object.entries(entries).filter(([key, entry]) => usable(doc, key, entry));
       const next = doc.write(value ?? doc.empty(), shown);
       const problemAfter = doc.problemOf(next);
       if (problemAfter) throw new Error(`the merged ${doc.file} ${problemAfter}`);
-      const changed = value ? canon(next) !== canon(value) : shown.length > 0;
+      const changed = recordOnly ? false : value ? canon(next) !== canon(value) : shown.length > 0;
       // The file first: a ledger ahead of its file would read as deletions.
       if (changed) await save(file, JSON.stringify(next, null, 2) + '\n');
-      if (!ledger.docs[name] || !covers(before, entries)) {
-        ledger.docs[name] = { ...ledger.docs[name], entries };
+      const seenNow = changed ? (await fs.stat(file)).mtimeMs : seen;
+      const sameKeys = Object.keys(before).length === Object.keys(entries).length;
+      if (!known || joining || seenNow !== known.seen || !sameKeys || !covers(before, entries)) {
+        ledger.docs[name] = { ...known, entries, seen: seenNow, ...(account && { account }) };
         await saveLedger();
       }
       return { entries, changed };
@@ -279,7 +313,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     for (let tries = 0; tries < PUT_TRIES; tries++) {
       const remote = await service.call(c, 'GET', `/v1/learner/${name}`);
       const theirs = isObject(remote?.entries) ? Object.fromEntries(Object.entries(remote.entries).filter(([, e]) => isEntry(e))) : {};
-      const mine = await absorb(name, theirs);
+      const mine = await absorb(name, { theirs, account: [c.endpoint ?? '', c.username ?? ''] });
       changed ||= mine.changed;
       if (covers(theirs, mine.entries)) return changed;
       try {
@@ -294,12 +328,14 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
 
   async function pass() {
     const conf = await settings();
-    if (!conf['exercises.enabled']) return;
     const c = await service.config();
+    const on = conf['exercises.enabled'] && c.enabled && !c.problem;
+    // Before anything can stop the pass: a change made while sync is off, wrongly set up or
+    // offline must keep the time it was made.
+    for (const name of Object.keys(DOCS)) await absorb(name, { recordOnly: !on }).catch(() => {}); // syncDoc reports it
+    if (!conf['exercises.enabled']) return;
     if (!c.enabled) return setStatus('off');
     if (c.problem) return setStatus('error', c.problem);
-    // Before the service is asked: a change made offline must keep the time it was made.
-    for (const name of Object.keys(DOCS)) await absorb(name).catch(() => {}); // syncDoc reports it
     try {
       await service.call(c, 'GET', '/v1/learner');
     } catch (e) {
@@ -377,6 +413,9 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     if (!isObject(sessions)) throw new HttpError(400, '`sessions` must be an object');
     for (const id of Object.keys(sessions)) if (!SESSION_ID.test(id)) throw new HttpError(400, `session ${id.slice(0, 80)}: has a bad id`);
     const file = at('focus.json');
+    // A removed session's notes stay in the ledger, so its id must never name another session.
+    const { value: ledger } = await readChecked(ledgerFile(), ledgerProblemOf);
+    const used = (id) => !!ledger?.docs.focus && Object.hasOwn(ledger.docs.focus.entries, `session|${id}`);
     const next = await locked(file, async (save) => {
       const { value, problem } = await readChecked(file, focusProblemOf);
       if (problem) throw new HttpError(409, `${problem}. Nothing was saved; repair or move the file.`);
@@ -384,6 +423,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
       const all = { ...base.sessions };
       for (const [id, sent] of Object.entries(sessions)) {
         if (sent === null) delete all[id];
+        else if (value && !Object.hasOwn(all, id) && used(id)) throw new HttpError(409, `session ${id}: this id belonged to a removed session; use a new one`);
         else all[id] = patched(id, Object.hasOwn(all, id) ? all[id] : null, sent);
       }
       if (Object.keys(all).length > MAX_SESSIONS) throw new HttpError(413, `at most ${MAX_SESSIONS} focus sessions are kept`);

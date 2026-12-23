@@ -249,7 +249,13 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
   `App-server.svelte`: the Exercises tab if any editor group shows it, else the left panel,
   else a compact `PlaceBar` beside the breadcrumbs of the group in use.
 - `place.work` keeps the session exercise opened last. An exercise outside the session
-  does not move it.
+  does not move it, and neither does adding to the session.
+- "Back to" goes where `wayBack` in `src/lib/focus.svelte.ts` says: that exercise while it
+  is left, then the one left after it, the same as "Next" in the panel. With none opened
+  yet, the first one left.
+- Starting a session over an active one keeps the old one. The message in the card
+  (`runFocus` in `src/lib/map-focus.ts`) offers "Go back to" it, and Undo. The title is cut
+  in the button by CSS, with all of it in the tooltip.
 - Opening an exercise or starting a session switches the left panel to Exercises but never
   opens a panel the reader closed.
 

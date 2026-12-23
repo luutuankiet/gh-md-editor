@@ -282,7 +282,7 @@
         </div>
       {/if}
       {#if prompts?.plan}<PromptButtons compact texts={prompts} emphasis={prompts.empty} />{/if}
-      <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{#if said.back}<button type="button" class="more" onclick={said.back.run}>{said.back.label}</button>{/if}{/if}</div>
+      <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{#if said.back}<button type="button" class="more back" title={said.back.label} onclick={said.back.run}>{said.back.label}</button>{/if}{/if}</div>
     </footer>
   </div>
 {/if}
@@ -343,7 +343,9 @@
   .marks button:hover { background: var(--hover, #272a2c); }
   .marks button[aria-pressed='true'] { position: relative; border-color: var(--accent, #58a6ff); background: color-mix(in srgb, var(--accent, #58a6ff) 28%, transparent); font-weight: 600; }
   .said:empty { display: none; }
+  .said { overflow-wrap: anywhere; }
   .said .more { margin: 0 0 0 8px; }
+  .said .back { display: inline-block; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .said.bad { color: var(--warm, #e58520); }
   .open { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg, #1e1e1e); background: var(--accent, #58a6ff); border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
   .del { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 4px 6px; font: inherit; color: var(--dim, #a0a0a0); background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }

@@ -385,7 +385,8 @@
       shape(c, d.t.kind, x, y, r);
       c.fillStyle = theme.bg;
       c.fill();
-      c.globalAlpha = d.a;
+      // Practice stays readable next to a lit path. A search still dims what does not match.
+      c.globalAlpha = step && v && light.kind !== 'matches' ? 1 : d.a;
       c.lineWidth = 1.6;
       c.strokeStyle = c.fillStyle = ink;
       c.setLineDash(d.g.suggested || d.t.kind === 'unplaced' ? [3, 2.5] : []);

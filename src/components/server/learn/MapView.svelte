@@ -46,7 +46,7 @@
   let hovered = $state<string | null>(null);
   let card = $state<string | null>(null);
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
-  let menu = $state<{ id: string; x: number; y: number } | null>(null);
+  let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener?: HTMLElement } | null>(null);
   let problem = $state('');
   let lost = $state(false);   // the address names an item that is not here, so no other item stands in for it
   let gone = $state('');  // the exercise that was just deleted
@@ -65,7 +65,7 @@
   // ---------- marks by hand, from the card and from the menu; the card says what happened
 
   let own = $state.raw<{ id: string; entry: MarkEntry | null } | null>(null);
-  let note = $state.raw<(CardNote & { id: string }) | null>(null);
+  let note = $state.raw<(CardNote & { id: string; step?: number }) | null>(null);   // step: the correction its Undo takes back
   let marking = false;
   $effect(() => {
     const id = card, node = id ? graph?.node(id) : null, target = node && markTarget(graph!, node);
@@ -126,6 +126,39 @@
     const ok = await toClipboard(text);
     note = { id, bad: !ok, text: ok ? `${what} copied.` : 'Could not copy. Open "Preview prompt" and copy it by hand.' };
   }
+
+  // ---------- guesses: confirming, moving and removing one, with the result and Undo in the open card
+
+  function correct(id: string, change: () => ReturnType<typeof map.setMainParent>, text: () => string) {
+    const before = map.corrections, done = change();
+    if (card !== id) return said(done);
+    if (!done.ok) note = { id, bad: true, text: `Nothing was changed. ${done.why}` };
+    else if (map.corrections > before) note = { id, step: map.corrections, text: text(), undo: () => {
+      const undone = map.undoCorrection();
+      note = { id, bad: !undone.ok, text: undone.ok ? 'Undone.' : undone.why };
+    } };
+  }
+  const titleOf = (id?: string) => map.graph?.node(id ?? '')?.title ?? '';
+  const parentOf = (id: string) => map.graph?.links(id).find((e) => e.from === id && e.main)?.to;
+  const keepPlace = (id: string, parent: string) => correct(id, () => map.setMainParent(id, parent), () => `Kept under "${titleOf(parent)}". It is your own link now.`);
+  const moveTo = (id: string, parent: string) => (parent === parentOf(id) ? keepPlace(id, parent)
+    : correct(id, () => map.setMainParent(id, parent), () => `Moved to "${titleOf(parent)}".`));
+  const removeGuess = (link: { from: string; to: string; kind: string }) => {
+    const edge = graph?.links(link.from).find((e) => e.from === link.from && e.to === link.to && e.kind === link.kind);
+    if (edge) correct(link.from, () => map.removeGuess(edge.id), () => `Guess removed.${edge.main ? ` It is now under "${titleOf(parentOf(link.from))}".` : ''}`);
+  };
+  function menuFromCard(id: string, from: HTMLElement, start?: 'parent') {
+    const box = from.getBoundingClientRect();
+    menu = { id, x: box.left, y: box.bottom + 4, start, opener: from };
+  }
+  const cardNote = $derived(note && note.id === card && (note.step === undefined || note.step === map.corrections) ? note : null);
+
+  // Said on a Map with guesses until it is closed once in this browser.
+  const HINT_KEY = 'gh-md-editor:map-guess-hint-closed';
+  const hintClosed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
+  let hint = $state(!hintClosed());
+  const hasGuess = $derived(hint && !!graph && (map.settings.showGuesses ?? DEFAULT_SETTINGS.showGuesses) && graph.report.used > 0);
+  function closeHint() { hint = false; try { localStorage.setItem(HINT_KEY, '1'); } catch { /* private window: closed until the next load */ } }
 
   // The item being looked at, which any selection moves.
   const itemAt = $derived(nodeOf(graph, place.at));
@@ -415,7 +448,8 @@
     <p class="note bad" role="alert">Your change to the Map is not saved: {map.saveError.message}{map.saveError.retrying ? ' Trying again by itself.' : ''}
       <button type="button" onclick={() => map.retrySave()}>Try again</button> <button type="button" onclick={() => map.discardUnsaved()}>Discard</button></p>
   {/if}
-  {#if map.lastCorrection}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
+  {#if hasGuess}<p class="note hint">Dashed means a guess: an agent placed that item. Click it to tell the Map if it is right. <button type="button" onclick={closeHint}>Got it</button></p>{/if}
+  {#if map.lastCorrection && !cardNote?.step}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
   {#if gone}<p class="note" role="status">{gone} <button type="button" onclick={() => (gone = '')}>Close</button></p>{/if}
   {#if problem}<p class="note bad" role="alert">{problem} <button type="button" onclick={() => (problem = '')}>Close</button></p>{/if}
 
@@ -427,7 +461,8 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} ondelete={deleteExercise} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
+          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
+            onkeep={keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={removeGuess} onmore={(id, from) => menuFromCard(id, from)} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
             {#snippet main(node)}
               {@const scope = focusScope(graph, node)}
               {#each focusEntries(scope, node) as f (f.act)}
@@ -471,7 +506,7 @@
 
 {#if menu && graph}
   {@const id = menu.id}
-  <MapMenu {graph} {id} own={menuOwn} x={menu.x} y={menu.y} opener={stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
+  <MapMenu {graph} {id} own={menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener ?? stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
     view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
     actions={{
       details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,
@@ -480,8 +515,7 @@
       only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },
       openAll: (i) => foldInside(i, true), foldAll: (i) => foldInside(i, false),
       unpin: (i) => map.clearPin(i), unpinAll: () => map.unpinAll(),
-      moveTo: (i, parent) => said(map.setMainParent(i, parent)),
-      removeGuess: (l) => { const e = graph.links(l.from).find((x) => x.from === l.from && x.to === l.to && x.kind === l.kind); if (e) said(map.removeGuess(e.id)); },
+      moveTo, removeGuess,
     }} />
 {/if}
 

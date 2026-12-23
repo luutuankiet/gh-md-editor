@@ -175,7 +175,7 @@
             {#if SHAPE[n.kind]}<polygon points={SHAPE[n.kind]} />{:else if n.kind === 'topic'}<circle cx="8" cy="8" r="5.5" />{:else}<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />{/if}</svg>
         {/if}
         <span class="title" {title}>{title}</span>
-        {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em title="Its place is a guess">Guess</em>{/if}
+        {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em title="Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.">Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
         {#if at?.host}<span class="dim" title={at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url ? 'on' : 'Only on'} {at.host}</span>{/if}
         {#if sum}{#if sum.total}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet</span>{/if}{/if}

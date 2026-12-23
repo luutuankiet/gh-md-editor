@@ -1,5 +1,6 @@
 <script module lang="ts">
   export type CardNote = { text: string; bad?: boolean; undo?: () => void; back?: { label: string; run: () => void } };
+  export const GUESS_TIP = 'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.';
 </script>
 
 <script lang="ts">
@@ -17,13 +18,17 @@
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, practised = null, own = null, said = null, onmark, ondelete, main, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, practised = null, own = null, said = null, onmark, ondelete, onkeep, onmove, onunguess, onmore, main, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
     own?: MarkEntry | null;                    // the mark stored on this item itself
     said?: CardNote | null;                    // what the last action did, or why it failed
     onmark: (id: string, mark: Mark | null) => void;  // null clears it
     ondelete: (id: string) => void;            // asks before anything goes
+    onkeep: (id: string, parent: string) => void;       // the guessed place is right
+    onmove: (id: string, from: HTMLElement) => void;    // opens the list of places beside `from`
+    onunguess: (edge: GraphEdge) => void;
+    onmore: (id: string, from: HTMLElement) => void;    // opens the item's menu beside `from`
     main?: Snippet<[GraphNode]>;               // more main actions, for any kind, after Open exercise
     onselect: (id: string) => void; onopen: (id: string) => void; onclose: () => void;
     returnTo?: () => HTMLElement | SVGElement | null;  // who gets focus on close; default: whoever had it before
@@ -143,6 +148,14 @@
     shownId = now;
   });
 
+  // A pressed button can go away with the guess or the note it belonged to; keep the keyboard in the card.
+  let settled = false;
+  $effect(() => {
+    void guesses.length; void said;
+    if (settled && (!document.activeElement || document.activeElement === document.body)) card?.focus({ preventScroll: true });
+    settled = true;
+  });
+
   let opener: Element | null = null;
   onMount(() => {
     opener = document.activeElement;
@@ -172,9 +185,9 @@
 </script>
 
 {#snippet item(i: Item)}
-  <button type="button" class="item" class:guess={i.guess} title="{KIND[i.node.kind]}: {i.node.title}{i.guess ? '\nThis link is a guess' : ''}" onclick={() => onselect(i.node.id)}>
+  <button type="button" class="item" class:guess={i.guess} title="{KIND[i.node.kind]}: {i.node.title}{i.guess ? `\n${GUESS_TIP}` : ''}" onclick={() => onselect(i.node.id)}>
     {#if i.node.state}<i class="codicon codicon-{STATE[i.node.state].icon} s-{i.node.state}" role="img" aria-label={STATE[i.node.state].label}></i>{/if}
-    <span class="txt">{i.node.title}</span>{#if i.guess}<em>guess</em>{/if}
+    <span class="txt">{i.node.title}</span>{#if i.guess}<em title={GUESS_TIP}>guess</em>{/if}
   </button>
 {/snippet}
 {#snippet group(name: string, items: Item[])}
@@ -198,6 +211,7 @@
           <span class="state">No exercises yet</span>
         {/if}
         {#if node.archived}<span class="state">Archived</span>{/if}
+        <button type="button" class="more all" aria-haspopup="menu" title="Everything you can do with this item, the same list as a right-click on the Map" onclick={(e) => onmore(id, e.currentTarget)}>More actions</button>
         <button type="button" class="x" aria-label="Close" title="Close (Esc)" onclick={close}><i class="codicon codicon-close" aria-hidden="true"></i></button>
       </div>
       <h3>{node.title}</h3>
@@ -205,7 +219,7 @@
         <nav aria-label="Where it sits on the map">
           <ol>
             {#each above as s (s.id)}
-              <li><button type="button" class="step" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>{s.title}</button></li>
+              <li><button type="button" class="step" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? `\n${GUESS_TIP}` : ''}" onclick={() => onselect(s.id)}>{s.title}</button></li>
             {/each}
           </ol>
         </nav>
@@ -214,21 +228,26 @@
     </header>
 
     <div class="body">
+      {#each guesses as g (g.id)}
+        {@const parent = graph.node(g.to)?.title ?? g.to}
+        <section class="why" aria-label={g.main ? 'Why is it here?' : 'Guessed link'}>
+          <h4>{g.main ? 'Why is it here?' : 'Guessed link'} <span class="tag" title={GUESS_TIP}>Guess</span></h4>
+          <p>An agent {g.main ? 'put this under' : 'also linked this to'} <b>{parent}</b>{#if g.reason}{' because: '}<InlineCode text={g.reason} />{:else}. It gave no reason.{/if}</p>
+          <p class="dim">This is only about its place on the Map, not about your progress.</p>
+          <div class="acts">
+            {#if g.main}
+              <button type="button" class="small" title="Keep it under {parent}. The link becomes your own and is no longer dashed." onclick={() => onkeep(id, g.to)}>Right place</button>
+              <button type="button" class="small" aria-haspopup="dialog" title="Choose another place for it on the Map" onclick={(e) => onmove(id, e.currentTarget)}>Move it</button>
+            {/if}
+            <button type="button" class="small" title={g.main ? 'Drop this guess. The item goes to its next known place, or to "Not placed yet".' : 'Drop this link. The item stays where it is.'} onclick={() => onunguess(g)}>Remove guess</button>
+          </div>
+        </section>
+      {/each}
       {#if tried}<p class="dim">{tried}</p>{/if}
       {#if summary}<p class="summary"><InlineCode text={summary} /></p>{:else}<p class="dim">No summary yet.</p>{/if}
-      {#if node.suggested}<p class="why">This {KIND[node.kind].toLowerCase()} is only a suggestion. You have not added it yourself.</p>{/if}
-      {#if guesses.length}
-        <section class="why" aria-label="Why it was guessed">
-          <h4>Guessed, not written by you</h4>
-          <ul>
-            {#each guesses as g (g.id)}
-              <li><b>{g.main ? 'Its place, ' : ''}{graph.node(g.to)?.title ?? g.to}:</b> <InlineCode text={g.reason || 'no reason was given.'} /></li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
+      {#if node.suggested}<p class="why">An agent proposed this {KIND[node.kind].toLowerCase()}. You have not added it yourself.</p>{/if}
       {@render group('Skills', skills)}
-      {@render group('Also in', alsoIn)}
+      {@render group('Also under', alsoIn)}
       {@render group('Learn first', needs)}
       {@render group('Principles', principles)}
       {#if routes.length}
@@ -298,7 +317,8 @@
   .codicon { font-size: 13px; }
   .s-done { color: var(--accent, #58a6ff); }
   .s-attempted { color: var(--warm, #e58520); }
-  .x { display: inline-flex; margin-left: auto; padding: 3px; color: var(--dim, #a0a0a0); background: none; border: 0; border-radius: 4px; cursor: pointer; }
+  .line .all { margin: 0 0 0 auto; white-space: nowrap; }
+  .x { display: inline-flex; padding: 3px; color: var(--dim, #a0a0a0); background: none; border: 0; border-radius: 4px; cursor: pointer; }
   .x:hover { color: var(--fg, #d0d0d0); background: var(--hover, #272a2c); }
   h3 { margin: 4px 0 0; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   ol { display: flex; flex-wrap: wrap; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
@@ -316,8 +336,13 @@
   h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--dim, #a0a0a0); }
   .n { font-weight: 400; }
   .why { padding: 6px 8px; font-size: 12px; border: 1px dashed var(--edge, #757a80); border-radius: 6px; overflow-wrap: anywhere; }
-  .why ul { margin: 0; padding: 0; list-style: none; }
-  .why li + li { margin-top: 4px; }
+  .why h4 { color: inherit; }
+  .body .why p + p { margin-top: 4px; }
+  .body > .why + :not(section) { margin-top: 12px; }
+  .why .acts { margin-top: 6px; gap: 6px; }
+  .tag { margin-left: 4px; padding: 0 5px; font-size: 11px; font-weight: 400; color: var(--dim, #a0a0a0); border: 1px dashed var(--edge, #757a80); border-radius: 4px; }
+  .small { padding: 2px 8px; font: inherit; font-size: 12px; color: inherit; background: none; border: 1px solid var(--edge, #757a80); border-radius: 4px; cursor: pointer; }
+  .small:hover { border-color: var(--accent, #58a6ff); }
   .why b { font-weight: 600; }
   .items { display: flex; flex-wrap: wrap; gap: 4px; }
   .items.rows { flex-direction: column; gap: 0; margin: 0 -6px; }

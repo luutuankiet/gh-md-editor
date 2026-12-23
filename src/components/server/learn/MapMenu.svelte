@@ -33,17 +33,18 @@
   // applies to that item. Roadmaps and "wrong place" open as pages inside it:
   // Esc or the left arrow goes back one page, and Esc on the first page closes.
   // Mount it to open it; it asks to be unmounted through `onclose`.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type { LearningGraph } from '../../../lib/learning-graph';
   import { deleteBlocked, markTarget, marksFor, passed, promptsFor, type MarkEntry } from '../../../lib/map-actions';
   import { focusEntries, focusScope } from '../../../lib/map-focus';
   import ActionIcon, { type ActionIconName } from './ActionIcon.svelte';
   import { mainEdge, parentChoices, roadmapsThrough, sharedBy } from '../../../lib/map-menu';
 
-  let { graph, id, x, y, view, actions, onclose, own = null, opener = null }: {
+  let { graph, id, x, y, view, actions, onclose, own = null, opener = null, start = 'main' }: {
     graph: LearningGraph; id: string; x: number; y: number;
     view: MapMenuView; actions: MapMenuActions; onclose: () => void;
     own?: MarkEntry | null;                  // the mark stored on this item itself
+    start?: 'main' | 'parent';               // the page it opens on; going back from there closes it
     opener?: HTMLElement | null;             // gets the focus back; else whatever had it
   } = $props();
 
@@ -52,7 +53,7 @@
   type Page = 'main' | 'roadmaps' | 'place' | 'parent';
   const SHOWN = 40;
 
-  let page = $state<Page>('main');
+  let page = $state<Page>(untrack(() => start));
   let query = $state('');
   let menu: HTMLElement;
   let back: HTMLElement | null = null;
@@ -148,7 +149,7 @@
     // Coming back lands on the entry that led there.
     (to === 'main' ? all.find((el) => el.dataset.page === (from === 'roadmaps' ? 'roadmaps' : 'place')) : all.find((el) => !el.dataset.back))?.focus();
   }
-  const up = () => go(page === 'parent' && guess ? 'place' : 'main');
+  const up = () => (page === start ? close(true) : go(page === 'parent' && guess ? 'place' : 'main'));
 
   function close(refocus: boolean) {
     if (refocus) back?.focus();
@@ -184,7 +185,7 @@
     back = opener ?? (document.activeElement as HTMLElement | null);
     menu.showPopover();   // the top layer: no panel clips it or covers it
     put();
-    stops()[0]?.focus();
+    stops().find((el) => !el.dataset.back)?.focus();
   });
 </script>
 

@@ -398,7 +398,10 @@ export function buildLearningGraph(input: LearningGraphInput) {
   }
   // The weakest guess: which of the folder's topics it is, nobody said.
   for (const e of exercises) {
-    if (e.fromFolder.length > 1) for (const p of e.fromFolder) addEdge(e.id, p, holding(p), 'suggested', { reason: 'Its folder names this item.' });
+    if (e.fromFolder.length > 1) for (const p of e.fromFolder) {
+      if (removed.has(edgeId(e.id, holding(p), p))) report.removed += 1;
+      else addEdge(e.id, p, holding(p), 'suggested', { reason: 'Its folder names this item.' });
+    }
   }
 
   // ---------- one main parent for each item on the trunk

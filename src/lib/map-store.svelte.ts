@@ -137,6 +137,7 @@ class MapStore {
 
   #undo = $state.raw<UndoStep[]>([]);
   lastCorrection = $derived(this.#undo.at(-1)?.label ?? null);
+  corrections = $derived(this.#undo.length);   // how many can be undone here
 
   // ---------- loading
 
@@ -418,6 +419,7 @@ class MapStore {
     });
   }
 
+  // The parent a guess already gave is a choice too: the link becomes the owner's own.
   setMainParent(item: string, parent: string): MapResult {
     const graph = this.graph;
     const id = graph?.resolve(item), to = graph?.resolve(parent);
@@ -429,10 +431,14 @@ class MapStore {
     const trial = buildLearningGraph({ ...this.#inputs!, overrides: asOverrides({ ...this.overrides, main }) });
     const refused = trial.report.ignored.find((i) => i.what === 'override' && i.from === id && i.to === to);
     if (refused) return { ok: false, why: REFUSED[refused.why] };
+    const was = graph.links(id).find((e) => e.from === id && e.main);
+    const stays = was?.to === to;
+    // A move answers the guess it moves away from, so that guess goes too, and Undo brings back both.
+    const answered = was && !stays && was.by === 'suggested' ? { from: was.from, to: was.to, kind: was.kind as EdgeKind } : null;
     this.#correct({
-      label: `Moved "${graph.node(id)!.title}" to "${graph.node(to)!.title}"`,
-      change: { main: { [id]: before } }, stillMine: (o) => o.main[id] === to,
-    }, { main: { [id]: to } });
+      label: stays ? `Kept "${graph.node(id)!.title}" under "${graph.node(to)!.title}"` : `Moved "${graph.node(id)!.title}" to "${graph.node(to)!.title}"`,
+      change: { main: { [id]: before }, ...(answered && { remove: [{ ...answered, on: false }] }) }, stillMine: (o) => o.main[id] === to,
+    }, { main: { [id]: to }, ...(answered && { remove: [{ ...answered, on: true }] }) });
     return { ok: true };
   }
 

@@ -2,6 +2,7 @@
   // "Where am I" on the Map, on one line from domain to exercise. The item
   // itself is marked; every other step selects that item and opens nothing. A
   // step reached through a guess is dashed and says "guess".
+  import { GUESS_TIP } from './MapCard.svelte';
   import type { GraphKind, LearningGraph } from '../../../lib/learning-graph';
 
   let { graph, id, onselect, narrow = false, suffix = '' }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void; narrow?: boolean; suffix?: string } = $props();
@@ -28,8 +29,8 @@
           {#if i === steps.length - 1}
             <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}</span></span>{#if suffix}<span class="dim host">{suffix}</span>{/if}
           {:else}
-            <button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>
-              <span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}
+            <button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? `\n${GUESS_TIP}` : ''}" onclick={() => onselect(s.id)}>
+              <span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em title={GUESS_TIP}>guess</em>{/if}
             </button>
           {/if}
         </li>
@@ -40,7 +41,7 @@
 </nav>
 {#if unfolded && folded.length}
   <ol class="above" aria-label="Levels above">
-    {#each folded as s (s.id)}<li><button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}" onclick={() => onselect(s.id)}><span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}</button></li>{/each}
+    {#each folded as s (s.id)}<li><button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? `\n${GUESS_TIP}` : ''}" onclick={() => onselect(s.id)}><span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em title={GUESS_TIP}>guess</em>{/if}</button></li>{/each}
   </ol>
 {/if}
 

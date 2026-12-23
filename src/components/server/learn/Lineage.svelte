@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Where an item sits, from low to high: exercise, topic, skill, roadmap. The
+  // Where an item sits, from low to high: exercise, exercise set, skill, roadmap. The
   // item itself is marked, and every other step goes to that item. A link that
   // was worked out instead of written is dashed and says "guess".
   import { countOf, holdersOf, lineageOf, needAllMaps, stepOf } from '../../../lib/leads-to.svelte';
@@ -11,7 +11,7 @@
   let { item, max = 2 }: { item: Item; max?: number } = $props();
   $effect(() => needAllMaps());
 
-  const LEVELS: [ItemKind, string][] = [['exercise', 'Exercise'], ['topic', 'Topic'], ['skill', 'Skill'], ['node', 'Roadmap']];
+  const LEVELS: [ItemKind, string][] = [['exercise', 'Exercise'], ['topic', 'Exercise set'], ['skill', 'Skill'], ['node', 'Roadmap']];
   let unfolded = $state<Partial<Record<ItemKind, boolean>>>({});
   let guesses = $state(false);
 
@@ -29,7 +29,7 @@
   const apart = $derived(new Map(levels.flatMap((l) => [...tellApart(l.rows, reads, place)])));
   // A roadmap item is in its roadmap already, so it is never without a place.
   const unlinked = $derived(item.kind !== 'node' && !related.some((r) => r.kind === 'skill' || r.kind === 'node'));
-  const HERE: Record<ItemKind, string> = { exercise: 'This exercise', topic: 'This topic', skill: 'This skill', node: 'This roadmap item' };
+  const HERE: Record<ItemKind, string> = { exercise: 'This exercise', topic: 'This set', skill: 'This skill', node: 'This roadmap item' };
   const go = (kind: RevealKind, id: string) => void revealItem(kind, id);
   // What the step is and how far along it is, for the hover text.
   function hover(r: Related): string {

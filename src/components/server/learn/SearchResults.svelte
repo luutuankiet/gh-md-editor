@@ -14,7 +14,7 @@
   const SHOWN = 3;
   const NEEDS_SHOWN = 3;
   const FIELD: Record<string, string> = {
-    title: 'Title', topic: 'Topic', topicTitle: 'Topic title', summary: 'Summary', principle: 'Principle', pattern: 'Pattern', tags: 'Tag', readme: 'Instructions',
+    title: 'Title', topic: 'Exercise set', topicTitle: 'Exercise set title', summary: 'Summary', principle: 'Principle', pattern: 'Pattern', tags: 'Tag', readme: 'Instructions',
     code: 'Code', blurb: 'Description', about: 'About', aliases: 'Also called', roadmap: 'Roadmap',
   };
   // [this row names the other item, the other item names this row]

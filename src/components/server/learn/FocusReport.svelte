@@ -19,7 +19,7 @@
     <h3>These days <small>last {sinceDays} days</small>
       <InfoTip label="These days" text="What you practised most lately: tries plus passes, with a pass counted twice. Click a bar to filter the list to it." /></h3>
     <div class="cols">
-      {#each [{ name: 'Topics', rows: topics, on: onTopic }, { name: 'Tags', rows: tags, on: onTag }] as g (g.name)}
+      {#each [{ name: 'Exercise sets', rows: topics, on: onTopic }, { name: 'Tags', rows: tags, on: onTag }] as g (g.name)}
         {#if g.rows.length}
           <ul aria-label={g.name}>
             {#each g.rows as [k, n] (k)}

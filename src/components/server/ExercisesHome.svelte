@@ -390,7 +390,7 @@
       const hits = home.items.filter((o) => !o.missing && o.name === r.name && (r.topic ? o.topic === r.topic && o.project === i.project : o.topicPath === i.topicPath));
       const hit = hits.find((o) => o.topicPath.startsWith(`${parent}/`)) ?? hits[0];
       if (!hit) return null;
-      return { title: ref, done: hit.state === 'done', ...(hit.inWorkspace ? { open: () => openHere(hit) } : { href: exerciseUrl(hit) }) };
+      return { title: `${r.topic ? `${setTitle(hit.topicPath, hit.topic)}: ` : ''}${titleOf(hit.name)}`, done: hit.state === 'done', ...(hit.inWorkspace ? { open: () => openHere(hit) } : { href: exerciseUrl(hit) }) };
     };
   }
 

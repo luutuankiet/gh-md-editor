@@ -1,6 +1,6 @@
 <script lang="ts">
   // What the empty search box offers while it has the focus. It lies over the page, so nothing moves.
-  import { exerciseUrl, groupOf, openFromHome, titleOf, STATE_LOOK, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { exerciseUrl, groupOf, home, openFromHome, titleOf, STATE_LOOK, type HomeExercise } from '../../../lib/exercises-home.svelte';
 
   let { next, step, recent, onStep, onPick }: {
     // "Do this next" is an exercise, or a roadmap topic when no exercise fits it.
@@ -22,7 +22,7 @@
   {@const look = STATE_LOOK[groupOf(i)]}
   <a class="pick" href={exerciseUrl(i)} target={i.inWorkspace ? undefined : '_blank'} onclick={(e) => open(i, e)}>
     <span class="codicon codicon-{look.icon}" class:done={look === STATE_LOOK.done}></span>
-    <span><b>{titleOf(i.name)}{i.inWorkspace ? '' : ' ↗'}</b><small>{look.word} · {i.topic}</small></span>
+    <span><b>{titleOf(i.name)}{i.inWorkspace ? '' : ' ↗'}</b><small>{look.word} · {home.topicMeta[i.topicPath]?.title ?? titleOf(i.topic)}</small></span>
   </a>
 {/snippet}
 

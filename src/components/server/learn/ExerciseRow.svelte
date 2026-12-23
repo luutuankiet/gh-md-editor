@@ -17,7 +17,7 @@
   import { STATE_WORDS, doneKind } from '../../../lib/learn-words';
   import { tip } from '../../../lib/tip';
   import type { Snippet } from 'svelte';
-  import { STATE_LOOK as ST, exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { STATE_LOOK as ST, home, exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import type { Difficulty } from '../../../lib/lesson';
   import { DIFFICULTY } from '../../../lib/lesson';
   import ArchivedExercises from '../ArchivedExercises.svelte';
@@ -90,7 +90,7 @@
     {#if summary}<small class="concept">{summary}</small>{/if}
     <small class="meta">
       {#if where}{@render where()}{:else}
-        {topic}{#if item?.lastActivity}{' · '}{ago(item.lastActivity)}{/if}
+        {(item && home.topicMeta[item.topicPath]?.title) ?? titleOf(topic)}{#if item?.lastActivity}{' · '}{ago(item.lastActivity)}{/if}
         {#if item && !item.inWorkspace} · <span class="codicon codicon-link-external"></span> other workspace{/if}
       {/if}
       {#if otherHost}· <span class="hbadge"><span class="codicon codicon-remote"></span> on host {remote?.host}</span>{/if}
@@ -124,7 +124,7 @@
     border-top: 1px solid var(--line, #383838); border-left: 3px solid transparent; cursor: pointer; }
   .xrow:hover { background: var(--hover, #272a2c); } .xrow.here { border-left-color: var(--accent, #58a6ff); }
   .xrow.revealed { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; background: var(--hover, #272a2c); }
-  .st { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--dim, #a0a0a0); }
+  .st, .look { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--dim, #a0a0a0); }
   .progress .st { color: var(--warm, #e58520); } .done .st { color: #3fb950; } .archived .st, .missing .st { color: var(--dim, #a0a0a0); }
   .name { min-width: 0; overflow-wrap: anywhere; }
   .title { all: unset; cursor: pointer; } .title:hover b { text-decoration: underline; } .title:focus-visible { outline: 2px solid var(--accent, #58a6ff); }

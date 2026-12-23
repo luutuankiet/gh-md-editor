@@ -118,7 +118,7 @@ const SCOPE_ASKS = {
     domain: () => WEAKEST,
     area: () => WEAKEST,
     skill: ({ id }) => `Build 1 exercise of 2 to 4 steps. Put \`"skills": ["${id.replace(/^skills\./, '')}"]\` in \`.grade/lesson.json\`.`,
-    topic: () => 'Build 1 exercise of 2 to 4 steps for this topic.',
+    topic: ({ id }) => `Build 1 exercise of 2 to 4 steps for this topic. Put \`"nodes": ["${id}"]\` in \`.grade/lesson.json\`.`,
     set: ({ id }) => `Add the next exercise to the folder \`${id}\`. Continue its numbering and do not repeat what is there.`,
     exercise: () => 'Build a harder variant or a different angle, not a copy. Keep the same topic and skills in `.grade/lesson.json`.',
   },
@@ -140,6 +140,7 @@ function scopeState({ state, byHand }) {
 
 export function scopePrompt(scope) {
   const { ask, kind, title, about, path = [], exercises = [] } = scope;
+  const id = scope.id.replace(/^roadmap:/, '');  // the Map's prefix; a roadmap is stored without it
   const want = SCOPE_ASKS[ask]?.[kind];
   if (!want) return null;
   const live = exercises.filter((e) => !e.archived);
@@ -149,6 +150,7 @@ export function scopePrompt(scope) {
   // The first line of a plan does not name the item, and a set is on no path.
   if (ask === 'plan') lines.push(`About: ${title}`);
   if (path.length) lines.push(`Where it sits: ${path.join(' > ')}`);
+  if (kind !== 'set') lines.push(`Id: \`${id}\``);
   if (about) lines.push(about);
   lines.push('');
   if (live.length) lines.push('Exercises:', ...live.slice(0, 8).map((e) => `- ${e.ref} (${scopeState(e)})`));

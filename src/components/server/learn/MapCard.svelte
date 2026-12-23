@@ -7,20 +7,22 @@
   // beside its node inside the nearest positioned parent, which should be the
   // canvas box. Clicking any item in it only selects that item. The bar at
   // the bottom acts on the item and never scrolls away. Esc closes it and gives focus back.
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
   import { practiceLine, type Practice } from '../../../lib/map-practice';
-  import { doneWord, markTarget, marksFor, passed, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import { doneWord, markTarget, marksFor, passed, promptsFor, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import PromptButtons from '../roadmaps/PromptButtons.svelte';
   import InlineCode from './InlineCode.svelte';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, practised = null, own = null, said = null, onmark, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, practised = null, own = null, said = null, onmark, main, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
     own?: MarkEntry | null;                    // the mark stored on this item itself
     said?: CardNote | null;                    // what the last action did, or why it failed
     onmark: (id: string, mark: Mark | null) => void;  // null clears it
+    main?: Snippet<[GraphNode]>;               // more main actions, for any kind, after Open exercise
     onselect: (id: string) => void; onopen: (id: string) => void; onclose: () => void;
     returnTo?: () => HTMLElement | SVGElement | null;  // who gets focus on close; default: whoever had it before
   } = $props();
@@ -88,6 +90,7 @@
   const copies = $derived(node?.copies ?? []);
   const elsewhere = $derived(copies.length && copies.every((c) => c.host) ? [...new Set(copies.map((c) => c.host))].join(', ') : '');
 
+  const prompts = $derived(node ? promptsFor(graph, node) : null);
   const marks = $derived(node && !passed(node) ? marksFor(markTarget(graph, node)) : []);
   const markTip = (mark: Mark, label: string) => (own?.state === mark ? `Press again to clear "${label}"`
     : `Mark this ${KIND[node!.kind].toLowerCase()}: ${label}.${isLeaf ? '' : ' What is inside it is not marked.'}`);
@@ -162,6 +165,7 @@
     // One Esc closes one thing: nothing behind the card may react to it too.
     e.preventDefault();
     e.stopPropagation();
+    if (card?.querySelector('.infotip[aria-expanded="true"]')) return card.focus({ preventScroll: true });  // losing the focus closes the tip
     close();
   }
 </script>
@@ -252,9 +256,10 @@
 
     <footer>
       <!-- Main actions have their own row, so more of them never push the state buttons off the card. -->
-      {#if node.kind === 'exercise'}
+      {#if node.kind === 'exercise' || main}
         <div class="acts">
-          <button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>
+          {#if node.kind === 'exercise'}<button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>{/if}
+          {@render main?.(node)}
           {#if elsewhere}<span class="dim">Only on {elsewhere}</span>{/if}
         </div>
       {/if}
@@ -272,6 +277,7 @@
           {/if}
         </div>
       {/if}
+      {#if prompts?.plan}<PromptButtons compact texts={prompts} emphasis={prompts.empty} />{/if}
       <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{/if}</div>
     </footer>
   </div>

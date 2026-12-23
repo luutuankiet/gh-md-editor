@@ -14,6 +14,7 @@ type SearchItem = {
   id: string; kind: SearchKind; title: string; state: string | null;
   // Exercises only: the title the home shows. `title` is the folder name.
   displayTitle?: string;
+  displayPlace?: string;
   open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
 export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean };

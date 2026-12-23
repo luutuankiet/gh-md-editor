@@ -242,6 +242,8 @@
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
     return !!row && matches(home.filter, fleetItem(row));
   };
+  // With the sync service down there is no skill to place anything under.
+  const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
   $effect(() => { if (home.page === 'exercises' && group === 'tree') untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
   // Exercises have no due review: progress maps to `learning`.
@@ -504,7 +506,7 @@
     <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
     <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
   </div>
-  {#if fleet.error}<p class="notice">Other hosts not reachable: {fleet.error}. Your work here is saved.</p>{/if}
+  {#if fleet.error}<p class="notice"><span title={fleet.error}>Your other computers could not be reached, so this list may be incomplete. Your work here is saved.</span> <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Try again</button></p>{/if}
   {#each hostGroups as [name, rows] (name)}
     <section data-host={name}>
       {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `This host (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
@@ -520,7 +522,7 @@
       </ul>
     </section>
   {/each}
-  {#if !hostAll.length}<p class="empty">No exercises on any host yet. Ask your coding agent for one.</p>{/if}
+  {#if !hostAll.length}<p class="empty">This list shows the exercises on all your computers, and there are none yet. Ask your coding agent to make one.</p>{/if}
 {/snippet}
 
 {#snippet open(i: HomeExercise, label: string, cls: string)}
@@ -616,7 +618,7 @@
     <AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />
     {:else if home.page === 'exercises'}
       {#if home.loaded && !home.error && !home.items.length && group !== 'host'}
-      <p class="empty"><strong>No exercises yet</strong><br />Ask your coding agent for one. It appears here when it is ready.</p>
+      <p class="empty"><strong>No exercises yet</strong><br />This page lists small tasks that your coding agent makes for you. Copy a prompt below and paste it to your agent.</p>
       <AskAgent />
     {/if}
       <div class="bar">
@@ -641,12 +643,13 @@
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
-      {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
+      {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
       <div use:pickGestures={leavesOf}>
       {#if group === 'host'}
         {@render hostView()}
       {:else if group === 'tree' && map.graph}
+        {#if noSkillMap}<p class="daypill" role="status">Your skill map could not be loaded, so exercises have no place yet. <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Try again</button></p>{/if}
         <ExerciseTree graph={map.graph} keep={treeKeep} leaves={leavesOf} onclear={() => { cleared = true; clear(); }} />
       {:else if group === 'tree' && !map.loaded}
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
@@ -732,7 +735,7 @@
           <ActivityHeatmap days={activity.data.days} selected={emptyDay} onPick={pickDay} />
           {#if emptyDay}<p class="daynote" role="status">{pathsOn(emptyDay).size ? `The exercises you practised on ${emptyDay} are no longer in the list.` : `No exercise practised on this host on ${emptyDay}. Practice on another host does not show here.`}</p>{/if}
           {#if emptyPick}<p class="daynote" role="status">The exercises you practised for {emptyPick} are no longer in the list.</p>{/if}
-          <FocusReport data={activity.data} onTopic={(topic) => pickName(topic, { ...emptyFilter(), q: topic })} onTag={(tag) => pickName(tag, { ...emptyFilter(), tags: [tag] })} />
+          <FocusReport data={activity.data} setName={(folder) => setTitle(home.items.find((i) => i.topic === folder)?.topicPath ?? '', folder)} onTopic={(topic) => pickName(topic, { ...emptyFilter(), q: topic })} onTag={(tag) => pickName(tag, { ...emptyFilter(), tags: [tag] })} />
         </section>
       {:else if activity.error}<p class="notice bad" role="alert">Could not load your practice: {activity.error} <button type="button" onclick={() => void activity.load(84)}>Try again</button></p>{/if}
     {/if}

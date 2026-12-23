@@ -111,9 +111,9 @@
     <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)}>
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
-      <span class="name" title={row.displayTitle ? row.title : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>
+      <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>
       {#if row.summary}<span class="summary">{#if row.why.field === 'summary'}{@render marked(row.summary, row.why)}{:else}{row.summary}{/if}</span>{/if}
-      <span class="line sub"><span class="place">{row.place}</span><span class="why">{@render why(row)}</span></span>
+      <span class="line sub"><span class="place">{row.displayPlace ?? row.place}</span><span class="why">{@render why(row)}</span></span>
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
       </span>
     </a>

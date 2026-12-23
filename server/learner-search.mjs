@@ -73,7 +73,7 @@ async function exerciseItem(ex, id, topicTitle) {
   const code = ex.entry ? path.join(ex.path, ex.entry) : null;
   const readme = await readmeOf(ex.path, null);
   return {
-    id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, state: ex.state,
+    id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, displayPlace: topicTitle || exerciseTitle(ex.topic), state: ex.state,
     open: { type: 'exercise', path: ex.clientPath, entry: ex.entry },
     fields: {
       topic: ex.topic, topicTitle, summary: ex.summary, principle: lesson.principle, pattern: lesson.pattern,
@@ -162,7 +162,7 @@ function snippetOf(item, reason) {
   return `${from ? '...' : ''}${text.slice(from, to)}${to < text.length ? '...' : ''}`;
 }
 
-const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, displayTitle: item.displayTitle, summary: item.summary, place: item.place, state: item.state, needs: item.needs, why, open: item.open });
+const shown = (item, why) => ({ id: item.id, kind: item.kind, title: item.title, displayTitle: item.displayTitle, summary: item.summary, place: item.place, displayPlace: item.displayPlace, state: item.state, needs: item.needs, why, open: item.open });
 
 function whyKeyword({ item, words, matched, reason, via }) {
   if (!reason) return { via: { id: via.item.id, kind: via.item.kind, title: via.item.title, displayTitle: via.item.displayTitle, relation: via.relation, forward: via.forward } };

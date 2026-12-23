@@ -136,7 +136,7 @@
   {#if editable && rows.length > 1}<p class="dim">Drag a row to reorder, or press Alt+Up and Alt+Down.</p>{/if}
   {#if removed?.of === id}<p role="status">Removed: {removed.title} <button type="button" class="putback" onclick={putBack}>Undo</button></p>{/if}
   {#if !home.loaded && !home.error}<p class="dim">Loading...</p>
-  {:else if !rows.length}<p class="dim">No exercises in this session yet.</p>
+  {:else if !rows.length}<p class="dim">No exercises in this session yet. Start it, then press Select on the Exercises page to add some.</p>
   {:else}
     <ul bind:this={list}>
       {#each rows as r, at (r.id)}

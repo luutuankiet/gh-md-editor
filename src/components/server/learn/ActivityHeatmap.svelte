@@ -52,7 +52,7 @@
       </div>
     {/each}
   </div>
-  {#if !any}<p class="none">No practice in this period. Each square is one day; it fills in as you try exercises.</p>{/if}
+  {#if !any}<p class="none">No practice in these weeks: each square is a day and fills in when you try an exercise. Start one from the Exercises page.</p>{/if}
 </div>
 
 <style>

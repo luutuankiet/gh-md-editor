@@ -10,7 +10,7 @@
   // Confirm for deleting exercises. It always shows the server's preview
   // first: what goes, what stays and why. Focus starts on Keep.
   import { onMount } from 'svelte';
-  import { previewDelete, deleteExercises, size, type PreviewItem } from '../../lib/exercises-home.svelte';
+  import { home, titleOf, previewDelete, deleteExercises, size, type PreviewItem } from '../../lib/exercises-home.svelte';
 
   let { request, dirtyPaths, onclose }: {
     request: DeleteRequest;
@@ -36,7 +36,7 @@
   const label = (path: string) => {
     const row = request.rows.find((r) => r.path === path);
     const [topic, name] = row ? [row.topic, row.name] : path.split('/').slice(-2);
-    return `${topic} / ${name}${row ? ` (${row.projectName})` : ''}`;
+    return `${(row && home.topicMeta[row.topicPath]?.title) ?? titleOf(topic)} / ${titleOf(name)}${row ? ` (${row.projectName})` : ''}`;
   };
 
   const FATE: Record<SyncedCopy, string> = {

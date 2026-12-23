@@ -47,6 +47,8 @@
 
 <div class="sync">
   <p class="muted">Cloud sync{fleet.enabled ? ` (on, as ${fleet.host})` : ' (off)'}</p>
+  {#if fleet.settings?.enabled === false}<p>Sync is off, so your progress stays on this computer. To share it, fill in the fields, tick Sync this host and press Save.</p>
+  {:else if fleet.enabled && fleet.error}<p role="status" title={fleet.error}>The sync service could not be reached, so you only see this computer's progress. Check the endpoint, then press Test.</p>{/if}
   <p class="muted">Shares your progress, roadmaps, daily plans, Map changes and focus sessions with their notes between your hosts, through a sync service you run. It also sends a text copy of each exercise folder, so you can restore it later. Hidden files, files named like secrets and large files are left out. The password is sent only to that service.</p>
   <form oninput={() => (formNote = '')} onsubmit={(ev) => { ev.preventDefault(); void syncDo('save'); }}>
     <label class="wide"><input type="checkbox" bind:checked={form.enabled} /> Sync this host</label>

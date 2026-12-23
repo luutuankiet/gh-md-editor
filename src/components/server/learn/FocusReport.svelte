@@ -6,8 +6,9 @@
   import { focusBy, topOf, type ActivityAnswer } from '../../../lib/activity.svelte';
   import InfoTip from './InfoTip.svelte';
 
-  let { data, sinceDays = 14, onTopic = undefined, onTag = undefined, activeTags = [] }: {
+  let { data, sinceDays = 14, onTopic = undefined, onTag = undefined, activeTags = [], setName = (folder) => folder }: {
     data: ActivityAnswer; sinceDays?: number; onTopic?: (topic: string) => void; onTag?: (tag: string) => void; activeTags?: string[];
+    setName?: (folder: string) => string;  // the title shown for a set's folder
   } = $props();
 
   const topics = $derived(topOf(focusBy('topic', data, undefined, sinceDays)));
@@ -23,9 +24,10 @@
         {#if g.rows.length}
           <ul aria-label={g.name}>
             {#each g.rows as [k, n] (k)}
+              {@const shown = g.name === 'Tags' ? k : setName(k)}
               <li><button type="button" disabled={!g.on} aria-pressed={g.name === 'Tags' ? activeTags.includes(k) : undefined}
-                onclick={() => g.on?.(k)} title="{k}: focus {n}">
-                <span class="k">{k}</span><span class="bar" style="width:{Math.max(4, (n / g.rows[0][1]) * 100)}%"></span><span class="n">{n}</span>
+                onclick={() => g.on?.(k)} title="{shown}: focus {n}">
+                <span class="k">{shown}</span><span class="bar" style="width:{Math.max(4, (n / g.rows[0][1]) * 100)}%"></span><span class="n">{n}</span>
               </button></li>
             {/each}
           </ul>

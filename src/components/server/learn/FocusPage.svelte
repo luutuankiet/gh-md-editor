@@ -150,8 +150,7 @@
   {#if focus.error}<p role="alert">Could not load the sessions: {focus.error} <button type="button" onclick={() => void loadFocus()}>Try again</button></p>{/if}
   {#if focus.saveError}<p role="alert">Not saved: {focus.saveError}. <button type="button" onclick={() => void saveWaiting()}>Retry</button> <button type="button" onclick={dropUnsaved}>Discard</button></p>{/if}
   {#if !all.length && !focus.error}
-    <p>A focus session is a named list of exercises to work through, with your own notes. You can keep several, for example one for Friday and one for Tuesday.</p>
-    <p class="dim">To make one, press New session and choose an Exercise set.</p>
+    <p>A focus session is a named list of exercises to work through, with your own notes. Press New session and choose an exercise set to make one.</p>
   {/if}
   {#if making}
     <form class="new" onsubmit={(e) => { e.preventDefault(); make(false); }}>

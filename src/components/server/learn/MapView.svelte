@@ -93,7 +93,8 @@
     if (roadmap) {
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
-      if (node) { await openNode(node); await show(node); }
+      if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
+      else if (node) { await openNode(node); await show(node); }
     } else if (skill || item) {
       side = 'none';   // the panel of the address before does not belong to this item
       const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;

@@ -221,4 +221,5 @@
   .look-claimed { color: var(--accent, #3794ff); }
   .look-done, .look-due { color: var(--ok, #89d185); }
   .look-rusty { color: var(--warn, #cca700); }
+  .ex { container-type: inline-size; }
 </style>

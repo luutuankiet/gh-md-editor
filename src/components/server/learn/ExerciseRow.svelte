@@ -137,4 +137,9 @@
     .xrow { grid-template-columns: minmax(0, 1fr) auto; }
     .st { grid-column: 1 / -1; } .name { grid-column: 1; } .acts { grid-column: 2; grid-row: 2 / span 2; } .diff { grid-column: 1; justify-self: start; }
   }
+  /* A side panel: the name has the full width; status, level and button share the line under it. */
+  @container (max-width: 420px) {
+    .xrow { grid-template-columns: auto auto minmax(0, 1fr); }
+    .name { grid-column: 1 / -1; grid-row: 1; } .st { grid-column: 1; grid-row: 2; } .diff { grid-column: 2; grid-row: 2; } .acts { grid-column: 3; grid-row: 2; }
+  }
 </style>

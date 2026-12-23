@@ -78,7 +78,9 @@
   const kindOf = (id: string | null) => (id ? graph?.node(id)?.kind : undefined);
   function remember(id: string | null) {
     const h = new URLSearchParams();
-    if (id && kindOf(id) !== 'roadmap') h.set(kindOf(id) === 'skill' ? 'skill' : 'item', kindOf(id) === 'skill' ? id.replace(/^skills\./, '') : id);
+    // A step of the open roadmap keeps the roadmap, so a reload shows both again.
+    if (id && side === 'route' && rm.openId && rm.open.data?.roadmap.nodes.some((n) => n.id === id)) { h.set('roadmap', rm.openId); h.set('node', id); }
+    else if (id && kindOf(id) !== 'roadmap') h.set(kindOf(id) === 'skill' ? 'skill' : 'item', kindOf(id) === 'skill' ? id.replace(/^skills\./, '') : id);
     else if (side === 'route' && rm.openId) h.set('roadmap', rm.openId);
     else h.set('view', 'map');
     if (`#${h}` !== location.hash) history.replaceState(null, '', `${location.pathname}${location.search}#${h}`);

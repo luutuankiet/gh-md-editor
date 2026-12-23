@@ -62,6 +62,9 @@
   let drawn = new Map<string, Drawn>();
   let theme: Theme;
   let tags: Tag[] = [];
+  // The name the pointer came in on. Pointing at or selecting an item writes its name
+  // elsewhere, so the old spot still counts as the item until the pointer leaves it.
+  let grip: { tag: Tag; k: number; x: number; y: number } | null = null;
   let icons: (Box & { id: string })[] = [];
   let badges: { id: string; open: boolean; box: Box }[] = [];
   let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
@@ -630,11 +633,15 @@
       const d = drawn.get(id)!, far = Math.hypot(sx(d.x) - p.x, sy(d.y) - p.y);
       if (far < Math.max(sizeOf(d) + 4, 9) && far < near) { best = id; near = far; }
     }
-    if (best) return best;
-    return tags.slice().reverse().find((t) => {
+    if (best) { grip = null; return best; }
+    const over = (t: Tag) => {
       const dx = p.x - t.cx, dy = p.y - t.cy, cos = Math.cos(t.angle), sin = Math.sin(t.angle);
       return Math.abs(dx * cos + dy * sin) <= t.hw && Math.abs(dy * cos - dx * sin) <= t.hh;
-    })?.id ?? null;
+    };
+    if (grip && shown.has(grip.tag.id) && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y && over(grip.tag)) return grip.tag.id;
+    const tag = tags.slice().reverse().find(over);
+    grip = tag ? { tag, ...cam } : null;
+    return tag?.id ?? null;
   }
   function hover(id: string | null) {
     if (id === localHover) return;

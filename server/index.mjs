@@ -14,6 +14,8 @@ import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSION } from './daemon.mjs';
 import { createProgressSync } from './progress-sync.mjs';
+import { createHostNudge } from './host-nudge.mjs';
+import { createPomodoroServer } from './pomodoro-server.mjs';
 import { createRoadmaps } from './roadmaps.mjs';
 import { createActivity } from './activity.mjs';
 import { createLearnerSearch } from './learner-search.mjs';
@@ -1673,6 +1675,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   // Tunnel hygiene: the auth token can ride in the URL — never leak it via Referer.
   res.setHeader('referrer-policy', 'no-referrer');
+  // The only route without sign-in: it takes nothing from the caller and gives nothing back.
+  if (url.pathname === '/api/pomodoro/look' && req.method === 'POST') return pomodoro.look(res);
   if (!authorized(req, url)) {
     if (isPageLoad(req, url)) {
       res.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -1776,6 +1780,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/effect' && req.method === 'POST') return await apiEffect(req, res);
     // A change to an exercise reaches the cloud once the answer is sent, so a grading counts.
     if (req.method === 'POST' && url.pathname.startsWith('/api/exercises/')) res.once('finish', () => progressSync.changed());
+    if (url.pathname === '/api/sync/settings' && req.method === 'POST') res.once('finish', () => pomodoro.changed());
+    if (url.pathname.startsWith('/api/pomodoro') && (await pomodoro.route(req, res, url))) return;
     if ((url.pathname.startsWith('/api/sync/') || url.pathname.startsWith('/api/host-data')) && (await progressSync.route(req, res, url))) return;
     if (/^\/api\/(roadmaps|nodes|links|checkins|today|learner)(\/|$)/.test(url.pathname) && (await roadmaps.route(req, res, url))) return;
     if (url.pathname.startsWith('/api/learner-search') && (await learnerSearch.route(req, res, url))) return;
@@ -4697,6 +4703,7 @@ const eventSockets = new Set();
 eventsWss.on('connection', (ws) => {
   ws.on('error', () => {});
   eventSockets.add(ws);
+  pomodoro.pageConnected();
   ws.on('close', () => eventSockets.delete(ws));
 });
 
@@ -4772,6 +4779,12 @@ const progressSync = createProgressSync({
   readBody,
   version: VERSION,
   broadcastEvent,
+  onFleet: (c, fleet) => void hostNudge.remember(c, fleet),
+});
+const hostNudge = createHostNudge({ file: () => path.join(LSP_CONFIG_HOME, 'map', 'pomodoro-hosts.json'), service: progressSync.service });
+const pomodoro = createPomodoroServer({
+  configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody,
+  service: progressSync.service, broadcastEvent, pages: () => eventSockets.size, nudge: hostNudge.nudge,
 });
 // This server's own GET answers, for the focus section of /api/learner/brief.
 async function ownRoute(route) {
@@ -8490,6 +8503,7 @@ server.listen(port, host, () => {
   DEMO?.stopWhenIdle(server);
   progressSync.start();
   learnerSync.start();
+  pomodoro.start();
   console.log(`gh-md-editor server mode`);
   console.log(`  root: ${ROOT}`);
   console.log(`  url:  http://${host}:${port}/${auth ? `?token=${auth}` : ''}`);

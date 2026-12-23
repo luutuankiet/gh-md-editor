@@ -110,7 +110,7 @@ function configProblem(c) {
 }
 
 export function createProgressSync(deps) {
-  const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent } = deps;
+  const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent, onFleet } = deps;
   let pushTimer = null;
   let pushing = null;
   let again = false;
@@ -340,6 +340,7 @@ export function createProgressSync(deps) {
     if (!fresh && fleetCache?.key === key && Date.now() - fleetCache.at < FLEET_TTL) return fleetCache.value;
     const value = await call(c, 'GET', '/v1/fleet');
     fleetCache = { key, at: Date.now(), value };
+    onFleet?.(c, value);
     return value;
   }
 
@@ -413,6 +414,7 @@ export function createProgressSync(deps) {
       const h = await call(c, 'GET', '/v1/health', undefined, false);
       out.health = `ok${h?.version ? `, version ${h.version}` : ''}`;
       const f = await call(c, 'GET', '/v1/fleet');
+      onFleet?.(c, f);
       out.auth = `ok, ${f?.hosts?.length ?? 0} hosts and ${f?.exercises?.length ?? 0} exercises stored`;
       out.ok = true;
     } catch (e) {

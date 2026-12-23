@@ -28,10 +28,11 @@ const FRESH_MS = 30_000;
 
 const larger = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
 
-// `host`: this machine's name in the events. `pages()`: how many pages are connected.
+// `host`: as given to the store. `pages()`: how many pages are connected.
 // `onChange({now, timer, documents, news})`: pages should look again. `onSent()`: the service
 // took events made here, so the other hosts should look.
 export function createPomodoroSync({ store, settings, service, host, pages = () => 0, now = Date.now, onChange, onSent }) {
+  const hostName = typeof host === 'function' ? host : () => host;
   let status = { state: 'waiting', message: null, at: null };
   let running = null;
   let next = null; // {kind, promise, go}: the one pass that waits for the running one
@@ -109,7 +110,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     if (!t) return null;
     const isNew = before.timer?.key !== t.key;
     const what = isNew && t.state !== 'ended' ? 'start' : t.how === 'finished' && (isNew || before.timer.state !== 'ended') ? 'finish' : null;
-    if (what === null || (what === 'start' && t.host === host)) return null;
+    if (what === null || (what === 'start' && t.host === hostName())) return null;
     const at = what === 'start' ? t.start : t.end;
     const age = after.now - at;
     return { what, key: t.key, at, host: t.host, age, fresh: age < FRESH_MS };

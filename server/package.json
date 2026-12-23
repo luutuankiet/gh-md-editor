@@ -28,6 +28,8 @@
     "learner-sync.mjs",
     "pending-marks.mjs",
     "pomodoro.mjs",
+    "pomodoro-server.mjs",
+    "host-nudge.mjs",
     "pomodoro-store.mjs",
     "pomodoro-sync.mjs",
     "pomodoro-totals.mjs",

@@ -75,8 +75,9 @@ function joinBlockEntries(a, b) {
 
 // ---------- the store
 
-// `host` names this machine in the events; `now` is replaced in proofs only.
+// `host` (text, or a function when it can change) names this machine in the events; `now` is replaced in proofs only.
 export function createPomodoroStore({ configHome, host, now: hostNow = Date.now }) {
+  const hostName = typeof host === 'function' ? host : () => host;
   const root = () => path.join(configHome(), 'map');
   const fileOf = (folder, name) => path.join(root(), folder, `${name}.json`);
   const cache = new Map(); // file → {sign, doc, problem}; documents in it are never changed
@@ -255,7 +256,7 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
   function act(action, { id = randomBytes(8).toString('hex') } = {}) {
     return change((draft) => {
       const { now, offset, blocks } = shown(draft.docs);
-      const { key, block, event } = decide(blocks, action, { now, host, clock: offset, id, newKey: randomBytes(8).toString('hex') });
+      const { key, block, event } = decide(blocks, action, { now, host: hostName(), clock: offset, id, newKey: randomBytes(8).toString('hex') });
       if (event) {
         const timer = draft.doc(TIMER);
         // A block that was filed, or reopened by a late event, goes on in its year.

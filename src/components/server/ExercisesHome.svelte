@@ -177,7 +177,8 @@
     void loadHome(folder).then(tick).then(() => {
       backToRow();
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
-      (home.page === 'search' ? box : root.querySelector<HTMLElement>('.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
+      // Not the search box on the Map: its one-letter keys would be typed there.
+      (home.page === 'search' ? box : root.querySelector<HTMLElement>(home.page === 'map' ? 'h1' : '.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
     });
     return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
   });

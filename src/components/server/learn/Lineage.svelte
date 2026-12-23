@@ -27,7 +27,8 @@
   const place = (r: Related) => (r.kind === 'topic' ? r.id.split('/') : stepOf(r).path ?? []).slice().reverse();
   const reads = (r: Related) => { const s = stepOf(r); return [s.map, s.title, s.host].join('|'); };
   const apart = $derived(new Map(levels.flatMap((l) => [...tellApart(l.rows, reads, place)])));
-  const unlinked = $derived(!related.some((r) => r.kind === 'skill' || r.kind === 'node'));
+  // A roadmap item is in its roadmap already, so it is never without a place.
+  const unlinked = $derived(item.kind !== 'node' && !related.some((r) => r.kind === 'skill' || r.kind === 'node'));
   const HERE: Record<ItemKind, string> = { exercise: 'This exercise', topic: 'This topic', skill: 'This skill', node: 'This roadmap item' };
   const go = (kind: RevealKind, id: string) => void revealItem(kind, id);
   // What the step is and how far along it is, for the hover text.

@@ -332,6 +332,42 @@ function authorized(req, url) {
 // failed with 401. The port in the name keeps them apart; the old name is still
 // read so pages opened before an upgrade stay signed in.
 const TOKEN_COOKIE = `gmd_token_${port}`;
+// Lax, not Strict: a link from another host's fleet list must carry it; POSTs already need a JSON content type.
+const rememberSignIn = (res) =>
+  res.setHeader('set-cookie', `${TOKEN_COOKIE}=${auth}; Max-Age=${90 * 24 * 60 * 60}; HttpOnly; SameSite=Lax; Path=/`);
+const isPageLoad = (req, url) =>
+  req.method === 'GET' && !url.pathname.startsWith('/api/') && (req.headers.accept ?? '').includes('text/html');
+
+// Reloading keeps the whole address, with the part after # that never reaches the server.
+const SIGN_IN_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign in</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0d1117; color: #e6edf3; font: 14px system-ui, sans-serif; }
+form { display: grid; gap: 12px; width: min(320px, 90vw); }
+h1 { margin: 0; font-size: 20px; } p { margin: 0; color: #9198a1; } #why { color: #ff7b72; min-height: 1.4em; }
+input, button { font: inherit; padding: 8px 10px; border-radius: 6px; border: 1px solid #3d444d; background: #151b23; color: inherit; }
+button { background: #238636; cursor: pointer; }
+</style></head><body><form method="post"><h1>Sign in</h1>
+<p>This server needs its access token, the value it was started with after --auth. This browser stays signed in for 90 days.</p>
+<label for="token">Access token</label><input id="token" type="password" autocomplete="current-password" required autofocus>
+<button>Sign in</button><p id="why" role="alert"></p></form>
+<script>
+const why = document.getElementById('why');
+document.querySelector('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  why.textContent = '';
+  try {
+    const token = document.getElementById('token').value.trim();
+    const answer = await fetch('/api/sign-in', { method: 'POST', headers: { 'x-auth-token': token } });
+    if (!answer.ok) { why.textContent = 'That token is not right.'; return; }
+    const address = new URL(location.href);
+    address.searchParams.delete('token');
+    history.replaceState(null, '', address);
+    location.reload();
+  } catch { why.textContent = 'Could not sign in. Check the token and that the server is running.'; }
+});
+</script></body></html>`;
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -1625,12 +1661,23 @@ const server = http.createServer(async (req, res) => {
   // Tunnel hygiene: the auth token can ride in the URL — never leak it via Referer.
   res.setHeader('referrer-policy', 'no-referrer');
   if (!authorized(req, url)) {
+    if (isPageLoad(req, url)) {
+      res.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(SIGN_IN_PAGE);
+    }
     return sendJson(res, 401, { error: 'auth token required (--auth is enabled); open /?token=<token>' });
   }
-  if (auth && url.searchParams.get('token') === auth) {
-    // Persist the token so subsequent fetches/websockets authenticate via cookie.
-    // Lax, not Strict: a link from another host's fleet list must carry it; POSTs already need a JSON content type.
-    res.setHeader('set-cookie', `${TOKEN_COOKIE}=${auth}; HttpOnly; SameSite=Lax; Path=/`);
+  if (auth) {
+    const signsIn = url.pathname === '/api/sign-in' && req.method === 'POST';
+    // Later fetches and websockets authenticate by cookie; a page load renews it.
+    if (signsIn || isPageLoad(req, url) || url.searchParams.get('token') === auth) rememberSignIn(res);
+    if (signsIn) return sendJson(res, 200, { ok: true });
+    if (isPageLoad(req, url) && url.searchParams.has('token')) {
+      url.searchParams.delete('token');
+      // One leading slash only: //name would send the browser to another site.
+      res.writeHead(302, { location: url.pathname.replace(/^\/+/, '/') + url.search, 'cache-control': 'no-store' });
+      return res.end();
+    }
   }
   try {
     if (url.pathname === '/api/root' && req.method === 'GET') return await apiRoot(res);

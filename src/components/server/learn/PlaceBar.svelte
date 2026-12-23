@@ -10,8 +10,9 @@
   import MapPath from './MapPath.svelte';
   import WorkingOn from './WorkingOn.svelte';
 
-  let { view, folder = '', on = true, front = true, id: shown, onselect }: {
-    view: 'list' | 'map' | 'exercise'; folder?: string;
+  let { view, folder = '', compact = false, on = true, front = true, id: shown, onselect }: {
+    view: 'list' | 'map' | 'exercise' | 'page'; folder?: string;  // 'page': another page of the Exercises tab
+    compact?: boolean;                   // one short line beside the breadcrumbs, without the switch
     on?: boolean;                        // false while hidden: nothing is loaded
     front?: boolean;                     // false in the left panel while another page covers the exercise
     id?: string | null;                  // the Map says what it has selected
@@ -41,7 +42,16 @@
   const gone = $derived(!!graph && map.loaded && !map.loading && !id && !!place.at && shown === undefined && asked === place.at);
 </script>
 
-<WorkingOn {on} {inExercise} />
+{#if compact}
+  <div class="compact">
+    <WorkingOn {on} {inExercise} />
+    {#if id || place.at}
+      {@const name = node?.title ?? titleAt(place.at ?? '')}
+      <span class="look"><span class="dim tag">Looking at</span><button type="button" title="Show on Map: {name}" onclick={() => toMap(id)}>{name}</button></span>
+    {/if}
+  </div>
+{:else}
+<WorkingOn {on} {inExercise} {narrow} />
 <div class="place" class:narrow bind:clientWidth={width}>
   <div class="switch" role="group" aria-label="Show the current item in">
     <button type="button" aria-label="Show in Exercises" title={`Show in Exercises${labelSuffix('gmd.exercises.showInList')}`} aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList(id)}>Exercises</button>
@@ -60,9 +70,15 @@
     <span class="dim">Open an exercise to see where it sits.</span>
   {/if}
 </div>
+{/if}
 
 <style>
   .place { display: flex; align-items: center; flex: none; gap: 4px 10px; min-width: 0; font-size: 12px; line-height: 18px; }
+  .compact { display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
+  .look { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .look button { min-width: 0; max-width: 220px; padding: 0; overflow: hidden; text-overflow: ellipsis; font: inherit; font-weight: 600; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; }
+  .look button:hover { text-decoration: underline; }
+  .look button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .place.narrow { flex-direction: column; align-items: stretch; }
   .switch { display: inline-flex; flex: none; align-self: flex-start; border: 1px solid var(--line, #383838); border-radius: 5px; overflow: hidden; }
   .switch button { padding: 2px 9px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 0; border-radius: 0; cursor: pointer; }

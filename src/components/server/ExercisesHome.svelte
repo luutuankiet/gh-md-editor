@@ -530,7 +530,7 @@
   </div>
   </div>
   <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
-    {#if home.page === 'exercises'}<PlaceBar view="list" {folder} />{/if}
+    {#if home.page !== 'map'}<PlaceBar view={home.page === 'exercises' ? 'list' : 'page'} {folder} />{/if}
     <header>
       <h1 tabindex="-1">{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}

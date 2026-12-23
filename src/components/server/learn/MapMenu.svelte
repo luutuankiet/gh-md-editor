@@ -81,7 +81,7 @@
     if (kind === 'exercise') first.push({ label: 'Open exercise', hint: 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
 
     // The card's buttons, from the same shared list.
-    const does: Entry[] = focusEntries(focusScope(graph, node)).map((f) => ({
+    const does: Entry[] = focusEntries(focusScope(graph, node), node).map((f) => ({
       label: f.label, svg: f.act === 'start' ? 'focus' : f.act, run: () => actions.focus(id, f.act) }));
     if (!passed(node)) for (const m of marksFor(markTarget(graph, node))) {
       const on = own?.state === m.mark;

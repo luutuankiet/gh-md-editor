@@ -6,7 +6,7 @@
   import { place, sameFolder, setWork } from '../../../lib/learn-place.svelte';
   import ActionIcon from './ActionIcon.svelte';
 
-  let { on = true, inExercise = false }: { on?: boolean; inExercise?: boolean } = $props();
+  let { on = true, inExercise = false, narrow = false }: { on?: boolean; inExercise?: boolean; narrow?: boolean } = $props();
   $effect(() => { if (on && !focus.loaded) void loadFocus(); });
 
   const session = $derived(focus.active ? focus.sessions[focus.active] ?? null : null);
@@ -18,6 +18,9 @@
   const worked = $derived(lastOpen ?? rows.find((r) => r.id === place.work));
   const current = $derived(worked && (worked.state === 'progress' || worked.state === 'new') ? worked : rows.find((r) => r.id === nextOf(rows)));
   const isOpen = $derived(inExercise && !!current && lastOpen?.id === current.id);
+  // A session made from one exercise has its name: it is said once.
+  const sameName = $derived(!!current && !!session && current.title.trim() === session.title.trim());
+  const amount = $derived(!rows.length ? 'empty' : left ? `${left} left` : 'nothing left');
   function back() {
     if (current?.here?.inWorkspace) return openFromHome(current.here.path);
     const url = current && urlOfRow(current);
@@ -26,17 +29,19 @@
 </script>
 
 {#if session}
-  <div class="work" role="group" aria-label="Working on">
+  <div class="work" class:narrow role="group" aria-label="Working on">
     <span class="tag"><ActionIcon name="focus" />Working on</span>
     <span class="name" title={session.title}>{session.title}</span>
-    <span class="dim">{left ? `${left} left` : 'nothing left'}</span>
-    {#if isOpen}<span class="now" title={current!.title}>{current!.title} <span class="dim">(open now)</span></span>
-    {:else if current}<button type="button" title="Back to {current.title}" onclick={back}><ActionIcon name="back" /><span class="txt">Back to {current.title}</span></button>{/if}
+    <span class="dim">· {amount}</span>
+    {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}<span class="dim">(open now)</span>
+    {:else if current}<button type="button" title="Back to {current.title}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span></button>{/if}
   </div>
 {/if}
 
 <style>
-  .work { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+  .work { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; font-size: 12px; line-height: 18px; white-space: nowrap; }
+  .narrow .tag :global(svg), .narrow button :global(svg) { display: none; }
+  .narrow button { flex: none; }
   .tag { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--warm, #e58520); font-weight: 600; }
   .name, .now, .txt { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dim { flex: none; color: var(--dim, #a0a0a0); }

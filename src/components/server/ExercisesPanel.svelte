@@ -13,11 +13,13 @@
   import PlaceBar from './learn/PlaceBar.svelte';
   import type { ComponentProps } from 'svelte';
 
-  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
+  let { folder, ready, pageShown = false, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
     folder: string;
     // Settles once the saved tabs are back.
     ready: Promise<void>;
     visible?: boolean;
+    // The Exercises tab is on screen and has the place bar itself.
+    pageShown?: boolean;
     // The focused tab and every open tab, to follow and remember the exercise.
     activePath?: string | null;
     openPaths?: string[];
@@ -289,7 +291,7 @@
 </script>
 
 <div class="xpanel">
-  <div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} front={!!activeDir} /></div>
+  {#if !pageShown}<div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} front={!!activeDir} /></div>{/if}
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>

@@ -1144,6 +1144,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import type { QoItem } from '../lib/quickopen';
   import TerminalPanel from './server/TerminalPanel.svelte';
   import ExercisesPanel from './server/ExercisesPanel.svelte';
+  import PlaceBar from './server/learn/PlaceBar.svelte';
   import ExercisesHome from './server/ExercisesHome.svelte';
   import GuideStrip from './server/learn/GuideStrip.svelte';
   let guideHeight = $state(0);
@@ -2411,6 +2412,10 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     goMap({ item: exercise });
     openExercisesHome();
   }
+  // Working on and Looking at show in one place: the Exercises tab, else the left
+  // panel, else beside the breadcrumbs of the editor in use.
+  const homeShown = $derived(groups.some((g) => g.activePath === EXERCISES_TAB));
+  const placeInCrumbs = $derived(!!teach.settings['exercises.enabled'] && !homeShown && !(layout.showLeft && sideView === 'exercises'));
   function openExercisesHome() {
     const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
     const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);
@@ -3691,6 +3696,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             ready={sessionReady}
             {folder}
             visible={layout.showLeft && sideView === 'exercises'}
+            pageShown={homeShown}
             onShowOnMap={showOnMap}
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
@@ -3826,6 +3832,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                 </div>
               {/if}
             </div>
+            <div class="crumb-row">
             {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled')}
               <!-- Synthetic tabs (untitled:, diff, compare, merge) key on ':'
                    and have no place on disk to walk into. -->
@@ -3837,6 +3844,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                 <Breadcrumbs path={at.path} {folder} onOpen={openFile} onMenu={crumbMenu} />
               {/if}
             {/if}
+            {#if placeInCrumbs && g.id === activeGroupId}<div class="crumb-place"><PlaceBar view="exercise" compact {folder} front={!!activeExerciseDir} /></div>{/if}
+            </div>
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="content"
@@ -4165,6 +4174,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .crumb-row { display: flex; flex: none; align-items: center; min-width: 0; }
+  .crumb-row > :global(.crumbs) { flex: 1 1 0; min-width: 160px; }
+  .crumb-place { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 10px; }
   /* A phone-width window showing the Exercises home: the side panels would
      squeeze it to ~150 px, so the learning page takes the whole width. */
   @media (max-width: 699px) {

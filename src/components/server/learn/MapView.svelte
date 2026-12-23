@@ -26,6 +26,7 @@
   import MapMenu from './MapMenu.svelte';
   import { nodeOf, nodeOfPath as nodeAt, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
+  import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { focus } from '../../../lib/focus.svelte';
   import { focusEntries, focusLine, focusScope, runFocus, type FocusAct } from '../../../lib/map-focus';
@@ -384,7 +385,7 @@
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
-  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{/if}
+  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{:else}<WorkingOn />{/if}
 
   {#if asking}
     <p class="note" role="status">
@@ -422,8 +423,8 @@
           <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} ondelete={deleteExercise} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
             {#snippet main(node)}
               {@const scope = focusScope(graph, node)}
-              {#each focusEntries(scope) as f (f.act)}
-                <button type="button" class="fact" title={f.title} onclick={() => void doFocus(node.id, f.act)}><ActionIcon name={f.act === 'start' ? 'focus' : f.act} />{f.label}</button>
+              {#each focusEntries(scope, node) as f (f.act)}
+                <button type="button" class="fact" class:lead={f.lead} title={f.title} onclick={() => void doFocus(node.id, f.act)}><ActionIcon name={f.act === 'start' ? 'focus' : f.act} />{f.label}</button>
               {/each}
               {#if focusLine(scope, node)}<span class="fline">{focusLine(scope, node)}</span>{/if}
             {/snippet}
@@ -479,6 +480,7 @@
 
 <style>
   .fact { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--edge, #757a80); border-radius: 4px; cursor: pointer; }
+  .fact.lead { color: var(--bg, #1e1e1e); font-weight: 600; background: var(--accent, #58a6ff); border-color: transparent; }
   .fact:hover { border-color: var(--accent, #58a6ff); }
   .fact:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .fline { color: var(--dim, #a0a0a0); }

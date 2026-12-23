@@ -12,6 +12,7 @@
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
   import { type HomePage, home, goPage, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
@@ -371,6 +372,12 @@
   let asking = $state<DeleteRequest | null>(null);
   let said = $state('');
   const ask = (rows: HomeExercise[], onlyDone = false) => { said = ''; asking = { target: { paths: rows.map((r) => r.path) }, rows, onlyDone }; };
+  // From the Map: the dialog also says whether a synced copy stays, and the Map stays in view.
+  let toMap: ((deleted: string[]) => void) | null = null;
+  const askFromMap = (path: string, answer: (deleted: string[]) => void) => {
+    toMap = answer;
+    asking = { target: { paths: [path] }, rows: home.items.filter((i) => i.path === path), onlyDone: false, synced: syncedCopy(path) };
+  };
   const askTopic = (i: HomeExercise) => {
     said = '';
     asking = { target: { topicPath: i.topicPath }, rows: home.items.filter((o) => o.topicPath === i.topicPath), onlyDone: false };
@@ -388,8 +395,11 @@
   }
   function closed(deleted: string[]) {
     asking = null;
-    if (!deleted.length) return;
+    const answer = toMap;
+    toMap = null;
+    if (!deleted.length) return answer?.(deleted);
     onDeleted(deleted);
+    if (answer) return void loadHome(folder).finally(() => answer(deleted));
     void afterRemoval(deleted, `${deleted.length} exercise${deleted.length > 1 ? 's' : ''} deleted`);
   }
   // The row moves when its state changes, and the menu that had the focus is gone.
@@ -650,7 +660,7 @@
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->
       {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>
-      {:then { default: MapView }}<MapView {folder} onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
+      {:then { default: MapView }}<MapView {folder} onDelete={askFromMap} onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
       {:catch}<p class="empty" role="alert">Could not load the Map. Reload the page to try again.</p>{/await}
     {:else if home.page === 'progress'}
       {#if home.items.length || remote.total}<div class="progwrap" class:nodays={!!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>

@@ -11,7 +11,7 @@
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
   import { endInMap, inMap, itemOf, listFromMap, retry, search, typeInMap, wordsForMap, type SearchRow } from '../../../lib/learner-search.svelte';
   import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
-  import { MARKS, markTarget, readMark, writeMark, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import { localPath, MARKS, markTarget, readMark, writeMark, type Mark, type MarkEntry } from '../../../lib/map-actions';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
   import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
@@ -28,7 +28,10 @@
   import PlaceBar from './PlaceBar.svelte';
   import MapRoute from './MapRoute.svelte';
 
-  let { folder = '', onOpenExercise }: { folder?: string; onOpenExercise: (i: HomeExercise) => void } = $props();
+  let { folder = '', onOpenExercise, onDelete }: {
+    folder?: string; onOpenExercise: (i: HomeExercise) => void;
+    onDelete: (path: string, answer: (deleted: string[]) => void) => void;  // asks first, then answers with what went
+  } = $props();
 
   type Side = 'none' | 'roadmaps' | 'route' | 'skills' | 'settings';
   const noFilter = (): MapFilter => ({ only: null, hiddenKinds: [], hiddenIds: [], status: 'all' });
@@ -41,6 +44,7 @@
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
   let menu = $state<{ id: string; x: number; y: number } | null>(null);
   let problem = $state('');
+  let gone = $state('');  // the exercise that was just deleted
   let canvas = $state<ReturnType<typeof MapCanvas>>();
   let stage = $state<HTMLElement>();
 
@@ -258,6 +262,18 @@
     if (side !== 'route' && light.kind === 'route') light = { kind: 'none' };
   }
 
+  function deleteExercise(id: string) {
+    const node = graph?.node(id), path = node && localPath(node);
+    if (!path) return;
+    gone = '';
+    onDelete(path, (deleted) => {
+      if (!deleted.length) return;
+      gone = `Deleted ${node.title} from disk.`;
+      if (card === id) card = null;
+      void map.refresh();
+      stage?.querySelector('canvas')?.focus();
+    });
+  }
   function openExercise(id: string) {
     const copies = graph?.node(id)?.copies ?? [];
     const row = home.items.find((i) => copies.some((c) => c.path === i.path));
@@ -360,6 +376,7 @@
       <button type="button" onclick={() => map.retrySave()}>Try again</button> <button type="button" onclick={() => map.discardUnsaved()}>Discard</button></p>
   {/if}
   {#if map.lastCorrection}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
+  {#if gone}<p class="note" role="status">{gone} <button type="button" onclick={() => (gone = '')}>Close</button></p>{/if}
   {#if problem}<p class="note bad" role="alert">{problem} <button type="button" onclick={() => (problem = '')}>Close</button></p>{/if}
 
   <div class="body">
@@ -370,7 +387,7 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} ondelete={deleteExercise} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
         {/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>

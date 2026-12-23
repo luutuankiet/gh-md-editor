@@ -10,18 +10,20 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
   import { practiceLine, type Practice } from '../../../lib/map-practice';
-  import { doneWord, markTarget, marksFor, passed, promptsFor, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import { deleteBlocked, doneWord, markTarget, marksFor, passed, promptsFor, type Mark, type MarkEntry } from '../../../lib/map-actions';
   import PromptButtons from '../roadmaps/PromptButtons.svelte';
+  import ActionIcon from './ActionIcon.svelte';
   import InlineCode from './InlineCode.svelte';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, practised = null, own = null, said = null, onmark, main, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, practised = null, own = null, said = null, onmark, ondelete, main, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
     own?: MarkEntry | null;                    // the mark stored on this item itself
     said?: CardNote | null;                    // what the last action did, or why it failed
     onmark: (id: string, mark: Mark | null) => void;  // null clears it
+    ondelete: (id: string) => void;            // asks before anything goes
     main?: Snippet<[GraphNode]>;               // more main actions, for any kind, after Open exercise
     onselect: (id: string) => void; onopen: (id: string) => void; onclose: () => void;
     returnTo?: () => HTMLElement | SVGElement | null;  // who gets focus on close; default: whoever had it before
@@ -87,10 +89,9 @@
     return ['domain', 'area', 'skill', 'topic', 'roadmap'].includes(node.kind) ? 'No practice in the last 12 weeks.' : '';
   });
   const summary = $derived(node?.text?.trim() || node?.principleText?.trim() || '');
-  const copies = $derived(node?.copies ?? []);
-  const elsewhere = $derived(copies.length && copies.every((c) => c.host) ? [...new Set(copies.map((c) => c.host))].join(', ') : '');
 
   const prompts = $derived(node ? promptsFor(graph, node) : null);
+  const blocked = $derived(node?.kind === 'exercise' ? deleteBlocked(node) : null);
   const marks = $derived(node && !passed(node) ? marksFor(markTarget(graph, node)) : []);
   const markTip = (mark: Mark, label: string) => (own?.state === mark ? `Press again to clear "${label}"`
     : `Mark this ${KIND[node!.kind].toLowerCase()}: ${label}.${isLeaf ? '' : ' What is inside it is not marked.'}`);
@@ -260,10 +261,9 @@
         <div class="acts">
           {#if node.kind === 'exercise'}<button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>{/if}
           {@render main?.(node)}
-          {#if elsewhere}<span class="dim">Only on {elsewhere}</span>{/if}
         </div>
       {/if}
-      {#if marks.length || passed(node)}
+      {#if marks.length || node.kind === 'exercise' || passed(node)}
         <div class="acts">
           {#if marks.length}
             <div class="marks" role="group" aria-label="Mark it by hand">
@@ -272,8 +272,12 @@
                   <i class="codicon codicon-{MARK_ICON[m.mark]}" aria-hidden="true"></i>{m.label}</button>
               {/each}
             </div>
-          {:else}
+          {:else if passed(node)}
             <span class="state s-done"><i class="codicon codicon-pass-filled" aria-hidden="true"></i>{doneWord(node)}</span>
+          {/if}
+          {#if node.kind === 'exercise'}
+            {#if blocked}<span class="dim" id="map-card-blocked">{blocked}</span>{/if}
+            <button type="button" class="del" disabled={!!blocked} title={blocked ?? 'Shows what goes before anything is deleted'} aria-describedby={blocked ? 'map-card-blocked' : undefined} onclick={() => ondelete(id)}><ActionIcon name="trash" />Delete from disk</button>
           {/if}
         </div>
       {/if}
@@ -341,6 +345,9 @@
   .said .more { margin: 0 0 0 8px; }
   .said.bad { color: var(--warm, #e58520); }
   .open { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg, #1e1e1e); background: var(--accent, #58a6ff); border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+  .del { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 4px 6px; font: inherit; color: var(--dim, #a0a0a0); background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+  .del:hover:enabled { color: var(--fg, #d0d0d0); border-color: var(--edge, #757a80); }
+  .del:disabled { opacity: 0.6; cursor: default; }
   .open:hover { filter: brightness(1.1); }
   button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
 </style>

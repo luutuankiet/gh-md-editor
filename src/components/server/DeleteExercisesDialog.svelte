@@ -1,7 +1,9 @@
 <script lang="ts" module>
+  import type { SyncedCopy } from '../../lib/map-actions';
   import type { DeleteTarget, HomeExercise } from '../../lib/exercises-home.svelte';
   // `onlyDone` makes the server check again that each one is still finished.
-  export type DeleteRequest = { target: DeleteTarget; rows: HomeExercise[]; onlyDone: boolean };
+  // `synced`: whether a synced copy stays, when the opener asks for that; the words then follow it.
+  export type DeleteRequest = { target: DeleteTarget; rows: HomeExercise[]; onlyDone: boolean; synced?: Promise<SyncedCopy> };
 </script>
 
 <script lang="ts">
@@ -37,9 +39,18 @@
     return `${topic} / ${name}${row ? ` (${row.projectName})` : ''}`;
   };
 
+  const FATE: Record<SyncedCopy, string> = {
+    stays: 'It is removed from this host, with its attempts and chats. A synced copy of its text files stays, so you can restore those from the Exercises page.',
+    none: 'The files, attempts and chats are removed for good. There is no synced copy to restore.',
+    off: 'The files, attempts and chats are removed for good. Sync is off, so nothing can be restored.',
+    unknown: 'The files, attempts and chats are removed from this host. Could not check for a synced copy, so it may be impossible to restore.',
+  };
+  let fate = $state('The files, attempts and chats are removed for good.');
+
   onMount(() => {
     dialog.showModal();
-    previewDelete(request.target).then((r) => { items = r; }, (e) => { error = String(e?.message ?? e); });
+    // The preview waits for the synced copy, so its words never change under the reader.
+    Promise.all([previewDelete(request.target), request.synced]).then(([r, synced]) => { if (synced) fate = FATE[synced]; items = r; }, (e) => { error = String(e?.message ?? e); });
   });
 
   async function confirm() {
@@ -75,7 +86,7 @@
         {/each}
         {#if going.length > 10}<li>and {going.length - 10} more</li>{/if}
       </ul>
-      <p>The files, attempts and chats are removed for good.</p>
+      <p>{fate}</p>
       {#if unfinished}<p class="warn">{going.length === 1 ? 'It is not finished.' : `${unfinished} of them ${unfinished === 1 ? 'is' : 'are'} not finished.`}</p>{/if}
       {#if unsaved}<p class="warn">Unsaved changes in {many(unsaved, 'open file')} will be lost.</p>{/if}
       {#if kept}<p class="dim">{many(kept, 'chat')} will be kept: the chat file is missing, or it cannot be proven to belong to the exercise.</p>{/if}

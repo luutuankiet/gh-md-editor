@@ -1,7 +1,7 @@
 // What the reader can do to an item of the Map, and how it is done. The preview
 // card and the right-click menu both read this, so they never offer different things.
 import type { GraphNode, LearningGraph } from './learning-graph';
-import { markExerciseComplete, reopenExercise } from './exercises-home.svelte';
+import { fleet, loadFleet, markExerciseComplete, reopenExercise } from './exercises-home.svelte';
 import { scopePrompt, type ScopeKind } from '../../server/exercise-prompt.mjs';
 import { fetchProgress, setProgress } from './roadmaps.svelte';
 
@@ -79,4 +79,18 @@ export function promptsFor(graph: LearningGraph, node: GraphNode): ItemPrompts {
     path: graph.pathUp(node.id).steps.slice(1).reverse().map((s) => s.title), exercises,
   };
   return { practice: scopePrompt({ ask: 'practice', ...scope }), plan: scopePrompt({ ask: 'plan', ...scope }), empty: !exercises.length };
+}
+
+// Whether the sync service keeps a copy of the files after a delete here.
+export type SyncedCopy = 'stays' | 'none' | 'off' | 'unknown';
+export async function syncedCopy(path: string): Promise<SyncedCopy> {
+  try {
+    if (!fleet.loaded) await loadFleet();
+    if (fleet.failed) return 'unknown';
+    if (!fleet.enabled) return 'off';
+    const row = fleet.local.find((e) => e.path === path);
+    if (!row?.id) return 'unknown';
+    const res = await fetch(`/api/sync/blueprint?${new URLSearchParams({ host: fleet.host, id: row.id })}`);
+    return res.ok ? 'stays' : res.status === 404 ? 'none' : 'unknown';
+  } catch { return 'unknown'; }
 }

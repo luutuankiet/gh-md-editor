@@ -65,10 +65,10 @@
 
 <style>
   p { margin: 8px 0; } .muted { color: var(--dim); }
-  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 8px; }
+  form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; }
   label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); }
   .wide { grid-column: 1 / -1; display: flex; flex-direction: row; align-items: center; gap: 8px; }
-  input:not([type=checkbox]) { font: inherit; background: var(--ctl); color: var(--fg); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
+  input:not([type=checkbox]) { min-width: 0; font: inherit; background: var(--ctl); color: var(--fg); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }
   button { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: 0.6; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

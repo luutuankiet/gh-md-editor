@@ -385,7 +385,7 @@
   /* Its height comes from the room left on the page, never from a long side panel. */
   .body { flex: 1 0 280px; min-height: 280px; contain: size; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .stage { flex: 1; min-width: 0; position: relative; }
-  .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; flex: none; }
+  .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; max-width: 100%; box-sizing: border-box; flex: none; }
   .side.skills, .side.roadmaps { width: 440px; padding: 10px; box-sizing: border-box; }
   /* The skills list picks its layout by this panel's width, not the page's. */
   .side.skills { container-type: inline-size; }

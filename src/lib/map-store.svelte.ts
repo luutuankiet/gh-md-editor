@@ -97,8 +97,8 @@ const samePin = (a: Pin | undefined, b: Pin | undefined) => a?.parent === b?.par
 
 // Only what the graph reads, so an opened file or a new chat does not rebuild it.
 function graphRow(e: GraphExercise): GraphExercise {
-  const { topic, name, state, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson } = e;
-  return $state.snapshot({ topic, name, state, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson }) as GraphExercise;
+  const { topic, name, state, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson } = e;
+  return $state.snapshot({ topic, name, state, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson }) as GraphExercise;
 }
 const asOverrides = (o: MapOverrides) => o as LearningGraphInput['overrides'];
 

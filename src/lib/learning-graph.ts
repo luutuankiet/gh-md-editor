@@ -43,6 +43,7 @@ export type GraphNode = {
   // Exercises only.
   set?: string; setTitle?: string;   // the folder it lives in
   state?: ExerciseState; copies?: GraphCopy[]; archived?: boolean;
+  byHand?: boolean;                  // done, but only because the owner marked it; no copy has a grader pass
   principleText?: string;
   unknown?: string[];                // ids the lesson names that no loaded map has
 };
@@ -55,7 +56,7 @@ export type GraphEdge = {
 
 // Fits both a home page row and a fleet row.
 export type GraphExercise = {
-  topic: string; name: string; state: ExerciseState | null;
+  topic: string; name: string; state: ExerciseState | null; byHand?: boolean;
   path?: string; dir?: string; clientPath?: string; topicPath?: string;
   host?: string; id?: string;
   missing?: boolean; localDeleted?: boolean; summary?: string | null;
@@ -111,6 +112,10 @@ export type Route = {
   domains: string[]; areas: string[]; skills: string[]; principles: string[]; exercises: string[];
 };
 export type Neighbours = { nodes: { id: string; distance: number }[]; edges: string[] };
+
+// The exercises in a whole branch, each counted once under its main parents.
+// total = passed + selfDone + inProgress + not started. For an exercise: itself.
+export type RollUp = { total: number; passed: number; selfDone: number; inProgress: number; guessed: number };
 
 export type VisibleNode = {
   node: GraphNode;
@@ -257,6 +262,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
       text: rows.find((r) => r.summary)?.summary ?? undefined,
       tags: union(rows, (l) => l.tags),
       state: states.reduce((a, b) => (STATE_RANK[b] > STATE_RANK[a] ? b : a)),
+      byHand: states.includes('done') && rows.every((r) => r.state !== 'done' || !!r.byHand),
       copies: rows.map((r) => ({ host: r.host ?? null, id: r.id ?? null, path: r.path ?? r.clientPath ?? null, archived: !!r.localDeleted })),
       archived: rows.every((r) => r.localDeleted),
       principleText: rows.find((r) => r.lesson?.principle)?.lesson?.principle,
@@ -473,6 +479,22 @@ export function buildLearningGraph(input: LearningGraphInput) {
   const ins = (id: string) => into.get(id) ?? [];
   const isUp = (e: GraphEdge) => e.kind === 'in' || e.kind === 'trains';
 
+  // ---------- progress of every branch, added up once
+
+  const rollUps = new Map<string, RollUp>();
+  for (const { id, kind, state, byHand } of nodeList) {
+    const mine = kind === 'exercise' ? 1 : 0, done = mine && state === 'done';
+    rollUps.set(id, { total: mine, passed: done && !byHand ? 1 : 0, selfDone: done && byHand ? 1 : 0, inProgress: mine && state === 'attempted' ? 1 : 0, guessed: 0 });
+  }
+  for (let i = nodeList.length - 1; i >= 0; i -= 1) {   // children come after their parent
+    const { id } = nodeList[i], link = mainEdge.get(id);
+    if (!link) continue;
+    const own = rollUps.get(id)!, up = rollUps.get(link.to)!;
+    up.total += own.total; up.passed += own.passed; up.selfDone += own.selfDone; up.inProgress += own.inProgress;
+    up.guessed += link.by === 'suggested' ? own.total : own.guessed;
+  }
+  const NOTHING: RollUp = { total: 0, passed: 0, selfDone: 0, inProgress: 0, guessed: 0 };
+
   // Main ancestors, nearest first.
   function ancestors(id: string, used?: Set<string>): string[] {
     const up: string[] = [];
@@ -489,6 +511,8 @@ export function buildLearningGraph(input: LearningGraphInput) {
     node: (id: string): GraphNode | null => nodes.get(resolve(id) ?? '') ?? null,
     edge: (id: string): GraphEdge | null => edges.get(id) ?? null,
     links: (id: string): GraphEdge[] => { const own = resolve(id); return own ? [...outs(own), ...ins(own)] : []; },
+    /** Progress of the item's whole branch, closed or open. Computed with the graph, so reading it is free. */
+    rollUp: (id: string): Readonly<RollUp> => rollUps.get(id) ?? rollUps.get(resolve(id) ?? '') ?? NOTHING,
     children: (id: string): string[] => [...(kids.get(resolve(id) ?? '') ?? [])],
     ofKind: (kind: GraphKind): string[] => nodeList.filter((n) => n.kind === kind).map((n) => n.id),
     pathUp, lineage, route, routesOf, neighbours, sharing, foldTo, find,

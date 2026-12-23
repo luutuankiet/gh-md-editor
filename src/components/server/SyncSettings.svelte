@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   // The Sync page of the exercise home: this host's cloud sync settings. The home
   // renders the page heading and loads the sync store (`fleet`).
+  import { tip } from '../../lib/tip';
   import { ago, fleet, loadFleet, saveSync, testSync } from '../../lib/exercises-home.svelte';
 
   // The password field starts empty; an empty password keeps the saved one.
@@ -46,7 +47,7 @@
 
 <div class="sync">
   <p class="muted">Cloud sync{fleet.enabled ? ` (on, as ${fleet.host})` : ' (off)'}</p>
-  <p class="muted">Shares exercise progress between your hosts through your own sync service. The password stays on this server.</p>
+  <p class="muted">Shares your progress, roadmaps, daily plans, Map changes and focus sessions with their notes between your hosts, through a sync service you run. It also sends a text copy of each exercise folder, so you can restore it later. Hidden files, files named like secrets and large files are left out. The password is sent only to that service.</p>
   <form oninput={() => (formNote = '')} onsubmit={(ev) => { ev.preventDefault(); void syncDo('save'); }}>
     <label class="wide"><input type="checkbox" bind:checked={form.enabled} /> Sync this host</label>
     <label>Endpoint<input type="url" bind:value={form.endpoint} placeholder="https://…" /></label>
@@ -56,7 +57,7 @@
     <label>Open URL<input type="url" bind:value={form.openUrl} placeholder="http://thishost:3457" /></label>
     <div class="wide">
       <button type="submit" disabled={formBusy}>Save</button>
-      <button type="button" disabled={formBusy || unsaved} onclick={() => void syncDo('test')}>Test</button>
+      <button type="button" disabled={formBusy || unsaved} use:tip={'Checks that the service answers and accepts your sign-in. Sends no exercises.'} onclick={() => void syncDo('test')}>Test</button>
       <span class="muted" role="status">{#if unsaved && !formBusy}Save your changes before testing. {/if}{formNote}{#if !formNote && !unsaved && fleet.settings?.lastPush} Last push {ago(fleet.settings.lastPush.at)}: {fleet.settings.lastPush.ok ? 'ok' : fleet.settings.lastPush.error}{/if}</span>
     </div>
   </form>

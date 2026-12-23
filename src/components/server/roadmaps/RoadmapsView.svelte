@@ -12,6 +12,7 @@
   import NodeDrawer from './NodeDrawer.svelte';
   import RoadmapGraph from './RoadmapGraph.svelte';
   import InfoTip from '../learn/InfoTip.svelte';
+  import { lookWord } from '../learn/MapRoute.svelte';
   import FilterBar from '../learn/FilterBar.svelte';
   import { emptyFilter, isFiltering, matches, tagCounts, type LearnFilter } from '../../../lib/learn-filter';
   import { activity, focusBy } from '../../../lib/activity.svelte';
@@ -169,7 +170,7 @@
 
 {#snippet chip(id: string, title: string, look: Look, depth: number, kind: string)}
   <button type="button" class="chip look-{look} kind-{kind}" class:sel={rm.nodeId === id} class:front={frontier.has(id)}
-    style="margin-left: {depth * 14}px" aria-label="{title}, {LOOKS[look].label}{frontier.has(id) ? ', ready next' : ''}" aria-expanded={rm.nodeId === id}
+    style="margin-left: {depth * 14}px" aria-label="{title}, {lookWord(look)}{frontier.has(id) ? ', ready next' : ''}" aria-expanded={rm.nodeId === id}
     onclick={(e) => pick(id, e.currentTarget)}>
     <i class="codicon codicon-{LOOKS[look].icon}" aria-hidden="true"></i>
     <span class="t">{title}</span>
@@ -177,11 +178,11 @@
 {/snippet}
 
 <div class="roadmaps">
-  {#if !rm.openId}<p class="intro muted">A roadmap is your list of topics to learn, in order. Each day: <strong>1</strong> save today's plan on the Today page, <strong>2</strong> pick a ready topic, <strong>3</strong> pass an exercise on it with the grader. A topic is Done when you pass two different exercises on two different days, one of them harder than intro.</p>{/if}
+  {#if !rm.openId}<p class="intro muted">A roadmap is your list of topics to learn, in order. Each day: <strong>1</strong> save today's plan on the Today page, <strong>2</strong> pick a ready topic, <strong>3</strong> pass an exercise on it with the grader. A topic is Passed when you pass two different exercises on two different days, one of them harder than intro.</p>{/if}
   {#if !rm.openId}
     <div class="bar">
       <strong><i class="codicon codicon-map" aria-hidden="true"></i> Your roadmaps</strong>
-      <InfoTip label="Your roadmaps" text="Learning plans, one per subject, written by you or an agent. Open one to see its topics as a map and to mark what you know." />
+      <InfoTip label="Your roadmaps" text="A roadmap is an ordered route through topics on your Map. Open one to light up its route." />
       <button type="button" class="icon-btn" aria-label="Reload roadmaps" title="Reload roadmaps" disabled={rm.list.loading} onclick={() => void loadList()}>
         <i class="codicon codicon-refresh" class:codicon-modifier-spin={rm.list.loading} aria-hidden="true"></i>
       </button>
@@ -245,9 +246,9 @@
       {#if sections.length && colorBy === 'focus'}<div class="legend muted" aria-label="Legend">Stronger colour = more practice in the last 12 weeks.</div>
       {:else if sections.length}<div class="legend" aria-label="Legend">
         {#each Object.entries(counts) as [l, n] (l)}
-          <span class="look-{l}"><i class="codicon codicon-{LOOKS[l as Look].icon}" aria-hidden="true"></i> {n} {LOOKS[l as Look].label}</span>
+          <span class="look-{l}"><i class="codicon codicon-{LOOKS[l as Look].icon}" aria-hidden="true"></i> {n} {lookWord(l as Look)}</span>
         {/each}
-        {#if counts.claimed}<InfoTip label="Done (self-marked)" text="You marked this done yourself. It becomes Done when you pass two different exercises on two different days, one of them harder than intro." />{/if}
+        {#if counts.claimed}<InfoTip label="Marked done" text="You marked this topic done yourself. It becomes Passed when you pass two different exercises on two different days, one of them harder than intro. One exercise needs only one pass." />{/if}
         {#if frontier.size}<span class="muted" title="Earlier topics are done: work on an outlined topic next. Not counted again above."><span class="swatch" aria-hidden="true"></span> outline = ready next</span>{/if}
         <span class="muted">Your level right now: {open.view.aim.difficulty}</span>
         <InfoTip label="your level" text="Based on how often you passed on the first try in your last 6 exercises. More than 85% moves it up one level; under 70% moves it down one." />

@@ -216,10 +216,10 @@
 
   // ?exercise=<topic>/<slug> or ?exercise=<slug>: show this view and open it.
   onMount(() => {
-    const want = new URLSearchParams(location.search).get('exercise')?.replace(/^\/+|\/+$/g, '');
+    const want = new URLSearchParams(location.search).get('exercise')?.replace(/\/+$/, '');
     if (!want) return;
     // Restoring the saved tabs replaces every open tab, so open the link after it.
-    const find = () => topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want}`));
+    const find = () => topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want.replace(/^\/+/, '')}`));
     // The current item is known before the scan ends, so a view pressed meanwhile shows it,
     // and the late opening must not cover that view.
     if (exerciseDirOf(want)) setPlace(want);

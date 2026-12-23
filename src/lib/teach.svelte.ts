@@ -43,6 +43,7 @@ export function startEvents() {
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
+      else if (msg.t === 'focus') window.dispatchEvent(new CustomEvent('gmd:focus'));
       else if (msg.t === 'settings') void loadSettings();
       else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
     };

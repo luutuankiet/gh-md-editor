@@ -256,6 +256,8 @@ export type FleetRow = {
   host?: string; localDeleted?: boolean; clientPath?: string; firstTry?: boolean;
   lesson?: Lesson | null; restoredFrom?: string | null;
   blueprintFiles?: number; blueprintBytes?: number;
+  // Missing when the host or the sync service is too old to say who marked it done.
+  byHand?: boolean;
 };
 export type FleetHost = { host: string; openUrl: string; serverVersion?: string; lastSeenAt?: string };
 export type SyncSettings = {
@@ -265,7 +267,9 @@ export type SyncSettings = {
 export const fleet = $state<{
   enabled: boolean; host: string; local: FleetRow[]; hosts: FleetHost[]; exercises: FleetRow[]; error: string | null;
   settings: SyncSettings | null; groupByHost: boolean; hostSort: 'updated' | 'created';
-}>({ enabled: false, host: '', local: [], hosts: [], exercises: [], error: null, settings: null, groupByHost: true, hostSort: 'updated' });
+  // Whether an answer came at all, and whether the last request failed.
+  loaded: boolean; failed: boolean;
+}>({ loaded: false, failed: false, enabled: false, host: '', local: [], hosts: [], exercises: [], error: null, settings: null, groupByHost: true, hostSort: 'updated' });
 
 export async function loadFleet() {
   try {
@@ -275,11 +279,14 @@ export async function loadFleet() {
     ]);
     Object.assign(fleet, {
       enabled: f.enabled, host: f.host ?? '', local: (f.local ?? []).map(withLesson), hosts: f.hosts ?? [], exercises: (f.exercises ?? []).map(withLesson),
-      error: f.error ?? null, settings: s,
+      error: f.error ?? null, settings: s, failed: false,
     });
   } catch {
     // Exercises off, or an older server: the tab works as before.
     fleet.enabled = false;
+    fleet.failed = true;
+  } finally {
+    fleet.loaded = true;
   }
 }
 export const saveSync = (body: Record<string, unknown>) => call<SyncSettings>('/api/sync/settings', body);

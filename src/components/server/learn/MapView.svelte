@@ -54,7 +54,9 @@
 
   function select(id: string | null) {
     map.select(id);
-    light = id ? { kind: 'lineage', id } : { kind: 'none' };
+    // A step picked on a lit route keeps the route: the reader is still following it.
+    const onRoute = light.kind === 'route' && side === 'route' && (!id || graph?.route(rm.openId ?? '')?.steps.some((s) => s.id === id));
+    if (!onRoute) light = id ? { kind: 'lineage', id } : { kind: 'none' };
     if (card && id) card = id;
     remember(id);
   }
@@ -87,8 +89,9 @@
       if (node) { await openNode(node); await show(node); }
     } else if (skill || item) {
       const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
-      if (graph?.node(id)) await show(id); else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
-    } else if (h.get('view') === 'roadmaps') side = 'roadmaps';
+      if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
+    } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
+    else if (h.get('view') === 'skills') side = 'skills';
     else return false;
     return true;
   }
@@ -215,6 +218,7 @@
           <SkillMap embedded onpick={(id) => id && void show(`skills.${id}`)} />
         {:else if side === 'roadmaps'}
           <RoadmapsView embedded {onOpenExercise} />
+        {:else if rm.open.error?.startsWith('no roadmap ')}<p class="note bad" role="alert">This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={backToList}>Back to all roadmaps</button></p>
         {:else if open}
           <MapRoute {graph} roadmap={open.roadmap} view={open.view} {hovered} selected={map.selected} openId={rm.nodeId}
             onhover={(id) => (hovered = id)} onselect={(id) => void show(id)} ondetails={(id) => void openNode(id)}
@@ -227,7 +231,6 @@
               {#if node}<NodeDrawer {node} learner={learner.get(id)} look={lookOf(learner.get(id), new Set(open.view.frontier ?? []), !open.roadmap.nodes.some((x) => x.parent === id))} nodeTitle={(n) => open.roadmap.nodes.find((x) => x.id === n)?.title ?? n} {onOpenExercise} onClose={() => void openNode(null)} />{/if}
             {/snippet}
           </MapRoute>
-        {:else if rm.open.error?.startsWith('no roadmap ')}<p class="note bad" role="alert">This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={backToList}>Back to all roadmaps</button></p>
         {:else if rm.open.error}<p class="note bad" role="alert">Could not load this roadmap: {rm.open.error} <button type="button" onclick={() => void openRoadmap(rm.openId)}>Try again</button></p>
         {:else}<p class="note">Loading the roadmap…</p>{/if}
       </aside>

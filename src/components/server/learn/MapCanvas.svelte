@@ -38,6 +38,7 @@
   type Drawn = { t: MapNode; g: GraphNode; x: number; y: number; a: number; to: number; from: number; label: string; lx: number; ly: number };
   type Box = { x: number; y: number; w: number; h: number };
   type Tag = { id: string; cx: number; cy: number; hw: number; hh: number; angle: number };
+  type Plate = { d: Drawn; box: Box; text: string; font: string; pull: boolean; number: string };
   type Theme = Record<'bg' | 'fg' | 'dim' | 'line' | 'accent' | 'warm', string> & { dark: boolean; font: string };
 
   const FADED = 0.2;
@@ -415,17 +416,63 @@
     return short(d.g.title, most);
   }
 
+  // Every step's number first, in columns along its branch where steps are dense; then the names that still have room.
+  function writeSteps(c: CanvasRenderingContext2D, steps: Drawn[], pointed: string | null, plates: Plate[], taken: Box[], blocked: Box[]) {
+    const inside = (b: Box) => b.x >= 2 && b.y >= 2 && b.x + b.w <= width - 2 && b.y + b.h <= height - 2;
+    const clear = (b: Box) => inside(b) && !taken.some((t) => hits(t, b)) && !blocked.some((t) => hits(t, b));
+    const first = (d: Drawn) => lit.numbers.get(d.t.id)![0];
+    const badged: { d: Drawn; badge: Box }[] = [];
+    for (const d of steps.sort((a, b) => first(a) - first(b))) {
+      const all = lit.numbers.get(d.t.id)!, number = all.length > 3 ? `${all[0]}+` : all.join(', ');
+      const w = textWidth(c, number, `700 11px ${theme.font}`) + 15, h = 18;
+      const ux = Math.cos(d.t.angle), uy = Math.sin(d.t.angle), start = sizeOf(d) + 3 + (Math.abs(ux) * w + Math.abs(uy) * h) / 2;
+      const spots = [1, -1].flatMap((way) => [0, 1, 2, 3, 4, 5].map((n) => {
+        const far = way * (start + n * 24);
+        return { x: sx(d.x) + ux * far - w / 2, y: sy(d.y) + uy * far - h / 2, w, h, pull: n > 0 };
+      }));
+      const { pull, ...badge } = spots.find(clear) ?? spots.find(inside) ?? spots[0];
+      taken.push(badge);
+      badged.push({ d, badge });
+      plates.push({ d, box: badge, text: '', font: '', pull, number });
+    }
+    const nameOf = (d: Drawn, badge: Box, most: number, weight: number) => {
+      const size = FONT[d.t.kind], font = `${weight} ${size}px ${theme.font}`, text = short(d.g.title, most);
+      const w = textWidth(c, text, font) + 10, y = badge.y, h = badge.h;
+      const right = { x: badge.x + badge.w, y, w, h }, leftward = { x: badge.x - w, y, w, h };
+      return { text, font, boxes: Math.cos(d.t.angle) >= 0 ? [right, leftward] : [leftward, right] };
+    };
+    // The pointed and the selected step always have their full name, over whatever is there.
+    const wanted = badged.filter(({ d }) => d.t.id === pointed || d.t.id === marked.selected);
+    for (const { d, badge } of wanted) {
+      const { text, font, boxes } = nameOf(d, badge, 90, 600);
+      const box = boxes.find(clear) ?? boxes.find(inside) ?? { ...boxes[0], x: Math.max(2, Math.min(width - boxes[0].w - 2, boxes[0].x)) };
+      taken.push(box);
+      plates.unshift({ d, box, text, font, pull: false, number: '' });
+    }
+    for (const { d, badge } of badged) {
+      if (wanted.some((w) => w.d === d)) continue;
+      const { text, font, boxes } = nameOf(d, badge, 44, 400);
+      if (!clear(boxes[0])) continue;
+      taken.push(boxes[0]);
+      plates.push({ d, box: boxes[0], text, font, pull: false, number: '' });
+    }
+  }
+
   function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
     const current = light.kind === 'matches' ? standsFor(light.current) : null;
-    const must = new Set([marked.selected, current, pointed, marked.here, ...lit.names].filter((id): id is string => !!id && shown.has(id)));
+    // A step of a lit route carries only its number, unless its name fits: the panel beside the Map lists the names.
+    const onRoute = light.kind === 'route';
+    const isStep = (id: string) => onRoute && lit.numbers.has(id) && id !== marked.here && drawn.get(id)!.t.level > 3;
+    const above = onRoute ? [...lit.nodes].filter((id) => (drawn.get(id)?.t.level ?? 9) <= 3) : [];
+    const must = new Set([marked.selected, current, pointed, marked.here, ...lit.names, ...above].filter((id): id is string => !!id && shown.has(id) && !isStep(id)));
     const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
-    const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id));
+    const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
     // Place the level labels first: they get the room, the rest give way.
-    const plates: { d: Drawn; box: Box; text: string; font: string; pull: boolean; number: string }[] = [];
+    const plates: Plate[] = [];
     const taken: Box[] = [];
     for (const d of seen.filter((s) => shown.has(s.t.id) && isLevel(s) && onScreen(s)).sort((a, b) => rank(a) - rank(b))) {
       const id = d.t.id, need = must.has(id), size = FONT[d.t.kind];
@@ -458,6 +505,7 @@
       taken.push(spot);
       plates.push({ d, box: spot, text, font, pull, number });
     }
+    if (onRoute) writeSteps(c, seen.filter((d) => shown.has(d.t.id) && isStep(d.t.id) && onScreen(d)), pointed, plates, taken, blocked);
 
     // Everything else: along its branch, or below when it is a big or a loose one.
     const moving = !!(press?.moved || settling || move || glide);   // outlining 200 names is most of a frame's cost
@@ -698,7 +746,8 @@
       ArrowUp: () => go(id, 'up'), ArrowDown: () => go(id, 'down'), ArrowLeft: () => go(id, 'left'), ArrowRight: () => go(id, 'right'),
       Enter: () => id && ondetails?.(id),
       ' ': () => { const v = id && shown.get(id); if (v && v.canOpen) onfold?.(v.node.id, v.folded > 0); },
-      Escape: () => (press ? cancelDrag() : onselect?.(null)),
+      // Without a drag, Escape belongs to the page: it closes the card, then the panel, then the selection.
+      ...(press ? { Escape: cancelDrag } : {}),
       '+': () => zoomAt(width / 2, height / 2, 1.25), '=': () => zoomAt(width / 2, height / 2, 1.25), '-': () => zoomAt(width / 2, height / 2, 0.8),
       '0': fit, z: zoomOutAndBack,
     };

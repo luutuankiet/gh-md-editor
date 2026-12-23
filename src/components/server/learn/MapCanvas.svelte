@@ -18,6 +18,7 @@
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     selected?: string | null; hovered?: string | null;
+    onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
     onselect?: (id: string | null) => void;
     ondetails?: (id: string) => void;
@@ -30,7 +31,7 @@
     graph, opened = [], closed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
     settings = {}, pins = {}, selected = null, hovered = null, here = null,
-    onselect, ondetails, onmenu, onfold, onpins, onhover,
+    onselect, ondetails, onmenu, onfold, onpins, onhover, onhere,
   }: Props = $props();
 
   // What is on screen. `a` is how strongly a node is drawn; it fades, its place does not.
@@ -54,7 +55,7 @@
   let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
   let before: typeof cam | null = null; // the view to come back to
   let width = 0, height = 0, left = 0, top = 0;
-  let framing: string | null = null;   // the item last framed, until the view is moved some other way
+  let framing: string[] | null = null; // the items last framed, until the reader moves the view another way
   let tree: MapTree | null = null;
   let laidOut = '';
   let drawn = new Map<string, Drawn>();
@@ -311,6 +312,7 @@
   }
 
   function draw() {
+    pointHome();
     const c = canvas.getContext('2d')!;
     const ratio = window.devicePixelRatio || 1;
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -400,6 +402,19 @@
     c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx - ux * 8 - uy * 3.5, ty - uy * 8 + ux * 3.5); c.lineTo(tx - ux * 8 + uy * 3.5, ty - uy * 8 - ux * 3.5); c.fill();
   }
 
+  // A name written outward stops before the next ring's icons when its branch is open.
+  function fitName(c: CanvasRenderingContext2D, d: Drawn, font: string, r: number) {
+    const text = short(d.g.title, d.t.level > 3 ? 30 : 34);
+    if (d.t.level <= 2 || set.hold < 0.6) return text;
+    const kids = d.t.children.flatMap((k) => (shown.has(k.id) && drawn.get(k.id)) || []);
+    if (!kids.length) return text;
+    const own = Math.hypot(d.x, d.y), next = Math.min(...kids.map((k) => Math.hypot(k.x, k.y)));
+    const room = (next - own) * cam.k - r - 20 - (badgeOf(c, d)?.w ?? 0);
+    let most = text.length;
+    while (most > 5 && textWidth(c, short(d.g.title, most), font) > room) most--;
+    return short(d.g.title, most);
+  }
+
   function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
@@ -452,7 +467,7 @@
       const id = d.t.id;
       if (plated.has(id) || !onScreen(d) || cam.k < NAMED_FROM[d.t.kind] * set.labelZoom || (d.t.level <= 2 && cam.k < 0.2)) continue;
       const size = FONT[d.t.kind], font = `${d.t.level === 1 ? 600 : 400} ${size}px ${family}`;
-      const text = short(d.g.title, d.t.level > 3 ? 30 : 34), w = textWidth(c, text, font), r = sizeOf(d);
+      const r = sizeOf(d), text = fitName(c, d, font, r), w = textWidth(c, text, font);
       const x = sx(d.x), y = sy(d.y);
       const below = d.t.level <= 2 || set.hold < 0.6;
       const badge = badgeOf(c, d);
@@ -512,6 +527,16 @@
       c.fillText(p.text, at, b.y + b.h / 2 + 0.5);
       tags.push({ id: d.t.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
     }
+  }
+
+  // The reader's own place, when it is outside the view: where on the edge to point at it.
+  let away = $state<{ x: number; y: number; angle: number } | null>(null);
+  function pointHome() {
+    const d = marked.here ? drawn.get(marked.here) : null;
+    const x = d ? sx(d.x) : 0, y = d ? sy(d.y) : 0;
+    if (!d || !width || (x >= 0 && y >= 0 && x <= width && y <= height)) { if (away) away = null; return; }
+    const at = { x: Math.max(70, Math.min(width - 70, x)), y: Math.max(20, Math.min(height - 20, y)), angle: Math.atan2(y - height / 2, x - width / 2) };
+    if (away?.x !== at.x || away.y !== at.y || away.angle !== at.angle) away = at;
   }
 
   // The fold mark: "+3" opens, "−" closes. Counts of topics wait for zoom, so the overview stays quiet.
@@ -602,6 +627,7 @@
       applyPins(tree!, press.pins);
       press.sim.rehome();
     } else {
+      framing = null;
       cam = { ...cam, x: press.camX + p.x - press.x, y: press.camY + p.y - press.y };
     }
     redraw();
@@ -644,7 +670,7 @@
   function zoomAt(x: number, y: number, by: number) {
     const k = Math.min(4, Math.max(0.15, cam.k * by)), f = k / cam.k;
     glide = null;
-    held = null;
+    held = framing = null;
     before = null;
     cam = { k, x: x - (x - cam.x) * f, y: y - (y - cam.y) * f };
     redraw();
@@ -750,14 +776,14 @@
     glideTo({ k, x: width / 2 - p.x * k, y: height / 2 - p.y * k });
   }
   // A view that holds an item's whole path, names included, and leaves as little empty space as that allows.
-  function pathView(id: string) {
-    const spots = graph.pathUp(id).steps.flatMap((s) => { const d = drawn.get(standsFor(s.id) ?? ''); return d ? [goal.get(d.t.id) ?? d] : []; });
+  function pathView(ids: string[]) {
+    const spots = ids.flatMap((id) => graph.pathUp(id).steps).flatMap((s) => { const d = drawn.get(standsFor(s.id) ?? ''); return d ? [goal.get(d.t.id) ?? d] : []; });
     if (!spots.length) return null;
     const range = (v: number[]) => [Math.min(...v), Math.max(...v)] as const;
     const all = [...shown.keys()].flatMap((n) => { const d = drawn.get(n); return d ? [goal.get(n) ?? d] : []; });
     const [x0, x1] = range(spots.map((p) => p.x)), [y0, y1] = range(spots.map((p) => p.y));
     const marginX = Math.min(200, width * 0.22), marginY = Math.min(90, height * 0.2);
-    const k = Math.min(1.1, Math.max(0.3, Math.min((width - marginX * 2) / (x1 - x0 || 1), (height - marginY * 2) / (y1 - y0 || 1))));
+    const k = Math.min(1.1, Math.max(ids.length > 1 ? 0.15 : 0.3, Math.min((width - marginX * 2) / (x1 - x0 || 1), (height - marginY * 2) / (y1 - y0 || 1))));
     const offset = (from: number, to: number, first: number, last: number, size: number, margin: number) => {
       const clamp = (v: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.max(low, Math.min(high, v)));
       const filled = clamp(size / 2 - ((from + to) / 2) * k, size - last * k - margin, margin - first * k);
@@ -767,10 +793,13 @@
     return { k, x: offset(x0, x1, ax, bx, width, marginX), y: offset(y0, y1, ay, by, height, marginY) };
   }
   /** Frames an item with everything above it, up to its domain. */
-  export function framePath(id: string) {
-    const view = width ? pathView(id) : null;
+  export function framePath(id: string) { frameThem([id]); }
+  /** Frames several items together, such as every step of a roadmap. */
+  export function frameAll(ids: string[]) { frameThem(ids); }
+  function frameThem(ids: string[]) {
+    const view = width ? pathView(ids) : null;
     if (view) { before = null; glideTo(view); }
-    framing = id;
+    framing = ids;
   }
   /** Where an item is drawn, in px from the canvas box; null when it is not. */
   export function placeOf(id: string) {
@@ -787,7 +816,7 @@
     const r = box.getBoundingClientRect(), first = !width, ratio = window.devicePixelRatio || 1;
     if (!r.width || !r.height) return;
     held = null;
-    const again = first || glide ? framing : null;
+    const again = framing;
     // Keep every node where it is on the screen, even when the left edge is what moved.
     if (!first) { cam = { ...cam, x: cam.x + left - r.left, y: cam.y + top - r.top }; glide = null; }
     ({ width, height, left, top } = r);
@@ -804,7 +833,7 @@
   function openView() {
     cam = whole();
     const start = drawn.get(marked.here ?? marked.selected ?? '');
-    if (start) cam = pathView(start.t.id) ?? cam;
+    if (start) { framing = [start.t.id]; cam = pathView(framing) ?? cam; }
   }
   function readTheme() {
     const css = getComputedStyle(box), get = (name: string, other: string) => css.getPropertyValue(name).trim() || other;
@@ -849,6 +878,11 @@
     onpointerleave={() => { if (!press) { held = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys}
   ></canvas>
+  {#if away && onhere}
+    <button type="button" class="away" style:left="{away.x}px" style:top="{away.y}px" title="Your current exercise is outside this view. Show it (h)" onclick={onhere}>
+      <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
+    </button>
+  {/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 
@@ -858,4 +892,5 @@
   canvas:focus { outline: none; }
   canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent, #58a6ff); }
   .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .away { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--accent, #58a6ff); border-radius: 12px; background: var(--bg, #1e1e1e); color: var(--fg, #d0d0d0); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 </style>

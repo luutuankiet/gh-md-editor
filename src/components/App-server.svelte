@@ -400,6 +400,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     ...HOST_ENTRIES.map(([part, label]) => ({ id: `gmd.exercises.hostData.${part}`, label, run: () => { hostAsk.part = part; goPage('sync'); openExercisesHome(); } })),
     { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
     { id: 'gmd.exercises.reveal', label: 'Exercises: Reveal current exercise in home', run: () => revealCurrentExercise() },
+    { id: 'gmd.exercises.revealInMap', label: 'Exercises: Reveal current exercise in Map', run: () => revealCurrentExercise('map') },
   ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
@@ -2391,11 +2392,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
     hadHome = has;
   });
-  function revealCurrentExercise() {
+  function revealCurrentExercise(where: 'list' | 'map' = 'list') {
     // Only the active tab counts: the open folder would name an exercise the reader is not looking at.
     const dir = activeTab?.path ? exerciseDirFor(activeTab.path) : null;
     if (!dir) { toastInfo('The active tab is not part of an exercise. Open one of its files first.', { key: 'reveal' }); return; }
-    void revealItem('exercise', dir);
+    if (where === 'map') location.hash = new URLSearchParams({ item: dir }).toString();
+    else void revealItem('exercise', dir);
     openExercisesHome();
   }
   function openExercisesHome() {

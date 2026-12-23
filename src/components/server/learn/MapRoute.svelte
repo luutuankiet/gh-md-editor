@@ -7,15 +7,18 @@
   import type { LearningGraph, RouteStep } from '../../../lib/learning-graph';
   import type { Roadmap, RoadmapNode } from '../../../lib/roadmap';
   import type { LearnerView } from '../../../lib/roadmap-fill';
-  import { lookOf, LOOKS } from '../../../lib/roadmaps.svelte';
+  import { lookOf, LOOKS, type Look } from '../../../lib/roadmaps.svelte';
+  import InfoTip from './InfoTip.svelte';
 
-  let { graph, roadmap, view, hovered = null, selected = null, openId = null, onhover, onselect, ondetails, onclose, checkin, details }: {
+  let { graph, roadmap, view, hovered = null, selected = null, openId = null, onhover, onselect, ondetails, onclose, onback, onrefresh, checkin, prompts, details }: {
     graph: LearningGraph; roadmap: Roadmap; view: LearnerView | null;
     hovered?: string | null; selected?: string | null;
     openId?: string | null;               // the step whose details are shown in place of the list
     onhover: (id: string | null) => void; onselect: (id: string) => void;
     ondetails: (id: string | null) => void; onclose: () => void;
-    checkin?: Snippet; details?: Snippet<[string]>;
+    onback: () => void;                   // to the list of roadmaps
+    onrefresh: () => void;
+    checkin?: Snippet; prompts?: Snippet; details?: Snippet<[string]>;
   } = $props();
 
   type Step = RouteStep & { node: RoadmapNode | undefined };
@@ -31,9 +34,18 @@
     for (const s of view?.suggestedNext ?? []) { const step = steps.find((x) => x.id === s.id); if (step) return step; }
     return null;
   });
+  const counts = $derived.by(() => {
+    const c: Partial<Record<Look, number>> = {};
+    for (const s of steps) { const l = lookFor(s.id); c[l] = (c[l] ?? 0) + 1; }
+    return Object.entries(c) as [Look, number][];
+  });
+  // Finding a step only shortens this list; the Map keeps its picture.
+  let find = $state('');
+  const words = $derived(find.toLowerCase().split(/\s+/).filter(Boolean));
+  const found = $derived(steps.filter((s) => words.every((w) => `${s.title} ${LOOKS[lookFor(s.id)].label}`.toLowerCase().includes(w))));
   const sections = $derived.by(() => {
     const list: { id: string | null; title: string; steps: Step[] }[] = [];
-    for (const s of steps) {
+    for (const s of found) {
       if (!list.length || list[list.length - 1].id !== s.milestone) list.push({ id: s.milestone, title: s.milestone ? graph.node(s.milestone)?.title ?? s.milestone : 'Other steps', steps: [] });
       list[list.length - 1].steps.push(s);
     }
@@ -80,8 +92,9 @@
 <aside bind:this={panel} class="map-route" aria-label="Roadmap: {roadmap.title}" onkeydown={onEsc}>
   <header>
     <div class="line">
-      <span class="dim">Roadmap</span>
-      <button type="button" class="ico x" aria-label="Close" title="Close this panel (Esc)" onclick={onclose}><i class="codicon codicon-close" aria-hidden="true"></i></button>
+      <button type="button" class="back" onclick={onback}><i class="codicon codicon-arrow-left" aria-hidden="true"></i>All roadmaps</button>
+      <button type="button" class="ico x" aria-label="Refresh roadmap" title="Refresh roadmap" onclick={onrefresh}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
+      <button type="button" class="ico" aria-label="Close" title="Close this panel (Esc)" onclick={onclose}><i class="codicon codicon-close" aria-hidden="true"></i></button>
     </div>
     <h3>{roadmap.title}</h3>
     {#if view && steps.length}
@@ -104,7 +117,19 @@
         <span class="dim">Next</span><span>{next.number}. {next.title}</span>
       </button>
     {/if}
+    {#if view && steps.length}
+      <div class="legend" aria-label="Legend">
+        {#each counts as [l, n] (l)}<span><i class="codicon codicon-{LOOKS[l].icon} l-{l}" aria-hidden="true"></i> {n} {LOOKS[l].label}</span>{/each}
+        {#if counts.some(([l]) => l === 'claimed')}<InfoTip label="Done (self-marked)" text="You marked this done yourself. It becomes Done when you pass two different exercises on two different days, one of them harder than intro." />{/if}
+        <span>Your level right now: {view.aim.difficulty} <InfoTip label="your level" text="Based on how often you passed on the first try in your last 6 exercises. More than 85% moves it up one level; under 70% moves it down one." /></span>
+      </div>
+    {/if}
+    {#if prompts}<details class="checkin"><summary>Prompts for the whole roadmap</summary>{@render prompts()}</details>{/if}
     {#if checkin}<details class="checkin"><summary>Today's check-in</summary>{@render checkin()}</details>{/if}
+    {#if steps.length > 5}
+      <input class="find" type="search" placeholder="Find a step" aria-label="Find a step in this roadmap" bind:value={find} />
+      {#if words.length}<p class="dim" aria-live="polite">{found.length} of {steps.length} steps shown</p>{/if}
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div bind:this={list} class="list" onkeydown={onRowKey}>
       {#each sections as sec, i (i)}
@@ -129,7 +154,7 @@
           {/each}
         </ol>
       {:else}
-        <p class="dim">This roadmap has no steps yet.</p>
+        <p class="dim">{steps.length ? 'No step matches.' : 'This roadmap has no steps yet.'}</p>
       {/each}
     </div>
   </div>
@@ -147,6 +172,8 @@
   .bar span { display: block; height: 100%; background: var(--accent, #58a6ff); }
   .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   .scroll.away { display: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 0; font-size: 12px; color: var(--dim, #a0a0a0); }
+  .find { width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 4px 8px; border: 1px solid var(--line, #383838); border-radius: 4px; background: transparent; color: inherit; font: inherit; }
   .goal { font-size: 12px; color: var(--dim, #a0a0a0); }
   .next { display: flex; gap: 8px; box-sizing: border-box; width: 100%; margin-top: 10px; padding: 6px 8px; font: inherit; text-align: left; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; cursor: pointer; }
   .next:hover { border-color: var(--accent, #58a6ff); }

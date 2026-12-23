@@ -9,7 +9,8 @@
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
-  import { lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
+  import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
+  import PromptButtons from '../roadmaps/PromptButtons.svelte';
   import NodeDrawer from '../roadmaps/NodeDrawer.svelte';
   import RoadmapsView from '../roadmaps/RoadmapsView.svelte';
   import TodayPanel from '../roadmaps/TodayPanel.svelte';
@@ -108,9 +109,17 @@
     side = 'route';
     light = { kind: 'route', roadmap: roadmapNodeId(id) };
     await tick();
+    canvas?.frameAll((graph?.route(id)?.steps ?? []).map((s) => s.id));
   }
   // A roadmap opened in the list becomes the lit route.
   $effect(() => { if (side === 'roadmaps' && rm.openId) void showRoute(rm.openId); });
+  function backToList() {
+    void openRoadmap(null);
+    void loadList();
+    side = 'roadmaps';
+    light = { kind: 'none' };
+    remember(null);
+  }
   function pickSide(to: Side) {
     if (to === 'roadmaps' && rm.openId) void openRoadmap(null);
     side = side === to ? 'none' : to;
@@ -189,7 +198,7 @@
     <div class="stage" bind:this={stage}>
       {#if graph}
         <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} {light} {filter} settings={map.settings} pins={map.pins}
-          selected={map.selected} {hovered} {here} onselect={select} ondetails={(id) => { select(id); card = id; }}
+          selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
@@ -209,13 +218,16 @@
         {:else if open}
           <MapRoute {graph} roadmap={open.roadmap} view={open.view} {hovered} selected={map.selected} openId={rm.nodeId}
             onhover={(id) => (hovered = id)} onselect={(id) => void show(id)} ondetails={(id) => void openNode(id)}
+            onback={backToList} onrefresh={() => void openRoadmap(rm.openId)}
             onclose={() => { pickSide('route'); void openRoadmap(null); }}>
+            {#snippet prompts()}<PromptButtons node={null} coach={{ id: open.roadmap.id, title: open.roadmap.title, roadmap: { id: open.roadmap.id, title: open.roadmap.title } }} />{/snippet}
             {#snippet checkin()}<TodayPanel onPick={(s) => void openRoadmap(s.roadmap).then(() => openNode(s.id)).then(() => show(s.id))} />{/snippet}
             {#snippet details(id: string)}
               {@const node = open.roadmap.nodes.find((n) => n.id === id)}
               {#if node}<NodeDrawer {node} learner={learner.get(id)} look={lookOf(learner.get(id), new Set(open.view.frontier ?? []), !open.roadmap.nodes.some((x) => x.parent === id))} nodeTitle={(n) => open.roadmap.nodes.find((x) => x.id === n)?.title ?? n} {onOpenExercise} onClose={() => void openNode(null)} />{/if}
             {/snippet}
           </MapRoute>
+        {:else if rm.open.error?.startsWith('no roadmap ')}<p class="note bad" role="alert">This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={backToList}>Back to all roadmaps</button></p>
         {:else if rm.open.error}<p class="note bad" role="alert">Could not load this roadmap: {rm.open.error} <button type="button" onclick={() => void openRoadmap(rm.openId)}>Try again</button></p>
         {:else}<p class="note">Loading the roadmap…</p>{/if}
       </aside>
@@ -240,6 +252,10 @@
 <style>
   .map { display: flex; flex-direction: column; gap: 6px; height: calc(100vh - 170px); min-height: 460px; }
   .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+  .bar button:hover:not(:disabled), .note button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
+  .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }
+  .bar button:disabled { opacity: 0.5; cursor: default; }
   .grow { flex: 1; }
   .body { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .stage { flex: 1; min-width: 0; position: relative; }

@@ -6,7 +6,13 @@
 // Each file is one synced document: {version, account, serviceVersion, entries}, with entries
 // {t, v} or {t, gone: true} as the service takes them. pomodoro-timer.json also holds what is
 // only this host's: `offset` (service time minus host time, null when never learned) and
-// `unsent` ({event id: when saved}), the events no other host has.
+// `unsent` ({event id: when saved}), the events no other host has. `dirty` on a document: its
+// entries hold something the service has not accepted yet. It is on disk, so a failed upload
+// is still known after a restart.
+//
+// Each sync account has its own folder, so nothing of one account is ever sent to another. The
+// first account keeps <config>/map/; any other gets <config>/map/pomodoro-<12 hex>/, and
+// pomodoro-account.json {folder} names the one in use. Switching saves only that file.
 //
 // They are not in DOCS of learner-sync.mjs on purpose: its ledger is one file rewritten whole,
 // and its merge keeps one side of an entry, which would lose the other side's events.
@@ -15,12 +21,13 @@
 // that came late). Every reader joins by key, so it counts once.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { locked, readChecked } from './map-data.mjs';
 import { Refused, blockProblem, canon, currentTimer, decide, isBlockKey, joinBlocks, partsOf, sameFacts, shiftClock, startOf } from './pomodoro.mjs';
 
 const TIMER = 'pomodoro-timer';
 const ITEMS = 'pomodoro-items';
+const POINTER = 'pomodoro-account';
 const FILE_AFTER_MS = 10 * 60_000;        // while a page may still show it as done
 const FORGET_AFTER_MS = 30 * 86_400_000;  // marks of filed blocks, and ids of unsent events
 const LEFTOVER_MS = 60_000;
@@ -31,6 +38,7 @@ const isText = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= 
 const isEntry = (e) => isObject(e) && Number.isFinite(e.t) && e.t >= 0 && (e.gone === true ? e.v === undefined : e.v !== undefined);
 const yearDoc = (key) => `pomodoro-${key.slice(0, 4)}`;
 const isYear = (name) => /^pomodoro-\d{4}$/.test(name);
+const folderOf = (account) => `pomodoro-${createHash('sha256').update(canon(account)).digest('hex').slice(0, 12)}`;
 const usable = (key, e) => !!e && !e.gone && isBlockKey(key) && !blockProblem(e.v);
 
 export const isPomodoroDoc = (name) => name === TIMER || name === ITEMS || isYear(name);
@@ -69,29 +77,43 @@ function joinBlockEntries(a, b) {
 
 // `host` names this machine in the events; `now` is replaced in proofs only.
 export function createPomodoroStore({ configHome, host, now: hostNow = Date.now }) {
-  const dir = () => path.join(configHome(), 'map');
-  const fileOf = (name) => path.join(dir(), `${name}.json`);
-  const cache = new Map(); // name → {sign, doc, problem}; documents in it are never changed
+  const root = () => path.join(configHome(), 'map');
+  const fileOf = (folder, name) => path.join(root(), folder, `${name}.json`);
+  const cache = new Map(); // file → {sign, doc, problem}; documents in it are never changed
   let queue = Promise.resolve(); // this process's own saves wait here, not on the lock file
 
-  async function readDoc(name) {
-    const file = fileOf(name);
+  // Read it once per piece of work and pass it on: a second look could be another account's.
+  // Missing or damaged means the first account's; the next `useAccount` puts it right.
+  async function currentFolder() {
+    const text = await fs.readFile(fileOf('', POINTER), 'utf8').catch(() => '{}');
+    try {
+      const folder = JSON.parse(text)?.folder;
+      return /^pomodoro-[0-9a-f]{12}$/.test(folder) ? folder : '';
+    } catch { return ''; }
+  }
+
+  async function signOf(file) {
     const st = await fs.stat(file).catch(() => null);
-    const sign = st && `${st.ino} ${st.size} ${st.mtimeMs}`;
-    const known = cache.get(name);
+    return st && `${st.ino} ${st.size} ${st.mtimeMs}`;
+  }
+
+  async function readDoc(folder, name) {
+    const file = fileOf(folder, name);
+    const sign = await signOf(file);
+    const known = cache.get(file);
     if (known && sign !== null && known.sign === sign) return known;
     const { value, problem } = await readChecked(file, docProblem);
     const got = { sign, doc: value ?? emptyDoc(), problem };
-    cache.set(name, got);
+    cache.set(file, got);
     return got;
   }
 
   // The timer before the years: filing writes the year first, so a block that moves
   // meanwhile is seen twice and never missed.
-  async function readAll() {
-    const docs = new Map([[TIMER, await readDoc(TIMER)]]);
-    const names = await fs.readdir(dir()).catch(() => []);
-    for (const name of names.map((n) => n.replace(/\.json$/, '')).filter(isYear).sort()) docs.set(name, await readDoc(name));
+  async function readAll(folder) {
+    const docs = new Map([[TIMER, await readDoc(folder, TIMER)]]);
+    const names = await fs.readdir(path.join(root(), folder)).catch(() => []);
+    for (const name of names.map((n) => n.replace(/\.json$/, '')).filter(isYear).sort()) docs.set(name, await readDoc(folder, name));
     return docs;
   }
 
@@ -146,25 +168,40 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
 
   // → {now, offset, blocks, timer, unsent, problems}: `now` is the corrected time, `blocks`
   // every block with its parts, `timer` the one started last (see currentTimer).
-  const read = async () => shown(await readAll());
+  const read = async () => shown(await readAll(await currentFolder()));
 
   // ---------- writing
 
-  async function dropLeftovers() {
-    for (const name of await fs.readdir(dir())) {
+  async function dropLeftovers(folder) {
+    const dir = path.join(root(), folder);
+    for (const name of await fs.readdir(dir).catch(() => [])) {
       if (!/^pomodoro-.+\.json\..+\.tmp$/.test(name)) continue;
-      const st = await fs.stat(path.join(dir(), name)).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > LEFTOVER_MS) await fs.unlink(path.join(dir(), name)).catch(() => {});
+      const st = await fs.stat(path.join(dir, name)).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > LEFTOVER_MS) await fs.unlink(path.join(dir, name)).catch(() => {});
     }
+  }
+
+  // The only writer, on this host, of all timer files. One lock for all folders, so that an
+  // account switch waits for a save and the other way round.
+  function alone(work) {
+    const run = queue.then(() => locked(fileOf('', TIMER), async (save) => work(await currentFolder(), save)));
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  async function saveDoc(save, folder, name, doc) {
+    const file = fileOf(folder, name);
+    await save(file, JSON.stringify(doc) + '\n');
+    cache.set(file, { sign: await signOf(file), doc, problem: null });
   }
 
   // Runs `work(draft)` as the only writer, on this host, of all timer files. It returns after
   // everything is on disk. Work may run again from a fresh read, so it must not keep state.
   function change(work) {
-    const run = queue.then(() => locked(fileOf(TIMER), async (save) => {
-      await dropLeftovers();
-      const docs = await readAll();
-      docs.set(ITEMS, await readDoc(ITEMS));
+    return alone(async (folder, save) => {
+      await dropLeftovers(folder);
+      const docs = await readAll(folder);
+      docs.set(ITEMS, await readDoc(folder, ITEMS));
       const before = new Map([...docs].map(([name, d]) => [name, d.doc]));
       const draft = {
         docs,
@@ -173,19 +210,17 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
           if (d?.problem) throw new Refused(409, `${d.problem}. Nothing was saved; repair or move the file.`);
           return d?.doc ?? emptyDoc();
         },
-        put(name, fields) { docs.set(name, { doc: { ...draft.doc(name), ...fields }, problem: null }); },
+        put(name, fields) { docs.set(name, { doc: { ...draft.doc(name), ...(fields.entries && { dirty: true }), ...fields }, problem: null }); },
         entry(name, key, entry) { draft.put(name, { entries: { ...draft.doc(name).entries, [key]: entry } }); },
       };
       draft.doc(TIMER);
       const result = await work(draft);
       tidy(draft);
-      // Years before the timer: see readAll. `cache` learns the new files on the next read.
+      // Years before the timer: see readAll.
       const changed = [...docs.keys()].filter((name) => docs.get(name).doc !== before.get(name) && !docs.get(name).problem);
-      for (const name of changed.sort((a, b) => (a === TIMER) - (b === TIMER))) await save(fileOf(name), JSON.stringify(docs.get(name).doc) + '\n');
-      return typeof result === 'function' ? result(new Set(changed)) : result;
-    }));
-    queue = run.catch(() => {});
-    return run;
+      for (const name of changed.sort((a, b) => (a === TIMER) - (b === TIMER))) await saveDoc(save, folder, name, docs.get(name).doc);
+      return typeof result === 'function' ? result() : result;
+    });
   }
 
   // Files what ended a while ago, forgets old marks, and brings stored parts up to date.
@@ -210,7 +245,8 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
     for (const [name, { doc, problem }] of [...draft.docs]) {
       if (name === ITEMS || problem) continue;
       const stale = Object.entries(doc.entries).filter(([key, e]) => usable(key, e) && e.v !== blocks[key] && sameFacts(e.v, blocks[key]));
-      if (stale.length > 0) draft.put(name, { entries: { ...doc.entries, ...Object.fromEntries(stale.map(([key, e]) => [key, { ...e, v: blocks[key] }])) } });
+      // The parts are worked out by every host, so they are no reason to send.
+      if (stale.length > 0) draft.put(name, { dirty: doc.dirty === true, entries: { ...doc.entries, ...Object.fromEntries(stale.map(([key, e]) => [key, { ...e, v: blocks[key] }])) } });
     }
   }
 
@@ -238,17 +274,55 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
   // ---------- the seam for sync
 
   // Names of the documents this host has. The service may list more years.
-  const documents = async () => [...new Set([TIMER, ITEMS, ...(await readAll()).keys()])];
+  const documents = async () => [...new Set([TIMER, ITEMS, ...(await readAll(await currentFolder())).keys()])];
+
+  // → {name: {serviceVersion, dirty}} for each of them.
+  async function links() {
+    const folder = await currentFolder();
+    const docs = (await readAll(folder)).set(ITEMS, await readDoc(folder, ITEMS));
+    return Object.fromEntries([...docs].map(([name, { doc }]) => [name, { serviceVersion: doc.serviceVersion ?? 0, dirty: doc.dirty === true }]));
+  }
+
+  // Shows and saves the timer of `account` ([endpoint, username]) from now on → whether that
+  // is another one than before. Time recorded before sync was ever used goes to the first
+  // account. The owner is on disk before the switch, and both before anything is sent.
+  const useAccount = (account) => alone(async (folder, save) => {
+    const timerOf = async (f) => {
+      const { doc, problem } = await readDoc(f, TIMER);
+      if (problem) throw new Refused(409, `${problem}. Nothing was synced; repair or move the file.`);
+      return doc;
+    };
+    const isMine = (doc) => canon(doc.account ?? null) === canon(account);
+    if (isMine(await timerOf(folder))) return false;
+    const first = await timerOf('');
+    const next = isMine(first) || (first.account ?? null) === null ? '' : folderOf(account);
+    const doc = next === '' ? first : await timerOf(next);
+    if (!isMine(doc)) {
+      await fs.mkdir(path.join(root(), next), { recursive: true, mode: 0o700 });
+      await saveDoc(save, next, TIMER, { ...doc, account });
+    }
+    if (next !== folder) await save(fileOf('', POINTER), JSON.stringify({ folder: next }) + '\n');
+    return next !== folder;
+  });
+
+  // An answer that comes after a switch must not land in the other account's files.
+  function mustBe(draft, account) {
+    if (account !== undefined && canon(draft.doc(TIMER).account ?? null) !== canon(account)) throw new Error('the sync account changed meanwhile');
+  }
 
   // Joins the service's entries of one document into this host's.
-  // → {entries, send, changed}: PUT `entries` with the version just read when `send` is true;
-  // `changed` when pages should look again. Do pomodoro-timer first: a block that another
-  // host has filed moves its events to the year, which must be sent after.
+  // → {entries, send, changed, own, filedYears}: PUT `entries` with the version just read when
+  // `send` is true; `changed` when pages should look again; `own`: how many of this host's
+  // unsent events the service turns out to have; `filedYears`: year documents to read next,
+  // because another host has filed a block there. After pomodoro-timer, look at `links` again:
+  // events of a block that another host has filed move to the year, which must then be sent.
   function absorb(name, theirs, { account, serviceVersion } = {}) {
     if (!isPomodoroDoc(name)) throw new Error(`${name} is not a timer document`);
     const remote = Object.fromEntries(Object.entries(isObject(theirs) ? theirs : {}).filter(([key, e]) => key !== '__proto__' && isEntry(e)));
     return change((draft) => {
+      mustBe(draft, account);
       const entries = { ...draft.doc(name).entries };
+      const filedYears = new Set();
       let learned = false;
       const years = () => [...draft.docs].filter(([n]) => isYear(n)).map(([, d]) => d.doc);
       const yearsBefore = years();
@@ -257,6 +331,7 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
         if (sameEntry(mine, e)) continue;
         const next = name === ITEMS ? (mine ? later(mine, e) : e) : name === TIMER && (mine?.gone || e.gone) ? marked(draft, key, mine, e) : joinBlockEntries(mine, e);
         if (next === null || next === mine) continue;
+        if (name === TIMER && next.gone && isBlockKey(key)) filedYears.add(yearDoc(key));
         entries[key] = next;
         learned = true;
       }
@@ -264,12 +339,17 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
       const moved = name === TIMER && years().some((doc, i) => doc !== yearsBefore[i]);
       const link = { ...(account !== undefined && { account }), ...(serviceVersion !== undefined && { serviceVersion }) };
       if (Object.entries(link).some(([k, v]) => canon(draft.doc(name)[k]) !== canon(v))) draft.put(name, link);
-      if (name !== ITEMS) forgetUnsent(draft, remote);
-      return () => {
-        const mine = draft.doc(name).entries;
-        return { entries: mine, send: !Object.entries(mine).every(([key, e]) => sameEntry(remote[key], e)), changed: learned || moved };
-      };
+      const own = name === ITEMS ? 0 : forgetUnsent(draft, remote);
+      tidy(draft); // it may file blocks, which changes what there is to send
+      setDirty(draft, name, remote);
+      return () => ({ entries: draft.doc(name).entries, send: draft.doc(name).dirty === true, changed: learned || moved, own, filedYears: [...filedYears] });
     });
+  }
+
+  function setDirty(draft, name, atService) {
+    const doc = draft.doc(name);
+    const dirty = !Object.entries(doc.entries).every(([key, e]) => sameEntry(atService[key], e));
+    if (dirty !== (doc.dirty === true)) draft.put(name, { dirty });
   }
 
   // One side has filed the block: the mark stays, and what the other side knows joins the year.
@@ -284,25 +364,31 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
     return mine?.gone ? mine : mark;
   }
 
+  // → how many of this host's events are now known to be in `entries` of the service.
   function forgetUnsent(draft, entries) {
     const { unsent = {} } = draft.doc(TIMER);
     const known = new Set(Object.values(entries).flatMap((e) => (e.gone || blockProblem(e.v) ? [] : e.v.events.map((x) => x.id))));
     const left = Object.entries(unsent).filter(([id]) => !known.has(id));
-    if (left.length < Object.keys(unsent).length) draft.put(TIMER, { unsent: Object.fromEntries(left) });
+    const own = Object.keys(unsent).length - left.length;
+    if (own > 0) draft.put(TIMER, { unsent: Object.fromEntries(left) });
+    return own;
   }
 
-  // After a PUT was accepted: `entries` as they were sent.
-  const markSent = (name, entries, serviceVersion) => change((draft) => {
+  // After a PUT was accepted: `entries` as they were sent → {own}, as in `absorb`.
+  const markSent = (name, entries, serviceVersion, { account } = {}) => change((draft) => {
+    mustBe(draft, account);
     draft.put(name, { serviceVersion });
-    if (name !== ITEMS) forgetUnsent(draft, entries);
+    setDirty(draft, name, entries); // something may have been added while it was on its way
+    return { own: name === ITEMS ? 0 : forgetUnsent(draft, entries) };
   });
 
   // The service's time minus this host's, in ms. Call it before `absorb` and before sending:
-  // events made while the correction was unknown or old move to the new one.
-  async function setOffset(offset) {
+  // events made while the correction was unknown or old move to the new one. `error`: how far
+  // off the measurement can be; a difference inside it says nothing.
+  async function setOffset(offset, error = 0) {
     if (!Number.isSafeInteger(offset)) throw new Error('the clock correction must be whole milliseconds');
-    const known = (await readDoc(TIMER)).doc.offset ?? null;
-    if (known !== null && Math.abs(known - offset) < CLOCK_JITTER_MS) return;
+    const known = (await readDoc(await currentFolder(), TIMER)).doc.offset ?? null;
+    if (known !== null && Math.abs(known - offset) < Math.max(CLOCK_JITTER_MS, error)) return;
     await change((draft) => {
       const ids = new Set(Object.keys(draft.doc(TIMER).unsent ?? {}));
       for (const [name, { doc, problem }] of [...draft.docs]) {
@@ -319,7 +405,7 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
   // ---------- items
 
   // → {`<kind>|<id>`: {name, up, set, roads, to}}
-  const readItems = async () => Object.fromEntries(Object.entries((await readDoc(ITEMS)).doc.entries)
+  const readItems = async () => Object.fromEntries(Object.entries((await readDoc(await currentFolder(), ITEMS)).doc.entries)
     .filter(([, e]) => !e.gone && !itemProblem(e.v)).map(([key, e]) => [key, e.v]));
 
   const saveItems = (items) => change((draft) => {
@@ -332,5 +418,5 @@ export function createPomodoroStore({ configHome, host, now: hostNow = Date.now 
     }
   });
 
-  return { read, act, fileClosed, documents, absorb, markSent, setOffset, readItems, saveItems };
+  return { read, act, fileClosed, documents, links, useAccount, absorb, markSent, setOffset, readItems, saveItems };
 }

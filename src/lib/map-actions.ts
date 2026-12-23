@@ -67,7 +67,7 @@ export function promptsFor(graph: LearningGraph, node: GraphNode): ItemPrompts {
   const walk = (at: string) => { for (const kid of graph.children(at)) if (!found.has(kid)) { found.add(kid); walk(kid); } };
   if (node.kind === 'principle') for (const link of graph.links(node.id)) { if (link.to === node.id) found.add(link.from); }
   else if (node.kind !== 'exercise') walk(node.id);
-  const refOf = (n: GraphNode) => (n.set ? `${n.set}/${n.title}` : n.title);
+  const refOf = (n: GraphNode) => n.id.replace(/^ex:/, '');  // <folder>/<name>; the title is a readable name, not the folder's
   const exercises = [...found].flatMap((id) => {
     const n = graph.node(id);
     if (n?.kind !== 'exercise') return [];

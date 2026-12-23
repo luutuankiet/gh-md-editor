@@ -8,6 +8,7 @@
   import type { Roadmap, RoadmapNode } from '../../../lib/roadmap';
   import type { LearnerView } from '../../../lib/roadmap-fill';
   import { lookOf, LOOKS, type Look } from '../../../lib/roadmaps.svelte';
+  import { exercisesOfNode } from '../../../lib/exercises-home.svelte';
   import InfoTip from './InfoTip.svelte';
 
   let { graph, roadmap, view, hovered = null, selected = null, openId = null, onhover, onselect, ondetails, onclose, onback, onrefresh, checkin, prompts, details }: {
@@ -31,9 +32,15 @@
   const isDone = (id: string) => ['done', 'claimed'].includes(learners.get(id)?.state ?? '');
   const done = $derived(steps.filter((s) => isDone(s.id)).length);
   const next = $derived.by(() => {
-    for (const s of view?.suggestedNext ?? []) { const step = steps.find((x) => x.id === s.id); if (step) return step; }
+    for (const s of view?.suggestedNext ?? []) { const step = steps.find((x) => x.id === s.id); if (step) return { ...step, difficulty: s.difficulty }; }
     return null;
   });
+  // How many steps stand between a step and its milestone: 0 for a direct child.
+  function depthOf(step: Step): number {
+    let depth = 0;
+    for (let up = step.node?.parent; up && up !== step.milestone && depth < 6; up = byId.get(up)?.parent) depth++;
+    return depth;
+  }
   const counts = $derived.by(() => {
     const c: Partial<Record<Look, number>> = {};
     for (const s of steps) { const l = lookFor(s.id); c[l] = (c[l] ?? 0) + 1; }
@@ -114,7 +121,7 @@
     {#if roadmap.summary}<p class="goal">{roadmap.summary}</p>{/if}
     {#if next}
       <button type="button" class="next" onclick={() => onselect(next.id)} onmouseenter={() => report(next.id)} onmouseleave={() => report(null)} onfocus={() => report(next.id)} onblur={() => report(null)}>
-        <span class="dim">Next</span><span>{next.number}. {next.title}</span>
+        <span class="dim">Next</span><span>{next.number}. {next.title}{#if !exercisesOfNode(next.id).some((i) => i.state !== 'done')} <span class="dim">(suggested level: {next.difficulty})</span>{/if}</span>
       </button>
     {/if}
     {#if view && steps.length}
@@ -138,7 +145,7 @@
           {#each sec.steps as s (s.id)}
             {@const look = LOOKS[lookFor(s.id)]}
             {@const note = s.node?.tailoring?.note}
-            <li data-step={s.id} class:hov={hovered === s.id} class:sel={selected === s.id} onmouseenter={() => report(s.id)} onmouseleave={() => report(null)}>
+            <li data-step={s.id} style:padding-left="{depthOf(s) * 14}px" class:hov={hovered === s.id} class:sel={selected === s.id} onmouseenter={() => report(s.id)} onmouseleave={() => report(null)}>
               <button type="button" class="go" aria-current={selected === s.id ? 'true' : undefined} title="Show on the Map" onclick={() => onselect(s.id)} onfocus={() => report(s.id)} onblur={() => report(null)}>
                 <span class="num">{s.number}</span>
                 <span class="what">

@@ -119,6 +119,7 @@
     await loadRows();
   }
   $effect(() => { if (visible) untrack(() => void loadSessions()); });
+  $effect(() => { void heldId; blocked = null; });
   $effect(() => {
     if (!focus.shown) return;
     untrack(() => { heldId = focus.active; switching = false; ended = null; onShow?.(); });
@@ -367,6 +368,7 @@
   .xpanel :global(.ftitle) { flex: 1 1 100px; min-width: 0; padding: 0; border: none; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
   .xpanel :global(.ftitle.plain) { font-size: 13px; font-weight: 400; }
   .xpanel :global(.ftext) { flex: 1 1 100px; box-sizing: border-box; width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid #757a80; border-radius: 4px; background: #2a2c2e; color: inherit; font: inherit; }
+  .xpanel :global(.fsec > .ftext) { flex: none; }
   .xpanel :global(.fb) { padding: 2px 8px; border: 1px solid #757a80; border-radius: 4px; background: #2a2c2e; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
   .xpanel :global(.fb.go) { background: #a85500; border-color: #a85500; color: #fff; }
   .xpanel :global(.fb:hover:not(:disabled)) { border-color: #58a6ff; }
@@ -390,6 +392,7 @@
   .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; cursor: pointer; }
   .xpanel :global(.fmenu button:hover) { background: #04395e; }
   .fnote { padding: 6px 12px; font-size: 12px; color: #c5c8c6; background: #272a2c; }
+  .fnote a, .fnote a:visited { color: #8ab4f8; }
   .fghost { display: grid; gap: 8px; padding: 8px 12px; } .fghost i { height: 24px; border-radius: 4px; background: #2b2b2b; }
   .xfiles { flex: 1 1 50%; min-height: 60px; overflow: hidden; border-top: 1px solid #333; }
   .xmenu {

@@ -520,7 +520,7 @@
     const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
 
     // A session mark has one fixed place, so names and fold marks give way to it.
-    const flagged = session ? seen.filter((d) => shown.has(d.t.id) && onScreen(d)).flatMap((d) => sessionMark(c, session, d) ?? []).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
+    const flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
     const flagOf = new Map(flagged.map((m) => [m.d.t.id, asTag(m.box)]));
     blocked = [...blocked, ...flagged.filter((m) => m.d.a > 0.9).map((m) => m.box)];
 
@@ -698,18 +698,35 @@
   const asTag = (b: Box): Tag => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
   type SessionMark = { d: Drawn; box: Box; text: string; cleared: boolean };
   const SESSION_FONT = () => `600 10px ${theme.font}`;
+  // A count that would touch another icon or a count placed before it shrinks to the bare pennant.
+  // Items off the screen take part too, so panning never changes which counts show.
+  function sessionMarksOf(c: CanvasRenderingContext2D, marks: SessionMarks, seen: Drawn[]): SessionMark[] {
+    const rank = (d: Drawn) => (d.t.id === marked.selected ? 0 : lit.on && lit.nodes.has(d.t.id) ? 1 : 2);
+    const order = seen.filter((d) => shown.has(d.t.id) && (marks.inside.has(d.t.id) || marks.flags.has(d.t.id)))
+      .sort((a, b) => rank(a) - rank(b) || a.t.level - b.t.level || (a.t.id < b.t.id ? -1 : 1));
+    const counts: Box[] = [];
+    const around = seen.filter((d) => shown.has(d.t.id)).map((d) => { const r = sizeOf(d); return { id: d.t.id, x: sx(d.x) - r, y: sy(d.y) - r, w: r * 2, h: r * 2 }; });   // `icons` stops at the screen edge
+    return order.flatMap((d) => {
+      const full = sessionMark(c, marks, d);
+      if (!full?.text) return full ?? [];
+      const tight = counts.some((b) => hits(b, full.box)) || around.some((i) => i.id !== d.t.id && hits(i, full.box));
+      if (tight) return sessionMark(c, marks, d, true) ?? [];
+      counts.push(full.box);
+      return full;
+    });
+  }
   // Always the top left of the icon: a branch's count mirrors its "+3", an exercise's flag clears the selection ring.
-  function sessionMark(c: CanvasRenderingContext2D, marks: SessionMarks, d: Drawn): SessionMark | null {
+  function sessionMark(c: CanvasRenderingContext2D, marks: SessionMarks, d: Drawn, bare = false): SessionMark | null {
     const id = d.t.id, part = marks.inside.get(id), state = marks.flags.get(id);
     const x = sx(d.x), y = sy(d.y), here = id === marked.here;
-    if (part) {
+    if (part && !bare) {
       const text = partText(part), w = textWidth(c, text, SESSION_FONT()) + 17;
       const off = 0.75 * (reachOf(d) + (here ? 6 : 0) + 15);   // drawBadge's top right spot, for a "+3" 20 wide
       return { d, text, cleared: part.cleared === part.total, box: { x: x - off + 10 - w, y: y - off - 7, w, h: 14 } };
     }
-    if (!state) return null;
+    if (!state && !part) return null;
     const off = 0.71 * (Math.max(sizeOf(d) + 4.5, reachOf(d) + 2.5) + (here ? 4 : 0) + 1) + 1;
-    return { d, text: '', cleared: state === 'cleared', box: { x: x - off - FLAG.w, y: y - off - FLAG.h, w: FLAG.w, h: FLAG.h } };
+    return { d, text: '', cleared: part ? part.cleared === part.total : state === 'cleared', box: { x: x - off - FLAG.w, y: y - off - FLAG.h, w: FLAG.w, h: FLAG.h } };
   }
   function drawSession(c: CanvasRenderingContext2D, { d, box: b, text, cleared }: SessionMark) {
     const alpha = Math.max(d.a, 0.45);

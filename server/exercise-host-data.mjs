@@ -10,8 +10,9 @@
 // `<config home>/exercise-host-data.json` holds what must survive a restart:
 //   cleanup   [{id, path}]  cloud rows to delete because their folder was ignored
 //   removal   {host, endpoint, at, error} | null   a removal that has not finished
-//   epoch     changes when a removal finishes, so every server process of this
-//             user forgets which copies it thought the service held
+//   removed   {host, endpoint, id} | null   the last removal that finished
+//   epoch     changes when rows may have left the service, so every server process
+//             of this user forgets which copies it thought the service held
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -65,15 +66,17 @@ export function suggestFolders(paths, rows, host, root) {
       children.set(name, [...(children.get(name) ?? []), i]);
     }
     // One way down: the deepest folder holding them all is the one to name.
+    // The walk ends where the part shared with the original starts.
+    const ends = (c) => c.some((i) => path.relative(folder, i.path) === tailOf(i.path));
     const only = children.size === 1 ? [...children.keys()][0] : null;
-    if (only && only !== 'tmp' && only !== EX_ROOT) return visit(list, path.join(folder, only));
+    if (only && !ends(list)) return visit(list, path.join(folder, only));
     const inside = folder !== path.parse(folder).root && folder !== root && !under(root, folder);
     const ownWork = [...children.values()].some((c) => c.every((i) => i.hosts.length === 0));
     if (inside && !ownWork && copies.length / list.length >= COPY_SHARE) {
       out.push({ folder, total: list.length, copies: copies.length, hosts: [...new Set(copies.flatMap((i) => i.hosts))].sort() });
       return;
     }
-    for (const [name, c] of children) if (name !== 'tmp' && name !== EX_ROOT) visit(c, path.join(folder, name));
+    for (const [name, c] of children) if (!ends(c)) visit(c, path.join(folder, name));
   }
   if (items.length > 0) visit(items, path.parse(items[0].path).root);
   return out;
@@ -88,7 +91,7 @@ export function createHostData(deps) {
     const text = await fs.readFile(file(), 'utf8').catch((e) => { if (e.code === 'ENOENT') return '{}'; throw e; });
     let v = null;
     try { v = JSON.parse(text); } catch { /* a damaged file is an empty one */ }
-    return { cleanup: Array.isArray(v?.cleanup) ? v.cleanup : [], removal: v?.removal ?? null, epoch: v?.epoch ?? '' };
+    return { cleanup: Array.isArray(v?.cleanup) ? v.cleanup : [], removal: v?.removal ?? null, removed: v?.removed ?? null, epoch: v?.epoch ?? '' };
   }
   async function patchState(change) {
     const next = { ...await readState(), ...change };
@@ -220,7 +223,8 @@ export function createHostData(deps) {
     await saveSettings({ [KEY]: left });
     const reals = await Promise.all(left.map(realFolder));
     const { cleanup } = await readState();
-    await patchState({ cleanup: cleanup.filter((e) => isIgnored(e.path, [...left, ...reals])) });
+    // New epoch: another process may still think the service holds the copies that were removed.
+    await patchState({ cleanup: cleanup.filter((e) => isIgnored(e.path, [...left, ...reals])), epoch: randomUUID() });
     listChanged();
     return info();
   }
@@ -241,14 +245,15 @@ export function createHostData(deps) {
 
   const cleanupIds = async () => new Set((await readState()).cleanup.map((e) => e.id));
 
-  async function removeHost(c) {
+  // waitForPush is false when the push itself asks: it would wait for itself.
+  async function removeHost(c, waitForPush = true) {
     // Off before anything is deleted: whatever fails next, nothing is uploaded again.
     await patchState({ removal: { host: c.host, endpoint: c.endpoint, at: new Date().toISOString(), error: 'the removal did not finish' } });
     await saveSettings({ 'sync.enabled': false });
-    await sync.stop();
+    if (waitForPush) await sync.stop();
     try {
       const deleted = await sync.deleteHost(c);
-      await patchState({ removal: null, cleanup: (await readState()).cleanup, epoch: randomUUID() });
+      await patchState({ removal: null, removed: { host: c.host, endpoint: c.endpoint, id: randomUUID() }, epoch: randomUUID() });
       return { ok: true, error: null, deleted };
     } catch (e) {
       const error = String(e?.message ?? e);
@@ -258,6 +263,22 @@ export function createHostData(deps) {
     } finally {
       broadcastEvent?.({ t: 'exercises' });
     }
+  }
+
+  const lastRemoval = async () => (await readState()).removed?.id ?? '';
+
+  // Called after a snapshot was sent. When another process removed this host's
+  // data while it was on its way, it may have arrived after the last check there
+  // and put every row back; then this process removes them again.
+  async function takeBack(c, removedBefore) {
+    if (removing) return;
+    const now = sync.config(await settings());
+    if (now.enabled) return;
+    const { removal, removed } = await readState();
+    const sameHost = (r) => r?.host === c.host && r?.endpoint === c.endpoint;
+    if (!sameHost(removal) && !(sameHost(removed) && removed.id !== removedBefore)) return;
+    removing ??= removeHost(c, false).finally(() => { removing = null; });
+    await removing;
   }
 
   async function apiRemove(body) {
@@ -292,10 +313,10 @@ export function createHostData(deps) {
   }
 
   return {
-    route, cleanUp, cleanupIds,
+    route, cleanUp, cleanupIds, lastRemoval, takeBack,
     epoch: async () => (await readState()).epoch,
     isRemoving: () => !!removing,
     // Sync turned on again by the user: an unfinished removal no longer applies.
-    dropRemoval: async () => { if ((await readState()).removal) await patchState({ removal: null }); },
+    dropRemoval: async () => { if ((await readState()).removal) await patchState({ removal: null, epoch: randomUUID() }); },
   };
 }

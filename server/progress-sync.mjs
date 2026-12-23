@@ -199,6 +199,9 @@ export function createProgressSync(deps) {
     return now.enabled && now.host === c.host && now.endpoint === c.endpoint && !hostData.isRemoving();
   }
 
+  const takeBack = (c, removedBefore) => hostData.takeBack(c, removedBefore)
+    .catch((e) => note(`back:${e?.message}`, `could not check for a removal of this host's data: ${e?.message ?? e}`));
+
   async function push() {
     const c = configOf(await settings());
     if (!c.enabled) return;
@@ -208,6 +211,7 @@ export function createProgressSync(deps) {
       return;
     }
     let items;
+    const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
       items = await snapshotItems();
       const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => e);
@@ -221,8 +225,10 @@ export function createProgressSync(deps) {
       const error = String(e?.message ?? e);
       lastPush = { at: new Date().toISOString(), ok: false, error, upserted: null, markedDeleted: null };
       note(`fail:${error}`, `push failed: ${error}`);
+      await takeBack(c, removedBefore); // it may have arrived without an answer
       return;
     }
+    await takeBack(c, removedBefore);
     await cleanIgnored(c).catch((e) => note(`clean:${e?.message}`, `could not remove the rows of ignored folders: ${e?.message ?? e}`));
     await pushBlueprints(c, items).catch((e) => noteBlueprints(`fail:${e?.message}`, `blueprint upload failed: ${e?.message ?? e}`));
   }
@@ -233,6 +239,7 @@ export function createProgressSync(deps) {
     const key = [c.endpoint, c.host, ...await hostData.cleanupIds()].join('|');
     if (cleaned === key && !lastPush?.markedDeleted) return;
     if (!await stillOn(c)) return;
+    cleaned = ''; // a failure is tried again on the next push
     const { removed, waiting } = await hostData.cleanUp(c);
     cleaned = waiting === 0 ? key : '';
     if (removed > 0) console.log(`[progress-sync] removed ${removed} rows of ignored folders`);

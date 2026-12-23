@@ -24,6 +24,8 @@ export type FocusRow = {
   doneOn: string | null;
   /** When it was opened or cleared, on any host: full times, or a bare day where only that is known. */
   worked: string[];
+  /** When it was finished, on any host, in the same two forms. */
+  finished: string[];
 };
 
 type Change = { /** null deletes a session. */
@@ -324,6 +326,7 @@ function rowOf(id: string, local: HomeExercise[], remote: FleetRow[], allKnown: 
     away: live.map((e) => ({ host: e.host ?? '', path: e.path, url: remoteUrl(e) })),
     doneOn: state === 'unconfirmed' ? unsure!.host : null,
     worked: [...local.flatMap((i) => [i.lastOpenedAt, i.doneAt]), ...remote.flatMap((e) => [e.lastOpenedAt, ...e.finishedDates])].filter((t): t is string => !!t),
+    finished: [...local.map((i) => i.doneAt), ...remote.flatMap((e) => e.finishedDates)].filter((t): t is string => !!t),
   };
 }
 
@@ -332,6 +335,29 @@ export const isCleared = (r: FocusRow) => r.state === 'passed' || r.state === 's
 export function workedSince(s: FocusSession, rows: FocusRow[]): boolean {
   const made = new Date(s.createdAt), day = made.toLocaleDateString('sv');
   return rows.some((r) => r.worked.some((t) => (t.length === 10 ? t > day : Date.parse(t) > made.getTime())));
+}
+/**
+ * How many were first finished after the session was made. Null when a finished one has
+ * no date, or only the bare day the session was made on: then nobody can say.
+ */
+export function doneSince(s: FocusSession, rows: FocusRow[]): number | null {
+  const made = Date.parse(s.createdAt), day = new Date(made).toLocaleDateString('sv');
+  let since = 0;
+  for (const r of rows.filter(isCleared)) {
+    const before = r.finished.some((t) => (t.length === 10 ? t < day : Date.parse(t) <= made));
+    if (before) continue;
+    if (!r.finished.length || r.finished.includes(day)) return null;
+    since++;
+  }
+  return since;
+}
+const lastWorked = (s: FocusSession, rows: FocusRow[]) => Math.max(Date.parse(s.updatedAt), ...rows.flatMap((r) => r.worked.map((t) => Date.parse(t))));
+/** The unfinished session, not the active one, that was changed or worked on last. */
+export function pausedLast(): FocusSession | null {
+  const all = unfinished().filter((s) => s.id !== focus.active);
+  const rows = rowsOfAll(all);
+  const paused = all.filter((s) => workedSince(s, rows.get(s.id)!));
+  return paused.sort((a, b) => lastWorked(b, rows.get(b.id)!) - lastWorked(a, rows.get(a.id)!))[0] ?? null;
 }
 export const canBeNext = (r: FocusRow) => (r.state === 'progress' || r.state === 'new') && (!!r.here || r.away.some((a) => a.url));
 

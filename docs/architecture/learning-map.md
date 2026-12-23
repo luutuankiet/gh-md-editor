@@ -282,6 +282,19 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
   buttons and the keys `Alt+L`, `Alt+M` and `Alt+O` share. The keys are in
   `keybindings.svelte.ts`; on macOS `textFieldFocus` leaves them to a text field or an editor.
 
+### Picking exercises in the list
+
+`src/lib/pick.svelte.ts` holds the picks: one set of `ex:` ids for every grouping, in memory
+only. `pickGestures` is one set of capturing listeners around the list. It reads
+`data-pick` (an exercise) and `data-pick-parent` (a key that `leavesOf` in
+`ExercisesHome.svelte` turns into exercises, honouring the filter), and stops the row's own
+click only when it picked. A new row type needs only one of these attributes and a
+`learn/PickBox.svelte`. Picking a parent or a range leaves out finished, skipped and archived
+exercises; `picks.left` keeps them for `Include`. `learn/PickBar.svelte` makes the session
+in the order of the list as it is grouped, and shares `undoStart` (`focus.svelte.ts`) and
+`backTo` (`map-focus.ts`) with the Map card. On macOS the key is Cmd, because Ctrl click is
+the right click there.
+
 ## Addresses
 
 `pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;

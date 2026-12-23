@@ -85,6 +85,12 @@ export type FocusDone = { text: string; undo: () => Promise<void>;
   /** After a start over another session: makes that one active again and keeps the new one. */
   back?: { label: string; run: () => Promise<FocusDone> } };
 
+/** After a start over another session: the earlier one is active again, and the new one is kept. */
+export const backTo = (old: FocusSession, session: FocusSession): FocusDone['back'] => ({ label: `Go back to ${old.title}`, run: async () => {
+  await resumeFocus(old.id);
+  return { text: `Working on "${old.title}" again. "${session.title}" is kept.`, undo: () => undoStart(old.id, session.id, false) };
+} });
+
 /** Does it, and answers with what to say and how to undo it. */
 export async function runFocus(act: FocusAct, scope: FocusScope, node: GraphNode): Promise<FocusDone> {
   if (act === 'start') {
@@ -92,10 +98,7 @@ export async function runFocus(act: FocusAct, scope: FocusScope, node: GraphNode
     const { session } = await startFocus(sourceOf(node), node.title, scope.left);
     const old = made ? scope.active : null;
     return { text: made ? `Focus started with ${count(scope.left.length)}.${leftOut(scope)}${old ? ` "${old.title}" is kept.` : ''}` : `Working on "${session.title}" again.`, undo: () => undoStart(session.id, before, made),
-      back: old ? { label: `Go back to ${old.title}`, run: async () => {
-        await resumeFocus(old.id);
-        return { text: `Working on "${old.title}" again. "${session.title}" is kept.`, undo: () => undoStart(old.id, session.id, false) };
-      } } : undefined };
+      back: old ? backTo(old, session) : undefined };
   }
   const { id, items } = scope.active!;
   const chosen = new Set(act === 'add' ? scope.add : scope.queued);

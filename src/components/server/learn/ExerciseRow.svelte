@@ -24,10 +24,12 @@
   import { exerciseItem, topicIdOf } from '../../../lib/leads-to.svelte';
   import { isRevealed } from '../../../lib/reveal-item.svelte';
   import { toClipboard } from '../../../lib/clipboard';
+  import { pickId, picks } from '../../../lib/pick.svelte';
+  import PickBox from './PickBox.svelte';
 
-  let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false }: {
+  let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false, pickable = false }: {
     item?: HomeExercise; remote?: FleetRow; menu?: Snippet; where?: Snippet; children?: Snippet; here?: boolean;
-    primary?: boolean; local?: boolean; oncontextmenu?: (e: MouseEvent) => void;
+    primary?: boolean; local?: boolean; pickable?: boolean; oncontextmenu?: (e: MouseEvent) => void;
   } = $props();
 
   type St = keyof typeof ST;
@@ -47,6 +49,8 @@
   // A topic on another host has no box of its own: its rows stand for it.
   const awayTopic = $derived(otherHost ? topicIdOf(remote!) : undefined);
   const revealed = $derived(isRevealed('exercise', me.id) || (!!awayTopic && isRevealed('topic', awayTopic)));
+  // Only in a list that has pickGestures.
+  const pick = $derived(pickable && !archived && !item?.missing ? pickId({ topic, name }) : undefined);
   let copied = $state(false);
   let showArchived = $state(false);
 
@@ -75,8 +79,8 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} {oncontextmenu}>
-  <span class="st" title={ST[st].word}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{archived ? 'Archived' : ST[st].word}</span></span>
+<div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-pick={pick} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} {oncontextmenu}>
+  <span class="st" title={ST[st].word}>{#if pick && picks.showing}<PickBox id={pick} name={titleOf(name)} />{/if}<span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{archived ? 'Archived' : ST[st].word}</span></span>
   <div class="name">
     <button type="button" class="title" onclick={open} disabled={item?.missing}
       title={item && !item.inWorkspace ? 'Opens in its own workspace, in a new tab' : undefined}><b>{titleOf(name)}</b></button>

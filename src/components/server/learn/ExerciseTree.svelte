@@ -14,10 +14,13 @@
   import { copiesOf, fleetRowOf, landing, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
   import { UNPLACED_ID, type GraphNode, type LearningGraph } from '../../../lib/learning-graph';
   import { goMap } from '../../../lib/reveal-item.svelte';
+  import { pickedOf, picks } from '../../../lib/pick.svelte';
+  import PickBox from './PickBox.svelte';
 
-  let { graph, keep = null, onclear }: {
+  let { graph, keep = null, leaves, onclear }: {
     graph: LearningGraph;
     keep?: ((n: GraphNode) => boolean) | null;  // the page's filter; null when nothing is filtered
+    leaves: (id: string) => string[];           // what picking a parent takes
     onclear: () => void;                        // the filter hides the item to show
   } = $props();
 
@@ -106,6 +109,7 @@
     history.replaceState({ ...history.state, gmdLanded: true }, '', `${location.pathname}${location.search}${treeHash(id)}`);
   }
 
+  const checked = (n: GraphNode) => (n.kind === 'exercise' ? picks.ids.has(n.id) : ({ all: true, some: 'mixed', none: false } as const)[pickedOf(leaves(n.id))]);
   function toggle(r: Row) {
     if (kept) shut[r.node.id] = !!r.open;
     else branches[r.node.id] = !r.open;
@@ -157,10 +161,12 @@
       {@const at = leaf ? whereIs(n) : null}
       {@const sum = leaf ? null : graph.rollUp(n.id)}
       {@const title = leaf ? n.title || titleOf(n.id) : n.id === UNPLACED_ID ? 'Not placed yet' : n.title}
-      <div class="tr" class:xrow={leaf} class:head={!leaf} class:revealed={n.id === current} role="treeitem" data-node={n.id} data-path={at?.here ?? undefined}
+      <div class="tr" class:xrow={leaf} class:head={!leaf} class:revealed={n.id === current} role="treeitem" data-node={n.id} data-pick={leaf ? n.id : undefined} data-pick-parent={leaf ? undefined : n.id}
+        aria-checked={picks.showing ? checked(n) : undefined} data-path={at?.here ?? undefined}
         aria-level={r.depth + 1} aria-expanded={r.open ?? undefined} aria-selected={n.id === current} aria-current={n.id === current ? 'location' : undefined} tabindex={n.id === stop ? 0 : -1}
         style:padding-left="{r.depth * 18 + 4}px" onclick={() => act(r)} onkeydown={(e) => keys(e, i)} onfocus={() => (focused = n.id)}>
         <i class="codicon {leaf ? '' : r.open ? 'codicon-chevron-down' : 'codicon-chevron-right'} fold" aria-hidden="true"></i>
+        {#if picks.showing}<PickBox id={n.id} leaves={leaf ? undefined : () => leaves(n.id)} name={title} />{/if}
         {#if leaf}
           {@const st = stateOf(n)}
           <i class="codicon codicon-{st.icon} st" class:done={n.state === 'done'} title={st.word}></i>

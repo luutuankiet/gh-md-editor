@@ -33,9 +33,12 @@
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
   import PlaceBar from './learn/PlaceBar.svelte';
   import ExerciseTree from './learn/ExerciseTree.svelte';
+  import PickBar from './learn/PickBar.svelte';
+  import PickBox from './learn/PickBox.svelte';
+  import { leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { map } from '../../lib/map-store.svelte';
   import { copiesOf, fleetRowOf, landing, setPlace } from '../../lib/learn-place.svelte';
-  import type { GraphNode } from '../../lib/learning-graph';
+  import { UNPLACED_ID, type GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
@@ -464,6 +467,28 @@
     for (const r of hostRows) m.set(r.local ? '' : r.hostName, [...(m.get(r.local ? '' : r.hostName) ?? []), r]);
     return [...m].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
   });
+
+  // Picking: what a parent takes (only what the filter lets through), and the list's order.
+  const treeKeep = $derived(filtered() ? keepNode : null);
+  const leavesOf = (key: string): string[] => {
+    if (group === 'topic' || !map.graph) {
+      const t = topics.find((x) => x.path === key);
+      const gone = filtered() ? [] : (map.graph?.nodes ?? []).filter((n) => n.archived && t && n.id.startsWith(`ex:${t.name}/`)).map((n) => n.id);
+      return [...(t?.rows ?? []).filter((i) => !i.missing).map(pickId), ...gone];
+    }
+    const all = leavesUnder(map.graph, key);
+    return treeKeep ? all.filter((id) => treeKeep(map.graph!.node(id)!)) : all;
+  };
+  const listOrder = (): string[] => {
+    const graph = map.graph;
+    if (group === 'host') return hostGroups.flatMap(([, rows]) => rows.map(pickId));
+    if (group === 'tree' && graph) {
+      const roots = graph.nodes.map((n) => n.id).filter((id) => id !== UNPLACED_ID && graph.upward(id).length === 1);
+      return [...roots, UNPLACED_ID].flatMap((id) => leavesUnder(graph, id));
+    }
+    if (group === 'state') return GROUPS.flatMap(([key]) => home.items.filter((i) => groupOf(i) === key).map(pickId));
+    return topicsOf(home.items).flatMap((t) => sorted(t.rows).map(pickId));
+  };
 </script>
 
 {#snippet hostView()}
@@ -478,7 +503,7 @@
       <ul>
         {#each rows as e (`${e.hostName}~${e.id}`)}
           <li>
-            <ExerciseRow remote={e} local={e.local}>
+            <ExerciseRow remote={e} local={e.local} pickable>
               {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span> {e.topic} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
               {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
             </ExerciseRow>
@@ -501,7 +526,7 @@
 {#snippet row(i: HomeExercise, withTopic: boolean)}
   {@const t = topicDone.get(i.topicPath)}
   <li>
-    <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu}>
+    <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable>
       {#snippet where()}{#if withTopic}{i.topic} {t?.[0]}/{t?.[1]} · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
         {#if i.missing}<button type="button" class="small" aria-label="Forget {i.name}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${i.name} forgotten`))}>Forget</button>
@@ -592,6 +617,7 @@
           <button type="button" aria-pressed={group === 'state'} onclick={() => chooseGroup('state')}>By state</button>
           {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
+        {#if focus.available}<button type="button" aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
         {#if tools}
           {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
             <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} onclick={() => setCardDetail('compact')}>Compact</button>
@@ -608,10 +634,11 @@
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
       {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
+      <div use:pickGestures={leavesOf}>
       {#if group === 'host'}
         {@render hostView()}
       {:else if group === 'tree' && map.graph}
-        <ExerciseTree graph={map.graph} keep={filtered() ? keepNode : null} onclear={() => { cleared = true; clear(); }} />
+        <ExerciseTree graph={map.graph} keep={treeKeep} leaves={leavesOf} onclear={() => { cleared = true; clear(); }} />
       {:else if group === 'tree' && !map.loaded}
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
       {:else if group === 'topic' || group === 'tree'}
@@ -624,7 +651,8 @@
         {@const open_ = isOpen(t)}
         {@const meta = metaOf(t)}
         <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path)} data-topic={t.path}>
-          <div class="thead">
+          <div class="thead" data-pick-parent={t.path}>
+            {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} name={meta.title ?? titleOf(t.name)} />{/if}
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
               <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span title="Topic finished"> 🏆</span>{/if}
@@ -677,7 +705,9 @@
       {/if}
     {/each}
     {/if}
+      </div>
       {#if group !== 'host'}<ArchivedExercises />{/if}
+      {#if focus.available}<PickBar order={listOrder} />{/if}
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->
       {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>

@@ -50,8 +50,8 @@
       <span class="mark"><TimerIcon name={itemIcon(timer)} /></span>
       <span class="name">{itemName(timer)}</span>
       {#if counting}
-        <span class="time">{countdown(leftOf(timer, now))}</span>
-        <span>{percentOf(timer, now)}%</span>
+        <span class="time count">{countdown(leftOf(timer, now))}</span>
+        <span class="percent">{percentOf(timer, now)}%</span>
       {:else}
         <span class="tick"><TimerIcon name="done" /></span><span class="time">Done</span>
       {/if}
@@ -87,6 +87,9 @@
   .name { max-width: 150px; }
   .from { max-width: 220px; color: var(--fg, #d0d0d0); }
   .time { color: var(--fg, #d0d0d0); font-weight: 600; }
+  /* Room for two digits, so the title bar does not move when one drops or comes. */
+  .count { min-width: 2.75em; text-align: right; }
+  .percent { min-width: 2.1em; text-align: right; }
   .tick { color: var(--ok, #89d185); }
   .ring { flex: none; box-sizing: border-box; width: 6px; height: 6px; border: 1.5px solid var(--warn, #cca700); border-radius: 50%; }
   .track { position: absolute; inset: auto 0 0; height: 2px; background: #ffffff1f; pointer-events: none; }

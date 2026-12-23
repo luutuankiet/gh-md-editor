@@ -143,6 +143,20 @@
       if (rec) setRecording(false);
     };
   });
+  const MAP_KEYS = [
+    ['h', 'Go to your current or last exercise'],
+    ['z', 'Out to the whole tree, and back'],
+    ['Escape', 'Close the card, then the side panel, then clear the selection'],
+  ];
+  const MAP_CANVAS_KEYS = [
+    ['Up / Down', 'Go to the parent / into a child'],
+    ['Left / Right', 'Go to the item beside it'],
+    ['Enter', 'Show details'],
+    ['Space', 'Fold or unfold'],
+    ['+ / -', 'Zoom in / out'],
+    ['0', 'Fit the Map in the window'],
+    ['Shift+F10 or Menu', 'Open the menu of the selected item'],
+  ];
 </script>
 
 <div class="kb">
@@ -204,10 +218,26 @@
         {/each}
       </tbody>
     </table>
+    <!-- Fixed keys, handled in MapView.svelte and MapCanvas.svelte; they are not bindings. -->
+    <section class="fixed" aria-labelledby="map-keys">
+      <h3 id="map-keys">On the Map</h3>
+      <p>These keys cannot be changed. Those in the second group work after you click the Map or tab to it.</p>
+      <dl>
+        {#each MAP_KEYS as [keys, what] (keys)}<dt>{keys}</dt><dd>{what}</dd>{/each}
+      </dl>
+      <dl>
+        {#each MAP_CANVAS_KEYS as [keys, what] (keys)}<dt>{keys}</dt><dd>{what}</dd>{/each}
+      </dl>
+    </section>
   </div>
 </div>
 
 <style>
+  .fixed { padding: 12px 16px 20px; }
+  .fixed h3 { margin: 0 0 4px; font-size: 13px; }
+  .fixed p { margin: 0 0 8px; color: #999; }
+  .fixed dl { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; margin: 0 0 12px; }
+  .fixed dd { margin: 0; }
   .kb { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #1e1e1e; color: #ccc; font-size: 13px; position: relative; }
   .kb-head { padding: 10px 16px 8px; border-bottom: 1px solid #333; display: flex; flex-direction: column; gap: 6px; flex: none; }
   .row { display: flex; gap: 4px; align-items: center; }

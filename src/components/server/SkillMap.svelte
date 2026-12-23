@@ -189,7 +189,7 @@
   {/if}
   <div class="legend muted">
     {#each ['empty', 'planned', 'started', 'done'] as const as s (s)}<span class="chip {s}">{WORD[s]}</span>{/each}
-    <InfoTip label="the colours" text="Grey: no exercise names this skill yet. Not started (dashed blue): an exercise exists but you have not tried it. In progress (orange): you began it. Done (green): an exercise for it passed the grader." />
+    <InfoTip label="the colours" text="Grey: no exercise names this skill yet. Not started (dashed blue): an exercise exists but you have not tried it. In progress (orange): you began it. Done (green): an exercise for it passed the grader, or you marked the skill done yourself." />
   </div>
 
   <div class="split" class:open={!!pickedNode}>

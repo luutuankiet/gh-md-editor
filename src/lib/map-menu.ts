@@ -15,6 +15,7 @@ export function parentChoices(graph: LearningGraph, id: string): ParentChoice[] 
   const mine = levelOf(graph.node(id)?.kind ?? 'unplaced');
   if (mine < 1) return [];
   const nests = LEVELS[mine] === 'skill' || LEVELS[mine] === 'topic';
+  const rank = (kind: GraphKind) => (levelOf(kind) === mine ? -1 : levelOf(kind));
   const now = mainEdge(graph, id)?.to;
   const linked = new Set(graph.links(id).filter((e) => e.from === id).map((e) => e.to));
   const inside = new Set([id]);
@@ -25,8 +26,8 @@ export function parentChoices(graph: LearningGraph, id: string): ParentChoice[] 
   }).map((n) => ({
     id: n.id, title: n.title, kind: n.kind, linked: linked.has(n.id),
     where: graph.pathUp(n.id).steps.slice(1).reverse().map((s) => s.title).join(' › '),
-  // Places it is already linked to first, then the closest level.
-  })).sort((a, b) => Number(b.linked) - Number(a.linked) || levelOf(b.kind) - levelOf(a.kind));
+  // Places it is already linked to first, then the closest level above, and its own level last.
+  })).sort((a, b) => Number(b.linked) - Number(a.linked) || rank(b.kind) - rank(a.kind));
 }
 
 export type SharedSkill = { id: string; title: string; ids: string[] };

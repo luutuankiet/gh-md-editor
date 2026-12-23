@@ -148,7 +148,7 @@
     else if (e.key === 'ArrowLeft' && !typing) { if (page !== 'main') void up(); }
     else if (e.key === 'Escape') { if (page === 'main') close(true); else void up(); }
     else if (e.key === 'Tab') close(true);
-    else if (e.key === 'Enter' && typing) { if (found.length) act(() => actions.moveTo(id, found[0].id)); }
+    else if (e.key === 'Enter' && typing) { if (query.trim() && found.length) act(() => actions.moveTo(id, found[0].id)); }
     else { if (e.key !== 'F5') e.stopPropagation(); return; }   // the Map's own keys stay out of it
     e.preventDefault();
     e.stopPropagation();
@@ -167,7 +167,7 @@
 <svelte:window onpointerdowncapture={outside} onwheelcapture={outside} onresize={() => close(false)} />
 
 {#snippet row(e: Entry)}
-  <button type="button" role="menuitem" tabindex="-1" data-stop data-page={e.more ? (e.icon === 'milestone' ? 'roadmaps' : 'place') : undefined}
+  <button type="button" role="menuitem" tabindex="-1" title={e.label.length > 30 ? e.label : undefined} data-stop data-page={e.more ? (e.icon === 'milestone' ? 'roadmaps' : 'place') : undefined}
     aria-haspopup={e.more ? 'menu' : undefined} onclick={() => choose(e)} onpointermove={(ev) => ev.currentTarget.focus()}>
     <i class="codicon codicon-{e.icon}" aria-hidden="true"></i><span class="label">{e.label}</span>
     {#if e.hint}<span class="hint">{e.hint}</span>{/if}
@@ -194,6 +194,7 @@
           {@render row({ ...lightEntry(r.title, { kind: 'route', roadmap: r.id }), icon: 'milestone', hint: lit({ kind: 'route', roadmap: r.id }) ? r.title : r.step ? `Step ${r.step} of ${r.of}` : undefined })}
         {/each}
       </div>
+      <p class="dim">Pick one to light up its route.</p>
     {:else if page === 'place' && guess}
       <p>It is under <b>{parentTitle}</b> by a guess{guess.reason ? ':' : '.'}</p>
       {#if guess.reason}<p class="why">{guess.reason}</p>{/if}
@@ -201,12 +202,12 @@
       {@render row({ label: 'Remove this guess', icon: 'trash', run: () => actions.removeGuess({ from: guess.from, to: guess.to, kind: guess.kind }) })}
       <p class="dim">Without the guess it moves to its next known place, or to "Not placed yet".</p>
     {:else}
-      <input type="text" data-stop bind:value={query} placeholder="Type a skill or topic" aria-label="Find a place for {node?.title}" autocomplete="off" spellcheck="false" />
+      <input type="text" data-stop bind:value={query} placeholder="Type a name" aria-label="Find a place for {node?.title}" autocomplete="off" spellcheck="false" />
       <div class="list" role="group" aria-label="Places">
         {#each found.slice(0, SHOWN) as c (c.id)}
           <button type="button" class="place" tabindex="-1" data-stop title="{c.where ? `${c.where} › ` : ''}{c.title}" onclick={() => act(() => actions.moveTo(id, c.id))}>
             <span class="label">{c.title}</span><span class="hint">{c.linked ? 'already linked' : c.kind}</span>
-            {#if c.where}<span class="where">{c.where}</span>{/if}
+            {#if c.where}<span class="where"><bdi>{c.where}</bdi></span>{/if}
           </button>
         {/each}
       </div>
@@ -229,7 +230,8 @@
   .list { max-height: 260px; overflow: auto; }
   .list .hint { flex: none; max-width: 45%; }
   .place { flex-wrap: wrap; gap: 0 8px; }
-  .where { flex: 1 0 100%; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--dim, #a0a0a0); }
+  /* rtl: a long path is cut at its start, so the nearest step stays readable */
+  .where { direction: rtl; text-align: left; flex: 1 0 100%; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--dim, #a0a0a0); }
   p { margin: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
   .why { max-height: 90px; overflow: auto; padding-left: 8px; border-left: 2px solid var(--edge, #757a80); }
   .dim { color: var(--dim, #a0a0a0); }

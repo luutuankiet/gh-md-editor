@@ -5,7 +5,7 @@
   // is the one control that opens something. Esc closes it and gives focus back.
   import { onMount, tick, untrack } from 'svelte';
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
-  import type { Practice } from '../../../lib/map-practice';
+  import { practiceLine, type Practice } from '../../../lib/map-practice';
   import InlineCode from './InlineCode.svelte';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
@@ -70,9 +70,10 @@
     return { all: all.length, done: all.filter((n) => n?.state === 'done').length };
   });
   const tried = $derived.by(() => {
-    if (!practised || (node?.kind !== 'skill' && node?.kind !== 'topic')) return '';
+    if (!practised || !node) return '';
     const p = practised.get(id);
-    return p ? `Practice in the last 12 weeks: ${p.tries} ${p.tries === 1 ? 'try' : 'tries'}, ${p.passes} passed.` : 'No practice in the last 12 weeks.';
+    if (p) return `Practice in the last 12 weeks: ${practiceLine(p)}.`;
+    return ['domain', 'area', 'skill', 'topic', 'roadmap'].includes(node.kind) ? 'No practice in the last 12 weeks.' : '';
   });
   const summary = $derived(node?.text?.trim() || node?.principleText?.trim() || '');
   const copies = $derived(node?.copies ?? []);

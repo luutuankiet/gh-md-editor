@@ -125,8 +125,12 @@ that a filter hides, and roadmaps, are counted as "not shown on the Map". The vi
 folds from before the search are kept and given back when it ends. "Show as a list" leaves
 the words in the history entry, so Back lights the same search again.
 
-Practice colours are off by default. `src/lib/map-practice.ts` adds up tries and passes of
-the last 12 weeks for each skill and topic; `MapPracticeLegend.svelte` explains the scale.
+Practice colours are on by default; a saved `false` keeps them off. `src/lib/map-practice.ts`
+adds up tries and passes of the last 12 weeks for every domain, area, skill, topic and
+roadmap, counting each exercise once per item, and compares items of the same kind. The
+group for unplaced items has numbers on its card but no colour. Roadmaps show theirs in the
+roadmap list. `/api/activity` reads the attempts of this host only, so practice on another
+host is not in the colours. `MapPracticeLegend.svelte` explains the scale.
 
 ## Addresses
 

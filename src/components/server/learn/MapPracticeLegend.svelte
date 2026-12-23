@@ -11,7 +11,7 @@
   {:else if !activity.data && activity.loading}Loading your practice…
   {:else if !any}No practice in the last 12 weeks
   {:else}
-    <span>Practice, last 12 weeks</span>
+    <span>Colour: practice in the last 12 weeks, own work plus everything inside</span>
     <span class="scale">less {#each PRACTICE_INK[dark ? 'dark' : 'light'] as ink (ink)}<i style:background={ink}></i>{/each} more</span>
   {/if}
 </div>

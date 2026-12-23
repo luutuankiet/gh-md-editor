@@ -43,11 +43,12 @@
 
   $effect(() => map.open(folder));
   const graph = $derived(map.graph);
+  const colours = $derived(map.settings.practiceColours ?? DEFAULT_SETTINGS.practiceColours);
   const practice = $derived.by(() => {
-    if (!graph || !map.settings.practiceColours) return null;
+    if (!graph || !colours) return null;
     return activity.data ? practiceOf(graph, activity.data, map.settings.showGuesses ?? DEFAULT_SETTINGS.showGuesses) : new Map();
   });
-  $effect(() => { if (map.settings.practiceColours && !activity.data && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
+  $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
   // The exercise the reader is on: the last one touched on this host that is not finished, else the last one touched.
   const here = $derived.by(() => {
@@ -325,7 +326,7 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={practice} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
         {/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>
@@ -337,7 +338,7 @@
         {:else if side === 'skills'}
           <SkillMap embedded onpick={(id) => id && void show(`skills.${id}`)} />
         {:else if side === 'roadmaps'}
-          <RoadmapsView embedded {onOpenExercise} />
+          <RoadmapsView embedded {onOpenExercise} practice={activity.data ? practice : null} dark={canvas?.isDark() ?? true} />
         {:else if rm.open.error?.startsWith('no roadmap ')}<p class="note bad" role="alert">This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={backToList}>Back to all roadmaps</button></p>
         {:else if open}
           <MapRoute {graph} roadmap={open.roadmap} view={open.view} {hovered} selected={map.selected} openId={rm.nodeId}

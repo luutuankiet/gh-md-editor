@@ -154,6 +154,12 @@
     // Already on one of its exercises: stay there.
     if (!activeDir || !openId || !s.items.includes(openId)) await openNext(id);
   }
+  // A discarded Leave or Finish brings its session back.
+  function discard() {
+    dropUnsaved();
+    ended = null;
+    if (!session) heldId = focus.active;
+  }
   function leave() {
     if (session && !session.endedAt) void leaveFocus();
     heldId = null;
@@ -278,7 +284,7 @@
     <button type="button" class="xbar-btn" title="Refresh" aria-label="Refresh exercises" onclick={() => { void refresh(true); void loadSessions(); }}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
   {#if focus.saveError}
-    <div class="fnote" role="status">Not saved: {focus.saveError}. <button type="button" class="fb" onclick={() => void saveWaiting()}>Retry</button> <button type="button" class="fb" onclick={dropUnsaved}>Discard</button></div>
+    <div class="fnote" role="status">Not saved: {focus.saveError}. <button type="button" class="fb" onclick={() => void saveWaiting()}>Retry</button> <button type="button" class="fb" onclick={discard}>Discard</button></div>
   {/if}
   {#if offline}
     <div class="fnote" role="status">Server not reachable. <button type="button" class="fb" onclick={() => { void refresh(); void loadSessions(); }}>Retry</button></div>

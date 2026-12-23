@@ -55,9 +55,10 @@
     {/if}
     <button type="button" class="p" onclick={() => void copy('plan')} title="Copies a prompt that asks an agent what to learn next">
       <ActionIcon name="plan" /><span>Copy planning prompt{#if !compact}<small>says what to do next</small>{/if}</span></button>
-    <InfoTip label="what these prompts do" text={compact ? `${how} ${tip}` : tip} />
+    {#if !compact}<InfoTip label="what these prompts do" text={tip} />{/if}
   </div>
   <div class="toast" role="status" aria-live="polite">{#if toast}<span class:failed>{toast}</span>{/if}</div>
+  <div class="foot">
   <details class="pv">
     <summary>Preview prompt</summary>
     {#if hasPractice}
@@ -68,6 +69,8 @@
     {/if}
     <pre>{textOf(preview)}</pre>
   </details>
+  {#if compact}<InfoTip label="what these prompts do" text={`${how} ${tip}`} />{/if}
+  </div>
 </div>
 
 <style>
@@ -80,6 +83,8 @@
   .p:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .p small { display: block; font-size: 11px; color: var(--dim, #a0a0a0); }
   @media (max-width: 520px) { .p { flex: 1 1 100%; } }
+  .foot { display: flex; gap: 6px; align-items: flex-start; }
+  .pv { flex: 0 1 auto; min-width: 0; }
   .pv summary { cursor: pointer; color: var(--dim, #a0a0a0); }
   .seg { display: inline-flex; gap: 2px; margin: 4px 0; }
   .seg button { font: inherit; font-size: 11px; background: transparent; color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 3px; padding: 0 6px; cursor: pointer; }

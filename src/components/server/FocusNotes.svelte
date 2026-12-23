@@ -37,7 +37,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function typed() {
-    saved = false;
+    saved = restored = false;
     write(DRAFT, { text, at: from });
     clearTimeout(timer);
     timer = setTimeout(() => void save(), 1000);
@@ -130,7 +130,7 @@
   async function close() { open = false; void save(); await tick(); fold?.focus(); }
 </script>
 
-<div class="fsec notes">
+<div class="fsec notes" class:asking={conflict || why}>
   {#if !open && !text}
     <div><button type="button" class="fb" bind:this={fold} onclick={edit}>Add a note</button></div>
   {:else}
@@ -145,13 +145,13 @@
   {#if conflict}
     <div role="alert">These notes were changed somewhere else.</div>
     <pre>{conflict.theirs || '(empty)'}</pre>
-    <div class="fline">
+    <div class="fline act">
       <button type="button" class="fb go" onclick={() => choose('both')}>Keep both</button>
       <button type="button" class="fb" onclick={() => choose('mine')}>Use mine</button>
       <button type="button" class="fb" onclick={() => choose('theirs')}>Use theirs</button>
     </div>
   {:else if why}
-    <div class="fline" role="status"><span class="fgrow">Not saved: {why}.</span><button type="button" class="fb" onclick={() => void save()}>Retry</button></div>
+    <div class="fline act" role="status"><span class="fgrow">Not saved: {why}.</span><button type="button" class="fb" onclick={() => void save()}>Retry</button></div>
   {:else if open}
     <small role="status">{restored ? 'Unsaved text restored. ' : ''}{saving ? 'Saving...' : saved ? 'Saved' : ''}</small>
   {/if}
@@ -163,6 +163,11 @@
 
 <style>
   .notes { flex: 0 1 auto; max-height: 60%; min-height: 0; overflow: auto; }
+  /* In a short panel the block scrolls: the choices and Retry stay in sight, and the box gives way first.
+     Three classes, to win over the panel's own `.fsec > .ftext`. */
+  .notes > * { flex-shrink: 0; }
+  .notes.fsec.asking > textarea.ftext { flex: 0 1 auto; min-height: calc(2lh + 10px); }
+  .notes > .act { position: sticky; bottom: 0; background: #1e1e1e; }
   .notes .head { padding: 0; }
   textarea { flex: none; min-height: calc(3lh + 10px); max-height: calc(12lh + 10px); line-height: 1.4; resize: none; overflow: auto; }
   textarea:focus-visible { outline: 2px solid #58a6ff; outline-offset: -1px; }

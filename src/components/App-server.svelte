@@ -398,6 +398,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     ...HOME_PAGES.map(([page, name]) => ({ id: `gmd.exercises.${page}`, label: `Exercises: ${name}`, run: () => { goPage(page); openExercisesHome(); } })),
     // The Sync page scrolls to the part asked for; removing still needs its own confirmation there.
     ...HOST_ENTRIES.map(([part, label]) => ({ id: `gmd.exercises.hostData.${part}`, label, run: () => { hostAsk.part = part; goPage('sync'); openExercisesHome(); } })),
+    { id: 'gmd.exercises.showInList', label: 'Exercises: Show Current Item in Exercises', run: () => toList(currentId()) },
+    { id: 'gmd.exercises.showOnMap', label: 'Exercises: Show Current Item on Map', run: () => { if (!mapInFront()) toMap(currentId()); } },
+    { id: 'gmd.exercises.openCurrent', label: 'Exercises: Open Current Exercise', run: () => openMove(currentId()).run() },
     { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
     { id: 'gmd.exercises.reveal', label: 'Exercises: Reveal current exercise in home', run: () => revealCurrentExercise() },
     { id: 'gmd.exercises.revealInMap', label: 'Exercises: Reveal current exercise in Map', run: () => revealCurrentExercise('map') },
@@ -1148,6 +1151,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
+  import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';

@@ -2,10 +2,11 @@
   // One line on the Exercises page, the Map and the left panel: a switch that
   // shows the current item in another view, and its main path on the Map.
   import { untrack } from 'svelte';
-  import { exerciseUrl, goPage, home, openFromHome, remoteUrl, showHome, titleOf } from '../../../lib/exercises-home.svelte';
-  import { copiesOf, fleetRowOf, nodeOf, place, rowOf, sameFolder } from '../../../lib/learn-place.svelte';
+  import { copiesOf, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
   import { map } from '../../../lib/map-store.svelte';
-  import { goMap, goTree, revealItem } from '../../../lib/reveal-item.svelte';
+  import { labelSuffix } from '../../../lib/keybindings.svelte';
+  import { openMove, titleAt, toList, toMap } from '../../../lib/place-moves.svelte';
+  import { goTree } from '../../../lib/reveal-item.svelte';
   import MapPath from './MapPath.svelte';
 
   let { view, folder = '', on = true, front = true, id: shown, onselect }: {
@@ -24,10 +25,6 @@
   const node = $derived(id ? graph?.node(id) : null);
   const copies = $derived(copiesOf(node));
   const away = $derived(!copies.here && copies.away ? copies.away : null);
-  const awayRow = $derived(away ? fleetRowOf(away) : undefined);
-  const awayUrl = $derived(awayRow ? remoteUrl(awayRow) : null);
-  // Only a folder reads as a name; an id such as skills.de.x waits for the Map.
-  const titleAt = (path: string) => titleOf(path.split('/').pop() ?? path);
 
   // The Map loads its own data. Here it is loaded once, after the view has drawn,
   // and once more for an item too new to be in it.
@@ -39,41 +36,15 @@
     return () => clearTimeout(timer);
   });
 
-  const open = $derived.by((): { off?: boolean; title: string; run: () => void } => {
-    if (away) return awayUrl
-      ? { title: `Open exercise on ${away.host}`, run: () => window.open(awayUrl, '_blank') }
-      : { off: true, title: `Only on ${away.host}`, run: () => {} };
-    const path = node?.kind === 'exercise' && copies.here ? copies.here : place.last;
-    if (!path) return { off: true, title: 'Open an exercise first', run: () => {} };
-    return { title: `Open exercise: ${titleAt(path)}`, run: () => {
-      const row = rowOf(path);
-      if (row && !row.inWorkspace && !(place.last && sameFolder(place.last, path))) window.open(exerciseUrl(row), '_blank');
-      else openFromHome(path);
-    } };
-  });
-  function toMap(to: string | null) {
-    if (to) goMap(to.startsWith('skills.') ? { skill: to.slice(7) } : { item: to });
-    else if (place.at) goMap({ item: place.at });
-    else goPage('map');
-    showHome();
-  }
-  function toList() {
-    const set = node?.kind === 'topic' ? node.set : null;
-    if (copies.here || away) void revealItem('exercise', copies.here ?? away!.id);
-    else if (set && home.group !== 'tree') void revealItem('topic', set);
-    else if (id) goTree(id);
-    else if (!node && place.at && rowOf(place.at)) void revealItem('exercise', place.at);
-    else goPage('exercises');
-    showHome();
-  }
+  const open = $derived(openMove(id));
   const gone = $derived(!!graph && map.loaded && !map.loading && !id && !!place.at && shown === undefined && asked === place.at);
 </script>
 
 <div class="place" class:narrow bind:clientWidth={width}>
   <div class="switch" role="group" aria-label="Show the current item in">
-    <button type="button" aria-label="Show in Exercises" title="Show in Exercises" aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList()}>Exercises</button>
-    <button type="button" aria-label="Show on Map" title="Show on Map" aria-pressed={view === 'map'} onclick={() => view !== 'map' && toMap(id)}>Map</button>
-    <button type="button" aria-label="Open exercise" title={open.title} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
+    <button type="button" aria-label="Show in Exercises" title={`Show in Exercises${labelSuffix('gmd.exercises.showInList')}`} aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList(id)}>Exercises</button>
+    <button type="button" aria-label="Show on Map" title={`Show on Map${labelSuffix('gmd.exercises.showOnMap')}`} aria-pressed={view === 'map'} onclick={() => view !== 'map' && toMap(id)}>Map</button>
+    <button type="button" aria-label="Open exercise" title={`${open.title}${labelSuffix('gmd.exercises.openCurrent')}`} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
   </div>
   {#if graph && (id || !place.at)}
     <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />

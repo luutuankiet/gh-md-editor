@@ -117,6 +117,11 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'ctrl+shift+-', command: 'workbench.action.navigateForward' },
   { key: 'alt+left', command: 'workbench.action.navigateBack', when: '!isMac && !inputFocus' },
   { key: 'alt+right', command: 'workbench.action.navigateForward', when: '!isMac && !inputFocus' },
+  // The current exercise or Map item in another view. A terminal keeps Alt+key
+  // (App-server's onKey), and the search editor has its own Alt+L.
+  { key: 'alt+l', command: 'gmd.exercises.showInList', when: '!searchEditorActive' },
+  { key: 'alt+m', command: 'gmd.exercises.showOnMap' },
+  { key: 'alt+o', command: 'gmd.exercises.openCurrent' },
   // Editor (CodeMirror) bindings.
   { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
   { key: 'alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },

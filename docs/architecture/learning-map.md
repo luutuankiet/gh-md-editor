@@ -91,6 +91,17 @@ The smallest useful file (`kind` is `in`, `trains`, `shows`, `needs` or `route`)
               "main": true, "confidence": "medium", "reason": "why" }] }
 ```
 
+## Search and practice colours
+
+The home has one search box. On the Map, `typeInMap()` in `src/lib/learner-search.svelte.ts`
+answers it in place, and `MapView.svelte` lights the matches the canvas can draw. Matches
+that a filter hides, and roadmaps, are counted as "not shown on the Map". The view and the
+folds from before the search are kept and given back when it ends. "Show as a list" leaves
+the words in the history entry, so Back lights the same search again.
+
+Practice colours are off by default. `src/lib/map-practice.ts` adds up tries and passes of
+the last 12 weeks for each skill and topic; `MapPracticeLegend.svelte` explains the scale.
+
 ## Addresses
 
 `pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;

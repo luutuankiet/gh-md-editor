@@ -115,13 +115,18 @@ function placeRadially(root: MapNode): number {
   return outer;
 }
 
+// The root's id is '', and a server refuses an empty id. Up to 0.145.0 it even refuses the
+// whole state.json over one, so a pin under the root is saved with this name instead.
+const ROOT_PIN_PARENT = 'root';
+const pinParent = (parent: MapNode | null) => parent?.id || ROOT_PIN_PARENT;
+
 // A pin is an offset from the PARENT'S home, measured in the node's own frame:
 // dx outward, dy sideways. So it follows its branch, and still makes sense after
 // new exercises turn the sector a little.
 export function pinAt(node: MapNode, x: number, y: number): Pin {
   const cos = Math.cos(node.angle), sin = Math.sin(node.angle);
   const right = x - (node.parent?.hx ?? 0), down = y - (node.parent?.hy ?? 0);
-  return { parent: node.parent?.id ?? '', dx: right * cos + down * sin, dy: down * cos - right * sin };
+  return { parent: pinParent(node.parent), dx: right * cos + down * sin, dy: down * cos - right * sin };
 }
 
 /** Sets every home. A pin made under another parent is ignored, so a corrected item goes to its new branch. */
@@ -129,7 +134,7 @@ export function applyPins(tree: MapTree, pins: Record<string, Pin>): void {
   for (const node of tree.nodes) {          // parents come first
     const up = node.parent!;
     const pin = pins[node.id];
-    node.pinned = !!pin && pin.parent === up.id;
+    node.pinned = !!pin && pin.parent === pinParent(up);
     if (node.pinned) {
       const cos = Math.cos(node.angle), sin = Math.sin(node.angle);
       node.hx = up.hx + pin.dx * cos - pin.dy * sin;

@@ -11,7 +11,7 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
-  import { type HomePage, home, goPage, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
@@ -32,6 +32,10 @@
   import Lineage from './learn/Lineage.svelte';
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
   import PlaceBar from './learn/PlaceBar.svelte';
+  import ExerciseTree from './learn/ExerciseTree.svelte';
+  import { map } from '../../lib/map-store.svelte';
+  import { copiesOf, fleetRowOf, landing, setPlace } from '../../lib/learn-place.svelte';
+  import type { GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
@@ -168,7 +172,7 @@
     // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
       const to = pageOfHash(location.hash);
-      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.page === 'search') followAddress(); }
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); landing.n++; } if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
@@ -220,6 +224,16 @@
   let cleared = $state(false);   // a filter was dropped to bring an item on screen
   const filtered = () => !!day || home.hereOnly || JSON.stringify(home.filter) !== JSON.stringify(emptyFilter());
   const clear = () => { home.filter = emptyFilter(); home.hereOnly = false; day = null; };
+  // By map: the filter as a test on the graph's exercises.
+  const shownPaths = $derived(new Set(shown.map((i) => i.path)));
+  const keepNode = (n: GraphNode) => {
+    if (n.copies?.some((c) => !c.host && c.path && shownPaths.has(c.path))) return true;
+    const { here, away } = copiesOf(n);
+    const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
+    return !!row && matches(home.filter, fleetItem(row));
+  };
+  const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
+  $effect(() => { if (home.page === 'exercises' && group === 'tree') untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
   // Exercises have no due review: progress maps to `learning`.
   const LEARN_STATE = { progress: 'learning', new: 'new', done: 'done', missing: 'missing' } as const;
   const learnItem = (i: HomeExercise) => ({
@@ -437,10 +451,11 @@
     ...fleet.exercises.map((e) => ({ ...e, local: false, hostName: e.host ?? '?' })),
   ]);
   const hostTags = $derived(tagCounts(hostAll.map((e) => ({ tags: e.lesson?.tags ?? [] }))));
+  const fleetItem = (e: FleetRow, host = e.host ?? '') => ({ text: `${e.name} ${e.topic} ${host} ${e.summary} ${lessonText(e.lesson)}`, tags: e.lesson?.tags ?? [], state: HOST_LEARN[e.state] });
   const hostRows = $derived.by(() => {
     const key = fleet.hostSort === 'created' ? 'createdAt' : 'updatedAt';
     return hostAll
-      .filter((e) => matches(home.filter, { text: `${e.name} ${e.topic} ${e.hostName} ${e.summary} ${lessonText(e.lesson)}`, tags: e.lesson?.tags ?? [], state: HOST_LEARN[e.state] }))
+      .filter((e) => matches(home.filter, fleetItem(e, e.hostName)))
       .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
   });
   const hostGroups = $derived.by(() => {
@@ -572,9 +587,10 @@
     {/if}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
-          <button type="button" aria-pressed={group === 'topic'} onclick={() => goPage('exercises', 'topic')}>By topic</button>
-          <button type="button" aria-pressed={group === 'state'} onclick={() => goPage('exercises', 'state')}>By state</button>
-          {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => goPage('exercises', 'host')}>By host</button>{/if}
+          <button type="button" aria-pressed={group === 'tree'} onclick={() => chooseGroup('tree')}>By map</button>
+          <button type="button" aria-pressed={group === 'topic'} onclick={() => chooseGroup('topic')}>By set</button>
+          <button type="button" aria-pressed={group === 'state'} onclick={() => chooseGroup('state')}>By state</button>
+          {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
         {#if tools}
           <span class="seg" role="group" aria-label="Cards">
@@ -590,11 +606,16 @@
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
-      {#if group === 'host' ? hostAll.length && !hostRows.length : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
+      {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
       {#if group === 'host'}
         {@render hostView()}
-      {:else if group === 'topic'}
+      {:else if group === 'tree' && map.graph}
+        <ExerciseTree graph={map.graph} keep={filtered() ? keepNode : null} onclear={() => { cleared = true; clear(); }} />
+      {:else if group === 'tree' && !map.loaded}
+        <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
+      {:else if group === 'topic' || group === 'tree'}
+      {#if group === 'tree'}<p class="daypill" role="status">The Map could not be loaded, so exercises are listed by set. <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Retry</button></p>{/if}
       {#if topics.length > 1}
         <div class="head"><h2>Topics ({topics.length})</h2>
           <button type="button" class="small" disabled={filtering} title={filtering ? 'A filter opens every topic with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
@@ -682,6 +703,7 @@
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
 
 <style>
+  .treewait i { display: block; width: 220px; height: 10px; margin: 14px 4px; border-radius: 4px; background: var(--line, #383838); }
   .home {
     --menu-h: 40px; scroll-padding-top: calc(var(--menu-h) + 8px);
     --bg: #1e1e1e; --fg: #d0d0d0; --dim: #a0a0a0; --line: #383838; --ctl: #2a2c2e; --edge: #757a80; --hover: #272a2c; --accent: #58a6ff; --warm: #e58520; --bad: #f48771;

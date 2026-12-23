@@ -2,10 +2,10 @@
   // One line on the Exercises page, the Map and the left panel: a switch that
   // shows the current item in another view, and its main path on the Map.
   import { untrack } from 'svelte';
-  import { exerciseUrl, goPage, openFromHome, remoteUrl, showHome, titleOf } from '../../../lib/exercises-home.svelte';
+  import { exerciseUrl, goPage, home, openFromHome, remoteUrl, showHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copiesOf, fleetRowOf, nodeOf, place, rowOf, sameFolder } from '../../../lib/learn-place.svelte';
   import { map } from '../../../lib/map-store.svelte';
-  import { goMap, revealItem } from '../../../lib/reveal-item.svelte';
+  import { goMap, goTree, revealItem } from '../../../lib/reveal-item.svelte';
   import MapPath from './MapPath.svelte';
 
   let { view, folder = '', on = true, front = true, id: shown, onselect }: {
@@ -60,14 +60,12 @@
   function toList() {
     const set = node?.kind === 'topic' ? node.set : null;
     if (copies.here || away) void revealItem('exercise', copies.here ?? away!.id);
-    else if (set) void revealItem('topic', set);
+    else if (set && home.group !== 'tree') void revealItem('topic', set);
+    else if (id) goTree(id);
     else if (!node && place.at && rowOf(place.at)) void revealItem('exercise', place.at);
     else goPage('exercises');
     showHome();
   }
-  // Said on the list, which is where the reader lands.
-  const unlisted = $derived(view === 'list' && node && node.kind !== 'exercise' && !(node.kind === 'topic' && node.set)
-    ? `${{ domain: 'Domains', area: 'Areas', skill: 'Skills', topic: 'Topics without exercises' }[node.kind as string] ?? 'These items'} are not listed here yet.` : '');
   const gone = $derived(!!graph && map.loaded && !map.loading && !id && !!place.at && shown === undefined && asked === place.at);
 </script>
 
@@ -78,7 +76,7 @@
     <button type="button" aria-label="Open exercise" title={open.title} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
   </div>
   {#if graph && (id || !place.at)}
-    <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? toMap} />
+    <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />
   {:else if gone}
     <span class="dim">This item is no longer here. It may have been renamed or removed.</span>
   {:else if place.at}
@@ -87,7 +85,6 @@
   {:else}
     <span class="dim">Open an exercise to see where it sits.</span>
   {/if}
-  {#if unlisted}<span class="dim" role="status">{unlisted}</span>{/if}
 </div>
 
 <style>

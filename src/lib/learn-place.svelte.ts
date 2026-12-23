@@ -29,6 +29,9 @@ export function setOpenExercise(dir: string) {
   keep();
 }
 
+// Goes up when something asks By map to show the current item, even the same one again.
+export const landing = $state({ n: 0 });
+
 // One folder can be named from the workspace or from the disk's root.
 export const sameFolder = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 export const rowOf = (path: string) => home.items.find((i) => i.path === path || i.dir === path);
@@ -36,7 +39,7 @@ export const rowOf = (path: string) => home.items.find((i) => i.path === path ||
 // The graph node of an exercise folder or a set folder.
 export function nodeOfPath(graph: LearningGraph | null, path: string): string | null {
   const known = rowOf(path)?.path ?? path;
-  return graph?.nodes.find((n) => n.copies?.some((c) => c.path === known))?.id
+  return graph?.nodes.find((n) => n.copies?.some((c) => c.path === known || c.id === known))?.id
     ?? graph?.nodes.find((n) => n.kind === 'topic' && (n.id === path || n.set === path))?.id ?? null;
 }
 export const nodeOf = (graph: LearningGraph | null, at: string | null): string | null =>

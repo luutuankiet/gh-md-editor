@@ -6,7 +6,7 @@ import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
 import { focusHash, focusOfHash } from './learn-link';
-import { sameFolder } from './learn-place.svelte';
+import { place, sameFolder } from './learn-place.svelte';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
 export type HomeExercise = {
@@ -47,13 +47,27 @@ export const home = $state<{
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   filter: emptyFilter(), sort: 'recent', hereOnly: false,
-  page: 'today', group: 'topic', focusId: '', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
+  page: 'today', group: storedGroup(), focusId: '', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
 export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus' | 'sessions';
 // `focus` is one session (#focus=<id>); `sessions` is the page of all of them.
 export const viewOf = (page: HomePage) => (page === 'sessions' ? 'focus' : page);
-export type HomeGroup = 'topic' | 'state' | 'host';
+export type HomeGroup = 'tree' | 'topic' | 'state' | 'host';
+
+// The grouping the reader chose with the buttons. One reached by a link or a jump is not kept.
+function storedGroup(): HomeGroup {
+  try {
+    const kept = localStorage.getItem('gmd.learn.group') ?? '';
+    return /^(topic|state|host)$/.test(kept) ? kept as HomeGroup : 'tree';
+  } catch { return 'tree'; }
+}
+export function chooseGroup(group: HomeGroup) {
+  try { localStorage.setItem('gmd.learn.group', group); } catch { /* private mode */ }
+  goPage('exercises', group);
+}
+// By map names the current item in its address; the other groupings have none.
+const groupHash = (group: HomeGroup) => (group === 'tree' ? treeHash(place.at) : `#view=${group}`);
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
 // A grouping of the list has its own address (#view=topic|state|host).
@@ -62,10 +76,10 @@ export function goPage(page: HomePage, group?: HomeGroup) {
   const at = pageOfHash(location.hash);
   if (home.page === page && (!group || home.group === group) && (!at || at.page === page) && !history.state?.gmdExercise) return;
   // Back from a new grouping returns to the old one, so the entry left behind names it.
-  if (group && home.page === 'exercises' && location.hash === '#view=exercises') history.replaceState(history.state, '', `#view=${home.group}`);
+  if (group && home.page === 'exercises' && location.hash === '#view=exercises') history.replaceState(history.state, '', groupHash(home.group));
   home.page = page;
   if (group) home.group = group;
-  history.pushState({ gmdHome: page }, '', `${location.pathname}${location.search}#view=${group ?? viewOf(page)}`);
+  history.pushState({ gmdHome: page }, '', `${location.pathname}${location.search}${page === 'exercises' ? groupHash(home.group) : `#view=${viewOf(page)}`}`);
 }
 /** The page of one focus session, as a history entry. */
 export function goFocus(id: string) {
@@ -92,8 +106,8 @@ export function enterExercise(path: string, fromHome: boolean) {
 export function enterHome(at: string | null) {
   if (!history.state?.gmdExercise) return;
   if (home.page === 'focus') { history.pushState({ gmdHome: 'focus' }, '', `${location.pathname}${location.search}${focusHash(home.focusId)}`); return; }
-  const hash = home.page === 'map' && at ? new URLSearchParams({ item: at }) : `view=${home.page === 'exercises' ? home.group : viewOf(home.page)}`;
-  history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}#${hash}`);
+  const hash = home.page === 'map' && at ? `#${new URLSearchParams({ item: at })}` : home.page === 'exercises' ? groupHash(home.group) : `#view=${viewOf(home.page)}`;
+  history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}${hash}`);
 }
 // Brings the home tab forward, from anywhere.
 export const showHome = () => window.dispatchEvent(new CustomEvent('gmd:show-home'));
@@ -111,11 +125,20 @@ export function followHistory(toFront: () => void) {
   return () => { window.removeEventListener('popstate', on); window.removeEventListener('gmd:show-home', toFront); };
 }
 
+// The address of an item in By map. A folder on this disk is named by its exercise, never by its path.
+export function treeHash(at: string | null): string {
+  const row = at ? home.items.find((i) => i.path === at || i.dir === at) : undefined;
+  const id = row ? `ex:${row.topic}/${row.name}` : at?.startsWith('/') ? null : at;
+  return id ? `#view=tree&at=${encodeURIComponent(id).replace(/%(3A|2F)/g, decodeURIComponent)}` : '#view=tree';
+}
+
 // The page an address names, or null when it names none.
-export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; focus?: string } | null {
+export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; focus?: string; at?: string } | null {
   const session = focusOfHash(hash);
   if (session) return { page: 'focus', focus: session };
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
+  // By map, on one item: #view=tree&at=<node id or ex:<folder>/<name>>.
+  if (/^#view=tree(&|$)/.test(hash)) return { page: 'exercises', group: 'tree', at: new URLSearchParams(hash.slice(1)).get('at') || undefined };
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
   if (/[#&](skill|roadmap|item)=/.test(hash) || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   if (hash === '#view=focus') return { page: 'sessions' };

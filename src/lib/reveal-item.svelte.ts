@@ -3,7 +3,8 @@
 // the kind and the id, so the pages behind them can change or merge.
 
 import { tick } from 'svelte';
-import { fleet, goPage, home, loadFleet, type HomePage } from './exercises-home.svelte';
+import { fleet, goPage, home, loadFleet, treeHash, type HomePage } from './exercises-home.svelte';
+import { landing, setPlace } from './learn-place.svelte';
 import { roadmapOf } from './leads-to.svelte';
 import type { ItemKind } from './lineage';
 
@@ -34,6 +35,16 @@ export function goMap(at: Record<string, string>) {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
+// By map on one item, as a history entry of its own.
+export function goTree(at: string) {
+  setPlace(at);
+  const hash = treeHash(at);
+  if (hash !== location.hash || history.state?.gmdExercise) history.pushState({ gmdHome: 'exercises' }, '', `${location.pathname}${location.search}${hash}`);
+  home.page = 'exercises';
+  home.group = 'tree';
+  landing.n++;
+}
+
 export async function revealItem(kind: RevealKind, id: string): Promise<void> {
   if (kind === 'skill') {
     goMap({ skill: id });
@@ -46,6 +57,7 @@ export async function revealItem(kind: RevealKind, id: string): Promise<void> {
     void keepFocus();
     return;
   }
+  if (kind === 'exercise' && home.group === 'tree') { goTree(id); return; }
   // Another host's rows are only in the By host list, which needs the fleet.
   const away = isAway(id);
   if (away && !fleet.enabled) await loadFleet();

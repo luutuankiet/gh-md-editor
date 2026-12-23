@@ -9,7 +9,7 @@
   const KIND: Record<GraphKind, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet', roadmap: 'Roadmap', milestone: 'Milestone', principle: 'Principle' };
   const place = $derived(id ? graph.pathUp(id) : null);
   // `by` says how a step was reached from the one below it, so it stays with its step when reversed.
-  const all = $derived(place ? [...place.steps].reverse().map((s) => (s.kind === 'unplaced' ? { ...s, title: 'Not on the Map yet' } : s)) : []);
+  const all = $derived(place ? [...place.steps].reverse().map((s) => (s.kind === 'unplaced' ? { ...s, title: 'Not placed yet' } : s)) : []);
   // Narrow: the last two steps stay, the wider ones fold into one button.
   const folded = $derived(narrow ? all.slice(0, -2) : []);
   const steps = $derived(all.slice(folded.length));

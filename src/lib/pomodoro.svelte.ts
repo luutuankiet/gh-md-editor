@@ -7,7 +7,7 @@ import { exerciseNodeId } from './learning-graph';
 import { exerciseHref } from './exercise-link';
 import { toClipboard } from './clipboard';
 import { error, info } from './toasts.svelte';
-import { doneTitle, leftTitle, nudgeFor, readerTyping, showFor, takesText, FRESH_MS, NUDGE_LATE_MS, SHOW_MS, type TimerNews } from './timer-ping';
+import { doneTitle, leftTitle, nudgeFor, readerActed, readerTyping, showFor, takesText, FRESH_MS, NUDGE_LATE_MS, SHOW_MS, type TimerNews } from './timer-ping';
 
 type Item = { kind: string | null; id: string | null; name: string | null };
 type ServerTimer = {
@@ -37,7 +37,7 @@ class Pomodoro {
   popUp = $state(false);                       // the brief box is open
   wide = $state(false);                        // the compact form is wide
   nudge = $state<string | null>(null);         // the finish to play now: mount FinishNudge
-  /** `Done: <name>` until this tab is seen: whoever sets document.title puts this first. */
+  /** `Done: <name>` until the reader acts in this tab: whoever sets document.title puts this first. */
   title = $state<string | null>(null);
   /** `24 min` or `Paused 24 min` while a timer counts: goes before the tab's own title. */
   titleLeft = $derived.by(() => {
@@ -168,8 +168,9 @@ class Pomodoro {
     const back = () => { if (!document.hidden) void this.#cameBack(); };
     window.addEventListener('focus', (e) => { if (e.target === window) back(); }, on);
     document.addEventListener('visibilitychange', back, on);
-    // The reader is back at this tab: its Done title has been seen.
-    const seen = () => { if (this.title && !document.hidden) this.title = null; };
+    // The Done title goes with the green frame, or on its own when the finish is too old for a frame.
+    const seen = (e: Event) => { if (this.title && !document.hidden && !this.nudge && readerActed(e)) this.title = null; };
+    window.addEventListener('pointermove', seen, on);
     window.addEventListener('pointerdown', seen, on);
     window.addEventListener('keydown', seen, on);
     const typed = (e: Event) => { if (this.popUp && takesText(e.target as Element)) this.popUp = false; };
@@ -196,7 +197,6 @@ class Pomodoro {
 
   async #cameBack() {
     this.touch();
-    this.title = null;
     await this.refresh();
     void fetch('/api/pomodoro/check', { method: 'POST' }).catch(() => {});
     const news = this.#waiting;
@@ -223,7 +223,7 @@ class Pomodoro {
     if (t?.state === 'running' && t.endsAt !== null) this.#endCheck = setTimeout(() => void this.refresh(), Math.max(0, t.endsAt - this.now) + 1000);
     if (t && t.state !== 'ended') {
       this.#sawRun.add(t.key);
-      if (this.#waiting?.key !== t.key) { this.#waiting = null; this.title = null; }
+      if (this.#waiting?.key !== t.key) { this.#waiting = null; this.title = null; this.nudge = null; }
     } else if (t?.end) {
       this.#doneEnd = setTimeout(this.touch, Math.max(0, t.end + NUDGE_LATE_MS + 50 - this.now));
       // Seen running, and now finished: also when the message itself was missed.
@@ -259,7 +259,7 @@ class Pomodoro {
         return;
       }
       write(tab, NUDGED, news.key);
-      if (!document.hasFocus()) this.title = doneTitle(this.#shownName); // visible beside another window
+      this.title = doneTitle(this.#shownName);
       this.nudge = news.key;
     } else if (document.hidden) {
       if (own) return;
@@ -328,7 +328,7 @@ class Pomodoro {
     this.popUp = false;
   };
   onfold = () => { this.popUp = false; };
-  onnudged = () => { this.nudge = null; };
+  onnudged = () => { this.nudge = null; this.title = null; };
   onsync = () => { void fetch('/api/pomodoro/check', { method: 'POST' }).catch(() => {}); void loadFleet(); };
   oncopylink = async () => {
     const place = this.view.item?.place;

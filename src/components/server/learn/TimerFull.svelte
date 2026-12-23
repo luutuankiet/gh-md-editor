@@ -41,11 +41,24 @@
 
   const counting = $derived(timer.state === 'running' || timer.state === 'paused');
   const left = $derived(leftOf(timer, now));
-  // `40` or `40:00`: whole minutes. The caller keeps it within the limits; anything else puts the old one back.
-  function typed(field: HTMLInputElement) {
-    const minutes = Number(/^\s*(\d{1,3})(?::\d{0,2})?\s*(?:m|min)?\s*$/i.exec(field.value)?.[1] ?? 0);
-    if (minutes) onlength(minutes * 60_000 - timer.planned);
-    void tick().then(() => { field.value = countdown(leftOf(timer, now)); });
+  let field = $state<HTMLInputElement>();
+  let refused = $state(false);                 // the typed length is outside the limits: say so, start nothing
+  // `40` or `40:00`: whole minutes.
+  function typed(at: HTMLInputElement) {
+    const ms = 60_000 * Number(/^\s*(\d+)(?::0{0,2})?\s*(?:m|min)?\s*$/i.exec(at.value)?.[1] ?? 0);
+    refused = ms < STEP_MS || ms > LONGEST_MS;
+    if (refused) return;
+    onlength(ms - timer.planned);
+    void tick().then(() => { at.value = countdown(leftOf(timer, now)); });
+  }
+  function step(by: number) {
+    refused = false;
+    onlength(by);
+    void tick().then(() => { if (field) field.value = countdown(leftOf(timer, now)); });
+  }
+  // A click outside closes the form before the field would report its change.
+  function leaveField(e: PointerEvent) {
+    if (field && e.target !== field && document.activeElement === field) field.blur();
   }
   const link = $derived(openLink(timer));
   const missing = $derived(placeNote(timer));
@@ -106,7 +119,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={outside} />
+<svelte:window onpointerdown={outside} onpointerdowncapture={leaveField} />
 
 {#snippet progress()}
   <div class="bar" role="progressbar" aria-label="Timer" aria-valuemin="0" aria-valuemax="100"
@@ -174,17 +187,18 @@
   {:else}
     <div class="clock">
       <button type="button" class="icon" title="Take off 5 minutes" aria-label="Take off 5 minutes"
-        disabled={!timer.connected || left <= STEP_MS} onclick={() => onlength(-STEP_MS)}><TimerIcon name="minus" /></button>
+        disabled={!timer.connected || left <= STEP_MS} onclick={() => step(-STEP_MS)}><TimerIcon name="minus" /></button>
       {#if timer.state === 'ready'}
-        <input class="time" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Length in minutes"
+        <input bind:this={field} class="time" type="text" aria-invalid={refused} inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Length in minutes"
           title="Type a length, {STEP_MS / 60_000} to {LONGEST_MS / 60_000} minutes" value={countdown(left)} disabled={!timer.connected}
           onfocus={(e) => e.currentTarget.select()} onchange={(e) => typed(e.currentTarget)}
           onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       {:else}<span class="time" aria-hidden="true">{countdown(left)}</span>{/if}
       <button type="button" class="icon" title="Add 5 minutes" aria-label="Add 5 minutes"
-        disabled={!timer.connected || timer.planned + STEP_MS > LONGEST_MS} onclick={() => onlength(STEP_MS)}><TimerIcon name="plus" /></button>
+        disabled={!timer.connected || timer.planned + STEP_MS > LONGEST_MS} onclick={() => step(STEP_MS)}><TimerIcon name="plus" /></button>
     </div>
-    <div class="when">{clockLine}</div>
+    {#if refused && timer.state === 'ready'}<div class="when refused" role="alert">Type {STEP_MS / 60_000} to {LONGEST_MS / 60_000} minutes</div>
+    {:else}<div class="when">{clockLine}</div>{/if}
     {#if counting}
       <div class="progress">{@render progress()}<span>{percentOf(timer, now)}%</span></div>
     {:else}
@@ -205,7 +219,7 @@
       <a class="action" href={link.href} title={link.label} aria-label={link.label} onclick={plainClick}
         target={link.away ? '_blank' : undefined} rel={link.away ? 'noopener' : undefined}><TimerIcon name="open" size={14} />Open</a>
     {/if}
-    <button type="button" class="action" class:go={main.go} disabled={!timer.connected} onclick={() => main.run()}>
+    <button type="button" class="action" class:go={main.go} disabled={!timer.connected || (refused && timer.state === 'ready')} onclick={() => main.run()}>
       <TimerIcon name={main.icon} size={14} />{main.label}
     </button>
     {#if counting && !brief}
@@ -259,6 +273,7 @@
   .clock input.time:focus { outline: none; border-bottom-color: var(--focus, #007fd4); }
   .clock .icon { width: 28px; height: 28px; color: var(--accent, #58a6ff); }
   .when { color: var(--dim, #a0a0a0); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+  .when.refused { color: var(--err, #f48771); }
   .progress { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--dim, #a0a0a0); font-size: 12px; font-variant-numeric: tabular-nums; }
   .progress span { min-width: 30px; text-align: right; }
   .gap { height: 12px; }

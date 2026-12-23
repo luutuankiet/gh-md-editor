@@ -40,3 +40,5 @@ export const readerTyping = (doc: Document) => doc.hasFocus() && takesText(doc.a
 export const leftTitle = (state: 'running' | 'paused', left: number) =>
   `${state === 'paused' ? 'Paused ' : ''}${Math.max(1, Math.ceil(left / 60_000))} min`;
 export const doneTitle = (name: string | null) => `Done: ${name ?? 'timer'}`;
+/** False for the pointermove a browser sends when the page moves under a resting mouse. */
+export const readerActed = (e: Event) => e.type !== 'pointermove' || !!((e as PointerEvent).movementX || (e as PointerEvent).movementY);

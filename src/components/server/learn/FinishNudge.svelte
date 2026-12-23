@@ -6,6 +6,8 @@
   // Mount it outside `target`: a moving parent would carry the frame along with it.
   import { onMount } from 'svelte';
 
+  import { readerActed } from '../../../lib/timer-ping';
+
   let { target, ondone }: { target: HTMLElement | null; ondone: () => void } = $props();
 
   const LIFT_MS = 600;
@@ -24,7 +26,7 @@
     let gone = false;
     const SEEN = ['pointermove', 'pointerdown', 'keydown'];
     const quiet = () => { for (const e of SEEN) window.removeEventListener(e, end, true); };
-    const end = () => { quiet(); showing = false; ondone(); };
+    const end = (e: Event) => { if (!readerActed(e)) return; quiet(); showing = false; ondone(); };
     let lift: Animation | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     void otherMotion().then(() => {

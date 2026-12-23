@@ -58,7 +58,7 @@
               disabled={s.known === false && r.kind === 'node'}
               title={hover(r)} onclick={() => go(r.kind, r.id)}>
               {#if look}<i class="codicon codicon-{look.icon}" aria-hidden="true"></i>{/if}
-              <span class="txt">{#if s.map}<span class="dim">{s.map} › </span>{/if}{s.title}{#if s.host}<span class="dim"> on {s.host}</span>{/if}</span>
+              <span class="txt">{#if s.map}<span class="dim">{`${s.map} › `}</span>{/if}{s.title}{#if s.host}<span class="dim">{` on ${s.host}`}</span>{/if}</span>
               {#if s.known === false}<span class="dim">not on the map</span>{/if}
               {#if r.how === 'guess'}<em>{onRequest(r) ? `guess, through ${through(r)}` : 'guess'}</em>{/if}
             </button>

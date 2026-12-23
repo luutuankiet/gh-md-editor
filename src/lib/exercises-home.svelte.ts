@@ -378,6 +378,7 @@ export function remoteUrl(e: FleetRow): string | null {
   const project = dated ? (dated[1] || '/') : holder;
   const q = new URLSearchParams();
   if (project) q.set('folder', project);
-  q.set('exercise', e.path);
+  // Named from the project on: the page that opens it drops a leading slash.
+  q.set('exercise', project ? e.path.slice(project.length).replace(/^\/+/, '') : e.path);
   return `${h.openUrl.replace(/\/+$/, '')}/?${q}`;
 }

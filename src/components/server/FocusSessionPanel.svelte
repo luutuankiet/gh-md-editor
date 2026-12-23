@@ -26,7 +26,9 @@
   const rows = $derived(rowsOf(session));
   const count = $derived(countOf(rows));
   const cleared = $derived(rows.filter(isCleared));
-  const queue = $derived(rows.filter((r) => !isCleared(r)));
+  // A pass must not hide the row being read: the open one folds away when another is opened.
+  const folded = $derived(cleared.filter((r) => r.id !== openId));
+  const queue = $derived(rows.filter((r) => !isCleared(r) || r.id === openId));
   const openRow = $derived(rows.find((r) => r.id === openId) ?? null);
   const currentId = $derived(openRow?.id ?? nextOf(rows));
   const next = $derived(rows.find((r) => r.id === nextOf(rows, openRow?.id)) ?? null);
@@ -130,12 +132,11 @@
     {#if fleet.enabled && fleet.error}<small>Other hosts not reachable.{fleet.settings?.lastPush?.at ? ` Last synced ${ago(fleet.settings.lastPush.at)}.` : ''}</small>{/if}
   </div>
 
-  <!-- The session's notes go here, between the bar and the list. -->
 
   <ul class="flist">
-    {#if cleared.length}
-      <li><button type="button" class="ffold" aria-expanded={showCleared} onclick={() => (showCleared = !showCleared)}>{showCleared ? '▾' : '▸'} {cleared.length} cleared</button></li>
-      {#if showCleared}{#each cleared as r (r.id)}{@render line(r)}{/each}{/if}
+    {#if folded.length}
+      <li><button type="button" class="ffold" aria-expanded={showCleared} onclick={() => (showCleared = !showCleared)}>{showCleared ? '▾' : '▸'} {folded.length} cleared</button></li>
+      {#if showCleared}{#each folded as r (r.id)}{@render line(r)}{/each}{/if}
     {/if}
     {#each queue as r (r.id)}{@render line(r)}{/each}
   </ul>

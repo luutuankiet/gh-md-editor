@@ -258,6 +258,7 @@
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
     return !!row && matches(home.filter, fleetItem(row));
   };
+  const routeCount = $derived(routeIds ? map.graph!.nodes.filter((n) => routeIds.has(n.id) && keepNode(n)).length : 0);
   // The rows read the skill map on their own, so both are asked again.
   const retry = () => { void map.refresh(folder); refreshMaps(); };
   // With the sync service down there is no skill to place anything under.
@@ -656,7 +657,7 @@
             {#if group !== 'tree'}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
-          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
+          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}

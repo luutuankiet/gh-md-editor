@@ -40,6 +40,8 @@
     return () => clearTimeout(timer);
   });
 
+  // The Map has loaded and shows nothing, as after an address of a removed item: there is no place to wait for.
+  const nowhere = $derived(shown === null && map.loaded && !map.loading);
   const open = $derived(openMove(id));
   const gone = $derived(!!graph && map.loaded && !map.loading && !id && !!place.at && shown === undefined && asked === place.at);
 </script>
@@ -60,8 +62,8 @@
     <button type="button" aria-label="Show on Map" title={`Show on Map${labelSuffix('gmd.exercises.showOnMap')}`} aria-pressed={view === 'map'} onclick={() => view !== 'map' && toMap(id)}>Map</button>
     <button type="button" aria-label="Open exercise" title={`${open.title}${labelSuffix('gmd.exercises.openCurrent')}`} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
   </div>
-  {#if id || place.at}<span class="dim tag">Looking at</span>{/if}
-  {#if graph && (id || !place.at)}
+  {#if id || (place.at && !nowhere)}<span class="dim tag">Looking at</span>{/if}
+  {#if graph && (id || !place.at || nowhere)}
     <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />
     {#if id}<button type="button" class="copy" aria-label="Copy link" title="Copy link" onclick={() => void copyItemLink(view === 'list' ? 'tree' : 'map', id, node?.title ?? id)}><i class="codicon codicon-link" aria-hidden="true"></i></button>{/if}
   {:else if gone}

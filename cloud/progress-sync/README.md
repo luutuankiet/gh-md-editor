@@ -55,13 +55,21 @@ Both are optional; a client that sends neither (v0.134 and older) is stored exac
   field is dropped alone: `principle`, `pattern` (up to 280 chars), `origin` {`project` 120,
   `repo` 200, `client` 120, `createdAt` `YYYY-MM-DD`, `story` 500}, `prerequisites` (6 strings of
   120), `difficulty` (`intro`, `core`, `stretch`), `minutes` (integer 1 to 240), `tags` (8 of
-  `[a-z0-9-]{1,32}`), `skills` (4 dotted ids). `version` and unknown fields are not stored. A
-  lesson with no valid field is stored as null.
+  `[a-z0-9-]{1,32}`), `skills` (4 dotted ids), `nodes`, `buildsOn` and
+  `introduces` (8 roadmap node ids each, since v1.4.0). `version` and unknown fields are not stored.
+  A lesson with no valid field is stored as null.
 - `restoredFrom`: null or `"<host>~<16 hex id>"` (else 400), naming the archived exercise this one
   was restored from.
 - The old inline `blueprint: {readme, task}` (32 KB per field) is still accepted.
 
-A sent field replaces the stored one whole; a field not sent is kept.
+A sent field replaces the stored one whole; a field not sent is kept. One exception: a client older
+than 0.136.0, or one that names no version, cannot send `nodes`, `buildsOn` and `introduces`, so
+the stored ones stay when its lesson replaces the rest.
+
+Services before v1.4.0 dropped those three fields. The first snapshot a host sends to v1.4.0 or
+later puts them back: live exercises from the snapshot, archived ones from `.grade/lesson.json` in
+their stored blueprint (only missing fields are added; no blueprint means no repair). The host doc
+then carries `linksRepaired: true` and this never runs again for that host.
 
 ### Blueprints
 
@@ -90,6 +98,8 @@ write counter `users/{user}/usage/{YYYY-MM-DD}`.
 
 - Each exercise doc and each host snapshot carries a content hash. An unchanged snapshot (the
   15 minute heartbeat) costs one read and one write; only changed exercises are rewritten.
+  The host doc is written last, and only when every exercise write succeeded; otherwise the reply
+  is a 500 and the next push tries again.
   Consequence: an exercise's `seenAt` moves only when its content changes. Use the host's
   `lastSeenAt` for freshness.
 - `GET /v1/fleet` is cached in memory per user (5 minutes, cleared on every write). The service

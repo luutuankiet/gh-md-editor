@@ -95,6 +95,17 @@ host). Settings stay on the host. Why it works entry by entry:
 - A state mark made while the service is away is kept in `pending-marks.json`, shown once
   roadmaps load again, and sent within 30 seconds of the service being back, unless the
   node was changed later elsewhere (`server/pending-marks.mjs`).
+- A waiting mark that the service refuses (400, 404 or 413) stays in `pending-marks.json`
+  and is logged. The others are still sent. It is tried again after a restart.
+- The first sync with an account copies each file to `<name>.before-sync-<time>.json`
+  beside it. A changed account also leaves `sync.before-<name>-<time>.json`, the old ledger.
+- Putting a backup back: stop every server of that config folder, move `sync.json` away,
+  copy the files with `cp -p`, then start. What the copy lacks comes back from the service,
+  and newer values of other hosts win. A copy without its old file time, put back beside
+  the ledger, counts as removing everything it lacks, on every host.
+- Edits made while no server runs share one time, the last save of their file. That time
+  decides against edits on other hosts.
+- `PATCH /api/focus` answers 409 for the id of a removed session.
 - A PATCH carries single entries, with `null` to remove one, never the whole state. Two
   windows that save at once keep each other's pins.
 - A broken `state.json` is never written over: the PATCH answers 409 until it is repaired

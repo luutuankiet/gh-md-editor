@@ -32,3 +32,28 @@ made it, and the files stay readable for every version.
 - Session notes are an entry of their own, so a note and a queue change on two
   hosts are both kept. A note written after its session was removed elsewhere
   does not bring the session back.
+- Changes are recorded in the ledger while sync is off or the service is away, so they
+  keep the time they were made.
+- Each document in the ledger names its account (endpoint and username). On the first
+  merge with another account this host brings what it holds and leaves its removals
+  behind: they were not meant for the entries of that account.
+- Before that merge the file is copied to `<name>.before-sync-<time>.json`. The old ledger,
+  when there is one, is copied to `sync.before-<name>-<time>.json`. `<name>` is `map-state`,
+  `guesses` or `focus`. Nothing deletes these copies.
+- The ledger keeps the time of each file when it was last compared. A file older than
+  that is a backup put back: what it lacks is not a removal and comes back from the
+  service. A value that differs from the ledger counts as changed just after the last
+  change this host knew.
+- The id of a removed session cannot be used again: its notes stay in the ledger and would
+  come back under the new session. `PATCH /api/focus` answers 409.
+
+## Known limits
+
+- One file has one time. Edits made while no server runs, or by the command line between
+  two looks at the files (one minute apart), all get the time of the file's last save.
+- A backup copied back **without its old file time** looks like an edit: what it lacks
+  counts as removed, on every host. The same happens when the file is saved again before
+  the next look. Stop the servers of that config folder first, copy with `cp -p`, and move
+  `sync.json` away.
+- A clock set back between two saves makes a removal look like a backup put back. The
+  removed entry returns; remove it again.

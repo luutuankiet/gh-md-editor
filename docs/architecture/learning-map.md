@@ -133,7 +133,10 @@ flag or count they would touch, while a selected or lit one gives way only to a 
 placed before it. Items off the screen take part, so panning never changes which counts
 show. A mark never moves from the top left of its icon. Fold marks are placed first, as if
 there were no session: a count that touches one shrinks to the flag, and a flag that still
-touches one is left out. Names that touch a session mark move out, lose their count or go.
+touches one is left out. Names that touch a session mark move out, lose their count or go. A
+selected, lit or route name with no free place stays: the count under it shrinks to the flag,
+which is drawn over the name, and a flag on a route number is left out. Such names keep inside
+the screen, so near its edge a pan can move one and change the count beside it.
 
 ## Saved data
 

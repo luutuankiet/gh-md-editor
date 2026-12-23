@@ -175,7 +175,7 @@ the active session with its notes.
 - **An answer can arrive late.** A rename answered before a notes save can land after it and
   carry the older notes. `FocusNotes` ignores an answer older than its last save; without that
   the next save would overwrite the newer text without asking.
-- The open row stays in the queue after a pass, and moves under `cleared` when another exercise
+- The open row stays in the queue after a pass, and moves under `done` when another exercise
   is opened.
 - **A delete is sent 10 seconds after the click** (`deleteFocus`, `UNDO_MS`). The server and the
   other hosts refuse a deleted id for good, so Undo can only work before that. The wait is in
@@ -517,7 +517,7 @@ quoting cannot break it.
 
 A verdict appends a `graded` line with the grader's session id and sends confetti or
 a shake to **every** open page, with the `exercise` it is about so the page can show
-the streak and topic count beside it. "Mark complete" does the same. No verdict line means nothing is recorded. Closing
+the streak and topic count beside it. "Mark done" does the same. No verdict line means nothing is recorded. Closing
 the dialog ends the request, and that stops the grader.
 
 ## Chat

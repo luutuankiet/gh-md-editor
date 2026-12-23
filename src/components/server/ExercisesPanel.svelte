@@ -323,7 +323,7 @@
     {:else if !loaded}
       <div class="fghost" aria-label="Loading"><i></i><i></i><i></i></div>
     {:else if !error}
-      <div class="fsec">No exercises in this folder.{#if onHome}<div><button type="button" class="fb" onclick={onHome}>All exercises on this server</button></div>{/if}</div>
+      <div class="fsec">No exercises in this folder yet. Ask your coding agent to make one.{#if onHome}<div><button type="button" class="fb" onclick={onHome}>All exercises on this server</button></div>{/if}</div>
     {/if}
   </div>
   {#if current}
@@ -342,7 +342,7 @@
   {#if menu}
     <div class="xmenu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
       <button type="button" role="menuitem" onclick={() => menu && check(menu.ex)}>Check solution</button>
-      <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)}>Mark complete</button>
+      <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)} title="You say it is done. The grader does not check it.">Mark done</button>
       <button type="button" role="menuitem" onclick={() => menu && onShowOnMap(menu.ex.path)}>Show on Map</button>
       <button type="button" role="menuitem" onclick={() => menu && void copyExerciseLink(menu.ex.path)}>Copy link</button>
       {#each menu.row?.others ?? [] as o (o.path)}<button type="button" role="menuitem" onclick={() => openCopy(o)}>Open the copy in {o.projectName}</button>{/each}

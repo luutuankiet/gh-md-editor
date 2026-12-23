@@ -7,6 +7,7 @@
   import { ago, fleet, home } from '../../lib/exercises-home.svelte';
   import { toClipboard } from '../../lib/clipboard';
   import { tip } from '../../lib/tip';
+  import { STATE_WORDS } from '../../lib/learn-words';
   import { copyFocusLink } from '../../lib/learn-link';
   import FocusNotes from './FocusNotes.svelte';
   import LinkField from './learn/LinkField.svelte';
@@ -80,6 +81,8 @@
     passed: 'Passed', 'self-marked': 'Marked done', unconfirmed: `Done on ${r.doneOn || 'another host'}`, progress: 'In progress', new: 'Not started',
     archived: 'Archived', missing: 'Not found on any host', unknown: 'Looking on other hosts...',
   })[r.state];
+  const STATE_KEY = { passed: 'passed', 'self-marked': 'marked', unconfirmed: 'done', progress: 'progress', new: 'new', archived: 'archived', missing: 'missing' } as const;
+  const meansOf = (r: FocusRow) => (r.state === 'unknown' ? 'Not found on this host. Your other hosts are still being asked.' : STATE_WORDS[STATE_KEY[r.state]].means);
   async function copyLink() {
     const id = session.id;
     const link = await copyFocusLink(id, session.title);
@@ -95,7 +98,7 @@
   {@const far = !r.here && r.away.length > 0}
   {@const url = r.away.find((a) => a.url)}
   <li class="fr" class:cur={r.id === currentId}>
-    <button type="button" class="fr-open" aria-current={r.id === currentId ? 'true' : undefined} title={r.id.slice(3)}
+    <button type="button" class="fr-open" aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
       disabled={!r.here && !url} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
       <span>{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>
@@ -103,9 +106,9 @@
     {#if r.id === currentId && r.here?.inWorkspace && !session.endedAt}
       <button type="button" class="fb" disabled={offline} aria-label="Check solution" use:tip={'The grader agent reads your saved work in this exercise and answers with a pass or a hint.'} onclick={() => onCheck(r)}>Check</button>
     {:else if far && url}
-      <button type="button" class="fb" onclick={() => onOpen(r)}>Open on {url.host}</button>
+      <button type="button" class="fb" use:tip={'This exercise is on another host. It opens there, in a new tab.'} onclick={() => onOpen(r)}>Open on {url.host}</button>
     {:else if far}
-      <button type="button" class="fb" onclick={() => copyPath(r)}>{copied === r.id ? 'Copied' : 'Copy path'}</button>
+      <button type="button" class="fb" use:tip={`This exercise is on ${r.away[0].host}, which has no address to open. Copies its folder path.`} onclick={() => copyPath(r)}>{copied === r.id ? 'Copied' : 'Copy path'}</button>
     {:else if r.state === 'archived'}
       <button type="button" class="fb" use:tip={'Its folder was deleted. Sync kept a copy you can read or restore.'} onclick={onArchived}>Read or restore</button>
     {:else if r.state === 'missing'}
@@ -130,10 +133,10 @@
         <button type="button" class="fb" aria-label="More actions" use:tip={'Rename, share, switch or finish this session.'} aria-expanded={menuOpen} onclick={(e) => { e.stopPropagation(); menuOpen = !menuOpen; }}>...</button>
         {#if menuOpen}
           <div class="fmenu" role="menu">
-            <button type="button" role="menuitem" onclick={rename}>Rename</button>
-            <button type="button" role="menuitem" onclick={() => onShowOnMap(rows.find((r) => r.id === currentId) ?? null)}>Show on Map</button>
-            <button type="button" role="menuitem" onclick={() => void copyLink()}>Copy link</button>
-            <button type="button" role="menuitem" onclick={onSwitch}>Switch session</button>
+            <button type="button" role="menuitem" title="Give this session another name" onclick={rename}>Rename</button>
+            <button type="button" role="menuitem" title="See where this session belongs in your skills" onclick={() => onShowOnMap(rows.find((r) => r.id === currentId) ?? null)}>Show on Map</button>
+            <button type="button" role="menuitem" title="Copy an address that opens this session" onclick={() => void copyLink()}>Copy link</button>
+            <button type="button" role="menuitem" title="Pick another one on the Focus sessions page" onclick={onSwitch}>Switch session</button>
             {#if !session.endedAt}<button type="button" role="menuitem" use:tip={'Ends the session. Your work, notes and results are kept, and you can reopen it.'} onclick={() => onFinish(count.left)}>Finish session</button>{/if}
           </div>
         {/if}
@@ -151,7 +154,7 @@
 
   <ul class="flist">
     {#if folded.length}
-      <li><button type="button" class="ffold" aria-expanded={showCleared} onclick={() => (showCleared = !showCleared)}>{showCleared ? '▾' : '▸'} {folded.length} done</button></li>
+      <li><button type="button" class="ffold" aria-expanded={showCleared} use:tip={'Shows or hides the exercises of this session that are done.'} onclick={() => (showCleared = !showCleared)}>{showCleared ? '▾' : '▸'} {folded.length} done</button></li>
       {#if showCleared}{#each folded as r (r.id)}{@render line(r)}{/each}{/if}
     {/if}
     {#each queue as r (r.id)}{@render line(r)}{/each}
@@ -178,5 +181,7 @@
         </div>
       {/if}
     </div>
+  {:else}
+    <div class="fsec fnext">This session is finished. Reopen it to go on, or close it to pick another exercise.</div>
   {/if}
 </section>

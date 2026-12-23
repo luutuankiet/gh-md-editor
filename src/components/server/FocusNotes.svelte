@@ -7,6 +7,7 @@
   // The notes of a focus session: plain text, saved by itself. Typed text is kept in
   // this browser until the server confirms it. Mounted once per session (keyed).
   import { onMount, tick, untrack } from 'svelte';
+  import { tip } from '../../lib/tip';
   import { saveNotes, type FocusSession } from '../../lib/focus.svelte';
 
   let { session }: { session: FocusSession } = $props();
@@ -132,7 +133,7 @@
 
 <div class="fsec notes" class:asking={conflict || why}>
   {#if !open && !text}
-    <div><button type="button" class="fb" bind:this={fold} onclick={edit}>Add a note</button></div>
+    <div><button type="button" class="fb" bind:this={fold} use:tip={'Write anything you want to remember for this session. It saves by itself.'} onclick={edit}>Add a note</button></div>
   {:else}
     <button type="button" class="ffold head" bind:this={fold} aria-expanded={open} onclick={() => (open ? close() : edit())}>{open ? '▾' : '▸'} Notes</button>
     {#if open}

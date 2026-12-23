@@ -391,7 +391,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'gmd.panel.shrink', label: 'Shrink Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH - 40, 80, window.innerHeight * 0.8); } },
   ]);
   // Listed in the palette and registered for key bindings, while exercises are on.
-  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
+  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
   const EXERCISE_COMMANDS: { id: string; label: string; hint?: string; run: () => void }[] = [
     { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
     // The page is set first: the home reads the address when it mounts.

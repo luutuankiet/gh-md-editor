@@ -42,6 +42,8 @@
   // Marks set by hand outrank the fill: done shows done, learning at least started.
   // The panel of a skill named in the address can only show once the map is here.
   const load = () => loadSkillMap().then((m) => { marks = m; if (picked) showPanel(); }, () => {});
+  // Embedded in the Map: cards only, and the Map owns the address and the keys.
+  let { embedded = false, onpick }: { embedded?: boolean; onpick?: (id: string | null) => void } = $props();
   onMount(() => { void load(); });
   async function mark(id: string, to: SkillMark | null) {
     await saveSkillMark(id, to);
@@ -108,6 +110,7 @@
   const pickedNode = $derived(picked ? skillNode(picked) ?? fill.unmapped.find((u) => u.node.id === picked)?.node ?? null : null);
   function pick(id: string | null) {
     picked = id;
+    if (embedded) { onpick?.(id); if (id) showPanel(); return; }
     // Each pick is a history entry; closing goes back to the bare map.
     const hash = id ? `#skill=${encodeURIComponent(id)}` : '#view=skills';
     if (hash !== location.hash) history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
@@ -120,6 +123,7 @@
     if (m) { picked = decodeURIComponent(m[1]); showPanel(); } else picked = null;
   };
   onMount(() => {
+    if (embedded) return;
     fromHash();
     window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
@@ -128,6 +132,7 @@
   // Keyboard: "/" focuses search, arrows walk the visible skills in cards mode, Esc closes.
   let root: HTMLDivElement | undefined = $state();
   function onKey(e: KeyboardEvent) {
+    if (embedded) return;
     const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.key === '/' && !typing) { e.preventDefault(); root?.querySelector<HTMLInputElement>('input[type=search], input')?.focus(); return; }
     if (e.key === 'Escape' && picked) { pick(null); return; }
@@ -152,10 +157,10 @@
 <div class="skillmap" bind:this={root}>
   <div class="top">
     <p class="intro muted">Every skill a data engineer builds, grouped by area. A skill fills in as you finish exercises that name it. Click a skill to see what it is, open its exercises, or get an agent to build one.</p>
-    <div class="modes" role="group" aria-label="View">
+    {#if !embedded}<div class="modes" role="group" aria-label="View">
       <button type="button" aria-pressed={mode === 'graph'} onclick={() => setMode('graph')}>Graph</button>
       <button type="button" aria-pressed={mode === 'cards'} onclick={() => setMode('cards')}>Cards</button>
-    </div>
+    </div>{/if}
   </div>
 
   {#if skillMap.error}<p class="muted" role="alert">Could not read the skill map: {skillMap.error} <button type="button" class="link" onclick={load}>Try again</button></p>{/if}
@@ -185,7 +190,7 @@
   </div>
 
   <div class="split" class:open={!!pickedNode}>
-  {#if mode === 'graph'}
+  {#if mode === 'graph' && !embedded}
     <div class="graph">
       <RoadmapGraph {roadmap} {looks} {dimmed} {frontier} {cardOf} selected={picked ? gid(picked) : null} match={firstHit ? gid(firstHit.id) : null}
         onSelect={(id) => pick(id.slice(SKILLS_ROADMAP_ID.length + 1))} />

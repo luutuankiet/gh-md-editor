@@ -747,6 +747,33 @@
     const k = Math.max(cam.k, 0.95), p = goal.get(d.t.id) ?? d;
     glideTo({ k, x: width / 2 - p.x * k, y: height / 2 - p.y * k });
   }
+  // A view that holds an item's whole path, names included, and leaves as little empty space as that allows.
+  function pathView(id: string) {
+    const spots = graph.pathUp(id).steps.flatMap((s) => { const d = drawn.get(standsFor(s.id) ?? ''); return d ? [goal.get(d.t.id) ?? d] : []; });
+    if (!spots.length) return null;
+    const range = (v: number[]) => [Math.min(...v), Math.max(...v)] as const;
+    const all = [...shown.keys()].flatMap((n) => { const d = drawn.get(n); return d ? [goal.get(n) ?? d] : []; });
+    const [x0, x1] = range(spots.map((p) => p.x)), [y0, y1] = range(spots.map((p) => p.y));
+    const marginX = Math.min(200, width * 0.22), marginY = Math.min(90, height * 0.2);
+    const k = Math.min(1.1, Math.max(0.3, Math.min((width - marginX * 2) / (x1 - x0 || 1), (height - marginY * 2) / (y1 - y0 || 1))));
+    const offset = (from: number, to: number, first: number, last: number, size: number, margin: number) => {
+      const clamp = (v: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.max(low, Math.min(high, v)));
+      const filled = clamp(size / 2 - ((from + to) / 2) * k, size - last * k - margin, margin - first * k);
+      return clamp(filled, margin - from * k, size - margin - to * k);
+    };
+    const [ax, bx] = range(all.map((p) => p.x)), [ay, by] = range(all.map((p) => p.y));
+    return { k, x: offset(x0, x1, ax, bx, width, marginX), y: offset(y0, y1, ay, by, height, marginY) };
+  }
+  /** Frames an item with everything above it, up to its domain. */
+  export function framePath(id: string) {
+    const view = pathView(id);
+    if (view) { before = null; glideTo(view); }
+  }
+  /** Where an item is drawn, in px from the canvas box; null when it is not. */
+  export function placeOf(id: string) {
+    const d = drawn.get(standsFor(id) ?? '');
+    return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: 12 * cam.k } : null;
+  }
   /** Out to the whole field; asked again, back to exactly where the reader was. */
   export function zoomOutAndBack() {
     const back = before, now = glide?.to ?? cam;
@@ -772,7 +799,7 @@
   function openView() {
     cam = whole();
     const start = drawn.get(marked.here ?? marked.selected ?? '');
-    if (start) { const p = goal.get(start.t.id) ?? start; cam = { k: 0.95, x: width / 2 - p.x * 0.95, y: height / 2 - p.y * 0.95 }; }
+    if (start) cam = pathView(start.t.id) ?? cam;
   }
   function readTheme() {
     const css = getComputedStyle(box), get = (name: string, other: string) => css.getPropertyValue(name).trim() || other;

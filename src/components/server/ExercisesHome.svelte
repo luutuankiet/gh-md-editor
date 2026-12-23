@@ -16,8 +16,6 @@
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
   import LessonCard, { type PrereqLink } from './LessonCard.svelte';
-  import SkillMap from './SkillMap.svelte';
-  import RoadmapsView from './roadmaps/RoadmapsView.svelte';
   import TodayPanel from './roadmaps/TodayPanel.svelte';
   import SyncSettings from './SyncSettings.svelte';
   import HostDataSettings from './HostDataSettings.svelte';
@@ -53,7 +51,7 @@
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
-  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill map'], ['progress', 'Progress'], ['sync', 'Sync']];
+  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']];
   let box = $state<HTMLInputElement | null>(null);
   let topH = $state(0);
   // Enter came before the answer to the words in the box: open its first row when it is there.
@@ -120,7 +118,7 @@
     // The page that mounts reads this address.
     const hash = hashOfRow(row);
     history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
-    places.roadmaps = 0;
+    places.map = 0;
     home.page = pageOfHash(hash)!.page;
     void focusPage();
   }
@@ -271,8 +269,8 @@
   async function openStep(s: TodaySuggestion) {
     await openRoadmap(s.roadmap);
     void openNode(s.id);
-    places.roadmaps = 0;
-    goPage('roadmaps');
+    places.map = 0;
+    goPage('map');
     void focusPage();
   }
   // Something asked for one exercise or topic: show the list that holds it, then scroll to it and mark it.
@@ -491,7 +489,7 @@
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>
-  <main class:wide={home.page === 'roadmaps' || home.page === 'skills' || (home.page === 'exercises' && group === 'host')}>
+  <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
     <header>
       <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search'}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
@@ -521,7 +519,7 @@
           {#if !nextExercise && unstarted}<div class="muted alt">No open exercise for this topic. Or practise one you already have:</div><ExerciseRow item={unstarted} />{/if}
         {:else}
           <p>Nothing suggested yet.</p>
-          <button type="button" onclick={() => { goPage('roadmaps'); void focusPage(); }}>Open Roadmaps</button>
+          <button type="button" onclick={() => { goPage('map'); void focusPage(); }}>Open the Map</button>
         {/if}
       </section>
       {/if}
@@ -630,10 +628,11 @@
     {/each}
     {/if}
       {#if group !== 'host'}<ArchivedExercises />{/if}
-    {:else if home.page === 'roadmaps'}
-      <RoadmapsView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
-    {:else if home.page === 'skills'}
-      <SkillMap />
+    {:else if home.page === 'map'}
+      <!-- Its own chunk, so the other pages do not wait for the canvas. -->
+      {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>
+      {:then { default: MapView }}<MapView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
+      {:catch}<p class="empty" role="alert">Could not load the Map. Reload the page to try again.</p>{/await}
     {:else if home.page === 'progress'}
       {#if home.items.length || remote.total}<div class="progwrap" class:nodays={!!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>
       {:else if home.loaded && !home.error}<p class="empty">No progress yet. It fills in after you check your first exercise.</p>{/if}

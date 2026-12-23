@@ -30,8 +30,8 @@ async function keepFocus() {
 export async function revealItem(kind: RevealKind, id: string): Promise<void> {
   if (kind === 'skill') {
     history.pushState(null, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(id)}`);
-    home.page = 'skills';
-    // pushState is silent, and a skill map already on screen listens for this.
+    home.page = 'map';
+    // pushState is silent, and a Map already on screen listens for this.
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     void keepFocus();
     return;
@@ -39,8 +39,8 @@ export async function revealItem(kind: RevealKind, id: string): Promise<void> {
   if (kind === 'node' || kind === 'roadmap') {
     await openRoadmap(kind === 'node' ? roadmapOf(id) : id);
     if (kind === 'node') void openNode(id);
-    places.roadmaps = 0;
-    goPage('roadmaps');
+    places.map = 0;
+    goPage('map');
     void keepFocus();
     return;
   }

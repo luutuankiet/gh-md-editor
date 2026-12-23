@@ -70,6 +70,12 @@
     return !q || `exercises.ignoredFolders ${HOST_ENTRIES.map(([, label]) => label).join(' ')} exercise sync`.toLowerCase().includes(q);
   });
 
+  // Svelte does not write the autofocus attribute, so showModal would focus the list of exercises.
+  function open(dialog: HTMLDialogElement) {
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-cancel]')?.focus();
+  }
+
   // ---- ignored folders
   async function openPreview(target: string, from: HTMLElement | null) {
     if (!target.trim() || busy) return;
@@ -79,7 +85,7 @@
       preview = await previewFolder(target.trim());
       dialogError = '';
       await tick();
-      if (active) previewDialog.showModal();
+      if (active) open(previewDialog);
     } catch (e) {
       note = text(e); noteBad = true;
     } finally { busy = ''; }
@@ -137,7 +143,7 @@
     await tick();
     if (!active || !info || loadError || whyNot || pending) return;
     removeNote = ''; dialogError = '';
-    removeDialog.showModal();
+    open(removeDialog);
   }
   async function remove(host: string) {
     busy = 'remove'; dialogError = ''; removeNote = '';
@@ -252,7 +258,7 @@
     {#if !preview.exists}<p class="warn">Folder not found on this host.</p>{/if}
     {#if preview.holdsRoot}<p class="warn">The folder this editor serves is inside it, so every exercise here goes, and new ones will not show either.</p>{/if}
     <p>{preview.total ? `${n(preview.total, 'exercise')} would leave the lists on this host.` : 'No exercise in the lists is in this folder.'}
-      {#if preview.total && copiesKnown}{preview.copies} of them {preview.copies === 1 ? 'is a copy' : 'are copies'} of one another host syncs.{/if}</p>
+      {#if preview.total && copiesKnown}{preview.copies} of them {preview.copies === 1 ? 'is' : 'are'} also on another host.{/if}</p>
     {#if preview.total && !copiesKnown}<p class="warn">It is not known which of them other hosts have: {preview.sync.error ?? 'no sync service is set up'}.</p>
     {:else if noCopy.length}<p class="warn">{n(noCopy.length, 'exercise has', 'exercises have')} NO copy on another host. {noCopy.length === 1 ? 'It is' : 'They are'} first in the list.</p>{/if}
     {#if preview.items.length}
@@ -273,8 +279,7 @@
     {#if dialogError}<p class="bad" role="alert">{dialogError}</p>{/if}
   {/if}
   <div class="btns">
-    <!-- svelte-ignore a11y_autofocus -->
-    <button type="button" autofocus disabled={!!busy} onclick={() => previewDialog.close()}>Cancel</button>
+    <button type="button" data-cancel disabled={!!busy} onclick={() => previewDialog.close()}>Cancel</button>
     <button type="button" class="go" disabled={!!busy || !preview || preview.alreadyIgnored} onclick={() => void confirmIgnore()}>{busy === 'ignore' ? 'Ignoring…' : 'Ignore this folder'}</button>
   </div>
 </dialog>
@@ -304,8 +309,7 @@
     {#if dialogError}<p class="bad" role="alert">{dialogError}</p>{/if}
     {#if busy === 'remove'}<p role="status">Removing… this can take a minute.</p>{/if}
     <div class="btns">
-      <!-- svelte-ignore a11y_autofocus -->
-      <button type="button" autofocus disabled={!!busy} onclick={() => removeDialog.close()}>Cancel</button>
+      <button type="button" data-cancel disabled={!!busy} onclick={() => removeDialog.close()}>Cancel</button>
       <button type="button" class="del" disabled={!!busy} onclick={() => void remove(s.host)}>{busy === 'remove' ? 'Removing…' : 'Unsync and remove'}</button>
     </div>
   {/if}

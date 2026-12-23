@@ -17,12 +17,14 @@ branches of it. It replaced the separate Roadmaps and Skill map pages.
 | `src/lib/learning-graph.ts` | `buildLearningGraph()`: items, links, the one main parent of each item, folding, routes. Pure, nothing stored |
 | `src/lib/map-store.svelte.ts` | `map`: loads every source, builds the graph, holds folds and the selection, saves changes |
 | `src/lib/map-layout.ts` | where each item sits: `buildMapTree`, `applyPins`, `forcesFor`, `MapSimulation`, `DEFAULT_SETTINGS`. No DOM |
+| `src/lib/map-marks.ts` | the one drawing of an item's icon: shape, progress inside, practice band outside, and the `6/9` count |
 | `src/lib/map-types.ts` | `Pin`, `MapSettings`, `MapOverrides`, `MapState`, `MapFilter`, `MapLight` |
 | `src/lib/map-menu.ts` | what the right-click menu asks of the graph, such as the allowed parents of an item |
 | `src/components/server/learn/MapView.svelte` | the page: toolbar, panels, addresses, page-wide keys |
 | `src/components/server/learn/MapCanvas.svelte` | drawing, zoom, drag, and the keys of the focused canvas |
 | `src/components/server/learn/MapCard.svelte`, `MapMenu.svelte`, `MapPath.svelte` | the details card, the right-click menu, the path strip above the canvas |
 | `src/components/server/learn/MapRoute.svelte`, `MapForces.svelte` | the panel of one roadmap, the settings panel |
+| `src/components/server/learn/MapLegend.svelte` | the legend in the corner of the Map, for every mark |
 | `server/map-data.mjs` | `/api/map`, and checking and installing the guesses file |
 
 The Roadmaps and Skills list panels are the older `RoadmapsView.svelte` and
@@ -71,8 +73,22 @@ pinned or selected. "Open everything inside" stops near 600 items (`OPEN_AT_ONCE
 `MapView.svelte`) and says so. Counts come from `rollUp`, which covers folded items too.
 
 Lines, icons and names outside the view are skipped. At rest the Map asks for no frames;
-`onframe` tells `MapView` to move the card after a frame. `drawProgress` in `MapCanvas.svelte`
-is an empty function called for each icon in view: the place to draw how much is done.
+`onframe` tells `MapView` to move the card after a frame.
+
+## Icons, progress and the legend
+
+`drawMark()` in `src/lib/map-marks.ts` is the only code that draws an item's icon. The canvas
+and `MapLegend.svelte` both call it, so the legend shows what the Map draws. Inside the
+outline is progress: a branch fills up by the share of items done, a topic or exercise shows
+one of not started, in progress, marked done, passed or skipped. Outside the outline is a
+band for recent practice, wider and brighter with more of it. `countOf()` writes the `6/9`
+after a branch's name. Both read `rollUp`, and `map-store.svelte.ts` hands the graph the
+state of each roadmap item. The legend opens by default on windows 700 px and wider, and the
+browser remembers the choice under `gmd-map-legend`.
+
+The state words in the side panels, the topic drawer and the lineage view come from `LOOKS`
+in `src/lib/roadmaps.svelte.ts`: `Passed` is the grader's word, `Marked done` the learner's
+own. In lists the in-progress icon is the `mark-doing` class in `src/app.css`.
 
 ## Saved data
 
@@ -163,7 +179,7 @@ adds up tries and passes of the last 12 weeks for every domain, area, skill, top
 roadmap, counting each exercise once per item, and compares items of the same kind. The
 group for unplaced items has numbers on its card but no colour. Roadmaps show theirs in the
 roadmap list. `/api/activity` reads the attempts of this host only, so practice on another
-host is not in the colours. `MapPracticeLegend.svelte` explains the scale.
+host is not in the colours. `MapLegend.svelte` explains the scale.
 
 ## The current item
 

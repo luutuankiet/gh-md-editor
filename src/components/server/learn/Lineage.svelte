@@ -4,6 +4,7 @@
   // was worked out instead of written is dashed and says "guess".
   import { countOf, holdersOf, lineageOf, needAllMaps, stepOf } from '../../../lib/leads-to.svelte';
   import { itemKey, type Item, type ItemKind, type Related } from '../../../lib/lineage';
+  import { tellApart } from '../../../lib/lineage-rows';
   import { revealItem, type RevealKind } from '../../../lib/reveal-item.svelte';
   import { LOOKS } from '../../../lib/roadmaps.svelte';
 
@@ -22,6 +23,10 @@
   // The exercises of a topic, skill or roadmap item are the rows under it, so only an exercise shows that level.
   const levels = $derived(LEVELS.map(([kind, label]) => ({ kind, label, rows: shown.filter((r) => r.kind === kind) }))
     .filter((l) => l.kind === item.kind || (l.kind !== 'exercise' && l.rows.length)));
+  // Two rows of one level that read the same also name the nearest folder or parent that differs.
+  const place = (r: Related) => (r.kind === 'topic' ? r.id.split('/') : stepOf(r).path ?? []).slice().reverse();
+  const reads = (r: Related) => { const s = stepOf(r); return [s.map, s.title, s.host].join('|'); };
+  const apart = $derived(new Map(levels.flatMap((l) => [...tellApart(l.rows, reads, place)])));
   const unlinked = $derived(!related.some((r) => r.kind === 'skill' || r.kind === 'node'));
   const HERE: Record<ItemKind, string> = { exercise: 'This exercise', topic: 'This topic', skill: 'This skill', node: 'This roadmap item' };
   const go = (kind: RevealKind, id: string) => void revealItem(kind, id);
@@ -58,7 +63,7 @@
               disabled={s.known === false && r.kind === 'node'}
               title={hover(r)} onclick={() => go(r.kind, r.id)}>
               {#if look}<i class="codicon codicon-{look.icon}" aria-hidden="true"></i>{/if}
-              <span class="txt">{#if s.map}<span class="dim">{`${s.map} › `}</span>{/if}{s.title}{#if s.host}<span class="dim">{` on ${s.host}`}</span>{/if}</span>
+              <span class="txt">{#if s.map}<span class="dim">{`${s.map} › `}</span>{/if}{s.title}{#if s.host}<span class="dim">{` on ${s.host}`}</span>{/if}{#if apart.get(r)}<span class="dim">{` in ${apart.get(r)}`}</span>{/if}</span>
               {#if s.known === false}<span class="dim">not on the map</span>{/if}
               {#if r.how === 'guess'}<em>{onRequest(r) ? `guess, through ${through(r)}` : 'guess'}</em>{/if}
             </button>

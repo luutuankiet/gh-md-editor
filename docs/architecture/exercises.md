@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; and the rules a change must not break
-verified: 2026-12-22
+verified: 2026-12-23
 ---
 
 # Exercises, grading and chat (server mode)
@@ -41,6 +41,10 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/progress-sync.mjs` | `createProgressSync`, `snapshotItems`, `route` | fleet sync: pushes this host's snapshot to the sync service and proxies the fleet list to the page |
 | `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
 | `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
+| `src/lib/lineage.ts` | `buildLineage`, `itemOfNode` | what an exercise, topic, skill or roadmap item is related to; no framework |
+| `src/lib/leads-to.svelte.ts` | `lineageOf`, `stepOf`, `holdersOf`, `exerciseItem`, `countOf`, `needAllMaps`, `refreshMaps` | the loaded maps, and the names, states and counts the lineage shows |
+| `src/lib/reveal-item.svelte.ts` | `revealItem`, `reveal` | goes to any exercise, topic, skill or roadmap item |
+| `src/components/server/learn/Lineage.svelte` | | draws where an item sits; each step goes there |
 | `src/components/server/ExerciseProgress.svelte` | | draws them on the Progress page |
 | `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
 | `src/lib/clip-card.ts` | `offerCopy`, `note` | the card in the bottom-right corner |
@@ -53,7 +57,7 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below |
 | `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
 | `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |
-| `src/components/App-server.svelte` | `EXERCISE_COMMANDS` | the palette commands: open the home, one per page, copy link; the same list is registered for key bindings |
+| `src/components/App-server.svelte` | `EXERCISE_COMMANDS` | the palette commands: open the home, one per page, copy link, reveal the current exercise; the same list is registered for key bindings |
 
 `server/exercises.mjs` never imports `server/index.mjs`; it is handed what it needs
 as `deps`. Every `server/*.mjs` file must also be listed under `files` in
@@ -246,11 +250,36 @@ so a file name such as `main.py` is not a link.
 Topics on the home start collapsed (`isOpen` in `ExercisesHome.svelte`): a click is kept in
 `home.toggled` until reload, and an active filter opens every topic with a match.
 
-Every row and every topic carries a "Leads to" line (`learn/LeadsTo.svelte`): its roadmap
-topics and skills, each with a peek and a jump (`jumpTo` in `ExercisesHome.svelte`). All
-lookups on both maps go through `src/lib/leads-to.svelte.ts`, which loads each roadmap a
-visible link names once, and again after a grader run or when the list comes back into
-view. `skills.<id>` in a lesson's `nodes` and `<id>` in its `skills` are the same link.
+`Lineage.svelte` (prop `item`) shows where an item sits, in the order exercise, topic, skill,
+roadmap. It marks the item itself, and a click on any other step goes there. The step's hover
+text has its full path and, for a skill or roadmap item, the description, the state and
+"n of m exercises done". An item with no skill or roadmap says "Not linked to a skill or
+roadmap yet". `ExerciseRow` draws it, so every list has it except on rows whose folder is
+gone. Topic headers, search results, the skill panel, the roadmap item drawer and "Pick back
+up" on Today draw it too.
+
+`src/lib/lineage.ts` works out the links from plain data. A link is `explicit` when somebody
+wrote it, and `guess` when it follows from two written ones. Guesses are dashed and say
+"guess"; those between a skill and a roadmap item stay behind "Show N guessed links".
+`skills.<id>` in a lesson's `nodes` and `<id>` in its `skills` are the same link.
+`src/lib/leads-to.svelte.ts` feeds it. It loads every roadmap once (`needAllMaps`), and again
+after a grader run or when the list comes back into view (`refreshMaps`).
+
+| item | id |
+|---|---|
+| exercise on this host | its path |
+| exercise on another host | `<host>~<id>` |
+| topic on this host | its folder path |
+| topic on another host | `host:<host>/<topic>` |
+
+To go to an item from code, call `revealItem(kind, id)` in `src/lib/reveal-item.svelte.ts`
+and nothing else. A skill or roadmap item opens on its own map. For an exercise or topic it
+sets `reveal.waiting` and shows the Exercises list; `land()` in `ExercisesHome.svelte` waits
+for the list, clears the filters, scrolls to the row or topic and marks it (`reveal.at`). The
+effect that calls `land()` must stay declared after the one that restores the scroll place,
+or the restored scroll wins. A search result and "Do this next" still open their target
+themselves. The palette command `gmd.exercises.reveal` does this for the exercise of the
+active tab only, and shows a message when that tab is not part of one.
 
 Picking a topic or a tag on Progress clears the other filters, sets that one (a topic
 becomes the search text) and opens Exercises by topic. When no listed exercise matches, the

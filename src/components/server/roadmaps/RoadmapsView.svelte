@@ -58,7 +58,7 @@
   $effect(() => {
     const h = new URLSearchParams(location.hash.slice(1));
     const open = rm.openId, node = rm.nodeId;
-    if (restoring) return;
+    if (restoring || embedded) return;
     if (open) h.set('roadmap', open); else h.delete('roadmap');
     if (node) h.set('node', node); else h.delete('node');
     if (!open && !node && !h.has('view')) h.set('view', 'roadmaps');
@@ -68,10 +68,12 @@
   });
 
 
-  let { onOpenExercise }: { onOpenExercise: (i: HomeExercise) => void } = $props();
+  // Embedded in the Map, which owns the address and the keys.
+  let { onOpenExercise, embedded = false }: { onOpenExercise: (i: HomeExercise) => void; embedded?: boolean } = $props();
 
   onMount(() => {
     if (!rm.list.data) void loadList();
+    if (embedded) return;
     readHash();
     window.addEventListener('keydown', onGlobalKey);
     window.addEventListener('hashchange', readHash);

@@ -1,0 +1,126 @@
+---
+title: The Map (server mode)
+covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
+verified: 2026-12-23
+---
+
+# The Map (server mode)
+
+The Map is a page of the Exercises home tab. It draws everything the learner has as one
+tree: domain, area, skill, topic, exercise. Roadmaps are routes over that tree, not
+branches of it. It replaced the separate Roadmaps and Skill map pages.
+
+## Files
+
+| file | owns |
+|---|---|
+| `src/lib/learning-graph.ts` | `buildLearningGraph()`: items, links, the one main parent of each item, folding, routes. Pure, nothing stored |
+| `src/lib/map-store.svelte.ts` | `map`: loads every source, builds the graph, holds folds and the selection, saves changes |
+| `src/lib/map-layout.ts` | where each item sits: `buildMapTree`, `applyPins`, `forcesFor`, `MapSimulation`, `DEFAULT_SETTINGS`. No DOM |
+| `src/lib/map-types.ts` | `Pin`, `MapSettings`, `MapOverrides`, `MapState`, `MapFilter`, `MapLight` |
+| `src/lib/map-menu.ts` | what the right-click menu asks of the graph, such as the allowed parents of an item |
+| `src/components/server/learn/MapView.svelte` | the page: toolbar, panels, addresses, page-wide keys |
+| `src/components/server/learn/MapCanvas.svelte` | drawing, zoom, drag, and the keys of the focused canvas |
+| `src/components/server/learn/MapCard.svelte`, `MapMenu.svelte`, `MapPath.svelte` | the details card, the right-click menu, the path strip above the canvas |
+| `src/components/server/learn/MapRoute.svelte`, `MapForces.svelte` | the panel of one roadmap, the settings panel |
+| `server/map-data.mjs` | `/api/map`, and checking and installing the guesses file |
+
+The Roadmaps and Skills list panels are the older `RoadmapsView.svelte` and
+`SkillMap.svelte`, mounted with `embedded`. A step's details are `NodeDrawer.svelte`.
+
+## How the tree is formed
+
+Links are added in this order, and a later kind never replaces an earlier one:
+
+1. **Written** (`by: author`): the learner's skill map, roadmaps, `topic.json` files, and
+   the ids in an exercise's lesson.
+2. **Counted** (`derived`): a topic trains the skills its own exercises name.
+3. **Guessed** (`suggested`): from the guesses file, drawn dashed.
+
+Each item below a domain then gets exactly one main parent. Only main links fold; the
+others stay as extra links across the tree. Rules that surprise:
+
+- The owner's own correction wins over everything, written links included.
+- A guess can be a main parent only when the file offers it with `main: true`.
+- For a topic, a main guess comes before a skill that was only counted, but after a skill
+  written on it. A guess never lifts a topic out of the topic it was written into.
+- An exercise prefers a topic to a skill, even a guessed topic.
+- What has no place hangs from the group `unplaced`, so nothing disappears.
+- Copies of one exercise on several hosts are one item; this host's copy speaks first.
+
+The graph is rebuilt when its data or a correction changes. Pins, folds and the selection
+are ids kept beside it, so a rebuild does not touch them.
+
+## Layout
+
+The tree is laid out as rings: a branch is a sector, a level is a ring. That place is the
+item's home. It is always computed for the whole tree, folded items too, which is why
+folding moves nothing. With `hold` at 1 (the default) items rest at home and the four
+force settings do nothing. A pin is an offset from the parent's home, so a pinned item
+follows its branch.
+
+## Saved data
+
+Everything is in `<config home>/map/` on the host and shared by all servers there. It is
+not sent to the sync service.
+
+| file | holds | written by |
+|---|---|---|
+| `state.json` | pins, settings, corrections | `PATCH /api/map/state` |
+| `guesses.json` | guessed links, proposed skills, principles | `gh-md-editor guesses <file>` only |
+
+- `GET /api/map` answers `{guesses, guessesProblem, state, stateProblem}`. A missing file
+  is normal. Both routes answer 403 while `exercises.enabled` is off.
+- A PATCH carries single entries, with `null` to remove one, never the whole state. Two
+  windows that save at once keep each other's pins.
+- A broken `state.json` is never written over: the PATCH answers 409 until it is repaired
+  or moved.
+- Several server processes share the folder, so a save takes `state.json.lock`. The lock
+  goes stale by age, not by pid, because a pid means nothing across containers.
+- Folds and the selection live in memory only.
+
+`gh-md-editor guesses <file>` checks the whole file first and changes nothing when an
+entry is wrong. It keeps the valid file that was there as `guesses.previous.json`, and a
+broken one as `guesses.broken-<time>.json`. An open Map shows new guesses on its next load.
+
+The smallest useful file (`kind` is `in`, `trains`, `shows`, `needs` or `route`):
+
+```json
+{ "version": 1,
+  "links": [{ "from": "ex:<folder>/<name>", "to": "<roadmap item id>", "kind": "in",
+              "main": true, "confidence": "medium", "reason": "why" }] }
+```
+
+## Search and practice colours
+
+The home has one search box. On the Map, `typeInMap()` in `src/lib/learner-search.svelte.ts`
+answers it in place, and `MapView.svelte` lights the matches the canvas can draw. Matches
+that a filter hides, and roadmaps, are counted as "not shown on the Map". The view and the
+folds from before the search are kept and given back when it ends. "Show as a list" leaves
+the words in the history entry, so Back lights the same search again.
+
+Practice colours are off by default. `src/lib/map-practice.ts` adds up tries and passes of
+the last 12 weeks for each skill and topic; `MapPracticeLegend.svelte` explains the scale.
+
+## Addresses
+
+`pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;
+`readHash` in `MapView.svelte` does the rest.
+
+| address | opens |
+|---|---|
+| `#view=map` | the Map, on the reader's current or last exercise the first time |
+| `#item=<id or exercise path>` | that item, with the branches above it unfolded |
+| `#skill=<id>` | that skill and its card |
+| `#roadmap=<id>`, `#roadmap=<id>&node=<id>` | that roadmap's route, and one step of it |
+| `#view=roadmaps`, `#view=skills` | the Roadmaps or Skills list panel; addresses of the old pages |
+
+The Map replaces the current history entry as the selection moves; it adds none. An
+address naming something that is gone shows a message.
+
+## Keys
+
+`h`, `z` and Escape are handled on the window by `MapView.svelte`, except in a text field.
+The rest are in `keys()` in `MapCanvas.svelte` and need the canvas focused. They are fixed,
+not entries of the keybindings table; `KeybindingsTab.svelte` lists them by hand under the
+table, so change both.

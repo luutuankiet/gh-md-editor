@@ -1,0 +1,381 @@
+<script lang="ts">
+  // The Map tab: the whole learning tree with the reader's place marked, one
+  // side panel (roadmaps, one roadmap's steps, skills or settings), the menu
+  // and the preview card. Only "Open exercise" leaves it. The address names the
+  // item: #skill=, #roadmap=&node=, and #item= for a topic or an exercise.
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { roadmapNodeId } from '../../../lib/learning-graph';
+  import { toClipboard } from '../../../lib/clipboard';
+  import { activity } from '../../../lib/activity.svelte';
+  import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
+  import { endInMap, inMap, itemOf, listFromMap, retry, search, typeInMap, wordsForMap, type SearchRow } from '../../../lib/learner-search.svelte';
+  import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
+  import { map } from '../../../lib/map-store.svelte';
+  import type { MapFilter, MapLight } from '../../../lib/map-types';
+  import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
+  import PromptButtons from '../roadmaps/PromptButtons.svelte';
+  import NodeDrawer from '../roadmaps/NodeDrawer.svelte';
+  import RoadmapsView from '../roadmaps/RoadmapsView.svelte';
+  import TodayPanel from '../roadmaps/TodayPanel.svelte';
+  import SkillMap from '../SkillMap.svelte';
+  import MapCanvas from './MapCanvas.svelte';
+  import MapCard from './MapCard.svelte';
+  import MapForces from './MapForces.svelte';
+  import MapMenu from './MapMenu.svelte';
+  import MapPath from './MapPath.svelte';
+  import MapRoute from './MapRoute.svelte';
+
+  let { folder = '', onOpenExercise }: { folder?: string; onOpenExercise: (i: HomeExercise) => void } = $props();
+
+  type Side = 'none' | 'roadmaps' | 'route' | 'skills' | 'settings';
+  const noFilter = (): MapFilter => ({ only: null, hiddenKinds: [], hiddenIds: [], status: 'all' });
+  let side = $state<Side>('none');
+  let light = $state<MapLight>({ kind: 'none' });
+  let filter = $state<MapFilter>(noFilter());
+  let hovered = $state<string | null>(null);
+  let card = $state<string | null>(null);
+  let anchor = $state<{ x: number; y: number; r: number } | null>(null);
+  let menu = $state<{ id: string; x: number; y: number } | null>(null);
+  let problem = $state('');
+  let canvas = $state<ReturnType<typeof MapCanvas>>();
+  let stage = $state<HTMLElement>();
+
+  $effect(() => map.open(folder));
+  const graph = $derived(map.graph);
+  const practice = $derived.by(() => {
+    if (!graph || !map.settings.practiceColours) return null;
+    return activity.data ? practiceOf(graph, activity.data, map.settings.showGuesses ?? DEFAULT_SETTINGS.showGuesses) : new Map();
+  });
+  $effect(() => { if (map.settings.practiceColours && !activity.data && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
+
+  // The exercise the reader is on: the last one touched on this host that is not finished, else the last one touched.
+  const here = $derived.by(() => {
+    if (!graph) return null;
+    const touched = home.items.filter((i) => i.lastActivity && !i.missing).sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!));
+    const row = touched.find((i) => i.state !== 'done') ?? touched[0];
+    return row ? nodeOfPath(row.path) : null;
+  });
+  function nodeOfPath(path: string): string | null {
+    return graph?.nodes.find((n) => n.copies?.some((c) => c.path === path))?.id
+      ?? graph?.nodes.find((n) => n.kind === 'topic' && (n.id === path || n.set === path))?.id ?? null;
+  }
+
+  // ---------- the home's search box, answered in the Map
+
+  function nodeOfRow(row: SearchRow): string | null {
+    const o = row.open;
+    if (o.type === 'exercise') return nodeOfPath(itemOf(row)?.path ?? o.path);
+    return graph?.resolve(o.type === 'roadmap' ? roadmapNodeId(o.roadmap) : o.node) ?? null;
+  }
+  const asking = $derived(inMap.on && search.words.trim() !== '');
+  const answered = $derived(asking && search.answered === search.words.trim());
+  // Matches by word first, then by meaning; an item both found counts once.
+  const rows = $derived(asking ? [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])] : []);
+  const places = $derived(new Map(rows.map((r) => [r.id, nodeOfRow(r)])));
+  // Only what the Map can draw now: a roadmap is a route, not a place, and a filter may hide an item.
+  const found = $derived([...new Set(places.values())].filter((id): id is string => !!id && (canvas?.canShow(id) ?? true)));
+  const elsewhere = $derived([...places.values()].filter((id) => !id || !found.includes(id)).length);
+  let current = $state<string | null>(null);
+  const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
+  // What the reader saw before the search, given back when it ends.
+  let kept: { view: { k: number; x: number; y: number }; opened: string[]; closed: string[] } | null = null;
+  $effect(() => {
+    const on = asking;
+    untrack(() => {
+      if (on && !kept && canvas) kept = { view: canvas.view(), opened: map.opened, closed: map.closed };
+      if (on || !kept) return;
+      const back = kept;
+      kept = current = null;
+      map.opened = back.opened;
+      map.closed = back.closed;
+      void tick().then(() => canvas?.returnTo(back.view));
+    });
+  });
+  $effect(() => { void search.words; current = null; });
+  // Enter pressed before the answer came is taken when it does.
+  $effect(() => {
+    const steps = inMap.steps;
+    if (!answered || !steps) return;
+    untrack(() => {
+      inMap.steps = 0;
+      if (!found.length) return;
+      const at = current ? found.indexOf(current) : steps > 0 ? -1 : 0;
+      const id = found[(((at + steps) % found.length) + found.length) % found.length];
+      current = id;
+      unfoldTo(id);
+      void tick().then(() => canvas?.framePath(id));
+    });
+  });
+  onDestroy(() => {
+    // Leaving in the middle of a search: the branches it unfolded close again.
+    if (kept) { map.opened = kept.opened; map.closed = kept.closed; }
+    endInMap();
+  });
+
+  function select(id: string | null) {
+    map.select(id);
+    // A step picked on a lit route keeps the route: the reader is still following it.
+    const onRoute = light.kind === 'route' && side === 'route' && (!id || graph?.route(rm.openId ?? '')?.steps.some((s) => s.id === id));
+    if (!onRoute) light = id ? { kind: 'lineage', id } : { kind: 'none' };
+    if (card && id) card = id;
+    remember(id);
+  }
+  function unfoldTo(id: string) {
+    for (const step of graph?.pathUp(id).steps.slice(1) ?? []) map.setFold(step.id, true);
+  }
+  // Opens the branches above an item and frames its whole path. The reader's own
+  // exercise is unfolded with it, so every framed view shows it by name.
+  async function show(id: string) {
+    if (!graph?.node(id)) return;
+    unfoldTo(id);
+    if (here) unfoldTo(here);
+    filter = noFilter();
+    select(id);
+    await tick();
+    canvas?.framePath(id);
+  }
+
+  const kindOf = (id: string | null) => (id ? graph?.node(id)?.kind : undefined);
+  function remember(id: string | null) {
+    const h = new URLSearchParams();
+    // A step of the open roadmap keeps the roadmap, so a reload shows both again.
+    if (id && side === 'route' && rm.openId && rm.open.data?.roadmap.nodes.some((n) => n.id === id)) { h.set('roadmap', rm.openId); h.set('node', id); }
+    else if (id && kindOf(id) !== 'roadmap') h.set(kindOf(id) === 'skill' ? 'skill' : 'item', kindOf(id) === 'skill' ? id.replace(/^skills\./, '') : id);
+    else if (side === 'route' && rm.openId) h.set('roadmap', rm.openId);
+    else h.set('view', 'map');
+    if (`#${h}` !== location.hash) history.replaceState(null, '', `${location.pathname}${location.search}#${h}`);
+  }
+
+  // An address, new or from before the Map, lands on its item. What an earlier
+  // address put on screen goes first, so Back shows what it showed then.
+  async function readHash() {
+    const h = new URLSearchParams(location.hash.slice(1));
+    const roadmap = h.get('roadmap'), node = h.get('node'), skill = h.get('skill'), item = h.get('item');
+    card = null; menu = null; problem = '';
+    if (roadmap) {
+      if (rm.openId !== roadmap) await openRoadmap(roadmap);
+      await showRoute(roadmap);
+      if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
+      else if (node) { await openNode(node); await show(node); }
+    } else if (skill || item) {
+      side = 'none';   // the panel of the address before does not belong to this item
+      const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
+      if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
+    } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
+    else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
+    else { if (started && h.get('view') === 'map') { side = 'none'; map.select(null); light = { kind: 'none' }; } return false; }
+    return true;
+  }
+  let started = false;
+  $effect(() => {
+    if (!graph || !canvas || started || !home.loaded) return;
+    started = true;
+    void readHash().then(async (named) => {
+      if (!named && here) await show(here);
+      // Back from "Show as a list": the same search is lit again, over the view it would give back.
+      while (canvas && !canvas.measured()) await new Promise(requestAnimationFrame);
+      const words = canvas ? wordsForMap() : '';
+      if (words) typeInMap(words);
+    });
+  });
+  onMount(() => {
+    const on = () => { if (started) void readHash(); };
+    window.addEventListener('hashchange', on);
+    window.addEventListener('popstate', on);
+    return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', on); };
+  });
+
+  async function showRoute(id: string) {
+    side = 'route';
+    light = { kind: 'route', roadmap: roadmapNodeId(id) };
+    if (here) unfoldTo(here);
+    await tick();
+    canvas?.frameAll((graph?.route(id)?.steps ?? []).map((s) => s.id));
+  }
+  // A roadmap opened in the list becomes the lit route.
+  $effect(() => { if (side === 'roadmaps' && rm.openId) void showRoute(rm.openId); });
+  function backToList() {
+    void openRoadmap(null);
+    void loadList();
+    side = 'roadmaps';
+    light = { kind: 'none' };
+    remember(null);
+  }
+  function pickSide(to: Side) {
+    if (to === 'roadmaps' && rm.openId) void openRoadmap(null);
+    side = side === to ? 'none' : to;
+    if (side !== 'route' && light.kind === 'route') light = { kind: 'none' };
+  }
+
+  function openExercise(id: string) {
+    const copies = graph?.node(id)?.copies ?? [];
+    const row = home.items.find((i) => copies.some((c) => c.path === i.path));
+    if (row) { if (row.inWorkspace) onOpenExercise(row); else window.open(exerciseUrl(row), '_blank', 'noopener'); return; }
+    const mine = copies.find((c) => !c.host && c.path);
+    if (mine?.path) openFromHome(mine.path);
+    else openElsewhere(copies);
+  }
+  // Only on other hosts: the same as a click on its row in the Exercises list.
+  function openElsewhere(copies: { host: string | null; id: string | null }[]) {
+    const rows = fleet.exercises.filter((e) => copies.some((c) => c.host === e.host && c.id === e.id));
+    const live = rows.filter((e) => !e.localDeleted);
+    const url = live.map(remoteUrl).find(Boolean);
+    if (url) { window.open(url, '_blank', 'noopener'); return; }
+    if (!live.length && rows.length) { problem = 'This exercise is archived: its folder was deleted. Read or restore it from the Exercises page.'; return; }
+    const at = live[0];
+    const where = `This exercise is only on ${at?.host ?? 'another host'}, and that host has no address to open.`;
+    problem = where;
+    if (at) void toClipboard(at.clientPath ?? at.path).then((ok) => { if (ok && problem === where) problem = `${where} Its path is copied.`; });
+  }
+  const said = (r: { ok: boolean; why?: string }) => { problem = r.ok ? '' : r.why ?? 'That did not work.'; };
+  function foldInside(id: string, open: boolean) {
+    const inside = new Set([id]);
+    for (const x of inside) for (const kid of graph?.children(x) ?? []) inside.add(kid);
+    for (const x of inside) if (graph?.children(x).length) map.setFold(x, open);
+  }
+
+  // The card follows its node while the view moves.
+  $effect(() => {
+    const id = card;
+    if (!id || !canvas) { anchor = null; return; }
+    let frame = 0;
+    const follow = () => {
+      const p = canvas?.placeOf(id) ?? null;
+      if (p?.x !== anchor?.x || p?.y !== anchor?.y || p?.r !== anchor?.r) anchor = p;
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => cancelAnimationFrame(frame);
+  });
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else select(null); }
+    else if (e.key === 'z') canvas?.zoomOutAndBack();
+    else if (e.key === 'h' && here) void show(here);
+    else return;
+    e.preventDefault();
+  }
+
+  // Only when everything loaded: a failed request is not an empty Map.
+  const empty = $derived(!!graph && home.loaded && !map.missing.length && !graph.nodes.some((n) => n.kind === 'exercise' || n.kind === 'roadmap'));
+
+  const open = $derived(rm.open.data);
+  const learner = $derived(new Map((open?.view.nodes ?? []).map((n) => [n.id, n])));
+  const narrowed = $derived(!!filter.only || filter.hiddenIds.length > 0 || filter.status !== 'all');
+</script>
+
+<svelte:window {onkeydown} />
+
+<div class="map">
+  <div class="bar">
+    <button type="button" aria-pressed={side === 'roadmaps' || side === 'route'} onclick={() => pickSide(side === 'route' ? 'route' : 'roadmaps')}><i class="codicon codicon-milestone" aria-hidden="true"></i> Roadmaps</button>
+    <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
+    <span class="grow"></span>
+    {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
+    <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
+    <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
+    <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
+  </div>
+  {#if graph}<MapPath {graph} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
+
+  {#if asking}
+    <p class="note" role="status">
+      {#if search.error && answered}Search failed: {search.error} <button type="button" onclick={retry}>Try again</button>
+      {:else if !answered}Searching…
+      {:else if found.length}{current ? `${found.indexOf(current) + 1} of ${found.length}` : `${found.length} ${found.length === 1 ? 'match' : 'matches'}`}
+        <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => (inMap.steps -= 1)}>Previous</button>
+        <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => (inMap.steps += 1)}>Next</button>
+      {:else}Nothing on the Map matches "{search.words.trim()}".{/if}
+      {#if answered && elsewhere}<span>{elsewhere} {elsewhere === 1 ? "match is" : "matches are"} not shown on the Map.</span>{/if}
+      <button type="button" onclick={listFromMap}>Show as a list</button>
+      <button type="button" title="Back to the view from before the search (Esc)" onclick={() => typeInMap('')}>Clear search</button>
+    </p>
+  {/if}
+  {#each map.missing as m (m.source + m.what)}
+    <p class="note" role="status">{m.what} could not be loaded: {m.why.replace(/\.$/, '')}.{m.kept ? ' Showing what was loaded earlier.' : ''} <button type="button" onclick={() => void map.refresh()}>Try again</button></p>
+  {/each}
+  {#if empty}<p class="note" role="status">Your Map is empty: there are no exercises and no roadmaps yet. They show here as soon as you have one.</p>{/if}
+  {#if map.saveError}
+    <p class="note bad" role="alert">Your change to the Map is not saved: {map.saveError.message}{map.saveError.retrying ? ' Trying again by itself.' : ''}
+      <button type="button" onclick={() => map.retrySave()}>Try again</button> <button type="button" onclick={() => map.discardUnsaved()}>Discard</button></p>
+  {/if}
+  {#if map.lastCorrection}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
+  {#if problem}<p class="note bad" role="alert">{problem} <button type="button" onclick={() => (problem = '')}>Close</button></p>{/if}
+
+  <div class="body">
+    <div class="stage" bind:this={stage}>
+      {#if graph}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
+          selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
+          onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
+          onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
+        {#if card && graph.node(card)}
+          <MapCard {graph} id={card} {anchor} practised={practice} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+        {/if}
+      {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
+    </div>
+    {#if side !== 'none' && graph}
+      <aside class="side {side}" aria-label="Map panel">
+        {#if side === 'settings'}
+          <MapForces settings={map.settings} defaults={DEFAULT_SETTINGS} pins={Object.keys(map.pins).length} onchange={(c) => map.changeSettings(c)}
+            onrestore={(o) => map.restore(o)} onunpinall={() => map.unpinAll()} onclose={() => (side = 'none')} />
+        {:else if side === 'skills'}
+          <SkillMap embedded onpick={(id) => id && void show(`skills.${id}`)} />
+        {:else if side === 'roadmaps'}
+          <RoadmapsView embedded {onOpenExercise} />
+        {:else if rm.open.error?.startsWith('no roadmap ')}<p class="note bad" role="alert">This roadmap no longer exists; it may have been renamed or deleted. <button type="button" onclick={backToList}>Back to all roadmaps</button></p>
+        {:else if open}
+          <MapRoute {graph} roadmap={open.roadmap} view={open.view} {hovered} selected={map.selected} openId={rm.nodeId}
+            onhover={(id) => (hovered = id)} onselect={(id) => void show(id)} ondetails={(id) => void openNode(id)}
+            onnext={(id) => void show(id).then(() => (card = id))}
+            onback={backToList} onrefresh={() => void openRoadmap(rm.openId)}
+            onclose={() => { pickSide('route'); void openRoadmap(null); }}>
+            {#snippet prompts()}<PromptButtons node={null} coach={{ id: open.roadmap.id, title: open.roadmap.title, roadmap: { id: open.roadmap.id, title: open.roadmap.title } }} />{/snippet}
+            {#snippet checkin()}<TodayPanel onPick={(s) => void openRoadmap(s.roadmap).then(() => openNode(s.id)).then(() => show(s.id))} />{/snippet}
+            {#snippet details(id: string)}
+              {@const node = open.roadmap.nodes.find((n) => n.id === id)}
+              {#if node}<NodeDrawer {node} learner={learner.get(id)} look={lookOf(learner.get(id), new Set(open.view.frontier ?? []), !open.roadmap.nodes.some((x) => x.parent === id))} nodeTitle={(n) => open.roadmap.nodes.find((x) => x.id === n)?.title ?? n} {onOpenExercise} onClose={() => void openNode(null)} />{/if}
+            {/snippet}
+          </MapRoute>
+        {:else if rm.open.error}<p class="note bad" role="alert">Could not load this roadmap: {rm.open.error} <button type="button" onclick={() => void openRoadmap(rm.openId)}>Try again</button></p>
+        {:else}<p class="note">Loading the roadmap…</p>{/if}
+      </aside>
+    {/if}
+  </div>
+</div>
+
+{#if menu && graph}
+  {@const id = menu.id}
+  <MapMenu {graph} {id} x={menu.x} y={menu.y} opener={stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
+    view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
+    actions={{
+      details: (i) => { select(i); card = i; }, openExercise, light: (l) => { light = l; },
+      only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },
+      openAll: (i) => foldInside(i, true), foldAll: (i) => foldInside(i, false),
+      unpin: (i) => map.clearPin(i), unpinAll: () => map.unpinAll(),
+      moveTo: (i, parent) => said(map.setMainParent(i, parent)),
+      removeGuess: (l) => { const e = graph.links(l.from).find((x) => x.from === l.from && x.to === l.to && x.kind === l.kind); if (e) said(map.removeGuess(e.id)); },
+    }} />
+{/if}
+
+<style>
+  .map { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
+  .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+  .bar button:hover:not(:disabled), .note button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
+  .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }
+  .bar button:disabled { opacity: 0.5; cursor: default; }
+  .grow { flex: 1; }
+  /* Its height comes from the room left on the page, never from a long side panel. */
+  .body { flex: 1 0 280px; min-height: 280px; contain: size; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .stage { flex: 1; min-width: 0; position: relative; }
+  .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; flex: none; }
+  .side.skills, .side.roadmaps { width: 440px; padding: 10px; box-sizing: border-box; }
+  /* The skills list picks its layout by this panel's width, not the page's. */
+  .side.skills { container-type: inline-size; }
+  .note { margin: 0; padding: 4px 8px; }
+  .bad { color: var(--danger, #e5534b); }
+</style>

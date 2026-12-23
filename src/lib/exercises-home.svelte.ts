@@ -47,7 +47,7 @@ export const home = $state<{
   page: 'today', group: 'topic', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'search' | 'today' | 'exercises' | 'roadmaps' | 'skills' | 'progress' | 'sync';
+export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync';
 export type HomeGroup = 'topic' | 'state' | 'host';
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
@@ -92,11 +92,11 @@ export function followHistory(showHome: () => void) {
 // The page an address names, or null when it names none.
 export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup } | null {
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
-  if (/[#&]skill=/.test(hash)) return { page: 'skills' };
-  if (/[#&]roadmap=/.test(hash)) return { page: 'roadmaps' };
+  // Roadmaps and Skill map were pages of their own: their addresses open the Map.
+  if (/[#&](skill|roadmap|item)=/.test(hash) || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
   if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
-  return /^(today|exercises|roadmaps|skills|progress|sync)$/.test(view) ? { page: view as HomePage } : null;
+  return /^(today|exercises|map|progress|sync)$/.test(view) ? { page: view as HomePage } : null;
 }
 
 function storedDetail(): 'compact' | 'full' {

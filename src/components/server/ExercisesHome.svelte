@@ -16,8 +16,6 @@
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
   import LessonCard, { type PrereqLink } from './LessonCard.svelte';
-  import SkillMap from './SkillMap.svelte';
-  import RoadmapsView from './roadmaps/RoadmapsView.svelte';
   import TodayPanel from './roadmaps/TodayPanel.svelte';
   import SyncSettings from './SyncSettings.svelte';
   import HostDataSettings from './HostDataSettings.svelte';
@@ -28,7 +26,7 @@
   import FilterBar from './learn/FilterBar.svelte';
   import Lineage from './learn/Lineage.svelte';
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
-  import { isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
+  import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
@@ -37,10 +35,10 @@
   import FocusReport from './learn/FocusReport.svelte';
   import SearchResults from './learn/SearchResults.svelte';
   import SearchStart from './learn/SearchStart.svelte';
-  import { search, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
+  import { search, inMap, typeInMap, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak } from '../../lib/activity.svelte';
-  import { rm, loadToday, openRoadmap, openNode, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
+  import { rm, loadToday, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
 
   import InlineCode from './learn/InlineCode.svelte';
 
@@ -53,7 +51,7 @@
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
-  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill map'], ['progress', 'Progress'], ['sync', 'Sync']];
+  const PAGES: [HomePage, string][] = [['today', 'Today'], ['exercises', 'Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']];
   let box = $state<HTMLInputElement | null>(null);
   let topH = $state(0);
   // Enter came before the answer to the words in the box: open its first row when it is there.
@@ -75,11 +73,18 @@
   function typed() {
     enterWaits = false;
     editing = true;
+    if (home.page === 'map') return typeInMap(box!.value);
     places.search = 0;
     typeWords(box!.value);
     if (root) root.scrollTop = 0;
   }
   function searchKeys(e: KeyboardEvent) {
+    if (home.page === 'map' && inMap.on && e.target === box && !e.isComposing && (e.key === 'Enter' || e.key === 'Escape')) {
+      if (e.key === 'Escape') typeInMap('');
+      else inMap.steps += e.shiftKey ? -1 : 1;
+      e.preventDefault();
+      return;
+    }
     if ((home.page !== 'search' && !offer) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const inBox = e.target === box;
     const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.results :is(.hit, .next)') ?? [])];
@@ -120,7 +125,7 @@
     // The page that mounts reads this address.
     const hash = hashOfRow(row);
     history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
-    places.roadmaps = 0;
+    places.map = 0;
     home.page = pageOfHash(hash)!.page;
     void focusPage();
   }
@@ -179,7 +184,8 @@
     void loadHome(folder).then(tick).then(() => {
       backToRow();
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
-      (home.page === 'search' ? box : root.querySelector<HTMLElement>('.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
+      // Not the search box on the Map: its one-letter keys would be typed there.
+      (home.page === 'search' ? box : root.querySelector<HTMLElement>(home.page === 'map' ? 'h1' : '.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
     });
     return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
   });
@@ -266,13 +272,11 @@
   const nextExercise = $derived(next ? exercisesOfNode(next.id).find((i) => i.state !== 'done' || next.why.startsWith('review')) : undefined);
   const recent = $derived(home.items.filter((i) => i.lastActivity && groupOf(i) !== 'missing' && i !== nextExercise)
     .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, 3));
-  const offer = $derived(starting && (home.page !== 'search' || !search.words) && !!(next || recent.length));
+  const offer = $derived(starting && !inMap.on && (home.page !== 'search' || !search.words) && !!(next || recent.length));
   const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
   async function openStep(s: TodaySuggestion) {
-    await openRoadmap(s.roadmap);
-    void openNode(s.id);
-    places.roadmaps = 0;
-    goPage('roadmaps');
+    places.map = 0;
+    goMap({ roadmap: s.roadmap, node: s.id });
     void focusPage();
   }
   // Something asked for one exercise or topic: show the list that holds it, then scroll to it and mark it.
@@ -401,6 +405,7 @@
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
     ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${i.name} marked complete`)) }]),
     ...(i.state === 'done' && i.byHand ? [{ label: 'Mark not complete', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${i.name} marked not complete`)) }] : []),
+    { label: 'Show on Map', run: () => { goMap({ item: i.path }); void focusPage(); } },
     { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },
@@ -477,7 +482,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="home" bind:this={root} style:--menu-h={topH ? `${topH}px` : undefined} onkeydown={searchKeys} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
+<div class="home" class:onmap={home.page === 'map'} bind:this={root} style:--menu-h={topH ? `${topH}px` : undefined} onkeydown={searchKeys} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
   <div class="top" bind:offsetHeight={topH}>
   <nav aria-label="Learning pages">
     {#each PAGES as [page, label] (page)}
@@ -486,12 +491,12 @@
   </nav>
   <ExerciseRowMenu name="exercises on this host" items={HOST_ENTRIES.map(([part, label]) => ({ label, run: () => { hostAsk.part = part; goPage('sync'); } }))} />
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
-    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
+    <input type="search" bind:this={box} value={home.page === 'search' || (home.page === 'map' && inMap.on) ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
       onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search all exercises, roadmaps and skills ( / )" autocomplete="off" spellcheck="false" />
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>
-  <main class:wide={home.page === 'roadmaps' || home.page === 'skills' || (home.page === 'exercises' && group === 'host')}>
+  <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
     <header>
       <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search'}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
@@ -521,7 +526,7 @@
           {#if !nextExercise && unstarted}<div class="muted alt">No open exercise for this topic. Or practise one you already have:</div><ExerciseRow item={unstarted} />{/if}
         {:else}
           <p>Nothing suggested yet.</p>
-          <button type="button" onclick={() => { goPage('roadmaps'); void focusPage(); }}>Open Roadmaps</button>
+          <button type="button" onclick={() => { goPage('map'); void focusPage(); }}>Open the Map</button>
         {/if}
       </section>
       {/if}
@@ -630,10 +635,11 @@
     {/each}
     {/if}
       {#if group !== 'host'}<ArchivedExercises />{/if}
-    {:else if home.page === 'roadmaps'}
-      <RoadmapsView onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
-    {:else if home.page === 'skills'}
-      <SkillMap />
+    {:else if home.page === 'map'}
+      <!-- Its own chunk, so the other pages do not wait for the canvas. -->
+      {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>
+      {:then { default: MapView }}<MapView {folder} onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} />
+      {:catch}<p class="empty" role="alert">Could not load the Map. Reload the page to try again.</p>{/await}
     {:else if home.page === 'progress'}
       {#if home.items.length || remote.total}<div class="progwrap" class:nodays={!!activity.data}><ExerciseProgress p={prog} done={counts.done + remote.done} total={home.items.length - counts.missing + remote.total} /></div>
       {:else if home.loaded && !home.error}<p class="empty">No progress yet. It fills in after you check your first exercise.</p>{/if}
@@ -668,6 +674,9 @@
   nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
   nav .quiet { margin-left: auto; font-size: 12px; } nav button:focus-visible { outline-offset: -2px; }
   main { max-width: 900px; margin: 0 auto; padding: 24px; } main.wide { max-width: 1200px; }
+  /* The Map takes the height that is left, so the page does not scroll around it. */
+  .home.onmap { display: flex; flex-direction: column; } .onmap .top { flex: none; }
+  .onmap main { flex: 1 0 auto; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 1248px; }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   h1 { font-size: 20px; margin: 0; } h1:focus, h2:focus { outline: none; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 22px 0 4px; }

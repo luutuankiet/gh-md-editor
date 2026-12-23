@@ -4,6 +4,7 @@
 
 import { home, fleet, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
 import { buildLineage, type Item, type Related } from './lineage';
+import { mergeTopics } from './lineage-rows';
 import type { Lesson } from './lesson';
 import { SKILLS_ROADMAP_ID, type Roadmap, type RoadmapNode } from './roadmap';
 import type { LearnerView } from './roadmap-fill';
@@ -165,7 +166,17 @@ const lineage = $derived(buildLineage({
   topics: [...new Set(home.items.map((i) => i.topicPath))].map((id) => ({ id, nodes: home.topicMeta[id]?.nodes })),
   nodes: Object.values(byId).flatMap((m) => [...m.nodes.values()]),
 }));
-export const lineageOf = (item: Item): Related[] => lineage.of(item);
+const namesByTopic = $derived.by(() => {
+  const names = new Map<string, Set<string>>();
+  for (const e of exercises) {
+    const topic = e.local?.topicPath ?? hostTopic(e.host ?? '', e.topic);
+    if (!names.has(topic)) names.set(topic, new Set());
+    names.get(topic)!.add(e.name);
+  }
+  return names;
+});
+const NONE: ReadonlySet<string> = new Set();
+export const lineageOf = (item: Item): Related[] => mergeTopics(lineage.of(item), (topic) => namesByTopic.get(topic) ?? NONE);
 
 export type Step = { title: string; map: string; host: string; look: Look | null; known: boolean | null; path?: string[]; about?: string };
 export function stepOf(item: Item): Step {

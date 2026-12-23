@@ -6,7 +6,6 @@ import { tick } from 'svelte';
 import { fleet, goPage, home, loadFleet, type HomePage } from './exercises-home.svelte';
 import { roadmapOf } from './leads-to.svelte';
 import type { ItemKind } from './lineage';
-import { openNode, openRoadmap } from './roadmaps.svelte';
 
 export type RevealKind = ItemKind | 'roadmap';
 
@@ -27,20 +26,23 @@ async function keepFocus() {
   if (document.activeElement === document.body) document.querySelector<HTMLElement>('.home main h1')?.focus({ preventScroll: true });
 }
 
+// The Map reads its item from the address. pushState is silent, and a Map already on screen listens for hashchange.
+export function goMap(at: Record<string, string>) {
+  const hash = `#${new URLSearchParams(at)}`;
+  if (hash !== location.hash) history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
+  home.page = 'map';
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
 export async function revealItem(kind: RevealKind, id: string): Promise<void> {
   if (kind === 'skill') {
-    history.pushState(null, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(id)}`);
-    home.page = 'skills';
-    // pushState is silent, and a skill map already on screen listens for this.
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    goMap({ skill: id });
     void keepFocus();
     return;
   }
   if (kind === 'node' || kind === 'roadmap') {
-    await openRoadmap(kind === 'node' ? roadmapOf(id) : id);
-    if (kind === 'node') void openNode(id);
-    places.roadmaps = 0;
-    goPage('roadmaps');
+    places.map = 0;
+    goMap(kind === 'node' ? { roadmap: roadmapOf(id), node: id } : { roadmap: id });
     void keepFocus();
     return;
   }

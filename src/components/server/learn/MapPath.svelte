@@ -1,0 +1,52 @@
+<script lang="ts">
+  // "Where am I" on the Map, on one line from domain to exercise. The item
+  // itself is marked; every other step selects that item and opens nothing. A
+  // step reached through a guess is dashed and says "guess".
+  import type { GraphKind, LearningGraph } from '../../../lib/learning-graph';
+
+  let { graph, id, onselect }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void } = $props();
+
+  const KIND: Record<GraphKind, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet', roadmap: 'Roadmap', milestone: 'Milestone', principle: 'Principle' };
+  const place = $derived(id ? graph.pathUp(id) : null);
+  // `by` says how a step was reached from the one below it, so it stays with its step when reversed.
+  const steps = $derived(place ? [...place.steps].reverse() : []);
+</script>
+
+<nav class="path" aria-label="Where it sits on the map">
+  {#if !steps.length}
+    <span class="dim">Select an item to see where it sits.</span>
+  {:else}
+    <ol>
+      {#each steps as s, i (s.id)}
+        <li class:last={i === steps.length - 1}>
+          {#if i === steps.length - 1}
+            <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}</span></span>
+          {:else}
+            <button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>
+              <span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}
+            </button>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    {#if place?.stop}<span class="dim stop" title={place.stop}>{place.stop}</span>{/if}
+  {/if}
+</nav>
+
+<style>
+  /* One height with or without steps, so the canvas below never moves. */
+  .path { display: flex; align-items: center; flex: none; height: 24px; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
+  ol { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 2px; list-style: none; }
+  li { display: flex; align-items: center; flex: 0 1 auto; min-width: 44px; margin: 0; }
+  li.last { flex-shrink: 0.05; min-width: 0; }   /* the item itself is cut last */
+  li + li::before { content: '›'; color: var(--dim, #a0a0a0); margin-right: 6px; }
+  .dim, em { color: var(--dim, #a0a0a0); }
+  .txt, .stop { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .stop { flex: 0 1000 auto; }   /* the reason gives way before the path does */
+  .cur { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--accent, #58a6ff); font-weight: 600; }
+  .cur .codicon { font-size: 12px; }
+  .to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0 7px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--line, #383838); border-radius: 4px; cursor: pointer; }
+  .to:hover { border-color: var(--accent, #58a6ff); }
+  .to:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
+  .to.guess { border-style: dashed; }
+</style>

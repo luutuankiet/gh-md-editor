@@ -391,7 +391,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'gmd.panel.shrink', label: 'Shrink Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH - 40, 80, window.innerHeight * 0.8); } },
   ]);
   // Listed in the palette and registered for key bindings, while exercises are on.
-  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['roadmaps', 'Roadmaps'], ['skills', 'Skill Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
+  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
   const EXERCISE_COMMANDS: { id: string; label: string; hint?: string; run: () => void }[] = [
     { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
     // The page is set first: the home reads the address when it mounts.
@@ -400,6 +400,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     ...HOST_ENTRIES.map(([part, label]) => ({ id: `gmd.exercises.hostData.${part}`, label, run: () => { hostAsk.part = part; goPage('sync'); openExercisesHome(); } })),
     { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
     { id: 'gmd.exercises.reveal', label: 'Exercises: Reveal current exercise in home', run: () => revealCurrentExercise() },
+    { id: 'gmd.exercises.revealInMap', label: 'Exercises: Reveal current exercise in Map', run: () => revealCurrentExercise('map') },
   ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
@@ -1132,7 +1133,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
   import { toastState, info as toastInfo } from '../lib/toasts.svelte';
-  import { revealItem } from '../lib/reveal-item.svelte';
+  import { goMap, revealItem } from '../lib/reveal-item.svelte';
   import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
   import GitGraphTab from './server/GitGraphTab.svelte';
   import { estimateTokens } from '../lib/token-estimate';
@@ -2391,11 +2392,16 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
     hadHome = has;
   });
-  function revealCurrentExercise() {
+  function revealCurrentExercise(where: 'list' | 'map' = 'list') {
     // Only the active tab counts: the open folder would name an exercise the reader is not looking at.
     const dir = activeTab?.path ? exerciseDirFor(activeTab.path) : null;
     if (!dir) { toastInfo('The active tab is not part of an exercise. Open one of its files first.', { key: 'reveal' }); return; }
+    if (where === 'map') { showOnMap(dir); return; }
     void revealItem('exercise', dir);
+    openExercisesHome();
+  }
+  function showOnMap(exercise: string) {
+    goMap({ item: exercise });
     openExercisesHome();
   }
   function openExercisesHome() {
@@ -3658,6 +3664,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             ready={sessionReady}
             {folder}
             visible={layout.showLeft && sideView === 'exercises'}
+            onShowOnMap={showOnMap}
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}

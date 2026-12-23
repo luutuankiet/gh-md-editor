@@ -21,6 +21,7 @@
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
     "roadmaps.mjs",
+    "map-data.mjs",
     "learner-search.mjs",
     "learner-search-embed.mjs",
     "learner-search-key.mjs",

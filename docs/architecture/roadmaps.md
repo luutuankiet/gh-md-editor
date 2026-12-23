@@ -259,12 +259,13 @@ the rest of the page uses.
 
 ## Who calls the routes
 
-- The Roadmaps page of the exercises home tab (`RoadmapsView.svelte` in
-  `src/components/server/roadmaps/`) shows the roadmap list or one roadmap. Its
-  addresses are `#view=roadmaps` and `#roadmap=<id>&node=<id>`.
+- The [Map](learning-map.md) page of the exercises home tab. Its Roadmaps panel is
+  `RoadmapsView.svelte` in `src/components/server/roadmaps/`; one open roadmap is
+  `MapRoute.svelte` in `src/components/server/learn/`. The addresses are
+  `#view=roadmaps` and `#roadmap=<id>&node=<id>`.
 - The Today page reads `/api/today`. Its first suggestion is "Do this next", drawn by
   `ExercisesHome.svelte` with a matching exercise when there is one and a button that
-  opens the topic on its roadmap. `TodayPanel.svelte`, in the same folder as
+  opens the topic on the Map. `TodayPanel.svelte`, in the same folder as
   `RoadmapsView.svelte`, shows the check-in and the other suggestions: ready topics and
   due reviews. An open roadmap shows only its own "Next on this roadmap".
 - Agents and the brief CLI call the routes too.

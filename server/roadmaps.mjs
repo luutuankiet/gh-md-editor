@@ -720,10 +720,27 @@ export function createRoadmaps(deps) {
     return { store: withSkills(probed.get(key) === 'ok' ? cloud : local()), host: c.host };
   }
 
+  // Opening the Map asks for every roadmap at once, and each answer needs all
+  // exercises. Requests that wait together share one read. A request never joins
+  // a read that is already running: that one may have missed a newer change.
+  let running = null;
+  let queued = null;
+  function readItems() {
+    if (queued) return queued;
+    const read = (running ?? Promise.resolve()).then(() => {
+      queued = null;
+      const mine = snapshotItems();
+      running = mine.then(() => {}, () => {});
+      return mine;
+    });
+    queued = read;
+    return read;
+  }
+
   // This host's exercises as evidence: key, state, tries, last activity, the
   // cleaned lesson card (which keeps `nodes`), and the grader passes.
   async function localEvidence(host) {
-    const items = await snapshotItems().catch(() => []);
+    const items = await readItems().catch(() => []);
     return items.map((i) => ({
       key: `${host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
       finishedDates: i.finishedDates ?? [],

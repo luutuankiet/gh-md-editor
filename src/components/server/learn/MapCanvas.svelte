@@ -1,0 +1,1013 @@
+<!--
+  The Map: the learning graph drawn as a tree you can hold on to.
+
+  Nothing here stores or fetches. Rules the drawing keeps:
+  - Only dragging a node or changing a force moves a node. Folding, lighting,
+    filtering and resizing change what is drawn, never where.
+  - What is lit is written last, level, on a plate, so it can always be read.
+-->
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge, VisibleNode } from '../../../lib/learning-graph';
+  import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
+  import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
+
+  import { PRACTICE_INK, type Practice } from '../../../lib/map-practice';
+  import MapPracticeLegend from './MapPracticeLegend.svelte';
+
+  type Props = {
+    graph: LearningGraph;
+    opened?: Iterable<string>; closed?: Iterable<string>;
+    light?: MapLight; filter?: MapFilter;
+    settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
+    practice?: Map<string, Practice> | null;  // set: skills and topics are filled by practice, the rest is neutral
+    selected?: string | null; hovered?: string | null;
+    onhere?: () => void;        // back to that place, from the pointer at the edge
+    here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
+    onselect?: (id: string | null) => void;
+    ondetails?: (id: string) => void;
+    onmenu?: (id: string | null, x: number, y: number) => void;  // window coordinates
+    onfold?: (id: string, open: boolean) => void;
+    onpins?: (pins: Record<string, Pin>) => void;
+    onhover?: (id: string | null) => void;
+  };
+  let {
+    graph, opened = [], closed = [], light = { kind: 'none' },
+    filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
+    settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
+    onselect, ondetails, onmenu, onfold, onpins, onhover, onhere,
+  }: Props = $props();
+
+  // What is on screen. `a` is how strongly a node is drawn; it fades, its place does not.
+  type Drawn = { t: MapNode; g: GraphNode; x: number; y: number; a: number; to: number; from: number; label: string; lx: number; ly: number };
+  type Box = { x: number; y: number; w: number; h: number };
+  type Tag = { id: string; cx: number; cy: number; hw: number; hh: number; angle: number };
+  type Plate = { d: Drawn; box: Box; text: string; font: string; pull: boolean; number: string };
+  type Theme = Record<'bg' | 'fg' | 'dim' | 'line' | 'accent' | 'warm', string> & { dark: boolean; font: string };
+
+  const FADED = 0.2;
+  const SIZE: Record<string, number> = { root: 5, domain: 11, area: 9, unplaced: 10, skill: 7, topic: 5, exercise: 4.5, principle: 7 };
+  const FONT: Record<string, number> = { domain: 15, area: 13, unplaced: 13, skill: 12, topic: 11.5, exercise: 11.5, principle: 12 };
+  const NAMED_FROM: Record<string, number> = { domain: 0, area: 0, unplaced: 0, skill: 0.36, topic: 0.72, exercise: 0.72, principle: 0.3 };
+  const HUES = {
+    dark: ['#8ab4ff', '#7fd6a4', '#d3a6f5', '#f0b98a', '#7fd3dc', '#e7a0b8'],
+    light: ['#2f62c9', '#1c8050', '#8440b8', '#a4581a', '#137685', '#b03565'],
+  };
+
+  let box: HTMLDivElement;
+  let canvas: HTMLCanvasElement;
+  let cursor = $state('grab');
+  let dark = $state(true);
+  let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
+  let before: typeof cam | null = null; // the view to come back to
+  let width = 0, height = 0, left = 0, top = 0;
+  let framing: string[] | null = null; // the items last framed, until the reader moves the view another way
+  let tree: MapTree | null = null;
+  let laidOut = '';
+  let drawn = new Map<string, Drawn>();
+  let theme: Theme;
+  let tags: Tag[] = [];
+  // The name the pointer came in on, and where. While the pointer is on it, the name is
+  // written there, not at the spot it would get otherwise: it must not dodge a click.
+  let grip: { tag: Tag; px: number; py: number; k: number; x: number; y: number } | null = null;
+  const gripped = () => (grip && grip.k === cam.k && grip.x === cam.x && grip.y === cam.y ? grip : null);
+  let icons: (Box & { id: string })[] = [];
+  let badges: { id: string; open: boolean; box: Box }[] = [];
+  let held: { id: string; x: number; y: number } | null = null;   // the fold mark under the pointer: it must not dodge
+  let localHover: string | null = null;
+  let frame = 0;
+  let glide: { from: typeof cam; to: typeof cam; at: number } | null = null;
+  let move: { at: number } | null = null;     // nodes easing to their resting place
+  let fadeAt = 0;
+  let settling: MapSimulation | null = null;
+  let press: { id: string | null; pointer: number; x: number; y: number; camX: number; camY: number; dx: number; dy: number; moved: boolean; pins: Record<string, Pin>; sim: MapSimulation | null } | null = null;
+  const cameFrom = new Map<string, string>(); // parent: the child the reader last came up from
+  let calm = false;
+
+  const set = $derived({ ...DEFAULT_SETTINGS, ...settings });
+
+  // ---------- what to draw
+
+  const folded = $derived(graph.foldTo('topic', opened, {
+    closedIds: closed, matches: light.kind === 'matches' ? light.ids : [], principles: set.showPrinciples,
+  }));
+  const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
+
+  const guessedMain = $derived(new Set(graph.edges.filter((e) => e.main && e.by === 'suggested').map((e) => e.from)));
+  const shown = $derived(filtered(folded, light));
+  // Everything the filters would let through with every branch open. Reads no light, so the lit items can be chosen from it.
+  const reachable = $derived(filtered(graph.foldTo('exercise', [], { principles: set.showPrinciples }), { kind: 'none' }));
+  export const canShow = (id: string) => reachable.has(graph.resolve(id) ?? id);
+  function filtered(folded: FoldedGraph, light: MapLight) {
+    const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
+    const byId = new Map(folded.nodes.map((v) => [v.node.id, v]));
+    const keep = new Set<string>();
+    const withAbove = (id: string | null | undefined) => {
+      for (let at = id; at && byId.has(at) && !keep.has(at); at = byId.get(at)!.under) keep.add(at);
+    };
+    const wanted = (v: VisibleNode) => {
+      if (set.onlyMatches && light.kind === 'matches' && !v.match && !v.matchesInside && v.node.id !== standsFor(here)) return false;
+      if (filter.status === 'all') return true;
+      const done = filter.status === 'done';
+      if (v.node.kind === 'exercise') return (v.node.state === 'done') === done;
+      if (done) return v.node.kind === 'topic' && v.inside.done > 0;
+      return v.inside.exercises === 0 || v.inside.done < v.inside.exercises;
+    };
+    for (const v of folded.nodes) if (wanted(v)) withAbove(v.node.id);
+    const only = standsFor(filter.only);
+    const branch = new Set<string>(), above = new Set<string>();
+    if (only) for (let at: string | null | undefined = only; at; at = byId.get(at)?.under) above.add(at);
+    const hidden = new Set(filter.hiddenIds), cut = new Set<string>();
+    const out = new Map<string, VisibleNode>();
+    for (const v of folded.nodes) {            // parents come first
+      const id = v.node.id, up = v.under;
+      if (id === only || (up && branch.has(up))) branch.add(id);
+      const guess = !set.showGuesses && (v.node.suggested || guessedMain.has(id));
+      if (hidden.has(id) || guess || (up && cut.has(up))) { cut.add(id); continue; }
+      if (!keep.has(id) || filter.hiddenKinds.includes(v.node.kind)) continue;
+      if (only && !branch.has(id) && !above.has(id)) continue;
+      out.set(id, v);
+    }
+    return out;
+  }
+  const extra = $derived(folded.edges.filter((e) => !e.main && shown.has(e.from) && shown.has(e.to)));
+
+  // Which nodes and lines are lit, and the number a route puts on its steps.
+  const lit = $derived.by(() => {
+    const nodes = new Set<string>(), links = new Set<string>(), names = new Set<string>();
+    const numbers = new Map<string, number[]>();
+    const add = (id: string) => { const at = standsFor(id); if (at) nodes.add(at); return at; };
+    const addPath = (id: string | null) => {
+      for (const s of id ? graph.pathUp(id).steps : []) { nodes.add(s.id); links.add(s.id); }
+    };
+    if (light.kind === 'lineage') {
+      const line = graph.lineage(light.id);
+      line.all.forEach(add);
+      for (const e of folded.edges) if (e.edges.some((x) => line.edges.has(x))) links.add(e.main ? e.from : e.id);
+      for (const id of [light.id, ...line.above]) { const at = standsFor(id); if (at) names.add(at); }
+    } else if (light.kind === 'route') {
+      for (const step of graph.route(light.roadmap)?.steps ?? []) {
+        const at = add(step.id);
+        addPath(at);
+        if (at) { names.add(at); numbers.set(at, [...(numbers.get(at) ?? []), step.number]); }
+      }
+    } else if (light.kind === 'matches') {
+      light.ids.forEach(add);
+      const at = standsFor(light.current);
+      if (at) { names.add(at); addPath(at); }
+    }
+    return { on: light.kind !== 'none', nodes, links, names, numbers };
+  });
+  const marked = $derived({ selected: standsFor(selected), here: standsFor(here), hovered: standsFor(hovered) });
+  const spoken = $derived.by(() => {
+    const at = selected && graph.node(selected);
+    if (!at) return '';
+    const v = shown.get(at.id);
+    return `${at.title}, ${at.kind}${v?.folded ? `, ${v.folded} folded inside` : ''}`;
+  });
+
+  // ---------- where it sits
+
+  $effect(() => {
+    const key = JSON.stringify([pins, set.hold, set.center, set.repel, set.link, set.linkDistance]);
+    const g = graph;
+    untrack(() => layOut(g, key));
+  });
+  $effect(() => {
+    void [shown, lit];
+    untrack(() => { aimFades(); redraw(); });
+  });
+  $effect(() => {
+    const on = set.showPrinciples;
+    untrack(() => { if (withPrinciples !== null && withPrinciples !== on && width) framePrinciples(on); withPrinciples = on; });
+  });
+  $effect(() => {
+    void [marked, set, extra];
+    redraw();
+  });
+
+  let builtFor: LearningGraph | null = null;
+  function layOut(g: LearningGraph, key: string) {
+    if (builtFor === g && key === laidOut) return;   // our own drop coming back
+    const first = !tree;
+    if (builtFor !== g) {
+      tree = buildMapTree(g);
+      builtFor = g;
+      const old = drawn;
+      drawn = new Map(tree.nodes.map((t) => {
+        const was = old.get(t.id), node = g.node(t.id)!;
+        return [t.id, { t, g: node, x: was?.x ?? NaN, y: was?.y ?? NaN, a: was?.a ?? 0, from: 0, to: 0, label: node.title, lx: 0, ly: 0 }];
+      }));
+      aimFades();
+    }
+    laidOut = key;
+    applyPins(tree!, $state.snapshot(pins) as Record<string, Pin>);
+    settling = new MapSimulation(tree!, set);
+    move = null;
+    if (first && settling.settle(30)) rest();
+    redraw();
+  }
+
+  function rest() {
+    const places = new Map(settling!.bodies.map((b) => [b.node.id, b]));
+    settling = null;
+    let far = false;
+    const blank = [...drawn.values()].every((d) => Number.isNaN(d.x));
+    for (const d of drawn.values()) {
+      const to = places.get(d.t.id) ?? { x: d.t.hx, y: d.t.hy };
+      if (Number.isNaN(d.x)) { d.x = to.x; d.y = to.y; }
+      d.lx = d.x; d.ly = d.y;
+      if (Math.hypot(to.x - d.x, to.y - d.y) > 0.01) far = true;
+      goal.set(d.t.id, to);
+    }
+    move = far ? { at: performance.now() } : null;
+    if (move && calm) { move.at = -Infinity; }
+    if (blank && width) openView();
+  }
+  const goal = new Map<string, { x: number; y: number }>();
+
+  function aimFades() {
+    for (const [id, d] of drawn) {
+      d.from = d.a;
+      d.to = !shown.has(id) ? 0 : !lit.on || lit.nodes.has(id) ? 1 : FADED;
+    }
+    fadeAt = calm ? -Infinity : performance.now();
+  }
+
+  // ---------- frames
+
+  function redraw() { if (canvas && !frame) frame = requestAnimationFrame(step); }
+  const ease = (t: number) => 1 - (1 - t) ** 3;
+
+  function step(now: number) {
+    frame = 0;
+    if (!width) return;
+    let again = false;
+    if (press?.sim) {
+      press.sim.tickWarm();
+      for (const b of press.sim.bodies) { const d = drawn.get(b.node.id)!; d.x = b.x; d.y = b.y; }
+      again = true;
+    } else if (settling) {
+      if (settling.settle(8)) rest();
+      again = true;
+    } else if (move) {
+      const t = Math.min(1, (now - move.at) / 260), e = ease(Math.max(0, t));
+      for (const [id, d] of drawn) {
+        const to = goal.get(id)!;
+        d.x = t >= 1 ? to.x : d.lx + (to.x - d.lx) * e;
+        d.y = t >= 1 ? to.y : d.ly + (to.y - d.ly) * e;
+      }
+      if (t < 1) again = true; else move = null;
+    }
+    if (glide) {
+      const t = Math.max(0, Math.min(1, (now - glide.at) / 380)), e = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      const k = glide.from.k * (glide.to.k / glide.from.k) ** e;
+      // Move the middle of the view in a straight line while the scale changes.
+      const mid = (c: typeof cam) => [(width / 2 - c.x) / c.k, (height / 2 - c.y) / c.k];
+      const [ax, ay] = mid(glide.from), [bx, by] = mid(glide.to);
+      cam = { k, x: width / 2 - (ax + (bx - ax) * e) * k, y: height / 2 - (ay + (by - ay) * e) * k };
+      if (t < 1) again = true; else { cam = glide.to; glide = null; }
+    }
+    const f = Math.max(0, Math.min(1, (now - fadeAt) / 170));
+    for (const d of drawn.values()) d.a = d.from + (d.to - d.from) * f;
+    if (f < 1) again = true;
+    draw();
+    if (again) redraw();
+  }
+
+  $effect(() => { void practice; redraw(); });
+
+  // ---------- drawing
+
+  const hueOf = (d: Drawn) => (d.t.hue < 0 ? theme.dim : HUES[theme.dark ? 'dark' : 'light'][d.t.hue % 6]);
+  const sizeOf = (d: Drawn) => SIZE[d.t.kind] * set.nodeSize * Math.min(1.7, Math.max(0.62, cam.k ** 0.6));
+  const sx = (x: number) => x * cam.k + cam.x;
+  const sy = (y: number) => y * cam.k + cam.y;
+
+  function shape(c: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number) {
+    c.beginPath();
+    if (kind === 'domain' || kind === 'unplaced') c.roundRect(x - r, y - r, r * 2, r * 2, r * 0.35);
+    else if (kind === 'topic' || kind === 'root') c.arc(x, y, r, 0, 7);
+    else if (kind === 'principle') {
+      for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, q = i % 2 ? r * 0.5 : r * 1.15; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+      c.closePath();
+    } else {
+      const sides = kind === 'area' ? 6 : kind === 'skill' ? 4 : 3, q = kind === 'exercise' ? r * 1.2 : r * 1.1;
+      for (let i = 0; i < sides; i++) { const a = (i * 2 * Math.PI) / sides - Math.PI / 2; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+      c.closePath();
+    }
+  }
+
+  // Leaves along the parent's direction and arrives along the child's, so a branch fans out without crossing.
+  function line(c: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number }) {
+    const ra = Math.hypot(a.x, a.y), rb = Math.hypot(b.x, b.y), mid = (ra + rb) / 2;
+    const bend = Math.min(1, set.hold / 0.6) * (ra > 1 && rb > ra ? Math.min(1, (rb - ra) / 60) : 0);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const px = bend ? mx + ((a.x * mid) / ra - mx) * bend : mx, py = bend ? my + ((a.y * mid) / ra - my) * bend : my;
+    const qx = bend ? mx + ((b.x * mid) / rb - mx) * bend : mx, qy = bend ? my + ((b.y * mid) / rb - my) * bend : my;
+    c.beginPath();
+    c.moveTo(sx(a.x), sy(a.y));
+    c.bezierCurveTo(sx(px), sy(py), sx(qx), sy(qy), sx(b.x), sy(b.y));
+  }
+
+  const widths = new Map<string, number>();
+  function textWidth(c: CanvasRenderingContext2D, text: string, font: string) {
+    const key = font + text;
+    let w = widths.get(key);
+    if (w === undefined) { c.font = font; w = c.measureText(text).width; if (widths.size > 4000) widths.clear(); widths.set(key, w); }
+    return w;
+  }
+  const short = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text);
+  const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  // Two turned labels overlap unless some side of one of them separates them.
+  function tagsHit(a: Tag, b: Tag) {
+    const dx = b.cx - a.cx, dy = b.cy - a.cy;
+    if (Math.hypot(dx, dy) > Math.hypot(a.hw, a.hh) + Math.hypot(b.hw, b.hh)) return false;
+    for (const angle of [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2]) {
+      const ux = Math.cos(angle), uy = Math.sin(angle);
+      const reach = (t: Tag) => t.hw * Math.abs(Math.cos(t.angle) * ux + Math.sin(t.angle) * uy) + t.hh * Math.abs(-Math.sin(t.angle) * ux + Math.cos(t.angle) * uy);
+      if (Math.abs(dx * ux + dy * uy) >= reach(a) + reach(b)) return false;
+    }
+    return true;
+  }
+
+  function draw() {
+    pointHome();
+    const c = canvas.getContext('2d')!;
+    const ratio = window.devicePixelRatio || 1;
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c.globalAlpha = 1;
+    c.fillStyle = theme.bg;
+    c.fillRect(0, 0, width, height);
+    if (!tree || settling && [...drawn.values()].some((d) => Number.isNaN(d.x))) return;
+    const hot = light.kind === 'route' ? theme.accent : theme.warm;
+    const seen = [...drawn.values()].filter((d) => d.a > 0.01);
+    const thick = set.linkThickness * Math.min(1.5, Math.max(0.7, cam.k ** 0.5));
+    const pointed = localHover ?? marked.hovered;
+
+    // Lines of the tree; lit ones on top.
+    const drawnAbove = (t: MapNode) => { let up = t.parent!; while (up.level && !shown.has(up.id) && drawn.get(up.id)!.a < 0.01) up = up.parent!; return up; };
+    for (const pass of [false, true]) {
+      for (const d of seen) {
+        if (d.t.kind === 'principle' || lit.links.has(d.t.id) !== pass) continue;
+        const up = drawnAbove(d.t), from = up.level ? drawn.get(up.id)! : { x: 0, y: 0, a: 1 };
+        c.globalAlpha = Math.min(d.a, from.a) * (pass ? 1 : 0.85);
+        c.strokeStyle = pass ? hot : theme.line;
+        c.lineWidth = (pass ? 2.6 : Math.max(1, 2.6 - d.t.level * 0.35)) * thick;
+        c.setLineDash(d.t.guessed ? [5, 4] : []);
+        line(c, from, d);
+        c.stroke();
+      }
+    }
+    // Other links cross the whole picture, so they show only for what is lit or pointed at.
+    for (const e of extra) {
+      const isLit = lit.links.has(e.id);
+      if (!isLit && e.from !== pointed && e.to !== pointed) continue;
+      const a = drawn.get(e.from)!, b = drawn.get(e.to)!;
+      cross(c, e, a, b, isLit ? hot : theme.dim, isLit ? 0.8 : 0.55, thick);
+    }
+    c.setLineDash([]);
+
+    // Icons.
+    c.globalAlpha = 1;
+    c.fillStyle = theme.dim;
+    shape(c, 'root', sx(0), sy(0), SIZE.root);
+    c.fill();
+    badges = [];
+    icons = [];
+    const blocked: Box[] = held ? [{ x: held.x - 16, y: held.y - 8, w: 32, h: 16 }] : [];
+    for (const d of seen) {
+      const id = d.t.id, r = sizeOf(d), x = sx(d.x), y = sy(d.y), v = shown.get(id);
+      if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
+      if (v) icons.push({ id, x: x - r, y: y - r, w: r * 2, h: r * 2 });
+      const glow = lit.on && lit.nodes.has(id);
+      const onPath = glow && (lit.names.has(id) || lit.links.has(id));
+      const ink = onPath ? hot : practice ? theme.dim : hueOf(d);
+      const step = onPath ? 0 : practice?.get(id)?.step ?? 0;
+      const hollow = d.g.suggested || d.t.kind === 'unplaced' || (d.t.kind === 'exercise' && d.g.state !== 'done');
+      c.globalAlpha = 1;
+      shape(c, d.t.kind, x, y, r);
+      c.fillStyle = theme.bg;
+      c.fill();
+      // Practice stays readable next to a lit path. A search still dims what does not match.
+      c.globalAlpha = step && v && light.kind !== 'matches' ? 1 : d.a;
+      c.lineWidth = 1.6;
+      c.strokeStyle = c.fillStyle = ink;
+      c.setLineDash(d.g.suggested || d.t.kind === 'unplaced' ? [3, 2.5] : []);
+      if (step) { c.fillStyle = PRACTICE_INK[theme.dark ? 'dark' : 'light'][step - 1]; c.fill(); }
+      else if (!hollow) { if (practice && !onPath) c.fillStyle = theme.line; c.fill(); }
+      else if (d.g.state === 'attempted') { c.globalAlpha = d.a * 0.4; c.fill(); c.globalAlpha = d.a; }
+      c.stroke();
+      c.setLineDash([]);
+      const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
+      if (id === pointed && v) ring(4, theme.dim, 1.5);
+      if (id === marked.selected && v) ring(4.5, theme.fg, 2);
+      if (id === marked.here && v) { ring(8.5, theme.warm, 2); }
+      if (light.kind === 'matches' && id === standsFor(light.current) && v) ring(4.5, theme.warm, 2.5);
+      if (glow && v) blocked.push({ x: x - r - 1, y: y - r - 1, w: r * 2 + 2, h: r * 2 + 2 });
+    }
+
+    tags = [];
+    writeLabels(c, seen, pointed, hot, blocked);
+    c.globalAlpha = 1;
+  }
+
+  function cross(c: CanvasRenderingContext2D, e: VisibleEdge, a: Drawn, b: Drawn, color: string, alpha: number, thick: number) {
+    const ax = sx(a.x), ay = sy(a.y), bx = sx(b.x), by = sy(b.y);
+    // Bowed towards the middle of the tree, away from the names on the rings.
+    const qx = (ax + bx) / 2 * 0.7 + sx(0) * 0.3, qy = (ay + by) / 2 * 0.7 + sy(0) * 0.3;
+    const length = Math.hypot(bx - qx, by - qy) || 1, ux = (bx - qx) / length, uy = (by - qy) / length, r = sizeOf(b) + 4;
+    const tx = bx - ux * r, ty = by - uy * r;
+    c.globalAlpha = alpha;
+    c.strokeStyle = c.fillStyle = color;
+    c.lineWidth = 1.3 * thick;
+    c.setLineDash(e.by === 'suggested' ? [5, 4] : []);
+    c.beginPath(); c.moveTo(ax, ay); c.quadraticCurveTo(qx, qy, tx, ty); c.stroke();
+    c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx - ux * 8 - uy * 3.5, ty - uy * 8 + ux * 3.5); c.lineTo(tx - ux * 8 + uy * 3.5, ty - uy * 8 - ux * 3.5); c.fill();
+  }
+
+  // A name written outward stops before the next ring's icons when its branch is open.
+  function fitName(c: CanvasRenderingContext2D, d: Drawn, font: string, r: number) {
+    const text = short(d.g.title, d.t.level > 3 ? 30 : 34);
+    if (d.t.level <= 2 || set.hold < 0.6) return text;
+    const kids = d.t.children.flatMap((k) => (shown.has(k.id) && drawn.get(k.id)) || []);
+    if (!kids.length) return text;
+    const own = Math.hypot(d.x, d.y), next = Math.min(...kids.map((k) => Math.hypot(k.x, k.y)));
+    const room = (next - own) * cam.k - r - 20 - (badgeOf(c, d)?.w ?? 0);
+    let most = text.length;
+    while (most > 5 && textWidth(c, short(d.g.title, most), font) > room) most--;
+    return short(d.g.title, most);
+  }
+
+  // Every step's number first, in columns along its branch where steps are dense; then the names that still have room.
+  function writeSteps(c: CanvasRenderingContext2D, steps: Drawn[], pointed: string | null, plates: Plate[], taken: Box[], blocked: Box[]) {
+    const inside = (b: Box) => b.x >= 2 && b.y >= 2 && b.x + b.w <= width - 2 && b.y + b.h <= height - 2;
+    const clear = (b: Box) => inside(b) && !taken.some((t) => hits(t, b)) && !blocked.some((t) => hits(t, b));
+    const first = (d: Drawn) => lit.numbers.get(d.t.id)![0];
+    const badged: { d: Drawn; badge: Box }[] = [];
+    for (const d of steps.sort((a, b) => first(a) - first(b))) {
+      const all = lit.numbers.get(d.t.id)!, number = all.length > 3 ? `${all[0]}+` : all.join(', ');
+      const w = textWidth(c, number, `700 11px ${theme.font}`) + 15, h = 18;
+      const ux = Math.cos(d.t.angle), uy = Math.sin(d.t.angle), start = sizeOf(d) + 3 + (Math.abs(ux) * w + Math.abs(uy) * h) / 2;
+      const spots = [1, -1].flatMap((way) => [0, 1, 2, 3, 4, 5].map((n) => {
+        const far = way * (start + n * 24);
+        return { x: sx(d.x) + ux * far - w / 2, y: sy(d.y) + uy * far - h / 2, w, h, pull: n > 0 };
+      }));
+      const { pull, ...badge } = spots.find(clear) ?? spots.find(inside) ?? spots[0];
+      taken.push(badge);
+      badged.push({ d, badge });
+      plates.push({ d, box: badge, text: '', font: '', pull, number });
+    }
+    const nameOf = (d: Drawn, badge: Box, most: number, weight: number) => {
+      const size = FONT[d.t.kind], font = `${weight} ${size}px ${theme.font}`, text = short(d.g.title, most);
+      const w = textWidth(c, text, font) + 10, y = badge.y, h = badge.h;
+      const right = { x: badge.x + badge.w, y, w, h }, leftward = { x: badge.x - w, y, w, h };
+      return { text, font, boxes: Math.cos(d.t.angle) >= 0 ? [right, leftward] : [leftward, right] };
+    };
+    // The pointed and the selected step always have their full name, over whatever is there.
+    const wanted = badged.filter(({ d }) => d.t.id === pointed || d.t.id === marked.selected);
+    for (const { d, badge } of wanted) {
+      const { text, font, boxes } = nameOf(d, badge, 90, 600);
+      const box = boxes.find(clear) ?? boxes.find(inside) ?? { ...boxes[0], x: Math.max(2, Math.min(width - boxes[0].w - 2, boxes[0].x)) };
+      taken.push(box);
+      plates.unshift({ d, box, text, font, pull: false, number: '' });
+    }
+    for (const { d, badge } of badged) {
+      if (wanted.some((w) => w.d === d)) continue;
+      const { text, font, boxes } = nameOf(d, badge, 44, 400);
+      if (!clear(boxes[0])) continue;
+      taken.push(boxes[0]);
+      plates.push({ d, box: boxes[0], text, font, pull: false, number: '' });
+    }
+  }
+
+  // A level name in the place of the one the pointer is on, moved only as far as keeps it under the pointer.
+  function underPointer({ tag, px, py }: NonNullable<typeof grip>, w: number, h: number): Box {
+    const inset = tag.angle ? 5 : 0;
+    const keep = (middle: number, pointer: number, size: number, most: number) =>
+      Math.max(2, Math.min(most - size - 2, Math.max(pointer - size + inset, Math.min(pointer - inset, middle - size / 2))));
+    return { x: keep(tag.cx, px, w, width), y: keep(tag.cy, py, h, height), w, h };
+  }
+
+  function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
+    const family = theme.font;
+    c.textBaseline = 'middle';
+    const current = light.kind === 'matches' ? standsFor(light.current) : null;
+    // A step of a lit route carries only its number, unless its name fits: the panel beside the Map lists the names.
+    const onRoute = light.kind === 'route';
+    const isStep = (id: string) => onRoute && lit.numbers.has(id) && id !== marked.here && drawn.get(id)!.t.level > 3;
+    const above = onRoute ? [...lit.nodes].filter((id) => (drawn.get(id)?.t.level ?? 9) <= 3) : [];
+    const must = new Set([marked.selected, current, pointed, marked.here, ...lit.names, ...above].filter((id): id is string => !!id && shown.has(id) && !isStep(id)));
+    const grabbed = gripped();
+    const rank = (d: Drawn) => (d.t.id === grabbed?.tag.id ? -1 : d.t.id === marked.selected ? 0 : d.t.id === current ? 1 : d.t.id === pointed ? 2 : d.t.id === marked.here ? 3 : must.has(d.t.id) ? 4 : 5) * 10 + d.t.level;
+    const isLevel = (d: Drawn) => must.has(d.t.id) || (lit.on && lit.nodes.has(d.t.id) && !isStep(d.t.id));
+    const onScreen = (d: Drawn) => { const x = sx(d.x), y = sy(d.y); return x > -20 && y > -20 && x < width + 20 && y < height + 20; };
+
+    // Place the level labels first: they get the room, the rest give way.
+    const plates: Plate[] = [];
+    const taken: Box[] = [];
+    for (const d of seen.filter((s) => shown.has(s.t.id) && isLevel(s) && onScreen(s)).sort((a, b) => rank(a) - rank(b))) {
+      const id = d.t.id, need = must.has(id), size = FONT[d.t.kind];
+      const font = `${need ? 600 : 400} ${size}px ${family}`;
+      const v = shown.get(id)!;
+      const steps = lit.numbers.get(id) ?? [];
+      const number = steps.length > 3 ? `${steps[0]}+` : steps.join(', ');
+      const inside = v.matchesInside ? ` (${v.matchesInside} inside)` : '';
+      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + inside;
+      const w = textWidth(c, text, font) + 10 + (number ? textWidth(c, number, `700 11px ${family}`) + 14 : 0), h = size + 8;
+      const x = sx(d.x), y = sy(d.y), gap = sizeOf(d) + (id === marked.here ? 13 : 8);
+      const right = { x: x + gap, y: y - h / 2, w, h }, leftward = { x: x - gap - w, y: y - h / 2, w, h };
+      const under = { x: x - w / 2, y: y + gap, w, h }, over = { x: x - w / 2, y: y - gap - h, w, h };
+      const outward = x >= sx(0) ? [right, leftward] : [leftward, right];
+      const options = d.t.level <= 2 ? [under, over, ...outward] : Math.abs(Math.cos(d.t.angle)) < 0.25 ? [Math.sin(d.t.angle) > 0 ? under : over, ...outward] : [...outward, under, over];
+      const fits = (b: Box, edge: boolean) => (!edge || (b.x >= 2 && b.y >= 2 && b.x + b.w <= width - 2 && b.y + b.h <= height - 2)) && !taken.some((t) => hits(t, b));
+      const free = (b: Box) => !blocked.some((t) => hits(t, b));
+      let spot = grabbed?.tag.id === id ? underPointer(grabbed, w, h) : options.find((b) => fits(b, true) && free(b));
+      let pull = false;
+      if (!spot && need) {
+        for (let n = 1; n <= 9 && !spot; n++) {
+          for (const b of outward) for (const way of [1, -1]) {
+            const moved = { ...b, x: b.x + Math.sign(b.x - x) * 12, y: b.y + way * n * (h + 1) };
+            if (!spot && fits(moved, true) && (n > 5 || free(moved))) { spot = moved; pull = true; }
+          }
+        }
+        spot ??= options.find((b) => fits(b, false)) ?? (rank(d) < 40 ? options[0] : undefined);
+      }
+      if (!spot) continue;
+      taken.push(spot);
+      plates.push({ d, box: spot, text, font, pull, number });
+    }
+    if (onRoute) writeSteps(c, seen.filter((d) => shown.has(d.t.id) && isStep(d.t.id) && onScreen(d)), pointed, plates, taken, blocked);
+
+    // Everything else: along its branch, or below when it is a big or a loose one.
+    const moving = !!(press?.moved || settling || move || glide);   // outlining 200 names is most of a frame's cost
+    const placed: Tag[] = taken.map((b) => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 }));
+    const plated = new Set(plates.map((p) => p.d.t.id));
+    for (const d of seen.slice().sort((a, b) => a.t.level - b.t.level)) {
+      const id = d.t.id;
+      if (plated.has(id) || !onScreen(d) || cam.k < NAMED_FROM[d.t.kind] * set.labelZoom || (d.t.level <= 2 && cam.k < 0.2)) continue;
+      const size = FONT[d.t.kind], font = `${d.t.level === 1 ? 600 : 400} ${size}px ${family}`;
+      const r = sizeOf(d), text = fitName(c, d, font, r), w = textWidth(c, text, font);
+      const x = sx(d.x), y = sy(d.y);
+      const below = d.t.level <= 2 || set.hold < 0.6;
+      const badge = badgeOf(c, d);
+      let tag: Tag, flip = false;
+      if (d.t.kind === 'principle') tag = { id, cx: x - r - 6 - w / 2, cy: y, hw: w / 2, hh: size / 2 + 1, angle: 0 };
+      else if (below) tag = { id, cx: x, cy: y + r + 5 + size / 2, hw: w / 2, hh: size / 2 + 1, angle: 0 };
+      else {
+        flip = Math.cos(d.t.angle) < 0;
+        const far = r + 6 + (badge ? badge.w + 3 : 0) + w / 2;
+        tag = { id, cx: x + Math.cos(d.t.angle) * far, cy: y + Math.sin(d.t.angle) * far, hw: w / 2, hh: size / 2 + 1, angle: d.t.angle + (flip ? Math.PI : 0) };
+      }
+      if (placed.some((p) => tagsHit(p, tag))) continue;
+      placed.push(tag);
+      if (shown.has(id)) tags.push(tag);
+      c.save();
+      c.translate(tag.cx, tag.cy);
+      c.rotate(tag.angle);
+      c.font = font;
+      c.textAlign = 'center';
+      c.lineJoin = 'round';
+      c.lineWidth = 4;
+      c.strokeStyle = theme.bg;
+      c.globalAlpha = Math.min(1, d.a * 1.4);
+      if (!moving) c.strokeText(text, 0, 0);
+      c.globalAlpha = d.a < 0.99 ? d.a * 1.7 > 1 ? 1 : d.a * 1.7 : 1;
+      c.fillStyle = d.t.level > 3 ? theme.dim : theme.fg;
+      c.fillText(text, 0, 0);
+      c.restore();
+    }
+
+    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, taken);
+
+    for (const p of plates.reverse()) {
+      const { box: b, d } = p, x = sx(d.x), y = sy(d.y);
+      c.globalAlpha = 1;
+      if (p.pull) {
+        c.strokeStyle = theme.dim; c.lineWidth = 1;
+        c.beginPath(); c.moveTo(x, y); c.lineTo(b.x > x ? b.x : b.x + b.w, b.y + b.h / 2); c.stroke();
+        c.fillStyle = hot; shape(c, d.t.kind, x, y, sizeOf(d)); c.fill();
+      }
+      c.fillStyle = theme.bg;
+      c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 4); c.fill();
+      if (d.t.id === marked.selected || d.t.id === pointed) { c.strokeStyle = theme.line; c.lineWidth = 1; c.stroke(); }
+      c.textAlign = 'left';
+      let at = b.x + 5;
+      if (p.number) {
+        c.font = `700 11px ${theme.font}`;
+        const w = textWidth(c, p.number, c.font) + 9;
+        c.fillStyle = hot;
+        c.beginPath(); c.roundRect(at - 2, b.y + 2, w, b.h - 4, 7); c.fill();
+        c.fillStyle = theme.bg;
+        c.fillText(p.number, at + 2.5, b.y + b.h / 2 + 0.5);
+        at += w + 3;
+      }
+      c.font = p.font;
+      c.fillStyle = theme.fg;
+      c.fillText(p.text, at, b.y + b.h / 2 + 0.5);
+      tags.push({ id: d.t.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
+    }
+  }
+
+  // The reader's own place, when it is outside the view: where on the edge to point at it.
+  let away = $state<{ x: number; y: number; angle: number } | null>(null);
+  function pointHome() {
+    const d = marked.here ? drawn.get(marked.here) : null;
+    const x = d ? sx(d.x) : 0, y = d ? sy(d.y) : 0;
+    if (!d || !width || (x >= 0 && y >= 0 && x <= width && y <= height)) { if (away) away = null; return; }
+    const at = { x: Math.max(70, Math.min(width - 70, x)), y: Math.max(20, Math.min(height - 20, y)), angle: Math.atan2(y - height / 2, x - width / 2) };
+    if (away?.x !== at.x || away.y !== at.y || away.angle !== at.angle) away = at;
+  }
+
+  // The fold mark: "+3" opens, "−" closes. Counts of topics wait for zoom, so the overview stays quiet.
+  function badgeOf(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null = null) {
+    const v = shown.get(d.t.id);
+    if (!v?.canOpen) return null;
+    const active = d.t.id === pointed || d.t.id === marked.selected;
+    const faded = lit.on && !lit.nodes.has(d.t.id);
+    if (!active && (!v.folded || cam.k < 0.55 || faded)) return null;
+    const text = v.folded ? `+${v.folded}` : '−';
+    return { text, w: Math.max(15, textWidth(c, text, `600 10px ${theme.font}`) + 8), open: !v.folded };
+  }
+  function drawBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[]) {
+    const mark = badgeOf(c, d, pointed);
+    if (!mark) return;
+    const x = sx(d.x), y = sy(d.y), r = sizeOf(d) + (d.t.id === marked.here ? 6 : 0), out = r + 5 + mark.w / 2;
+    const spots = [[Math.cos(d.t.angle), Math.sin(d.t.angle)], [0.75, -0.75], [-0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]];
+    if (d.t.level <= 2 || set.hold < 0.6) spots.shift();
+    const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
+    const onIcon = (s: Box) => icons.some((i) => i.id !== d.t.id && hits(i, s));
+    const b = held?.id === d.t.id ? { x: held.x - mark.w / 2, y: held.y - 7, w: mark.w, h: 14 } : boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s)) && !onIcon(s)) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
+    if (!b) return;
+    c.globalAlpha = Math.max(d.a, 0.35);
+    c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7);
+    c.fillStyle = theme.bg; c.fill();
+    c.strokeStyle = hueOf(d); c.lineWidth = 1; c.stroke();
+    c.fillStyle = theme.fg; c.font = `600 10px ${theme.font}`; c.textAlign = 'center';
+    c.fillText(mark.text, b.x + b.w / 2, b.y + 7.5);
+    badges.push({ id: d.t.id, open: mark.open, box: b });
+  }
+
+  // ---------- pointer
+
+  const at = (e: MouseEvent) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const badgeAt = (p: { x: number; y: number }) => (icons.some((i) => p.x > i.x && p.x < i.x + i.w && p.y > i.y && p.y < i.y + i.h) ? undefined : badges.slice().reverse().find(({ box: b }) => p.x >= b.x - 3 && p.x <= b.x + b.w + 3 && p.y >= b.y - 3 && p.y <= b.y + b.h + 3));
+  function nodeAt(p: { x: number; y: number }): string | null {
+    let best: string | null = null, near = Infinity;
+    for (const id of shown.keys()) {
+      const d = drawn.get(id)!, far = Math.hypot(sx(d.x) - p.x, sy(d.y) - p.y);
+      if (far < Math.max(sizeOf(d) + 4, 9) && far < near) { best = id; near = far; }
+    }
+    if (best) { grip = null; return best; }
+    const over = (t: Tag) => {
+      const dx = p.x - t.cx, dy = p.y - t.cy, cos = Math.cos(t.angle), sin = Math.sin(t.angle);
+      return Math.abs(dx * cos + dy * sin) <= t.hw && Math.abs(dy * cos - dx * sin) <= t.hh;
+    };
+    const kept = gripped();
+    if (kept && shown.has(kept.tag.id) && over(kept.tag)) return kept.tag.id;
+    const tag = tags.slice().reverse().find(over);
+    grip = tag ? { tag, px: p.x, py: p.y, ...cam } : null;
+    return tag?.id ?? null;
+  }
+  function hover(id: string | null) {
+    if (id === localHover) return;
+    localHover = id;
+    onhover?.(id);
+    redraw();
+  }
+
+  function down(e: PointerEvent) {
+    if (e.button > 1 || (e.button === 0 && e.ctrlKey)) return;
+    const p = at(e);
+    if (e.button === 0 && badgeAt(p)) return;
+    if (e.button === 1) e.preventDefault();
+    const id = e.button === 0 ? nodeAt(p) : null, d = id ? drawn.get(id)! : null;
+    glide = null;
+    held = null;
+    press = { id, pointer: e.pointerId, ...p, camX: cam.x, camY: cam.y, dx: d ? sx(d.x) - p.x : 0, dy: d ? sy(d.y) - p.y : 0, moved: false, pins: $state.snapshot(pins) as Record<string, Pin>, sim: null };
+    canvas.setPointerCapture(e.pointerId);
+  }
+  function drag(e: PointerEvent) {
+    const p = at(e);
+    if (!press) {
+      const mark = badgeAt(p), id = mark?.id ?? nodeAt(p);
+      cursor = id ? 'pointer' : 'grab';
+      const was = held;
+      held = !mark ? null : held?.id === mark.id ? held : { id: mark.id, x: mark.box.x + mark.box.w / 2, y: mark.box.y + 7 };
+      if (held !== was) redraw();
+      return hover(id);
+    }
+    if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
+    press.moved = true;
+    grip = null;   // a dragged item takes its name along
+    cursor = 'grabbing';
+    before = null;
+    const d = press.id ? drawn.get(press.id)! : null;
+    if (d && d.t.kind !== 'principle') {
+      if (!press.sim) {
+        settling = null;
+        move = null;
+        press.sim = new MapSimulation(tree!, set, (n) => drawn.get(n.id)!);
+      }
+      press.pins[d.t.id] = pinAt(d.t, (p.x + press.dx - cam.x) / cam.k, (p.y + press.dy - cam.y) / cam.k);
+      applyPins(tree!, press.pins);
+      press.sim.rehome();
+    } else {
+      framing = null;
+      cam = { ...cam, x: press.camX + p.x - press.x, y: press.camY + p.y - press.y };
+    }
+    redraw();
+  }
+  function up(e: PointerEvent) {
+    const was = press;
+    press = null;
+    if (!was) { const mark = badgeAt(at(e)); if (mark && e.button === 0) onfold?.(mark.id, !mark.open); return; }
+    cursor = was.id ? 'pointer' : 'grab';
+    if (was.sim) {
+      laidOut = JSON.stringify([was.pins, set.hold, set.center, set.repel, set.link, set.linkDistance]);
+      settling = new MapSimulation(tree!, set);
+      onpins?.(was.pins);
+      redraw();
+    } else if (!was.moved && e.button === 0) onselect?.(was.id);
+    else redraw();
+  }
+  function cancelDrag() {
+    if (!press) return;
+    const dragged = press.sim;
+    press = null;
+    cursor = 'grab';
+    if (dragged) {
+      applyPins(tree!, $state.snapshot(pins) as Record<string, Pin>);
+      settling = new MapSimulation(tree!, set);
+      redraw();
+    }
+  }
+  function double(e: MouseEvent) {
+    const p = at(e), id = badgeAt(p) ? null : nodeAt(p);
+    if (id) ondetails?.(id);
+  }
+  let menuKeyAt = -Infinity;
+  function menu(e: MouseEvent) {
+    e.preventDefault();
+    if (performance.now() - menuKeyAt < 400) return;   // the key's own event already asked
+    const p = at(e);
+    onmenu?.(badgeAt(p)?.id ?? nodeAt(p), e.clientX, e.clientY);
+  }
+  function zoomAt(x: number, y: number, by: number) {
+    const k = Math.min(4, Math.max(0.15, cam.k * by)), f = k / cam.k;
+    glide = null;
+    held = framing = null;
+    before = null;
+    cam = { k, x: x - (x - cam.x) * f, y: y - (y - cam.y) * f };
+    redraw();
+  }
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    if (press) return;
+    const p = at(e), px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1);
+    zoomAt(p.x, p.y, Math.exp(-Math.max(-160, Math.min(160, px)) * (e.ctrlKey ? 0.01 : 0.0016)));
+  }
+
+  // ---------- keys: up to the parent, down into a child, left and right among siblings
+
+  function keys(e: KeyboardEvent) {
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      menuKeyAt = performance.now();
+      const d = drawn.get(marked.selected ?? ''), r = canvas.getBoundingClientRect();
+      onmenu?.(d ? d.t.id : null, r.left + (d ? sx(d.x) : width / 2), r.top + (d ? sy(d.y) + 12 : height / 2));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const id = marked.selected && shown.has(marked.selected) ? marked.selected : null;
+    const act: Record<string, () => void> = {
+      ArrowUp: () => go(id, 'up'), ArrowDown: () => go(id, 'down'), ArrowLeft: () => go(id, 'left'), ArrowRight: () => go(id, 'right'),
+      Enter: () => id && ondetails?.(id),
+      ' ': () => { const v = id && shown.get(id); if (v && v.canOpen) onfold?.(v.node.id, v.folded > 0); },
+      // Without a drag, Escape belongs to the page: it closes the card, then the panel, then the selection.
+      ...(press ? { Escape: cancelDrag } : {}),
+      '+': () => zoomAt(width / 2, height / 2, 1.25), '=': () => zoomAt(width / 2, height / 2, 1.25), '-': () => zoomAt(width / 2, height / 2, 0.8),
+      '0': fit, z: zoomOutAndBack,
+    };
+    if (!act[e.key]) return;
+    e.preventDefault();
+    act[e.key]();
+  }
+  function go(id: string | null, way: 'up' | 'down' | 'left' | 'right') {
+    const kids = (parent: MapNode) => parent.children.map((n) => n.id);
+    let to: string | null | undefined;
+    if (!id) to = (marked.here && shown.has(marked.here) ? marked.here : null) ?? kids(tree!.root).find((k) => shown.has(k));
+    else {
+      const t = tree!.byId.get(id)!;
+      if (way === 'up') {
+        to = t.parent?.id;
+        while (to && !shown.has(to)) to = tree!.byId.get(to)?.parent?.id;
+        if (to) cameFrom.set(to, id);
+      } else if (way === 'down') {
+        const all = kids(t), visible = all.filter((k) => shown.has(k)), last = cameFrom.get(id);
+        if (!visible.length && all.length) onfold?.(id, true);
+        const from = visible.length ? visible : all;
+        to = last && from.includes(last) ? last : from[0];
+      } else {
+        const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle').map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k));
+        to = row[(row.indexOf(id) + (way === 'right' ? 1 : row.length - 1)) % row.length];
+      }
+    }
+    if (!to) return;
+    onselect?.(to);
+    bringIn(to);
+  }
+  // Pans only when the node is outside the view or close to its edge.
+  function bringIn(id: string) {
+    const d = drawn.get(id);
+    if (!d) return;
+    const target = glide?.to ?? cam, x = d.x * target.k + target.x, y = d.y * target.k + target.y;
+    const mx = Math.min(140, width / 4), my = Math.min(80, height / 4);
+    const dx = Math.max(mx - x, 0) + Math.min(width - mx - x, 0), dy = Math.max(my - y, 0) + Math.min(height - my - y, 0);
+    if (dx || dy) glideTo({ ...target, x: target.x + dx, y: target.y + dy });
+  }
+
+  // ---------- the view
+
+  function glideTo(to: typeof cam) {
+    held = null;
+    framing = null;
+    if (calm) { cam = to; glide = null; } else glide = { from: { ...cam }, to, at: performance.now() };
+    redraw();
+  }
+  function whole(): typeof cam {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const id of shown.keys()) {
+      const d = drawn.get(id);
+      if (!d) continue;
+      const p = goal.get(id) ?? d;
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    if (x0 === Infinity) return cam;
+    const padX = Math.min(110, width * 0.1), padY = 30;
+    const scale = (px: number, py: number) => Math.min(1.4, Math.max(0.15, Math.min((width - px * 2) / (x1 - x0 || 1), (height - py * 2) / (y1 - y0 || 1))));
+    // Close enough for the outer names to be written: leave them room, or stay just below that.
+    const named = NAMED_FROM.topic * set.labelZoom;
+    let k = scale(padX, padY);
+    if (k >= named) k = Math.max(scale(200, 190), Math.min(k, named - 0.01));
+    return { k, x: width / 2 - ((x0 + x1) / 2) * k, y: height / 2 - ((y0 + y1) / 2) * k };
+  }
+  // Principles stand beside the circle, usually outside the view: turning them on
+  // shows the whole field, turning them off goes back, or closes the gap they leave.
+  let withPrinciples: boolean | null = null;
+  type View = { k: number; x: number; y: number };
+  let aside: { from: View; to: View; before: View | null; framing: string[] | null } | null = null;
+  function framePrinciples(on: boolean) {
+    const now = glide?.to ?? cam;
+    if (on) {
+      const kept = { from: { ...now }, before, framing }, to = whole();
+      fit();
+      aside = { ...kept, to };
+      return;
+    }
+    const back = aside;
+    aside = null;
+    if (back && back.to.k === now.k && back.to.x === now.x && back.to.y === now.y) {
+      glideTo(back.from);
+      ({ before, framing } = back);
+    } else if (tree?.nodes.some((n) => { const x = n.hx * now.k + now.x, y = n.hy * now.k + now.y; return n.kind === 'principle' && x > 0 && x < width && y > 0 && y < height; })) fit();
+  }
+  /** Shows everything that is drawn. */
+  export function fit() { before = null; glideTo(whole()); }
+  /** Puts an item in the middle, close enough to read the names around it. */
+  export function centerOn(id: string) {
+    const d = drawn.get(standsFor(id) ?? '');
+    if (!d) return;
+    before = null;
+    const k = Math.max(cam.k, 0.95), p = goal.get(d.t.id) ?? d;
+    glideTo({ k, x: width / 2 - p.x * k, y: height / 2 - p.y * k });
+  }
+  // A view that holds an item's whole path, names included, and leaves as little empty space as that allows.
+  function pathView(ids: string[]) {
+    const spots = ids.flatMap((id) => graph.pathUp(id).steps).flatMap((s) => { const d = drawn.get(standsFor(s.id) ?? ''); return d ? [goal.get(d.t.id) ?? d] : []; });
+    if (!spots.length) return null;
+    const range = (v: number[]) => [Math.min(...v), Math.max(...v)] as const;
+    const all = [...shown.keys()].flatMap((n) => { const d = drawn.get(n); return d ? [goal.get(n) ?? d] : []; });
+    const [x0, x1] = range(spots.map((p) => p.x)), [y0, y1] = range(spots.map((p) => p.y));
+    const marginX = Math.min(200, width * 0.22), marginY = Math.min(90, height * 0.2);
+    const k = Math.min(1.1, Math.max(ids.length > 1 ? 0.15 : 0.3, Math.min((width - marginX * 2) / (x1 - x0 || 1), (height - marginY * 2) / (y1 - y0 || 1))));
+    const offset = (from: number, to: number, first: number, last: number, size: number, margin: number) => {
+      const clamp = (v: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.max(low, Math.min(high, v)));
+      const filled = clamp(size / 2 - ((from + to) / 2) * k, size - last * k - margin, margin - first * k);
+      return clamp(filled, margin - from * k, size - margin - to * k);
+    };
+    const [ax, bx] = range(all.map((p) => p.x)), [ay, by] = range(all.map((p) => p.y));
+    return { k, x: offset(x0, x1, ax, bx, width, marginX), y: offset(y0, y1, ay, by, height, marginY) };
+  }
+  /** Frames an item with everything above it, up to its domain. */
+  export function framePath(id: string) { frameThem([id]); }
+  /** Frames several items together, such as every step of a roadmap. */
+  export function frameAll(ids: string[]) { frameThem(ids); }
+  function frameThem(ids: string[]) {
+    const view = width ? pathView(ids) : null;
+    if (view) { before = null; glideTo(view); }
+    framing = ids;
+  }
+  /** Where an item is drawn, in px from the canvas box; null when it is not. */
+  export function placeOf(id: string) {
+    const d = drawn.get(standsFor(id) ?? '');
+    return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: sizeOf(d) } : null;
+  }
+  /** The view now, and back to one kept earlier. In window coordinates: the canvas may have moved in between. */
+  export const measured = () => width > 0;   // before that there is no view to keep
+  export function view(): View { const v = glide?.to ?? cam; return { k: v.k, x: v.x + left, y: v.y + top }; }
+  export function returnTo(to: View) { before = framing = null; glideTo({ k: to.k, x: to.x - left, y: to.y - top }); }
+  /** Out to the whole field; asked again, back to exactly where the reader was. */
+  export function zoomOutAndBack() {
+    const back = before, now = glide?.to ?? cam;
+    if (back) { glideTo(back); before = null; } else { glideTo(whole()); before = { ...now }; }
+  }
+
+  function measure() {
+    const r = box.getBoundingClientRect(), first = !width, ratio = window.devicePixelRatio || 1;
+    if (!r.width || !r.height) return;
+    held = null;
+    const again = framing;
+    // Keep every node where it is on the screen, even when the left edge is what moved.
+    if (!first) {
+      const moved = (v: View) => ({ ...v, x: v.x + left - r.left, y: v.y + top - r.top });
+      cam = moved(cam);
+      if (glide) glide = again ? null : { ...glide, from: moved(glide.from), to: moved(glide.to) };
+    }
+    ({ width, height, left, top } = r);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    if (first) {
+      if (goal.size) openView();
+    }
+    if (again) cam = pathView(again) ?? cam;
+    if (frame) cancelAnimationFrame(frame);
+    step(performance.now());     // same frame, so a resize never flashes empty
+  }
+  // The first view: around the reader's place, or everything when there is none.
+  function openView() {
+    cam = whole();
+    const start = drawn.get(marked.here ?? marked.selected ?? '');
+    if (start) { framing = [start.t.id]; cam = pathView(framing) ?? cam; }
+  }
+  function readTheme() {
+    const css = getComputedStyle(box), get = (name: string, other: string) => css.getPropertyValue(name).trim() || other;
+    const bg = get('--bg', '#1e1e1e');
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    probe.fillStyle = bg;
+    probe.fillRect(0, 0, 1, 1);
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    dark = r * 0.3 + g * 0.6 + b * 0.1 < 128;
+    theme = {
+      bg, dark, font: css.fontFamily, fg: get('--fg', dark ? '#d0d0d0' : '#1f2328'), dim: get('--dim', dark ? '#a0a0a0' : '#59636e'),
+      line: dark ? '#565c66' : '#b4bac3', accent: get('--accent', dark ? '#58a6ff' : '#0969da'), warm: get('--warm', dark ? '#e58520' : '#b35900'),
+    };
+    redraw();
+  }
+
+  onMount(() => {
+    const still = matchMedia('(prefers-reduced-motion: reduce)'), scheme = matchMedia('(prefers-color-scheme: dark)');
+    calm = still.matches;
+    readTheme();
+    const size = new ResizeObserver(measure);
+    size.observe(box);
+    const look = new MutationObserver(readTheme);
+    for (let el: HTMLElement | null = box.parentElement; el; el = el.parentElement) look.observe(el, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    scheme.addEventListener('change', readTheme);
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      size.disconnect();
+      look.disconnect();
+      scheme.removeEventListener('change', readTheme);
+      cancelAnimationFrame(frame);
+    };
+  });
+</script>
+
+<div class="map" bind:this={box}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
+  <canvas
+    bind:this={canvas} tabindex="0" role="application" style:cursor
+    aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details."
+    onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
+    onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
+    ondblclick={double} oncontextmenu={menu} onkeydown={keys}
+  ></canvas>
+  {#if away && onhere}
+    <button type="button" class="away" style:left="{away.x}px" style:top="{away.y}px" title="Your current exercise is outside this view. Show it (h)" onclick={onhere}>
+      <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
+    </button>
+  {/if}
+  {#if practice}<MapPracticeLegend {dark} any={practice.size > 0} />{/if}
+  <span class="spoken" aria-live="polite">{spoken}</span>
+</div>
+
+<style>
+  .map { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg, #1e1e1e); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
+  canvas:focus { outline: none; }
+  canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent, #58a6ff); }
+  .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .away { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--accent, #58a6ff); border-radius: 12px; background: var(--bg, #1e1e1e); color: var(--fg, #d0d0d0); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+</style>

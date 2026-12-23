@@ -1,7 +1,7 @@
 ---
 title: The server HTTP surface
-covers: where an API handler lives in server/index.mjs, how paths are made safe, how symlinks are classified, and how secrets in settings.json are kept from the page
-verified: 2026-12-16
+covers: where an API handler lives in server/index.mjs, how paths are made safe, how symlinks are classified, and how secrets in settings.json are kept from the page, and how sign-in works with --auth
+verified: 2026-12-23
 ---
 
 # The server HTTP surface
@@ -81,6 +81,20 @@ refuses to write if the result does not hold exactly the requested value.
 `POST /api/settings/file` creates either file as `{}` and returns its path; the
 user file is outside the workspace and opens through the normal absolute-path
 rule above.
+
+## Signing in with `--auth`
+
+`authorized` accepts the token from the query, the `x-auth-token` header or the
+`gmd_token_<port>` cookie. Without one:
+
+- **A page load** (`isPageLoad`: a GET outside `/api/` that accepts HTML) gets 401 with
+  `SIGN_IN_PAGE`. The page posts the token to `/api/sign-in` and reloads, so the whole
+  address survives, with the part after `#` that never reaches the server.
+- **Everything else** gets 401 with JSON.
+
+The cookie lasts 90 days, and `rememberSignIn` renews it on every page load. A page
+opened with `?token=` is redirected to the same address without it. Starting the server
+with another token ends every sign-in.
 
 ## Secrets in settings.json
 

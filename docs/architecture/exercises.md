@@ -53,6 +53,9 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
 | `src/components/server/ExerciseSetPanel.svelte` | | the sidebar without a session: the set of the open exercise, all sets |
 | `src/components/server/FocusSessionPanel.svelte` | | the sidebar in a focus session: the queue, `Next`, rename |
+| `src/components/server/learn/SessionPage.svelte` | `start`, `copy` | the page of one focus session |
+| `src/lib/learn-link.ts` | `focusLink`, `focusOfHash`, `copyFocusLink` | the address of a focus session: building, reading and copying it |
+| `src/components/server/learn/LinkField.svelte` | | the link, selected, when the browser refuses to copy |
 | `src/components/server/FocusNotes.svelte` | `save`, `choose` | the notes of a session: drafts, saving, the three choices |
 | `src/lib/focus.svelte.ts` | `startFocus`, `saveNotes` | the browser's copy of the sessions and every change to them |
 | `src/components/server/ExercisesHome.svelte` | | the home tab: the menu and its pages |
@@ -200,9 +203,10 @@ save keeps the saved one. Only opening `settings.json` itself shows it, see
 [settings secrets](server-http-surface.md#secrets-in-settingsjson).
 
 A remote row links to `<openUrl>/?folder=<project>&exercise=<path>` in a new tab. No
-token is ever uploaded. On a host started with `--auth`, the link works when the
-browser has opened that host once before: the `gmd_token_<port>` cookie is
-`SameSite=Lax` so a top-level link from another host carries it.
+token is ever uploaded. On a host started with `--auth`, the link works at once when
+the browser signed in to that host in the last 90 days: the `gmd_token_<port>` cookie
+is `SameSite=Lax` so a top-level link from another host carries it. Otherwise the host
+shows its [sign-in page](server-http-surface.md#signing-in-with---auth) first.
 
 With sync off, `/api/sync/fleet` answers `{enabled:false}`: By host and the archived
 copies are not shown, and the Sync page still offers the form.
@@ -294,8 +298,18 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
+| One focus session | `#focus=<id>` | its progress, notes and exercises; not in the menu |
 | Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
+
+Opening `#focus=<id>` only shows the session. The active session is one value shared by
+every synced host, so it changes on `Start`, `Continue` or `Reopen`, never on load:
+otherwise a reload or a restored tab would switch it everywhere. The address holds the
+id, so a rename keeps it working, and `focusLink` leaves the query out, so a copied
+link never carries a token. An unknown id says so and never shows another session.
+The page reads the other hosts' exercises when it opens; `Refresh` reads them again. Until a
+host has uploaded its list, about 5 seconds after it starts, its exercises can show as
+`Not found on any host`.
 
 `home.page` holds the page and `home.group` the grouping of the Exercises list
 (`topic`, `state` or `host`). Change them with `goPage(page, group?)` in

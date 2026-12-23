@@ -10,7 +10,7 @@
   import { hours } from '../../../lib/hours';
   import TimerIcon from './TimerIcon.svelte';
   import {
-    LONGEST_MS, STEP_MS, countdown, doneOf, hostName, itemIcon, itemInk, itemName, leftOf, openLink,
+    LONGEST_MS, STEP_MS, barInk, countdown, doneOf, hostName, itemIcon, itemInk, itemName, leftOf, openLink,
     percentOf, placeNote, progressWords, wallTime, type TimerSwitches, type TimerView,
   } from './timer-view';
 
@@ -122,7 +122,7 @@
 {/snippet}
 
 <div class="timer" class:brief class:paused={timer.state === 'paused'}
-  style:--ink={itemInk(timer)} role={brief ? 'group' : 'dialog'} aria-label="Timer"
+  style:--ink={itemInk(timer)} style:--bar={barInk(timer)} role={brief ? 'group' : 'dialog'} aria-label="Timer"
   onpointerenter={() => (pointerInside = true)} onpointerleave={() => (pointerInside = false)}
   onfocusin={() => (focusInside = true)}
   onfocusout={(e) => (focusInside = e.currentTarget.contains(e.relatedTarget as Node | null))}>
@@ -189,13 +189,6 @@
       {#if timer.item?.place.at === 'coming'}<button type="button" disabled={!timer.connected} onclick={onsync}>Sync now</button>{/if}
     </div>
   {/if}
-  {#if offer}
-    <div class="note offer"><span>Also show when this tab is hidden</span>
-      <button type="button" onclick={() => onoffer(true)}>Turn on</button>
-      <button type="button" onclick={() => onoffer(false)}>Not now</button>
-    </div>
-  {/if}
-
   <div class="actions">
     {#if brief && counting && link}
       <a class="action" href={link.href} title={link.label} aria-label={link.label} onclick={plainClick}
@@ -209,6 +202,14 @@
         onclick={onend}><TimerIcon name="end" size={14} />End</button>
     {/if}
   </div>
+
+  <!-- Last, so that the buttons stay put when it comes and goes. -->
+  {#if offer}
+    <div class="note offer"><span>Notify me when this tab is hidden</span>
+      <button type="button" onclick={() => onoffer(true)}>Turn on</button>
+      <button type="button" onclick={() => onoffer(false)}>Not now</button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -249,14 +250,14 @@
   .gap { height: 12px; }
   .bar { flex: 1; height: 4px; overflow: hidden; border-radius: 2px; background: #ffffff1f; }
   .brief .bar { flex: none; margin: 8px 0; }
-  .bar i { display: block; height: 100%; background: var(--ink); transform-origin: left; transition: transform 1s linear; }
+  .bar i { display: block; height: 100%; background: var(--bar); transform-origin: left; transition: transform 1s linear; }
   .paused .bar i { background: var(--edge, #757a80); transition: none; }
   .message { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 14px; }
   .tick { color: var(--ok, #89d185); }
 
   .note { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--dim, #a0a0a0); font-size: 11px; }
   .note button { flex: none; padding: 0; border: 0; background: none; color: var(--accent, #58a6ff); }
-  .offer { flex-wrap: wrap; gap: 2px 14px; }
+  .offer { flex-wrap: wrap; gap: 2px 14px; margin: 10px 0 0; }
   .offer span { flex: 1 0 100%; }
   .ring { flex: none; box-sizing: border-box; width: 6px; height: 6px; border: 1.5px solid var(--warn, #cca700); border-radius: 50%; }
 
@@ -273,7 +274,7 @@
   .action.quiet:hover:not(:disabled) { background: #444; color: var(--fg, #d0d0d0); border-color: transparent; }
 
   .menu {
-    position: absolute; top: 26px; right: 0; z-index: 1; box-sizing: border-box; width: 236px; padding: 4px;
+    position: absolute; top: calc(100% + 2px); right: 0; z-index: 1; box-sizing: border-box; width: 236px; padding: 4px;
     border: 1px solid #454545; border-radius: 4px; background: #252526; box-shadow: 0 4px 14px rgb(0 0 0 / 0.55); font-size: 12px;
   }
   .menu button {

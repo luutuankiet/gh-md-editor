@@ -43,6 +43,8 @@ export type TimerSwitches = { popUp: boolean; notify: boolean; notifyOff: string
 export const itemName = (t: TimerView) => t.item?.name ?? 'Not assigned';
 export const itemIcon = (t: TimerView): TimerIconName => t.item?.icon ?? 'not-assigned';
 export const itemInk = (t: TimerView) => t.item?.color ?? 'var(--dim, #a0a0a0)';
+/** The running bar: without a domain colour it takes the accent, so that it differs from a paused one. */
+export const barInk = (t: TimerView) => t.item?.color ?? 'var(--accent, #58a6ff)';
 export const hostName = (host: string) => host || 'another host';
 
 /** The link and its label, or null where there is nothing to open. */

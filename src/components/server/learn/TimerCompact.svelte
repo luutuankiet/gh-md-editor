@@ -5,7 +5,7 @@
   // the placer turns it off again after 8 seconds.
   import TimerIcon from './TimerIcon.svelte';
   import {
-    countdown, doneOf, hostName, itemIcon, itemInk, itemName, leftOf, openLink, percentOf, progressWords,
+    barInk, countdown, doneOf, hostName, itemIcon, itemInk, itemName, leftOf, openLink, percentOf, progressWords,
     type TimerView,
   } from './timer-view';
 
@@ -40,20 +40,22 @@
   }
 </script>
 
-<div class="chip" class:paused={timer.state === 'paused'} style:--ink={itemInk(timer)}>
+<div class="chip" class:paused={timer.state === 'paused'} style:--ink={itemInk(timer)} style:--bar={barInk(timer)}>
   <button type="button" class="main" title={tooltip} aria-label={spoken} aria-expanded={expanded} onclick={ontoggle}>
     {#if timer.state === 'ready'}
       <TimerIcon name="timer" /><span>Start timer</span>
     {:else}
       {#if wide && from}<span class="from">{from}</span>{/if}
-      {#if timer.state === 'paused'}<TimerIcon name="pause" size={14} />{/if}
       <span class="mark"><TimerIcon name={itemIcon(timer)} /></span>
       <span class="name">{itemName(timer)}</span>
+      <span class="state" class:tick={!counting}>
+        {#if timer.state === 'paused'}<TimerIcon name="pause" size={14} />{:else if !counting}<TimerIcon name="done" />{/if}
+      </span>
       {#if counting}
         <span class="time count">{countdown(leftOf(timer, now))}</span>
         <span class="percent">{percentOf(timer, now)}%</span>
       {:else}
-        <span class="tick"><TimerIcon name="done" /></span><span class="time">Done</span>
+        <span class="time end">Done</span>
       {/if}
     {/if}
     {#if !timer.synced}<span class="ring"></span>{/if}
@@ -90,10 +92,13 @@
   /* Room for two digits, so the title bar does not move when one drops or comes. */
   .count { min-width: 2.75em; text-align: right; }
   .percent { min-width: 2.1em; text-align: right; }
+  /* One width while running, paused and done: the mark keeps its place, "Done" fills time and percent. */
+  .state { display: grid; place-items: center; flex: none; width: 16px; height: 16px; }
+  .end { min-width: calc(4.85em + 6px); text-align: right; }
   .tick { color: var(--ok, #89d185); }
   .ring { flex: none; box-sizing: border-box; width: 6px; height: 6px; border: 1.5px solid var(--warn, #cca700); border-radius: 50%; }
   .track { position: absolute; inset: auto 0 0; height: 2px; background: #ffffff1f; pointer-events: none; }
-  .track i { display: block; height: 100%; background: var(--ink); transform-origin: left; transition: transform 1s linear; }
+  .track i { display: block; height: 100%; background: var(--bar); transform-origin: left; transition: transform 1s linear; }
   .paused .track i { background: var(--edge, #757a80); transition: none; }
   @media (prefers-reduced-motion: reduce) { .track i { transition: none; } }
 </style>

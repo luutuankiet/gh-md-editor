@@ -8,9 +8,14 @@ import path from 'node:path';
 
 const LOOK_PATH = '/api/pomodoro/look';
 const CALL_MS = 2000;
-// One read of the fleet costs the service one read per host and one per exercise it stores, so
-// this host does it at most once in this time, also after a restart or a failure.
-const LIST_MS = 10 * 60_000;
+// One read of the fleet costs the service one read per host and one per exercise it stores, and
+// its free tier has a daily limit. So a list that names another host is trusted for a day. It is
+// read earlier only when it names none, or when the service's timer names a host it lacks.
+const TRUST_MS = 24 * 60 * 60_000;
+// Never more often than this, also after a restart or a failure.
+const READ_GAP_MS = 10 * 60_000;
+// A host that was removed stays named in old timer data, so its name causes only this many reads.
+const NAME_TRIES = 3;
 
 const isLoopback = (name) => /(^|\.)localhost$/.test(name) || /^127\./.test(name) || name === '[::1]';
 
@@ -24,18 +29,17 @@ export function originOf(openUrl) {
 
 // `service`: that of progress-sync.mjs. `file()`: where the last known hosts are kept.
 export function createHostNudge({ file, service, now = Date.now, log = console.warn }) {
-  // {account, at, triedAt, names, hosts: [{host, openUrl}]}. `at`: when any fleet answer was
-  // saved; `triedAt`: when this module last asked for one; `names`: all hosts, also those
-  // without an Open URL.
+  // {account, at, triedAt, names, hosts: [{host, openUrl}], missing}. `at`: when any fleet answer
+  // was saved; `triedAt`: when this module last asked for one; `names`: all hosts, also those
+  // without an Open URL; `missing`: {name: reads that did not bring it}.
   let list = null;
   let reading = null;
-  const missing = new Set(); // names a read did not bring, so they are no reason for another
   const silent = new Set(); // hosts already reported as not answering
 
   const accountOf = (c) => `${c.endpoint}|${c.username}`;
 
-  const emptyList = (account = null) => ({ account, at: 0, triedAt: 0, names: [], hosts: [] });
-  const isRecent = (at) => Math.abs(now() - at) < LIST_MS; // a time ahead of the clock ends too
+  const emptyList = (account = null) => ({ account, at: 0, triedAt: 0, names: [], hosts: [], missing: {} });
+  const isWithin = (at, ms) => Math.abs(now() - at) < ms; // a time ahead of the clock ends too
 
   // From the file each time: another server of this machine may have written it.
   async function load(account) {
@@ -60,16 +64,16 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
   // Takes any fleet answer the app gets.
   async function remember(c, fleet) {
     if (!Array.isArray(fleet?.hosts)) return;
-    const { triedAt } = await load(accountOf(c));
+    const { triedAt, missing } = await load(accountOf(c));
     const named = fleet.hosts.filter((h) => h?.host);
     const hosts = named.filter((h) => h.openUrl).map(({ host, openUrl }) => ({ host, openUrl }));
-    list = { account: accountOf(c), at: now(), triedAt, names: named.map((h) => h.host), hosts };
+    list = { account: accountOf(c), at: now(), triedAt, names: named.map((h) => h.host), hosts, missing };
     await save();
   }
 
   // Resolves to whether the fleet was read, after `list` holds the answer.
   function readAgain(c) {
-    if (reading || isRecent(list.triedAt)) return reading ?? Promise.resolve(false);
+    if (reading || isWithin(list.triedAt, READ_GAP_MS)) return reading ?? Promise.resolve(false);
     list.triedAt = now();
     reading = (async () => {
       await save().catch(() => {});
@@ -101,10 +105,10 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
       return callHost({ host, origin });
     }));
 
-    const { hosts, at } = await load(accountOf(c));
+    const { hosts, names, at } = await load(accountOf(c));
     const calls = callAll(hosts);
-    const isEmpty = !hosts.some((h) => h.host !== c.host);
-    if ((isEmpty || !isRecent(at)) && await readAgain(c)) await callAll(list.hosts);
+    const isEmpty = !names.some((name) => name !== c.host);
+    if ((isEmpty || !isWithin(at, TRUST_MS)) && await readAgain(c)) await callAll(list.hosts);
     await calls;
   }
 
@@ -113,10 +117,13 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
     const c = await service.config();
     if (!c.enabled || c.problem) return;
     await load(accountOf(c));
-    const isNew = (name) => name !== c.host && !list.names.includes(name) && !missing.has(name);
+    const isNew = (name) => name !== c.host && !list.names.includes(name) && !(list.missing[name] >= NAME_TRIES);
     const joined = [...names].filter(isNew);
     if (joined.length === 0 || !await readAgain(c)) return;
-    for (const name of joined.filter(isNew)) missing.add(name);
+    const absent = joined.filter(isNew);
+    if (absent.length === 0) return;
+    for (const name of absent) list.missing[name] = (list.missing[name] ?? 0) + 1;
+    await save();
   }
 
   const quiet = (work) => (...args) => work(...args).catch(() => {});

@@ -29,7 +29,7 @@
   const LOOK: Slider[] = [
     { key: 'nodeSize', label: 'Item size', hint: 'How big the dots are.', min: 0.5, max: 2 },
     { key: 'linkThickness', label: 'Link thickness', hint: 'How thick the lines are.', min: 0.5, max: 3 },
-    { key: 'labelZoom', label: 'Names appear at zoom', hint: 'Lower: names show sooner, from further away.', min: 0.2, max: 3 },
+    { key: 'labelZoom', label: 'Topic names appear at zoom', hint: 'Lower: topic names show sooner, from further away.', min: 0.2, max: 3 },
   ];
   const SHOW: Switch[] = [
     { key: 'showGuesses', label: 'Guessed links', hint: 'Off: only links somebody wrote down.' },
@@ -117,7 +117,8 @@
 </section>
 
 <style>
-  .forces { box-sizing: border-box; width: 300px; max-height: 100%; padding: 0 14px; overflow: auto; background: var(--bg, #1e1e1e); color: var(--fg, #d0d0d0); border: 1px solid var(--edge, #757a80); border-radius: 6px; font-size: 13px; line-height: 18px; accent-color: var(--accent, #58a6ff); }
+  /* scroll-padding: a focused control never stops under the fixed header or footer */
+  .forces { scroll-padding: 52px 0 72px; box-sizing: border-box; width: 300px; max-height: 100%; padding: 0 14px; overflow: auto; background: var(--bg, #1e1e1e); color: var(--fg, #d0d0d0); border: 1px solid var(--edge, #757a80); border-radius: 6px; font-size: 13px; line-height: 18px; accent-color: var(--accent, #58a6ff); }
   header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -14px; padding: 8px 8px 8px 14px; background: var(--bg, #1e1e1e); border-bottom: 1px solid var(--line, #383838); }
   h2 { margin: 0; font-size: 14px; } h2:focus { outline: none; }
   h3 { margin: 14px 0 4px; font-size: 12px; font-weight: 600; color: var(--dim, #a0a0a0); }

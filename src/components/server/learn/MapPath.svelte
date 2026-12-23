@@ -36,11 +36,12 @@
 <style>
   .path { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
   ol { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 2px; list-style: none; }
-  li { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; margin: 0; }
-  li.last { flex-shrink: 0.4; }
+  li { display: flex; align-items: center; flex: 0 1 auto; min-width: 44px; margin: 0; }
+  li.last { flex-shrink: 0.05; min-width: 0; }   /* the item itself is cut last */
   li + li::before { content: '›'; color: var(--dim, #a0a0a0); margin-right: 6px; }
   .dim, em { color: var(--dim, #a0a0a0); }
   .txt, .stop { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .stop { flex: 0 1000 auto; }   /* the reason gives way before the path does */
   .cur { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--accent, #58a6ff); font-weight: 600; }
   .cur .codicon { font-size: 12px; }
   .to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0 7px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--line, #383838); border-radius: 4px; cursor: pointer; }

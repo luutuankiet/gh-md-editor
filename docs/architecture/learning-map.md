@@ -14,6 +14,8 @@ branches of it. It replaced the separate Roadmaps and Skill map pages.
 
 | file | owns |
 |---|---|
+| `src/components/server/learn/ExerciseTree.svelte` | the `By map` outline on the Exercises page |
+| `src/lib/place-moves.svelte.ts` | the moves between the list, the Map and an exercise |
 | `src/lib/learning-graph.ts` | `buildLearningGraph()`: items, links, the one main parent of each item, folding, routes. Pure, nothing stored |
 | `src/lib/map-store.svelte.ts` | `map`: loads every source, builds the graph, holds folds and the selection, saves changes |
 | `src/lib/map-layout.ts` | where each item sits: `buildMapTree`, `applyPins`, `forcesFor`, `MapSimulation`, `DEFAULT_SETTINGS`. No DOM |
@@ -231,6 +233,25 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
 - An exercise coming to the front adds one history entry. A `?exercise=` link acts once
   and is then removed from the address, so a reload keeps the place.
 
+## The By map outline
+
+`ExerciseTree.svelte` draws the Exercises page, grouped `By map`, from the same
+`LearningGraph` as the Map. Only open branches become rows, and a branch lists 50 rows until
+`Show all`. Its folding is its own; the Map's is not touched.
+
+- **Arriving** is a new `landing.n` or a new current item: the branches above it open, a
+  filter that hides it is cleared, and its row is scrolled to the middle and marked.
+- **Returning** is not arriving. An entry the outline has shown carries `gmdLanded` in
+  `history.state`, so Back to it keeps the scroll place. A pasted address has no mark, so it
+  always scrolls to its row.
+- The row is found by `[data-node]`. The path above the list also has an
+  `aria-current=location`, so a check that takes the first match measures the path.
+- An exercise's id is `ex:<topic>/<name>`. For a row from another host the name is the one
+  that host sent.
+- `src/lib/place-moves.svelte.ts` holds the three moves (list, Map, exercise) that the bar's
+  buttons and the keys `Alt+L`, `Alt+M` and `Alt+O` share. The keys are in
+  `keybindings.svelte.ts`; on macOS `textFieldFocus` leaves them to a text field or an editor.
+
 ## Addresses
 
 `pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;
@@ -242,6 +263,7 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
 | `#item=<id or exercise path>` | that item, with the branches above it unfolded |
 | `#skill=<id>` | that skill and its card |
 | `#roadmap=<id>`, `#roadmap=<id>&node=<id>` | that roadmap's route, and one step of it |
+| `#view=tree&at=<id>` | not the Map: the Exercises page `By map`, on that row |
 | `#view=roadmaps`, `#view=skills` | the Roadmaps or Skills list panel; addresses of the old pages |
 
 The Map replaces the current history entry as the selection moves; it adds none. An

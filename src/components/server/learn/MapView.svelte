@@ -70,6 +70,16 @@
     readMark(target, node).then((entry) => { if (!gone && !marking) own = { id, entry }; }, () => {});
     return () => { gone = true; };
   });
+  // The menu may be on another item than the open card, so it reads its own mark.
+  let menuOwn = $state.raw<MarkEntry | null>(null);
+  $effect(() => {
+    const id = menu?.id, node = id ? graph?.node(id) : null, target = node && markTarget(graph!, node);
+    menuOwn = null;
+    if (!target) return;
+    let gone = false;
+    readMark(target, node!).then((entry) => { if (!gone) menuOwn = entry; }, () => {});
+    return () => { gone = true; };
+  });
   async function setMark(id: string, entry: MarkEntry | null, undoing = false) {
     const node = graph?.node(id), target = node && markTarget(graph!, node);
     if (!target || marking) return;
@@ -87,6 +97,13 @@
     } finally { marking = false; }
   }
   const mark = (id: string, to: Mark | null) => void setMark(id, to && { state: to });
+  // From the menu, the card opens too: it is where the result and Undo show.
+  function openCard(id: string) { select(id); card = id; }
+  async function copyPrompt(id: string, text: string, what: string) {
+    openCard(id);
+    const ok = await toClipboard(text);
+    note = { id, bad: !ok, text: ok ? `${what} copied.` : 'Could not copy. Open "Preview prompt" and copy it by hand.' };
+  }
 
   // The item being looked at, which any selection moves.
   const itemAt = $derived(nodeOf(graph, place.at));
@@ -423,10 +440,11 @@
 
 {#if menu && graph}
   {@const id = menu.id}
-  <MapMenu {graph} {id} x={menu.x} y={menu.y} opener={stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
+  <MapMenu {graph} {id} own={menuOwn} x={menu.x} y={menu.y} opener={stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
     view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
     actions={{
-      details: (i) => { select(i); card = i; }, openExercise, light: (l) => { light = l; },
+      details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,
+      mark: (i, to) => { openCard(i); mark(i, to); }, light: (l) => { light = l; },
       only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },
       openAll: (i) => foldInside(i, true), foldAll: (i) => foldInside(i, false),
       unpin: (i) => map.clearPin(i), unpinAll: () => map.unpinAll(),

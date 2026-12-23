@@ -1,5 +1,6 @@
 <script module lang="ts">
   import type { MapLight } from '../../../lib/map-types';
+  import type { Mark } from '../../../lib/map-actions';
 
   // What the canvas knows about the item and the graph does not.
   export type MapMenuView = {
@@ -10,6 +11,9 @@
   export type MapMenuActions = {
     details: (id: string) => void;
     openExercise: (id: string) => void;
+    mark: (id: string, mark: Mark | null) => void;   // null clears it
+    copy: (id: string, text: string, what: string) => void;
+    deleteExercise: (id: string) => void;
     light: (light: MapLight) => void;
     only: (id: string | null) => void;
     hide: (id: string) => void;
@@ -29,15 +33,19 @@
   // Mount it to open it; it asks to be unmounted through `onclose`.
   import { onMount, tick } from 'svelte';
   import type { LearningGraph } from '../../../lib/learning-graph';
+  import { deleteBlocked, markTarget, marksFor, passed, promptsFor, type MarkEntry } from '../../../lib/map-actions';
+  import ActionIcon, { type ActionIconName } from './ActionIcon.svelte';
   import { mainEdge, parentChoices, roadmapsThrough, sharedBy } from '../../../lib/map-menu';
 
-  let { graph, id, x, y, view, actions, onclose, opener = null }: {
+  let { graph, id, x, y, view, actions, onclose, own = null, opener = null }: {
     graph: LearningGraph; id: string; x: number; y: number;
     view: MapMenuView; actions: MapMenuActions; onclose: () => void;
+    own?: MarkEntry | null;                  // the mark stored on this item itself
     opener?: HTMLElement | null;             // gets the focus back; else whatever had it
   } = $props();
 
-  type Entry = { label: string; hint?: string; icon: string; more?: boolean; run: () => void };
+  // `off` is why it cannot run now: it stays in the list, says so, and does nothing.
+  type Entry = { label: string; hint?: string; icon?: string; svg?: ActionIconName; more?: boolean; off?: string | null; run: () => void };
   type Page = 'main' | 'roadmaps' | 'place' | 'parent';
   const SHOWN = 40;
 
@@ -69,6 +77,17 @@
     const first: Entry[] = [{ label: 'Show details', icon: 'info', run: () => actions.details(id) }];
     if (kind === 'exercise') first.push({ label: 'Open exercise', hint: 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
 
+    // The card's buttons, from the same shared list.
+    const does: Entry[] = [];
+    if (!passed(node)) for (const m of marksFor(markTarget(graph, node))) {
+      const on = own?.state === m.mark;
+      does.push({ label: on ? `Clear "${m.label}"` : `Mark: ${m.label}`, svg: on ? 'clear' : m.mark, run: () => actions.mark(id, on ? null : m.mark) });
+    }
+    const { practice, plan } = promptsFor(graph, node);
+    if (practice) does.push({ label: 'Copy practice prompt', svg: 'beaker', run: () => actions.copy(id, practice, 'Practice prompt') });
+    if (plan) does.push({ label: 'Copy planning prompt', svg: 'plan', run: () => actions.copy(id, plan, 'Planning prompt') });
+    if (kind === 'exercise') does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
+
     const light: Entry[] = [];
     if (kind === 'roadmap') light.push(lightEntry('Light up its route', { kind: 'route', roadmap: id }));
     else if (placeable && !unplaced) light.push(lightEntry('Light up what it belongs to', { kind: 'lineage', id }));
@@ -97,7 +116,7 @@
     if (placeable) place.push(unplaced
       ? { label: 'Choose where it belongs', icon: 'type-hierarchy', more: true, run: () => void go('parent') }
       : { label: 'This is in the wrong place', hint: guess ? 'Guess' : undefined, icon: 'type-hierarchy', more: true, run: () => void go(guess ? 'place' : 'parent') });
-    return [first, light, branch, place].filter((g) => g.length);
+    return [first, does, light, branch, place].filter((g) => g.length);
   });
 
   const choices = $derived(page === 'parent' ? parentChoices(graph, id) : []);
@@ -134,7 +153,7 @@
   // Focus goes back first, so a card opened by the action can return it there too.
   // Closing comes last: after it, `id` may already be gone.
   function act(run: () => void) { back?.focus(); run(); onclose(); }
-  const choose = (e: Entry) => (e.more ? e.run() : act(e.run));
+  const choose = (e: Entry) => (e.off ? undefined : e.more ? e.run() : act(e.run));
 
   function onkeydown(e: KeyboardEvent) {
     const all = stops();
@@ -168,10 +187,10 @@
 <svelte:window onpointerdowncapture={outside} onwheelcapture={outside} onresize={() => close(false)} />
 
 {#snippet row(e: Entry)}
-  <button type="button" role="menuitem" tabindex="-1" title={e.label.length > 30 ? e.label : undefined} data-stop data-page={e.more ? (e.icon === 'milestone' ? 'roadmaps' : 'place') : undefined}
+  <button type="button" role="menuitem" tabindex="-1" title={e.off ?? (e.label.length > 30 ? e.label : undefined)} aria-disabled={e.off ? 'true' : undefined} data-stop data-page={e.more ? (e.icon === 'milestone' ? 'roadmaps' : 'place') : undefined}
     aria-haspopup={e.more ? 'menu' : undefined} onclick={() => choose(e)} onpointermove={(ev) => ev.currentTarget.focus()}>
-    <i class="codicon codicon-{e.icon}" aria-hidden="true"></i><span class="label">{e.label}</span>
-    {#if e.hint}<span class="hint">{e.hint}</span>{/if}
+    {#if e.svg}<ActionIcon name={e.svg} />{:else}<i class="codicon codicon-{e.icon}" aria-hidden="true"></i>{/if}<span class="label">{e.label}</span>
+    {#if e.off ?? e.hint}<span class="hint">{e.off ?? e.hint}</span>{/if}
     {#if e.more}<i class="codicon codicon-chevron-right" aria-hidden="true"></i>{/if}
   </button>
 {/snippet}
@@ -223,6 +242,7 @@
   hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line, #383838); }
   button { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; padding: 4px 8px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
   button:focus { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; background: color-mix(in srgb, var(--accent, #58a6ff) 18%, transparent); }
+  button[aria-disabled='true'] { color: var(--dim, #a0a0a0); cursor: default; }
   .place:hover { background: color-mix(in srgb, var(--fg, #d0d0d0) 10%, transparent); }
   .codicon { flex: none; font-size: 14px; color: var(--dim, #a0a0a0); }
   .label { flex: 1 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -140,7 +140,7 @@
   }
   const titleOf = (id?: string) => map.graph?.node(id ?? '')?.title ?? '';
   const parentOf = (id: string) => map.graph?.links(id).find((e) => e.from === id && e.main)?.to;
-  const keepPlace = (id: string, parent: string) => correct(id, () => map.setMainParent(id, parent), () => `Kept under "${titleOf(parent)}". It is your own link now.`);
+  const keepPlace = (id: string, parent: string) => correct(id, () => map.setMainParent(id, parent), () => 'Kept. It is your own link now.');
   const moveTo = (id: string, parent: string) => (parent === parentOf(id) ? keepPlace(id, parent)
     : correct(id, () => map.setMainParent(id, parent), () => `Moved to "${titleOf(parent)}".`));
   const removeGuess = (link: { from: string; to: string; kind: string }) => {

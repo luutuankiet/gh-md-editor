@@ -50,6 +50,11 @@ others stay as extra links across the tree. Rules that surprise:
 - For a topic, a main guess comes before a skill that was only counted, but after a skill
   written on it. A guess never lifts a topic out of the topic it was written into.
 - An exercise prefers a topic to a skill, even a guessed topic.
+- Confirming a guess (`Right place` on the card) stores the same parent as the owner's
+  correction in `overrides.main`. The link then counts as written, and a later guess
+  cannot replace it. Only the main place can be confirmed: one parent is stored per item.
+- Moving an item away from a guessed main place also stores the removal of that guess.
+  One Undo takes back both.
 - What has no place hangs from the group `unplaced`, so nothing disappears.
 - Copies of one exercise on several hosts are one item; this host's copy speaks first.
 

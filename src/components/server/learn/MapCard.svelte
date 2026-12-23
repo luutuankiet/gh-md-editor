@@ -228,12 +228,12 @@
     </header>
 
     <div class="body">
-      {#each guesses as g (g.id)}
+      {#each guesses as g, n (g.id)}
         {@const parent = graph.node(g.to)?.title ?? g.to}
         <section class="why" aria-label={g.main ? 'Why is it here?' : 'Guessed link'}>
           <h4>{g.main ? 'Why is it here?' : 'Guessed link'} <span class="tag" title={GUESS_TIP}>Guess</span></h4>
           <p>An agent {g.main ? 'put this under' : 'also linked this to'} <b>{parent}</b>{#if g.reason}{' because: '}<InlineCode text={g.reason} />{:else}. It gave no reason.{/if}</p>
-          <p class="dim">This is only about its place on the Map, not about your progress.</p>
+          {#if n === 0}<p class="dim">This is only about its place on the Map, not about your progress.</p>{/if}
           <div class="acts">
             {#if g.main}
               <button type="button" class="small" title="Keep it under {parent}. The link becomes your own and is no longer dashed." onclick={() => onkeep(id, g.to)}>Right place</button>
@@ -336,6 +336,7 @@
   h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--dim, #a0a0a0); }
   .n { font-weight: 400; }
   .why { padding: 6px 8px; font-size: 12px; border: 1px dashed var(--edge, #757a80); border-radius: 6px; overflow-wrap: anywhere; }
+  .body > .why:first-child { margin-top: 0; }
   .why h4 { color: inherit; }
   .body .why p + p { margin-top: 4px; }
   .body > .why + :not(section) { margin-top: 12px; }

@@ -65,6 +65,7 @@ class Pomodoro {
   #tick: ReturnType<typeof setInterval> | undefined;
   #wideEnd: ReturnType<typeof setTimeout> | undefined;
   #doneEnd: ReturnType<typeof setTimeout> | undefined;
+  #endCheck: ReturnType<typeof setTimeout> | undefined;
   #starting = false;
   #askedFleetFor: string | null = null;
   #stop: (() => void) | null = null;
@@ -169,7 +170,7 @@ class Pomodoro {
     void this.refresh();
     return (this.#stop = () => {
       off.abort();
-      clearInterval(this.#tick); clearTimeout(this.#wideEnd); clearTimeout(this.#doneEnd);
+      clearInterval(this.#tick); clearTimeout(this.#wideEnd); clearTimeout(this.#doneEnd); clearTimeout(this.#endCheck);
       this.#tick = undefined; this.#stop = null;
     });
   }
@@ -206,7 +207,10 @@ class Pomodoro {
     this.loaded = true;
     this.touch();
     const t = s.timer;
-    clearTimeout(this.#doneEnd);
+    clearTimeout(this.#doneEnd); clearTimeout(this.#endCheck);
+    // Ask at the end too: the event socket may be waiting up to 30 s for its next try, and a hidden tab
+    // has nothing else that would tell it.
+    if (t?.state === 'running' && t.endsAt !== null) this.#endCheck = setTimeout(() => void this.refresh(), Math.max(0, t.endsAt - this.now) + 1000);
     if (t && t.state !== 'ended') {
       this.#sawRun.add(t.key);
       if (this.#waiting?.key !== t.key) { this.#waiting = null; this.title = null; }

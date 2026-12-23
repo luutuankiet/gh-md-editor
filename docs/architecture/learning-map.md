@@ -165,6 +165,20 @@ group for unplaced items has numbers on its card but no colour. Roadmaps show th
 roadmap list. `/api/activity` reads the attempts of this host only, so practice on another
 host is not in the colours. `MapPracticeLegend.svelte` explains the scale.
 
+## The current item
+
+`src/lib/learn-place.svelte.ts` holds one item per browser window, in
+`sessionStorage`: a graph id or an exercise folder. The left panel, the Exercises page
+and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
+
+- Opening an exercise in any way sets it (`App-server.svelte`), and so does selecting
+  an item on the Map. Folding, filtering and hovering do not.
+- "Where am I", `h` and "You are here" use it. A window with none falls back to the
+  newest `lastOpenedAt` on this host. Do not use `lastActivity` for this: it also counts
+  checks and changed files, so it can name an exercise nobody opened.
+- An exercise coming to the front adds one history entry. A `?exercise=` link acts once
+  and is then removed from the address, so a reload keeps the place.
+
 ## Addresses
 
 `pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;
@@ -172,7 +186,7 @@ host is not in the colours. `MapPracticeLegend.svelte` explains the scale.
 
 | address | opens |
 |---|---|
-| `#view=map` | the Map, at domains and areas; the Where am I button opens the current or last exercise |
+| `#view=map` | the Map, on the current item if this window has one, else at domains and areas |
 | `#item=<id or exercise path>` | that item, with the branches above it unfolded |
 | `#skill=<id>` | that skill and its card |
 | `#roadmap=<id>`, `#roadmap=<id>&node=<id>` | that roadmap's route, and one step of it |

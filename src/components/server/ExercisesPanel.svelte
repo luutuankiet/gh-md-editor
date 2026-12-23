@@ -5,7 +5,7 @@
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
   import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { setPlace } from '../../lib/learn-place.svelte';
-  import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
+  import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, panelOn, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
@@ -114,6 +114,7 @@
   const session = $derived(heldId ? focus.sessions[heldId] ?? null : null);
   const offline = $derived(!!error || (!!focus.error && focus.available));
   const openId = $derived.by(() => { const [set, name] = (current ?? '').split('/').slice(-2); return name ? `ex:${set}/${name}` : null; });
+  $effect(() => { panelOn.id = openId; });  // the card on Today offers the same Next
 
   async function loadRows() {
     if (unfinished().length || session) await Promise.all([loadHome(folder), loadFleet()]);

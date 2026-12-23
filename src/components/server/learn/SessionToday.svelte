@@ -1,7 +1,7 @@
 <script lang="ts">
   // The session card on Today: the active one with its next exercise, else the one
   // paused last with Resume.
-  import { countOf, openNext, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
+  import { countOf, openNext, todayNext, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
   import { home } from '../../../lib/exercises-home.svelte';
   import { tip } from '../../../lib/tip';
   import ActionIcon from './ActionIcon.svelte';
@@ -16,7 +16,7 @@
     busy = true;
     blocked = null;
     try {
-      const refused = await openNext(id, () => home.page === 'today');
+      const refused = await openNext(id, () => home.page === 'today', active ? todayNext : undefined);
       blocked = refused && { id, ...refused };
     } finally { busy = false; }
   }

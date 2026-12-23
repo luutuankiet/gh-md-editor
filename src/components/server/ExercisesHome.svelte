@@ -25,7 +25,7 @@
   import { hostAsk, HOST_ENTRIES } from '../../lib/host-data.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
-  import { finished, focus, loadFocus, pausedLast, rowsOf, rowsOfAll, unfinished, wayBack } from '../../lib/focus.svelte';
+  import { finished, focus, loadFocus, pausedLast, rowsOf, rowsOfAll, todayNext, unfinished } from '../../lib/focus.svelte';
   import SessionLine from './learn/SessionLine.svelte';
   import SessionToday from './learn/SessionToday.svelte';
   import { focusHash, itemOfHash } from '../../lib/learn-link';
@@ -357,7 +357,7 @@
   const activeSession = $derived(focus.active && !focus.deleting[focus.active] ? focus.sessions[focus.active] ?? null : null);
   const todaySession = $derived(home.page !== 'today' || !focus.loaded ? null : activeSession ?? (home.loaded ? pausedLast() : null));
   const todayRows = $derived(todaySession ? rowsOf(todaySession) : []);
-  const sessionNext = $derived(activeSession && todaySession ? todayRows.find((r) => r.id === wayBack(activeSession.id, todayRows)) ?? null : null);
+  const sessionNext = $derived(activeSession && todaySession ? todayNext(activeSession.id, todayRows) : null);
   // The session card already offers this exercise, so the cards below leave it out.
   const inCard = (i: HomeExercise | undefined) => !!i && sessionNext?.id === `ex:${i.topic}/${i.name}`;
   const nextExercise = $derived(next ? exercisesOfNode(next.id).find((i) => i.state !== 'done' || next.why.startsWith('review')) : undefined);

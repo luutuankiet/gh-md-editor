@@ -195,11 +195,11 @@ export const urlOfRow = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.
  * Makes the session active and opens its next exercise. Returns the page the browser
  * refused to open in a new tab, or null. `still` is false once the reader has moved on.
  */
-export async function openNext(id: string, still: () => boolean): Promise<{ url: string; title: string } | null> {
+export async function openNext(id: string, still: () => boolean, pick?: typeof todayNext): Promise<{ url: string; title: string } | null> {
   await resumeFocus(id);
   const next = () => {
     const rows = focus.sessions[id] ? rowsOf(focus.sessions[id]) : [];
-    return rows.find((r) => r.id === wayBack(id, rows));
+    return pick ? pick(id, rows) : rows.find((r) => r.id === wayBack(id, rows));
   };
   if (!next()?.here) await loadFleet();
   const row = next();
@@ -382,6 +382,17 @@ export function openedInSession(dir: string) {
   const id = `ex:${dir.split('/').slice(-2).join('/')}`;
   if (focus.active && focus.sessions[focus.active]?.items.includes(id)) setWork(focus.active, id);
 }
+/** The exercise the left panel is on, as a node id. */
+export const panelOn = $state<{ id: string | null }>({ id: null });
+/** The panel's "Next": what follows the exercise it is on, if the reader works on that one in this session; else the way back. */
+export function panelNext(session: string, rows: FocusRow[]): FocusRow | null {
+  const on = rows.find((r) => r.id === panelOn.id && r.id === place.work[session]);
+  const id = on ? nextOf(rows, on.id) : wayBack(session, rows);
+  return rows.find((r) => r.id === id) ?? null;
+}
+/** "Next" on Today: the panel's, or the exercise the panel is on when that is the only one left. */
+export const todayNext = (session: string, rows: FocusRow[]): FocusRow | null =>
+  panelNext(session, rows) ?? rows.find((r) => r.id === wayBack(session, rows)) ?? null;
 /** The first row after `after` that can be worked on, then from the top; never `after` itself. */
 export function nextOf(rows: FocusRow[], after?: string): string | null {
   const at = rows.findIndex((r) => r.id === after);

@@ -1,10 +1,12 @@
 <script lang="ts">
-  // Exercises activity view: every teaching-exercises/<topic>/<exercise>
-  // under the workspace, with its state, and below it a file tree rooted at
-  // the current exercise. Names are never cut: the list scrolls sideways.
+  // Exercises activity view: the focus session, or the set of the open exercise,
+  // and below it a file tree rooted at the current exercise.
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
-  import { fetchExercise, reportOpened } from '../../lib/exercises-home.svelte';
+  import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { countOf, dropUnsaved, finished, finishFocus, focus, leaveFocus, loadFocus, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
+  import FocusSessionPanel from './FocusSessionPanel.svelte';
+  import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
@@ -91,18 +93,88 @@
     }
   }
 
-  type Exercise = {
-    name: string; path: string; exFile: string | null;
-    state: 'new' | 'attempted' | 'done';
-    lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;
-  };
-  type Topic = { name: string; path: string; root: string; done: number; total: number; exercises: Exercise[] };
-
   let topics = $state<Topic[]>([]);
   let error = $state<string | null>(null);
   let loaded = $state(false);
-  let folded = $state<Record<string, boolean>>({});
-  let menu = $state<{ x: number; y: number; ex: Exercise } | null>(null);
+  type MenuTarget = { path: string; name: string };
+  let menu = $state<{ x: number; y: number; ex: MenuTarget; row?: FocusRow } | null>(null);
+
+  // The session on screen. It follows a change made elsewhere only when the panel
+  // is shown again, so the list never switches under the reader's hands.
+  let heldId = $state<string | null>(null);
+  let switching = $state(false);
+  let ended = $state<{ id: string; left: number } | null>(null);
+  const session = $derived(heldId ? focus.sessions[heldId] ?? null : null);
+  const offline = $derived(!!error || (!!focus.error && focus.available));
+  const openId = $derived.by(() => { const [set, name] = (current ?? '').split('/').slice(-2); return name ? `ex:${set}/${name}` : null; });
+
+  async function loadRows() {
+    if (unfinished().length || session) await Promise.all([loadHome(folder), loadFleet()]);
+  }
+  async function loadSessions() {
+    await loadFocus();
+    heldId = focus.active;
+    await loadRows();
+  }
+  $effect(() => { if (visible) untrack(() => void loadSessions()); });
+  $effect(() => {
+    if (!focus.shown) return;
+    untrack(() => { heldId = focus.active; switching = false; ended = null; onShow?.(); });
+  });
+
+  async function openRow(row: FocusRow | undefined) {
+    if (row?.here?.inWorkspace) return openExercise(row.here);
+    const url = row?.here ? exerciseUrl(row.here) : row?.away.find((a) => a.url)?.url;
+    if (url) window.open(url, '_blank', 'noopener');
+  }
+  // The states of the rows decide what comes first, so they are read before that.
+  async function startSet(set: Topic, title: string, ids: string[]) {
+    await Promise.all([loadHome(folder), loadFleet()]);
+    const { session: s, next } = await startFocus({ kind: 'set', id: set.name }, title, ids);
+    await openRow(rowsOf(s).find((r) => r.id === next));
+  }
+  async function resume(id: string) {
+    await loadRows();
+    const { session: s, next } = await resumeFocus(id);
+    const rows = rowsOf(s);
+    // Already on one of its exercises: stay there.
+    if (!activeDir || !rows.some((r) => r.id === openId)) await openRow(rows.find((r) => r.id === next));
+  }
+  function leave() {
+    if (session && !session.endedAt) void leaveFocus();
+    heldId = null;
+  }
+  function finish(left: number) {
+    if (!session) return;
+    const id = session.id;
+    void finishFocus(id);
+    heldId = null;
+    ended = { id, left };
+    setTimeout(() => { if (ended?.id === id) ended = null; }, 10_000);
+  }
+  function reopen(id: string) {
+    ended = null;
+    void reopenFocus(id);
+    heldId = id;
+  }
+  function pick(id: string) {
+    switching = false;
+    if (focus.sessions[id]?.endedAt) { heldId = id; void loadRows(); } else void resume(id);
+  }
+  function sessionOnMap(row: FocusRow | null) {
+    const { kind, id } = session!.source;
+    if ((kind === 'node' || kind === 'roadmap') && id) onShowOnMap(id);
+    else if (row) onShowOnMap(row.here?.path ?? row.id);
+  }
+  // Up and Down move between the rows of either list.
+  function moveRow(e: KeyboardEvent) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.fr-open:not(:disabled), .ffold')];
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    rows[at + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }
 
   async function refresh(fresh = false) {
     try {
@@ -154,6 +226,7 @@
       const deleted: string[] = (e as CustomEvent).detail?.deleted ?? [];
       if (current && deleted.includes(current)) current = null;
       void refresh();
+      if (visible) void loadRows();
     };
     window.addEventListener('gmd:exercises', on);
     return () => window.removeEventListener('gmd:exercises', on);
@@ -165,14 +238,13 @@
     return () => window.removeEventListener('click', close);
   });
 
-  const pct = (t: Topic) => (t.total ? Math.round((t.done / t.total) * 100) : 0);
-  const icon = (ex: Exercise) => (ex.state === 'done' ? '✅' : ex.state === 'attempted' ? '🟡' : '⚪');
-
-  function check(ex: Exercise) {
+  function check(ex: MenuTarget) {
     window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: ex.path, name: ex.name } }));
   }
+  const openMenu = (e: MouseEvent, ex: MenuTarget, row?: FocusRow) => { menu = { x: e.clientX, y: e.clientY, ex, row }; };
+  const openCopy = (item: HomeExercise) => window.open(exerciseUrl(item), '_blank', 'noopener');
 
-  async function markComplete(ex: Exercise) {
+  async function markComplete(ex: MenuTarget) {
     menu = null;
     await fetch('/api/exercises/complete', {
       method: 'POST',
@@ -180,6 +252,7 @@
       body: JSON.stringify({ path: ex.path }),
     }).catch(() => {});
     void refresh();
+    void loadRows();
   }
 </script>
 
@@ -188,43 +261,45 @@
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>
     {#if onHome}<button type="button" class="xbar-btn" title="All exercises on this server" aria-label="Open exercises home" onclick={onHome}><i class="codicon codicon-home" aria-hidden="true"></i></button>{/if}
-    <button type="button" class="xbar-btn" title="Refresh" aria-label="Refresh exercises" onclick={() => void refresh(true)}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
+    <button type="button" class="xbar-btn" title="Refresh" aria-label="Refresh exercises" onclick={() => { void refresh(true); void loadSessions(); }}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
-  <ul class="xlist">
-    {#each topics as t (t.path)}
-      <li>
-        <button type="button" class="xrow topic" title={t.path} onclick={() => (folded[t.path] = !folded[t.path])}>
-          <span class="xstat pct" class:full={t.done === t.total}>{pct(t)}%</span>
-          <span class="xchev" class:open={!folded[t.path]}>▸</span>
-          <span class="xname">{t.name}</span>
-          <span class="xcount">{t.done}/{t.total}</span>
-        </button>
-        {#if !folded[t.path]}
-          <ul>
-            {#each t.exercises as ex (ex.path)}
-              <li class="xex">
-                <button
-                  type="button"
-                  class="xrow ex"
-                  title={ex.lastMessage ? `${ex.name}\n\n${ex.lastMessage}` : ex.name}
-                  class:cur={ex.path === current}
-                  onclick={() => openExercise(ex)}
-                  oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, ex }; }}
-                >
-                  <span class="xstat">{icon(ex)}</span>
-                  <span class="xname">{ex.name}</span>
-                </button>
-                <button type="button" class="xcheck" title="Check solution" onclick={() => check(ex)}>Check</button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </li>
-    {/each}
-  </ul>
-  {#if loaded && topics.length === 0}
-    <div class="xempty">{error ?? 'No teaching-exercises/ folder in this workspace.'}</div>
+  {#if focus.saveError}
+    <div class="fnote" role="status">Not saved: {focus.saveError}. <button type="button" class="fb" onclick={() => void saveWaiting()}>Retry</button> <button type="button" class="fb" onclick={dropUnsaved}>Discard</button></div>
   {/if}
+  {#if offline}
+    <div class="fnote" role="status">Server not reachable. <button type="button" class="fb" onclick={() => { void refresh(); void loadSessions(); }}>Retry</button></div>
+  {/if}
+  {#if ended}
+    {@const done = ended}
+    <div class="fnote" role="status">Session finished.{done.left ? ` ${done.left} ${done.left === 1 ? 'was' : 'were'} left.` : ''} <button type="button" class="fb" onclick={() => reopen(done.id)}>Undo</button></div>
+  {/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="xview" onkeydown={moveRow}>
+    {#if switching}
+      <section class="fview" aria-label="Switch session">
+        <div class="fsec fline"><h3 class="fgrow">Switch session</h3><button type="button" class="fb" onclick={() => (switching = false)}>Close</button></div>
+        <div class="flist">
+          {#each [{ name: 'Unfinished', all: unfinished() }, { name: 'Finished', all: finished() }] as part (part.name)}
+            {#if part.all.length}
+              <h4>{part.name}</h4>
+              <ul>{#each part.all as s (s.id)}{@const n = countOf(rowsOf(s))}<li class="fr" class:cur={s.id === heldId}><button type="button" class="fr-open" onclick={() => pick(s.id)}><span>{s.title}</span><small>{n.passed} of {n.total} passed</small></button></li>{/each}</ul>
+            {/if}
+          {/each}
+        </div>
+      </section>
+    {:else if session}
+      <FocusSessionPanel {session} {openId} {visible} {offline} onOpen={(r) => void openRow(r)} onCheck={(r) => r.here && check(r.here)}
+        onMenu={(e, r) => r.here && openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
+        onReopen={() => session && reopen(session.id)} onSwitch={() => (switching = true)} onShowOnMap={sessionOnMap} />
+    {:else if topics.length}
+      <ExerciseSetPanel sets={topics} {current} {visible} {offline} onOpen={(ex) => void openExercise(ex)} onCheck={check} onMenu={openMenu}
+        onStart={(set, title, ids) => void startSet(set, title, ids)} onResume={(id) => void resume(id)} onSwitch={() => (switching = true)} />
+    {:else if !loaded}
+      <div class="fghost" aria-label="Loading"><i></i><i></i><i></i></div>
+    {:else if !error}
+      <div class="fsec">No exercises in this folder.{#if onHome}<div><button type="button" class="fb" onclick={onHome}>All exercises on this server</button></div>{/if}</div>
+    {/if}
+  </div>
   {#if current}
     {#key current}
       <div class="xfiles">
@@ -244,6 +319,8 @@
       <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)}>Mark complete</button>
       <button type="button" role="menuitem" onclick={() => menu && onShowOnMap(menu.ex.path)}>Show on Map</button>
       <button type="button" role="menuitem" onclick={() => menu && void copyExerciseLink(menu.ex.path)}>Copy link</button>
+      {#each menu.row?.others ?? [] as o (o.path)}<button type="button" role="menuitem" onclick={() => openCopy(o)}>Open the copy in {o.projectName}</button>{/each}
+      {#each (menu.row?.away ?? []).filter((a) => a.url) as a (a.host)}<button type="button" role="menuitem" onclick={() => window.open(a.url!, '_blank', 'noopener')}>Open the copy on {a.host}</button>{/each}
     </div>
   {/if}
 </div>
@@ -255,40 +332,43 @@
   .xbar-gap { flex: 1 1 auto; }
   .xbar-btn { border: none; background: transparent; color: #949494; cursor: pointer; font-size: 14px; }
   .xbar-btn:hover { color: #c5c8c6; }
-  .xlist, .xlist ul { margin: 0; padding: 0; list-style: none; }
-  /* Names are never ellipsized: rows grow to their content and the list
-     scrolls sideways instead. */
-  .xlist { flex: 1 1 50%; min-height: 60px; overflow: auto; }
-  .xlist > li, .xlist ul, .xex { width: max-content; min-width: 100%; }
-  .xrow {
-    display: flex; align-items: center; gap: 6px; width: 100%;
-    padding: 3px 8px; border: none; background: transparent; color: #c5c8c6;
-    font-size: 13px; text-align: left; cursor: pointer;
-  }
-  .xrow:hover { background: #272727; }
-  .xrow.topic { font-weight: 600; }
-  .xrow.ex { padding-left: 22px; flex: 1 1 auto; }
-  .xstat { flex: 0 0 auto; width: 34px; text-align: left; font-size: 12px; }
-  .xrow.ex .xstat { width: 18px; }
-  .pct { color: #949494; font-variant-numeric: tabular-nums; font-weight: 400; }
-  .pct.full { color: #3fb950; }
-  .xchev { flex: 0 0 auto; width: 10px; color: #8a8a8a; transition: transform 0.1s linear; }
-  .xchev.open { transform: rotate(90deg); }
-  .xname { flex: 1 1 auto; white-space: nowrap; }
-  .xrow.ex.cur { color: #fff; }
-  .xrow.ex.cur .xname { text-decoration: underline; text-decoration-color: #3fb950; text-underline-offset: 3px; }
+  .xview { flex: 1 1 60%; min-height: 60px; display: flex; flex-direction: column; color: #c5c8c6; font-size: 13px; }
+  /* Shared by the two views, which hold only markup. */
+  .xpanel :global(.fview) { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  .xpanel :global(.fsec) { display: flex; flex-direction: column; gap: 5px; padding: 6px 12px; }
+  .xpanel :global(.fline) { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .xpanel :global(.fgrow) { flex: 1 1 100px; min-width: 0; overflow-wrap: anywhere; }
+  .xpanel :global(small) { color: #a0a0a0; font-size: 11px; }
+  .xpanel :global(h3) { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .xpanel :global(h4) { margin: 6px 12px 2px; font-size: 12px; color: #a0a0a0; }
+  .xpanel :global(.ftitle) { flex: 1 1 100px; min-width: 0; padding: 0; border: none; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .xpanel :global(.ftitle.plain) { font-size: 13px; font-weight: 400; }
+  .xpanel :global(.ftext) { flex: 1 1 100px; box-sizing: border-box; width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid #757a80; border-radius: 4px; background: #2a2c2e; color: inherit; font: inherit; }
+  .xpanel :global(.fb) { padding: 2px 8px; border: 1px solid #757a80; border-radius: 4px; background: #2a2c2e; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+  .xpanel :global(.fb.go) { background: #a85500; border-color: #a85500; color: #fff; }
+  .xpanel :global(.fb:hover:not(:disabled)) { border-color: #58a6ff; }
+  .xpanel :global(button:disabled) { opacity: 0.6; cursor: default; }
+  .xpanel :global(:is(button, input):focus-visible) { outline: 2px solid #58a6ff; outline-offset: -1px; }
+  .xpanel :global(.fbar) { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: #3a3a3a; }
+  .xpanel :global(.fbar i) { background: #3fb950; } .xpanel :global(.fbar b) { background: #8a8a8a; }
+  .xpanel :global(.flist) { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+  .xpanel :global(.flist ul) { margin: 0; padding: 0; list-style: none; }
+  .xpanel :global(.fr) { display: flex; align-items: center; gap: 6px; padding-right: 8px; border-left: 3px solid transparent; }
+  .xpanel :global(.fr:hover) { background: #272a2c; }
+  .xpanel :global(.fr.cur) { border-left-color: #58a6ff; background: #272a2c; }
+  .xpanel :global(.fr-open) { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; padding: 4px 6px 4px 9px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .xpanel :global(.fr .fb) { flex: 0 0 auto; }
+  .xpanel :global(.ffold) { display: block; width: 100%; padding: 5px 12px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .xpanel :global(.ffold.in) { padding-left: 22px; }
+  .xpanel :global(.fnext) { border-top: 1px solid #383838; }
+  .xpanel :global(.fempty) { margin: 0; padding: 8px 12px; color: #a0a0a0; }
+  .xpanel :global(.fmenu-at) { position: relative; }
+  .xpanel :global(.fmenu) { position: absolute; right: 0; top: 100%; z-index: 20; display: flex; flex-direction: column; min-width: 140px; padding: 4px; background: #252526; border: 1px solid #404040; border-radius: 6px; }
+  .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .xpanel :global(.fmenu button:hover) { background: #04395e; }
+  .fnote { padding: 6px 12px; font-size: 12px; color: #c5c8c6; background: #272a2c; }
+  .fghost { display: grid; gap: 8px; padding: 8px 12px; } .fghost i { height: 24px; border-radius: 4px; background: #2b2b2b; }
   .xfiles { flex: 1 1 50%; min-height: 60px; overflow: hidden; border-top: 1px solid #333; }
-  .xcount { flex: 0 0 auto; color: #8a8a8a; font-size: 11px; font-weight: 400; }
-  .xex { display: flex; align-items: center; }
-  .xex:hover { background: #272727; }
-  .xex:hover .xrow { background: transparent; }
-  .xcheck {
-    flex: 0 0 auto; margin-right: 6px; padding: 1px 7px; border: 1px solid #404040; border-radius: 5px;
-    background: #2b2b2b; color: #c5c8c6; font-size: 11px; cursor: pointer; opacity: 0;
-  }
-  .xex:hover .xcheck { opacity: 1; }
-  .xcheck:hover { border-color: #3fb950; }
-  .xempty { padding: 12px; font-size: 12px; color: #949494; }
   .xmenu {
     position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 150px; padding: 4px;
     background: #252526; border: 1px solid #404040; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);

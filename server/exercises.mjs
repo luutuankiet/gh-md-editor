@@ -247,7 +247,7 @@ export function createExercises(deps) {
 
   // Everything under the served folder and the open workspace, plus whatever
   // was opened before anywhere else.
-  async function listAll(workspaceParam, fresh) {
+  async function listAll(workspaceParam, fresh, { withIgnored = false } = {}) {
     const workspace = await realOf(workspaceParam || '.');
     const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
     const recs = await records.all();
@@ -255,7 +255,7 @@ export function createExercises(deps) {
     const perScan = await pool(scans, 2, async (s) => (await pool(s.roots, 8, exercisesIn)).flat().filter((ex) => withinScope(ex, s.only)));
     // Left out before anything is read, so an ignored exercise keeps its record
     // and comes back unchanged when its folder is no longer ignored.
-    const skip = await ignored();
+    const skip = withIgnored ? [] : await ignored();
     const reals = new Set([...perScan.flat(), ...recs.keys()].filter((abs) => !isIgnored(abs, skip)));
     const items = await pool([...reals], 8, async (real) => {
       const rec = recs.get(real) ?? null;

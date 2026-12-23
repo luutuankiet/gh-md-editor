@@ -6,7 +6,7 @@
 // and the selection are ids beside it, so a rebuild never touches them.
 
 import { untrack } from 'svelte';
-import { fleet, home, loadFleet, loadHome } from './exercises-home.svelte';
+import { fleet, home, joinHome, loadFleet, loadHome } from './exercises-home.svelte';
 import type { NodeState } from './roadmap-fill';
 import { buildLearningGraph, type EdgeKind, type GraphExercise, type Guesses, type LearningGraphInput } from './learning-graph';
 import type { MapOverrides, MapSettings, MapState, Pin } from './map-types';
@@ -165,7 +165,7 @@ class MapStore {
     this.loading = true;
     this.waiting = Object.keys(SOURCE_NAME) as MapSource[];
     await Promise.all([
-      this.#load(mine, ['home'], async () => { await loadHome(folder); return this.#readHome(); }),
+      this.#load(mine, ['home'], async () => { await (this.loaded ? loadHome : joinHome)(folder); return this.#readHome(); }),
       this.#load(mine, ['hosts'], async () => { await loadFleet(); return this.#readHosts(); }),
       this.#load(mine, ['roadmaps'], () => this.#loadRoadmaps()),
       this.#load(mine, ['guesses', 'state'], () => this.#loadMap()),
@@ -286,10 +286,11 @@ class MapStore {
     this.#watching = true;
     $effect.root(() => {
       $effect(() => {
+        // Copying every row is slow with many exercises; refresh() reads them itself.
+        if (!this.loaded || this.loading) return;
         home.items.forEach(graphRow);
         $state.snapshot(home.topicMeta);
         const read = [this.#readHome(), this.#readHosts()];
-        if (!this.loaded || this.loading) return;
         untrack(() => {
           for (const { commit } of read) commit();
           this.#report(['home', 'hosts'], read.flatMap((r) => r.problems));

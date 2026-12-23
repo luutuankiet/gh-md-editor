@@ -11,7 +11,7 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
-  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
@@ -191,7 +191,7 @@
     const moved = () => { left = null; };
     const moves = ['wheel', 'pointerdown', 'keydown'];
     for (const m of moves) root?.addEventListener(m, moved, { passive: true });
-    void loadHome(folder).then(tick).then(() => {
+    void joinHome(folder).then(tick).then(() => {
       backToRow();
       if (!root || (document.activeElement && document.activeElement !== document.body)) return;
       // Not the search box on the Map: its one-letter keys would be typed there.

@@ -169,15 +169,23 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
 // rows are current when its promise settles.
 let seq = 0;
 let newest: Promise<void> = Promise.resolve();
-export async function loadHome(folder: string, fresh = false) {
-  let mine = (newest = load(folder, fresh));
+let asked: string | null = null;
+export async function loadHome(folder: string, fresh = false, join = false) {
+  let mine = join ? newest : (newest = load(folder, fresh));
   for (;;) {
     await mine;
     if (mine === newest) return;
     mine = newest;
   }
 }
+// For a view that opens: waits for the list already on its way, else asks for it.
+// With many exercises the answer takes seconds, and a second request drops the first.
+// After a change call loadHome: the answer on its way may be older than the change.
+export async function joinHome(folder: string) {
+  return loadHome(folder, false, home.loading && asked === folder);
+}
 async function load(folder: string, fresh: boolean) {
+  asked = folder;
   const mine = ++seq;
   home.loading = true;
   try {

@@ -14,8 +14,10 @@ const KINDS = ['look', 'ask', 'full'];
 const PUT_TRIES = 5;
 const TICK_MS = 1000;
 const TOLERANCE_MS = TICK_MS; // the next tick would be too late
+// How often this host asks the service. These two alone set the number of requests, and so
+// the cost: one ask is one request. They are also the longest wait when a look call fails.
 const ASK_WITH_PAGE_MS = 20_000;
-const ASK_MS = 60_000;
+const ASK_WITHOUT_PAGE_MS = 60_000;
 const FULL_MS = 15 * 60_000;
 const OLD_SERVICE_MS = 5 * 60_000;
 const WAKE_MS = 30_000;
@@ -195,7 +197,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     const step = at - lastTick;
     lastTick = at;
     if (step < 0 || step > TICK_MS + WAKE_MS) return void syncNow();
-    const every = status.state === 'old-service' ? OLD_SERVICE_MS : pages() > 0 ? ASK_WITH_PAGE_MS : ASK_MS;
+    const every = status.state === 'old-service' ? OLD_SERVICE_MS : pages() > 0 ? ASK_WITH_PAGE_MS : ASK_WITHOUT_PAGE_MS;
     if (at - lastPass < every - TOLERANCE_MS) return;
     void run(at - lastFull >= FULL_MS ? 'full' : 'ask');
   }

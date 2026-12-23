@@ -15,6 +15,7 @@
   import ExerciseRow from '../learn/ExerciseRow.svelte';
   import ActivityHeatmap from '../learn/ActivityHeatmap.svelte';
   import InfoTip from '../learn/InfoTip.svelte';
+  import Lineage from '../learn/Lineage.svelte';
   import PromptButtons from './PromptButtons.svelte';
 
   let { node, learner, look, nodeTitle, onOpenExercise = undefined, onClose }: {
@@ -123,6 +124,7 @@
     <button bind:this={closeBtn} type="button" class="icon-btn" aria-label="Close node details" title="Close (Esc)" onclick={onClose}><i class="codicon codicon-close" aria-hidden="true"></i></button>
   </div>
   <div class="muted">{LOOKS[look].label} · {node.kind}{node.tailoring?.priority === 'optional' ? ' · Optional' : ''}</div>
+  <Lineage item={{ kind: 'node', id: node.id }} />
   {#if node.about || node.blurb}<p class="about">{node.about ?? node.blurb}</p>{/if}
   {#if node.tags?.length}<div class="tags">{#each node.tags as t (t)}<span class="tag">{t}</span>{/each}</div>{/if}
   {#if node.tailoring?.note}<p class="note"><i class="codicon codicon-note" aria-hidden="true"></i> {node.tailoring.note}</p>{/if}

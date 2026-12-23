@@ -5,6 +5,8 @@
   import { groupOf, exerciseUrl, STATE_LOOK } from '../../../lib/exercises-home.svelte';
   import { search, groupsOf, keywordRows, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
+  import Lineage from './Lineage.svelte';
+  import { itemOfNode, type Item } from '../../../lib/lineage';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
   let { onOpen }: { onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
@@ -83,6 +85,8 @@
     if (search.opened) el?.querySelector<HTMLElement>(`[data-id="${CSS.escape(search.opened)}"]`)?.focus({ preventScroll: true });
     return () => { for (const act of ACTS) window.removeEventListener(act, touch, true); };
   });
+  const sits = (row: SearchRow): Item | null =>
+    row.open.type === 'exercise' ? { kind: 'exercise', id: itemOf(row)?.path ?? row.open.path } : row.open.type === 'node' ? itemOfNode(row.open.node) : null;
 </script>
 
 {#snippet marked(text: string, w: SearchWhy)}{#each parts(text, w) as part, i}{#if i % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{/snippet}
@@ -113,6 +117,7 @@
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
       </span>
     </a>
+    {#if sits(row)}<Lineage item={sits(row)!} />{/if}
   </li>
 {/snippet}
 

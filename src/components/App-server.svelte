@@ -397,6 +397,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     // The page is set first: the home reads the address when it mounts.
     ...HOME_PAGES.map(([page, name]) => ({ id: `gmd.exercises.${page}`, label: `Exercises: ${name}`, run: () => { goPage(page); openExercisesHome(); } })),
     { id: 'gmd.exercises.copyLink', label: 'Exercises: Copy Link to Current Exercise', run: () => copyCurrentExerciseLink() },
+    { id: 'gmd.exercises.reveal', label: 'Exercises: Reveal current exercise in home', run: () => revealCurrentExercise() },
   ];
   // One entry per kind the server knows, so a kind added there shows up here.
   let allCommands = $derived([
@@ -1128,7 +1129,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
 
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
-  import { toastState } from '../lib/toasts.svelte';
+  import { toastState, info as toastInfo } from '../lib/toasts.svelte';
+  import { revealItem } from '../lib/reveal-item.svelte';
   import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
   import GitGraphTab from './server/GitGraphTab.svelte';
   import { estimateTokens } from '../lib/token-estimate';
@@ -2379,6 +2381,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
     hadHome = has;
   });
+  function revealCurrentExercise() {
+    // Only the active tab counts: the open folder would name an exercise the reader is not looking at.
+    const dir = activeTab?.path ? exerciseDirFor(activeTab.path) : null;
+    if (!dir) { toastInfo('The active tab is not part of an exercise. Open one of its files first.', { key: 'reveal' }); return; }
+    void revealItem('exercise', dir);
+    openExercisesHome();
+  }
   function openExercisesHome() {
     const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
     const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);

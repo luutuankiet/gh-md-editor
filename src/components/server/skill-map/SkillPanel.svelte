@@ -4,6 +4,7 @@
   // copies a prompt for an agent to build one more.
   import ExerciseRow from '../learn/ExerciseRow.svelte';
   import BuildPrompt from './BuildPrompt.svelte';
+  import Lineage from '../learn/Lineage.svelte';
   import { skillNode, skillParent, skillLeadsTo, type MapExercise, type SkillNode, type SkillState, type SkillMark } from '../../../lib/skill-map.svelte';
   import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
   import type { PromptNode } from '../../../../server/exercise-prompt.mjs';
@@ -54,6 +55,7 @@
     <button type="button" class="close" aria-label="Close panel (Esc)" onclick={onClose}>✕</button>
   </div>
   <h3 id="sm-panel-title">{node.title} <span class="state {shownState}">{mark === 'skip' ? 'Skipped' : WORD[shownState]}</span></h3>
+  <Lineage item={{ kind: 'skill', id: node.id }} />
   {#if onMark}
     <div class="marks" role="group" aria-label="Mark this skill">
       {#each MARKS as m (m.to)}

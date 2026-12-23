@@ -1478,7 +1478,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const leaf = leafOf(title) || 'gh-md-editor';
     const anchor = rootInfo?.host ? `${rootInfo.host}:${leaf}` : leaf;
     const name = activeTab?.name;
-    document.title = pomodoro.title ?? ((linkFlash ? '● ' : '') + (name ? `${name} — ${anchor}` : anchor));
+    const left = pomodoro.titleLeft;
+    document.title = pomodoro.title ?? ((left ? `${left} · ` : '') + (linkFlash ? '● ' : '') + (name ? `${name} — ${anchor}` : anchor));
   });
 
   // Size of the active buffer in the unit that matters when it is headed for a

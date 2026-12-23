@@ -35,4 +35,8 @@ export function takesText(el: Element | null): boolean {
   return !!at?.closest('input, textarea, iframe, [contenteditable]:not([contenteditable="false"])');
 }
 export const readerTyping = (doc: Document) => doc.hasFocus() && takesText(doc.activeElement);
+/** In front of the tab's own title while a timer counts. Whole minutes, rounded up: browsers slow a
+ *  hidden tab to about one update a minute, so seconds there would look stuck. */
+export const leftTitle = (state: 'running' | 'paused', left: number) =>
+  `${state === 'paused' ? 'Paused ' : ''}${Math.max(1, Math.ceil(left / 60_000))} min`;
 export const doneTitle = (name: string | null) => `Done: ${name ?? 'timer'}`;

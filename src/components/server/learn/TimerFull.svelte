@@ -41,6 +41,12 @@
 
   const counting = $derived(timer.state === 'running' || timer.state === 'paused');
   const left = $derived(leftOf(timer, now));
+  // `40` or `40:00`: whole minutes. The caller keeps it within the limits; anything else puts the old one back.
+  function typed(field: HTMLInputElement) {
+    const minutes = Number(/^\s*(\d{1,3})(?::\d{0,2})?\s*(?:m|min)?\s*$/i.exec(field.value)?.[1] ?? 0);
+    if (minutes) onlength(minutes * 60_000 - timer.planned);
+    void tick().then(() => { field.value = countdown(leftOf(timer, now)); });
+  }
   const link = $derived(openLink(timer));
   const missing = $derived(placeNote(timer));
   const from = $derived(timer.startedOn === null ? '' : `Started on ${hostName(timer.startedOn)}`);
@@ -169,7 +175,12 @@
     <div class="clock">
       <button type="button" class="icon" title="Take off 5 minutes" aria-label="Take off 5 minutes"
         disabled={!timer.connected || left <= STEP_MS} onclick={() => onlength(-STEP_MS)}><TimerIcon name="minus" /></button>
-      <span class="time" aria-hidden="true">{countdown(left)}</span>
+      {#if timer.state === 'ready'}
+        <input class="time" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Length in minutes"
+          title="Type a length, {STEP_MS / 60_000} to {LONGEST_MS / 60_000} minutes" value={countdown(left)} disabled={!timer.connected}
+          onfocus={(e) => e.currentTarget.select()} onchange={(e) => typed(e.currentTarget)}
+          onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      {:else}<span class="time" aria-hidden="true">{countdown(left)}</span>{/if}
       <button type="button" class="icon" title="Add 5 minutes" aria-label="Add 5 minutes"
         disabled={!timer.connected || timer.planned + STEP_MS > LONGEST_MS} onclick={() => onlength(STEP_MS)}><TimerIcon name="plus" /></button>
     </div>
@@ -243,6 +254,9 @@
 
   .clock { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 10px; }
   .clock .time { color: #fff; font-size: 44px; line-height: 48px; font-weight: 400; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+  .clock input.time { box-sizing: border-box; width: 150px; padding: 0; border: 0; border-bottom: 1px solid transparent; background: none; font-family: inherit; text-align: center; }
+  .clock input.time:hover { border-bottom-color: var(--edge, #757a80); }
+  .clock input.time:focus { outline: none; border-bottom-color: var(--focus, #007fd4); }
   .clock .icon { width: 28px; height: 28px; color: var(--accent, #58a6ff); }
   .when { color: var(--dim, #a0a0a0); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
   .progress { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--dim, #a0a0a0); font-size: 12px; font-variant-numeric: tabular-nums; }

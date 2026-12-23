@@ -7,7 +7,7 @@ import { exerciseNodeId } from './learning-graph';
 import { exerciseHref } from './exercise-link';
 import { toClipboard } from './clipboard';
 import { error, info } from './toasts.svelte';
-import { doneTitle, nudgeFor, readerTyping, showFor, takesText, FRESH_MS, NUDGE_LATE_MS, SHOW_MS, type TimerNews } from './timer-ping';
+import { doneTitle, leftTitle, nudgeFor, readerTyping, showFor, takesText, FRESH_MS, NUDGE_LATE_MS, SHOW_MS, type TimerNews } from './timer-ping';
 
 type Item = { kind: string | null; id: string | null; name: string | null };
 type ServerTimer = {
@@ -39,6 +39,12 @@ class Pomodoro {
   nudge = $state<string | null>(null);         // the finish to play now: mount FinishNudge
   /** `Done: <name>` until this tab is seen: whoever sets document.title puts this first. */
   title = $state<string | null>(null);
+  /** `24 min` or `Paused 24 min` while a timer counts: goes before the tab's own title. */
+  titleLeft = $derived.by(() => {
+    const t = this.current;
+    if (t?.state === 'running') return leftTitle('running', (t.endsAt ?? this.now) - this.now);
+    return t?.state === 'paused' ? leftTitle('paused', t.left) : null;
+  });
   hoursChanged = $state(0);                    // goes up when recorded time may have changed
   planned = $state(25 * 60_000);
   switches = $state({ popUp: true, notify: false, notifyOff: null as string | null });
@@ -162,6 +168,10 @@ class Pomodoro {
     const back = () => { if (!document.hidden) void this.#cameBack(); };
     window.addEventListener('focus', (e) => { if (e.target === window) back(); }, on);
     document.addEventListener('visibilitychange', back, on);
+    // The reader is back at this tab: its Done title has been seen.
+    const seen = () => { if (this.title && !document.hidden) this.title = null; };
+    window.addEventListener('pointerdown', seen, on);
+    window.addEventListener('keydown', seen, on);
     const typed = (e: Event) => { if (this.popUp && takesText(e.target as Element)) this.popUp = false; };
     window.addEventListener('keydown', typed, on);
     document.addEventListener('focusin', typed, on);
@@ -249,6 +259,7 @@ class Pomodoro {
         return;
       }
       write(tab, NUDGED, news.key);
+      if (!document.hasFocus()) this.title = doneTitle(this.#shownName); // visible beside another window
       this.nudge = news.key;
     } else if (document.hidden) {
       if (own) return;

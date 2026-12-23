@@ -1,6 +1,6 @@
 ---
 title: Exercises, grading and chat (server mode)
-covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skill map, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
 verified: 2026-12-23
 ---
 
@@ -231,7 +231,7 @@ The page side is `src/components/server/HostDataSettings.svelte`, shown in the
 Settings tab and on the home's Sync page, with entries in the palette and the home
 menu.
 
-## Lesson cards and the skill map
+## Lesson cards and the skills list
 
 An exercise may carry `.grade/lesson.json`: principle, pattern, origin (project,
 repo, client, date, story), prerequisites, difficulty (`intro`, `core`, `stretch`),
@@ -248,7 +248,7 @@ same rules (`cloud/progress-sync/index.mjs`, no shared code). The service does n
 store the lesson `version`; a lesson it cannot read is stored as null. It keeps only the
 fields it lists, so a new lesson field needs a service release too, or other hosts never see it.
 
-The **Skill map** view of the home tab (`SkillMap.svelte`) is a tree, domain then
+The **Skills list** panel of the [Map](learning-map.md) (`SkillMap.svelte`) is a tree, domain then
 area then skill, that belongs to the learner: the roadmap `skills`, a starter copy
 until they change it ([roadmaps](roadmaps.md)). `fillSkillMap` in
 `src/lib/skill-map.svelte.ts` fills it on every render from the skill ids the exercises
@@ -265,8 +265,7 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
 | Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
-| Roadmaps | `#view=roadmaps`, `#roadmap=<id>&node=<id>` | the roadmap list, or one roadmap ([roadmaps](roadmaps.md)) |
-| Skill map | `#view=skills`, `#skill=<id>` | the skill map |
+| Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
 | Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
 
@@ -284,9 +283,8 @@ what Back and Forward show. Back restores the search and grouping, and puts the 
 row back at its old place on screen. A filter does not change whether a topic counts as
 finished.
 
-`pageOfHash` turns an address into a page. `SkillMap.svelte` and `RoadmapsView.svelte`
-read the skill or topic in it themselves, and write their own addresses as the reader
-moves inside them. The tab opens on Today, and coming back to it in the same window
+`pageOfHash` turns an address into a page. `MapView.svelte` reads the
+item, skill or roadmap in it itself, and rewrites the address as the reader moves on the Map. The tab opens on Today, and coming back to it in the same window
 keeps the last page. On a page load, a `#view=` address brings the home to the front only
 when no home tab was restored. `#skill=` and `#roadmap=` do so on a fresh link even with
 one restored, but not on a reload. So a reload with the home open never pulls the reader
@@ -295,8 +293,8 @@ away from a file. Closing the home removes its address, or a reload would open i
 The menu's height is the CSS variable `--menu-h` on `.home`. Anything sticky inside
 a page must add it to its `top`, or it ends up under the menu; `scroll-padding-top` on
 `.home` covers what is scrolled to. Each page keeps its own scroll place until a reload, so
-Back after a jump returns to the same row. A skill link scrolls to the skill's panel, and a
-topic opened from another page starts Roadmaps at the top.
+Back after a jump returns to the same row. The Map fills the
+window and does not scroll.
 
 The Exercises filter (`home.filter`) stays on when the reader visits another page. The
 search and filters are hidden for 8 exercises or fewer with sync off, but always shown
@@ -307,7 +305,7 @@ page change. They are lost when another editor tab is shown, which unmounts the 
 
 `ExerciseRow.svelte` (`src/components/server/learn/`) draws every exercise row. Its
 `primary` prop fills the button: at most one row per screen, the suggested one.
-State words are the same in rows, filters, the skill map and the roadmaps: Not
+State words are the same in rows, filters, the skills list and the roadmaps: Not
 started, In progress, Done.
 
 Opening an exercise opens its code file only, in the current editor group, after the
@@ -370,7 +368,7 @@ not being edited, and a character otherwise. State and requests are in `src/lib/
 `src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
 beside it, and the box and its keys in `ExercisesHome.svelte`.
 
-The boxes inside Exercises, Roadmaps, an open roadmap and Skill map (`learn/FilterBar.svelte`)
+The boxes inside Exercises and the Map's roadmap and skills panels (`learn/FilterBar.svelte`)
 only narrow that page by words. They are named "Filter ..." and are smaller than the search
 box on purpose. With words typed, "Search everything for ..." passes them to the search page.
 
@@ -444,7 +442,7 @@ Restore (`POST /api/sync/restore`) re-creates the copy under the served folder a
 `restoreBlueprint` checks every path first, refuses a target that resolves outside
 the served folder (a symlinked `tmp/` included), creates files with `wx` so nothing
 is overwritten, and writes `.grade/restored.json`. A row that some exercise was
-restored from is hidden from the archive and not counted twice on the skill map.
+restored from is hidden from the archive and not counted twice in the skills list.
 Forget (`POST /api/sync/forget`) deletes an archived row and its copy from the
 service; the service answers 409 for a row still live on its host.
 

@@ -33,6 +33,7 @@
     "exercise-prompt.d.mts",
     "learner-cli.mjs",
     "map-cli.mjs",
+    "user-settings.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "lsp-scripts.mjs",

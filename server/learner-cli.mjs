@@ -22,6 +22,7 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
+import { readSettingsFile } from './user-settings.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
@@ -114,9 +115,8 @@ async function fromStore(store, src, exercises) {
   return learner ? { src, root: process.cwd(), items } : null;
 }
 
-export async function readSettings() {
-  try { return JSON.parse(await fs.readFile(path.join(configHome(), 'settings.json'), 'utf8')); } catch { return {}; }
-}
+// `_error` says why a file that is there could not be read.
+export const readSettings = () => readSettingsFile(path.join(configHome(), 'settings.json'));
 
 async function loadData(cards, days) {
   const server = await fromServer(days);
@@ -505,13 +505,14 @@ async function searchServer(query, args) {
 // No server: the same modules in this process, over the working folder.
 async function searchHere(query, args) {
   const settings = await readSettings();
+  if (settings._error) throw new Error(settings._error);
   if (!settings['exercises.enabled']) throw Object.assign(new Error(`exercises.enabled is off: set it to true in ${path.join(configHome(), 'settings.json')}`), { status: 403 });
   const [{ createExercises }, { createProgressSync }, { createRoadmaps }, { createLearnerSearch }] = await Promise.all([
     import('./exercises.mjs'), import('./progress-sync.mjs'), import('./roadmaps.mjs'), import('./learner-search.mjs'),
   ]);
   const root = process.cwd();
   const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
-  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside };
+  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [] };
   const { createKeyPin } = await import('./learner-search-key.mjs');
   const { allowed: keyAllowed } = createKeyPin(() => path.join(configHome(), 'learner-search-key.json'));
   const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });

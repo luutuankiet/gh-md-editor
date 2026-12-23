@@ -45,6 +45,7 @@ async function askHere() {
     sendJson: (res, code, body) => Object.assign(res, { code, body }),
     readBody: async () => Buffer.alloc(0),
     broadcast: () => {},
+    chatTerminals: () => [], // no server, so no chat is open
   };
   const exercises = createExercises(deps);
   const sync = createProgressSync({ ...deps, exercises });
@@ -57,6 +58,12 @@ async function askHere() {
   };
 }
 
+// Exercises read as off when settings.json is broken: say that instead.
+async function refused(message) {
+  const { _error } = await readSettings();
+  return _error ? fail(_error, 1) : fail(message, 3);
+}
+
 // The first server that has the Map, else this process. 403 is final: every
 // server on this host reads the same settings.
 async function openMap() {
@@ -64,12 +71,12 @@ async function openMap() {
   for (const e of servers) {
     const get = askServer(e);
     try { return { get, map: await get('/api/map'), root: e.root, from: 'server', elsewhere }; } catch (err) {
-      if (err.status === 403) throw fail(err.message, 3);
+      if (err.status === 403) throw await refused(err.message);
     }
   }
   const get = await askHere();
   try { return { get, map: await get('/api/map'), root: process.cwd(), from: 'local', elsewhere: false }; } catch (err) {
-    throw fail(err.message, err.status === 403 ? 3 : 1);
+    throw err.status === 403 ? await refused(err.message) : fail(err.message, 1);
   }
 }
 

@@ -30,23 +30,24 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
 // early because ESM evaluates every import in the file before any statement
 // in it, so daemon.mjs is already loaded here.
 {
-  const SUBS = ['up', 'down', 'ls', 'list-servers', 'upgrade', 'brief', 'search', 'guesses'];
-  // The learner brief loads on demand: a plain server start never pays for it.
-  if (process.argv[2] === 'brief') {
-    const { runBrief } = await import('./learner-cli.mjs');
-    process.exit(await runBrief(process.argv.slice(3)));
-  }
-  if (process.argv[2] === 'search') {
-    const { runSearch } = await import('./learner-cli.mjs');
-    process.exit(await runSearch(process.argv.slice(3)));
-  }
-  if (process.argv[2] === 'guesses') {
-    const { runGuesses } = await import('./learner-cli.mjs');
-    process.exit(await runGuesses(process.argv.slice(3)));
-  }
+  // Every command: name -> run(arguments), which returns the exit code. A new
+  // one is added here and in the `--help` text below. The learner commands load
+  // on demand, so a plain server start never pays for them.
+  const daemon = (name) => (args) => runDaemon(name, args);
+  const learner = (fn) => async (args) => (await import('./learner-cli.mjs'))[fn](args);
+  const COMMANDS = {
+    up: daemon('up'),
+    down: daemon('down'),
+    ls: daemon('ls'),
+    'list-servers': daemon('list-servers'),
+    upgrade: daemon('upgrade'),
+    brief: learner('runBrief'),
+    search: learner('runSearch'),
+    guesses: learner('runGuesses'),
+  };
   const sub = process.argv[2];
-  if (SUBS.includes(sub)) {
-    process.exit(await runDaemon(sub, process.argv.slice(3)));
+  if (sub !== undefined && Object.hasOwn(COMMANDS, sub)) {
+    process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
 
   // Levenshtein, only ever used to turn a mistyped subcommand into a
@@ -75,7 +76,7 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   if (typeof sub === 'string' && !sub.startsWith('-')) {
     let exists = false;
     try { exists = statSync(path.resolve(process.cwd(), sub)).isDirectory(); } catch { /* not a directory */ }
-    const near = exists ? null : SUBS.find((s) => distance(sub, s) <= 2);
+    const near = exists ? null : Object.keys(COMMANDS).find((s) => distance(sub, s) <= 2);
     if (near) {
       console.error(`gh-md-editor: unknown command '${sub}' — did you mean '${near}'?`);
       console.error('  a bare argument is the directory to serve; `--help` lists the commands.');
@@ -183,13 +184,30 @@ let host = '127.0.0.1';
 let port = 8790;
 let auth = null;
 let rootArg = '.';
+const folders = [];
 let tunnel = null;      // 'cloudflared' | 'funnel'
 let tunnelBin = null;   // explicit binary path override
+// A flag this server does not know must stop it: ignored, it starts a server
+// that is missing the very thing that was asked for.
+const badUsage = (message) => {
+  console.error(`gh-md-editor: ${message}`);
+  console.error('  `gh-md-editor --help` lists the flags and commands.');
+  process.exit(2);
+};
+const valueOf = (flag, value) => {
+  // A generated auth token can start with a dash; no other value does.
+  if (value === undefined || (flag !== '--auth' && value.startsWith('-'))) badUsage(`${flag} needs a value`);
+  return value;
+};
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === '--host') host = argv[++i];
-  else if (a === '--port' || a === '-p') port = Number(argv[++i]);
-  else if (a === '--auth') auth = argv[++i];
+  if (a === '--host') host = valueOf(a, argv[++i]);
+  else if (a === '--port' || a === '-p') {
+    const value = valueOf(a, argv[++i]);
+    port = Number(value);
+    if (!/^\d+$/.test(value) || port > 65535) badUsage(`${a} needs a port number, not '${value}'`);
+  }
+  else if (a === '--auth') auth = valueOf(a, argv[++i]);
   else if (a === '--tunnel') {
     // Optional value: bare `--tunnel` means cloudflared — the zero-setup path
     // (no account, real TLS, WebSocket-clean, phone-openable).
@@ -197,9 +215,14 @@ for (let i = 0; i < argv.length; i++) {
       ? argv[++i]
       : 'cloudflared';
   }
-  else if (a === '--tunnel-bin') tunnelBin = argv[++i];
+  else if (a === '--tunnel-bin') tunnelBin = valueOf(a, argv[++i]);
+  else if (a === '--version' || a === '-v') {
+    console.log(VERSION);
+    process.exit(0);
+  }
   else if (a === '--help' || a === '-h') {
     console.log('usage: gh-md-editor [dir] [--host 127.0.0.1] [--port|-p 8790] [--auth <token>] [--tunnel [cloudflared|funnel]] [--tunnel-bin <path>]');
+    console.log('       gh-md-editor --version|-v');
     console.log('');
     console.log('  background mode — outlives the ssh session that started it:');
     console.log('    gh-md-editor up [dir] [-p PORT] […]   start detached, print the url, return');
@@ -217,7 +240,18 @@ for (let i = 0; i < argv.length; i++) {
     console.log('  optional host tools: ripgrep (search + quick open), git (source control),');
     console.log('  a C toolchain (integrated terminal). Everything else works without them.');
     process.exit(0);
-  } else if (!a.startsWith('-')) rootArg = a;
+  } else if (!a.startsWith('-')) folders.push(a);
+  else {
+    const [name, value] = a.split(/=(.*)/s);
+    const known = ['--host', '--port', '--auth', '--tunnel', '--tunnel-bin'].includes(name);
+    badUsage(known && value !== undefined ? `write \`${name} ${name === '--auth' ? '<token>' : value}\`, not \`${name}=…\`` : `unknown flag '${name}'`);
+  }
+}
+// The last folder wins, but an earlier word that is no folder was a command.
+for (const folder of folders) {
+  rootArg = folder;
+  try { if (statSync(path.resolve(process.cwd(), folder)).isDirectory()) continue; } catch { /* reported below */ }
+  break;
 }
 // A tunnel URL is reachable by the whole internet and /api/pty is a shell —
 // force auth on. The token is minted server-side (not user-supplied) so a
@@ -233,6 +267,7 @@ try {
   if (!statSync(ROOT).isDirectory()) throw new Error('not a directory');
 } catch {
   console.error(`gh-md-editor: cannot serve ${ROOT} — no such directory.`);
+  console.error('  a bare argument is the directory to serve; `--help` lists the commands.');
   process.exit(2);
 }
 // Shipped alongside this file and prepended to every integrated shell's PATH,

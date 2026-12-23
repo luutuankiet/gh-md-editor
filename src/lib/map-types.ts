@@ -12,6 +12,7 @@ export type MapSettings = {
   showPrinciples: boolean;
   showGuesses: boolean;
   onlyMatches: boolean;
+  practiceColours: boolean;
 };
 
 export type MapOverrides = {

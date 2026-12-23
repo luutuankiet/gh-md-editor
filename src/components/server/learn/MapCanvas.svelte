@@ -20,7 +20,7 @@
     opened?: Iterable<string>; closed?: Iterable<string>;
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
-    practice?: Map<string, Practice> | null;  // set: skills and topics are filled by practice, the rest is neutral
+    practice?: Map<string, Practice> | null;  // set: items with a step are filled by practice, the rest is neutral
     selected?: string | null; hovered?: string | null;
     onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
@@ -58,6 +58,7 @@
   let canvas: HTMLCanvasElement;
   let cursor = $state('grab');
   let dark = $state(true);
+  export const isDark = () => dark;
   let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
   let before: typeof cam | null = null; // the view to come back to
   let width = 0, height = 0, left = 0, top = 0;

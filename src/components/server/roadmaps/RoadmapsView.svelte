@@ -3,6 +3,8 @@
   // roadmap as sections of nodes with their states, and the node drawer.
   import { onMount } from 'svelte';
   import { exercisesOfNode, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { roadmapNodeId } from '../../../lib/learning-graph';
+  import { PRACTICE_INK, practiceLine, type Practice } from '../../../lib/map-practice';
   import { rm, loadList, openRoadmap, openNode, lookOf, LOOKS, sectionsOf, type Look } from '../../../lib/roadmaps.svelte';
   import type { LearnerView } from '../../../lib/roadmap-fill';
   import type { Roadmap } from '../../../lib/roadmap';
@@ -69,7 +71,10 @@
 
 
   // Embedded in the Map, which owns the address and the keys.
-  let { onOpenExercise, embedded = false }: { onOpenExercise: (i: HomeExercise) => void; embedded?: boolean } = $props();
+  // practice: set by the Map while it shows practice colours.
+  let { onOpenExercise, embedded = false, practice = null, dark = true }: {
+    onOpenExercise: (i: HomeExercise) => void; embedded?: boolean; practice?: Map<string, Practice> | null; dark?: boolean;
+  } = $props();
 
   onMount(() => {
     if (!rm.list.data) void loadList();
@@ -193,6 +198,7 @@
       {#if !shownList.length}<p class="empty">No roadmap matches these filters. <button type="button" onclick={() => (listFilter = emptyFilter())}>Clear filters</button></p>{/if}
       <ul class="list">
         {#each shownList as r (r.id)}
+          {@const heat = practice?.get(roadmapNodeId(r.id))}
           <li>
             {#if countsOf(r).total === 0}
               <div class="row card">
@@ -201,12 +207,14 @@
                 <div class="full"><PromptButtons node={null} coach={{ id: r.id, title: r.title, roadmap: { id: r.id, title: r.title } }} /></div>
               </div>
             {:else}
-            <button type="button" class="row" onclick={() => void openRoadmap(r.id)} aria-label="Open roadmap {r.title}">
+            <button type="button" class="row" onclick={() => void openRoadmap(r.id)} aria-label="Open roadmap {r.title}{heat ? `. Practice in the last 12 weeks: ${practiceLine(heat)}` : ''}">
+              {#if heat}<span class="heat" style:background={PRACTICE_INK[dark ? 'dark' : 'light'][heat.step - 1]}></span>{/if}
               <span class="t">{r.title}</span>
 
               <span class="muted">{countsOf(r).done} of {countsOf(r).total} topics done, {countsOf(r).learning} in progress</span>
               <span class="pbar" aria-hidden="true"><span style="width: {countsOf(r).total ? Math.round((countsOf(r).done / countsOf(r).total) * 100) : 0}%"></span></span>
               <i class="codicon codicon-chevron-right" aria-hidden="true"></i>
+              {#if heat}<span class="muted hits">Last 12 weeks: {practiceLine(heat)}</span>{/if}
               {#if topicHits(r.id).length}<span class="muted hits">Topics found: {topicHits(r.id).join(', ')}</span>{/if}
             </button>
             {/if}
@@ -320,6 +328,7 @@
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .row { width: 100%; padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; text-align: left; }
   .row .t { font-weight: 600; flex: 1 1 auto; }
+  .heat { flex: none; width: 12px; height: 12px; border-radius: 50%; }
   .row .codicon { margin-left: auto; } .hits { flex-basis: 100%; }
   .intro { margin: 0; font-size: 12px; }
   .pbar { flex-basis: 100%; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted, #8b8b8b) 30%, transparent); }

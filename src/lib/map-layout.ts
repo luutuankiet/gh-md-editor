@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   hold: 1, center: 1, repel: 1, link: 1, linkDistance: 1,
   nodeSize: 1, linkThickness: 1,
   labelZoom: 1,            // higher: names appear only when zoomed in further
-  showPrinciples: false, showGuesses: true, onlyMatches: false, practiceColours: false,
+  showPrinciples: false, showGuesses: true, onlyMatches: false, practiceColours: true,
 };
 
 export type MapNode = {

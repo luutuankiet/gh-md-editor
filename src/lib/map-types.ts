@@ -39,4 +39,5 @@ export type MapLight =
   | { kind: 'none' }
   | { kind: 'lineage'; id: string }
   | { kind: 'route'; roadmap: string }
-  | { kind: 'matches'; ids: string[]; current: string | null };
+  | { kind: 'matches'; ids: string[]; current: string | null }
+  | { kind: 'focus'; ids: string[]; next: string | null };   // the active session's exercises, and the one to do next

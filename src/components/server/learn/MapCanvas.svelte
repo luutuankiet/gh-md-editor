@@ -159,6 +159,8 @@
       light.ids.forEach(add);
       const at = standsFor(light.current);
       if (at) { names.add(at); addPath(at); }
+    } else if (light.kind === 'focus') {
+      light.ids.flatMap(graph.upward).forEach(add);   // no names or links: orange means a path
     }
     return { on: light.kind !== 'none', nodes, links, names, numbers, across };
   });
@@ -411,7 +413,7 @@
       drawMark(c, {
         kind: d.t.kind, x, y, r, step, mark: markOf(d.g, graph.rollUp(id)), ink: onPath ? hot : hueOf(d), look: theme,
         guess: d.g.suggested || d.t.kind === 'unplaced', alpha: d.a,
-        bandAlpha: v && light.kind !== 'matches' ? 1 : d.a,   // heat stays readable next to a lit path; a search dims it
+        bandAlpha: v && light.kind !== 'matches' && light.kind !== 'focus' ? 1 : d.a,   // heat stays readable next to a lit path; a search dims it
       });
       const clear = (least: number) => (step ? Math.max(least, out + 2.5) : least);
       const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
@@ -419,6 +421,7 @@
       if (id === marked.selected && v) ring(clear(4.5), theme.fg, 2);
       if (id === marked.here && v) { ring(clear(4.5) + 4, theme.warm, 2); }
       if (light.kind === 'matches' && id === standsFor(light.current) && v) ring(clear(4.5), theme.warm, 2.5);
+      if (light.kind === 'focus' && id === standsFor(light.next) && v) ring(clear(4.5) + (id !== marked.selected ? 0 : id === marked.here ? 8 : 4), theme.accent, 2.5);
       if (glow && v) blocked.push({ x: x - r - out - 1, y: y - r - out - 1, w: (r + out) * 2 + 2, h: (r + out) * 2 + 2 });
     }
 
@@ -509,7 +512,7 @@
   function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
-    const current = light.kind === 'matches' ? standsFor(light.current) : null;
+    const current = light.kind === 'matches' ? standsFor(light.current) : light.kind === 'focus' ? standsFor(light.next) : null;
     // A step of a lit route carries only its number, unless its name fits: the panel beside the Map lists the names.
     const onRoute = light.kind === 'route';
     const isStep = (id: string) => onRoute && lit.numbers.has(id) && id !== marked.here && drawn.get(id)!.t.level > 3;
@@ -667,7 +670,7 @@
       if (p.pull) {
         c.strokeStyle = theme.dim; c.lineWidth = 1;
         c.beginPath(); c.moveTo(x, y); c.lineTo(b.x > x ? b.x : b.x + b.w, b.y + b.h / 2); c.stroke();
-        c.fillStyle = hot; shape(c, d.t.kind, x, y, sizeOf(d)); c.fill();
+        c.fillStyle = light.kind === 'focus' ? hueOf(d) : hot; shape(c, d.t.kind, x, y, sizeOf(d)); c.fill();
       }
       c.fillStyle = theme.bg;
       c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 4); c.fill();

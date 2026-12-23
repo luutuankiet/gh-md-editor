@@ -199,16 +199,68 @@
   let current = $state<string | null>(null);
   const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
   // What the reader saw before the search, given back when it ends.
-  let kept: { view: { k: number; x: number; y: number }; opened: string[]; closed: string[]; pages: Record<string, number>; revealed: string[] } | null = null;
+  type Kept = { view: { k: number; x: number; y: number }; opened: string[]; closed: string[]; pages: Record<string, number>; revealed: string[] };
+  let kept: Kept | null = null;
+  const seenNow = (view: Kept['view']): Kept => ({ view, opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed });
   $effect(() => {
     const on = asking;
     untrack(() => {
-      if (on && !kept && canvas) kept = { view: canvas.view(), opened: map.opened, closed: map.closed, pages: map.pages, revealed: map.revealed };
+      if (on && !kept && canvas) kept = seenNow(canvas.view());
       if (on || !kept) return;
       const back = kept;
       kept = current = null;
       unfoldAsIn(back);
-      void tick().then(() => canvas?.returnTo(back.view));
+      if (focusOn && frameAfterSearch) frameSession();
+      else void tick().then(() => canvas?.returnTo(back.view));
+    });
+  });
+
+  // ---------- the Focus switch: only the active session, and back to the view from before
+
+  let focusOn = $state(false);
+  let beforeFocus: (Kept & { filter: MapFilter }) | null = null;   // apart from the search's own: a search can start and end inside it
+  let frameAfterSearch = false;   // switched on during a search, which keeps the view until it is cleared
+  let unfolded = new Set<string>(), focusedOn = '';
+  const sessionIds = $derived(inSession ? [...inSession.flags.keys()] : []);
+  const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
+  function frameSession() {
+    frameAfterSearch = false;
+    sessionIds.forEach(unfoldTo);
+    void tick().then(() => canvas?.frameAll(sessionIds));
+  }
+  function startFocus() {
+    if (!canvas || focusOn || !sessionIds.length) return;
+    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
+    filter = noFilter();
+    unfolded = new Set(sessionIds);
+    focusedOn = session!.id;
+    focusOn = true;
+    if (kept) frameAfterSearch = true;
+    else frameSession();
+  }
+  function endFocus(goBack = true) {
+    const back = beforeFocus;
+    focusOn = frameAfterSearch = false;
+    beforeFocus = null;
+    if (!back) return;
+    filter = back.filter;
+    if (kept) { kept = back; return; }   // a search is open: clearing it leads back there
+    unfoldAsIn(back);
+    if (goBack) void tick().then(() => canvas?.returnTo(back.view));
+  }
+  // Follows the session: new exercises are unfolded where they are, and with nothing left to show it ends.
+  $effect(() => {
+    const ids = sessionIds, searching = asking, ended = !session || (!!graph && !ids.length);
+    untrack(() => {
+      if (!focusOn) return;
+      if (ended) return endFocus();
+      if (graph && session && session.id !== focusedOn) {
+        focusedOn = session.id;
+        if (searching) frameAfterSearch = true;
+        else frameSession();
+      } else if (searching) return;
+      else ids.filter((id) => !unfolded.has(id)).forEach(unfoldTo);
+      unfolded = new Set(ids);
     });
   });
   $effect(() => { void search.words; current = null; });
@@ -228,7 +280,8 @@
   });
   onDestroy(() => {
     // Leaving in the middle of a search: the branches it unfolded close again.
-    if (kept) unfoldAsIn(kept);
+    const first = beforeFocus ?? kept;   // the switch gives its folding back too
+    if (first) unfoldAsIn(first);
     endInMap();
   });
 
@@ -326,6 +379,7 @@
 
   const ROUTE_STEPS = 60;   // a longer roadmap shows its later steps on the branches that hold them
   async function showRoute(id: string) {
+    endFocus(false);   // a route is a view of its own
     side = 'route';
     light = { kind: 'route', roadmap: roadmapNodeId(id) };
     const steps = (graph?.route(id)?.steps ?? []).map((s) => s.id);
@@ -436,6 +490,9 @@
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
+    {#if session}<button type="button" aria-pressed={focusOn} disabled={!sessionIds.length}
+      title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
+      onclick={() => (focusOn ? endFocus() : startFocus())}><ActionIcon name="focus" /> Focus</button>{/if}
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
@@ -470,7 +527,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice} session={inSession}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice} session={inSession}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

@@ -57,6 +57,7 @@
           <li><canvas use:flag={true} aria-hidden="true"></canvas><span>Cleared</span></li>
         </ul>
         <p>On a branch, 2/5 beside the flag means 2 of its 5 session exercises are cleared.</p>
+        <p>With Focus on, the blue ring marks the next exercise.</p>
       {/if}
       {#if heat}
         <h4>Recent practice, last 12 weeks</h4>

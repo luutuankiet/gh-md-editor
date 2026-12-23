@@ -65,9 +65,9 @@ export function focusEntries(scope: FocusScope | null, node: GraphNode): FocusEn
   const { active, own, waiting, left, add, queued } = scope;
   const entries: FocusEntry[] = [], lead = !active && node.kind !== 'exercise', out = leftOut(scope);
   if (active && add.length) entries.push({ act: 'add', label: `Add to focus (${add.length})`, title: `Adds ${count(add.length)} to "${active.title}".${out}` });
-  if (waiting) entries.push({ act: 'start', label: 'Resume focus', lead, title: `Go back to the session "${waiting.title}"` });
+  if (waiting) entries.push({ act: 'start', label: 'Resume focus', lead, title: `Go back to the session "${waiting.title}".${active ? ` "${active.title}" is kept, and you can resume it later.` : ''}` });
   // Made from this item, or holding just this item: starting again would change nothing and still say it did.
-  else if (!active || (!own && (add.length || active.items.length > left.length))) entries.push({ act: 'start', label: `Start focus (${left.length})`, lead, title: `A new session with the ${count(left.length)} left here.${out}${active ? ` "${active.title}" is kept for later.` : ''}` });
+  else if (!active || (!own && (add.length || active.items.length > left.length))) entries.push({ act: 'start', label: `Start focus (${left.length})`, lead, title: `A new session with the ${count(left.length)} left here.${out}${active ? ` "${active.title}" is kept, and you can resume it later.` : ''}` });
   if (active && queued.length) entries.push({ act: 'remove', label: `Take out (${queued.length})`, title: `Takes ${count(queued.length)} out of "${active.title}"` });
   return entries;
 }

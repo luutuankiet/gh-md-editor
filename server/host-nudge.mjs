@@ -14,6 +14,8 @@ const CALL_MS = 2000;
 const TRUST_MS = 24 * 60 * 60_000;
 // Never more often than this, also after a restart or a failure.
 const READ_GAP_MS = 10 * 60_000;
+// While reads keep naming no other host: the wait after the first such read, the second, and all later.
+const ALONE_GAPS_MS = [READ_GAP_MS, 60 * 60_000, TRUST_MS];
 // A host that was removed stays named in old timer data, so its name causes only this many reads.
 const NAME_TRIES = 3;
 
@@ -29,16 +31,17 @@ export function originOf(openUrl) {
 
 // `service`: that of progress-sync.mjs. `file()`: where the last known hosts are kept.
 export function createHostNudge({ file, service, now = Date.now, log = console.warn }) {
-  // {account, at, triedAt, names, hosts: [{host, openUrl}], missing}. `at`: when any fleet answer
+  // {account, at, triedAt, names, hosts: [{host, openUrl}], missing, aloneReads}. `at`: when any fleet answer
   // was saved; `triedAt`: when this module last asked for one; `names`: all hosts, also those
-  // without an Open URL; `missing`: {name: reads that did not bring it}.
+  // without an Open URL; `missing`: {name: reads that did not bring it};
+  // `aloneReads`: reads in a row that named no other host.
   let list = null;
   let reading = null;
   const silent = new Set(); // hosts already reported as not answering
 
   const accountOf = (c) => `${c.endpoint}|${c.username}`;
 
-  const emptyList = (account = null) => ({ account, at: 0, triedAt: 0, names: [], hosts: [], missing: {} });
+  const emptyList = (account = null) => ({ account, at: 0, triedAt: 0, names: [], hosts: [], missing: {}, aloneReads: 0 });
   const isWithin = (at, ms) => Math.abs(now() - at) < ms; // a time ahead of the clock ends too
 
   // From the file each time: another server of this machine may have written it.
@@ -61,23 +64,30 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
     await fs.rename(temporary, target);
   }
 
+  const isAlone = (c) => !list.names.some((name) => name !== c.host);
+
   // Takes any fleet answer the app gets.
   async function remember(c, fleet) {
     if (!Array.isArray(fleet?.hosts)) return;
-    const { triedAt, missing } = await load(accountOf(c));
+    const { triedAt, missing, aloneReads } = await load(accountOf(c));
     const named = fleet.hosts.filter((h) => h?.host);
     const hosts = named.filter((h) => h.openUrl).map(({ host, openUrl }) => ({ host, openUrl }));
-    list = { account: accountOf(c), at: now(), triedAt, names: named.map((h) => h.host), hosts, missing };
+    list = { account: accountOf(c), at: now(), triedAt, names: named.map((h) => h.host), hosts, missing, aloneReads };
+    if (!isAlone(c)) list.aloneReads = 0;
     await save();
   }
 
   // Resolves to whether the fleet was read, after `list` holds the answer.
-  function readAgain(c) {
-    if (reading || isWithin(list.triedAt, READ_GAP_MS)) return reading ?? Promise.resolve(false);
+  function readAgain(c, gap = READ_GAP_MS) {
+    if (reading || isWithin(list.triedAt, gap)) return reading ?? Promise.resolve(false);
     list.triedAt = now();
     reading = (async () => {
       await save().catch(() => {});
       await remember(c, await service.call(c, 'GET', '/v1/fleet'));
+      if (isAlone(c)) {
+        list.aloneReads += 1;
+        await save();
+      }
       return true;
     })().catch(() => false).finally(() => { reading = null; });
     return reading;
@@ -105,10 +115,11 @@ export function createHostNudge({ file, service, now = Date.now, log = console.w
       return callHost({ host, origin });
     }));
 
-    const { hosts, names, at } = await load(accountOf(c));
+    const { hosts, at, aloneReads } = await load(accountOf(c));
     const calls = callAll(hosts);
-    const isEmpty = !names.some((name) => name !== c.host);
-    if ((isEmpty || !isWithin(at, TRUST_MS)) && await readAgain(c)) await callAll(list.hosts);
+    const alone = isAlone(c);
+    const gap = alone && aloneReads > 0 ? ALONE_GAPS_MS[Math.min(aloneReads, ALONE_GAPS_MS.length) - 1] : READ_GAP_MS;
+    if ((alone || !isWithin(at, TRUST_MS)) && await readAgain(c, gap)) await callAll(list.hosts);
     await calls;
   }
 

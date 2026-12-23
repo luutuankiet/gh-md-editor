@@ -3,8 +3,9 @@
 // join it with this host's, and write it back only when this host knows more.
 //
 // Kinds of pass, each including the one before:
-//   look  the timer document only; another host said that something happened
-//   ask   also what this host has not uploaded, and years another host has just filed into
+//   look  the timer document, and years another host has just filed into; a page came back,
+//         or another host said that something happened
+//   ask   also what this host has not uploaded
 //   full  also the list of the service, for changes in documents nobody mentioned; that list
 //         reads every document, so only at start, after a wake or an outage, and every 15 min
 import { isPomodoroDoc } from './pomodoro-store.mjs';
@@ -14,10 +15,12 @@ const KINDS = ['look', 'ask', 'full'];
 const PUT_TRIES = 5;
 const TICK_MS = 1000;
 const TOLERANCE_MS = TICK_MS; // the next tick would be too late
-// How often this host asks the service. These two alone set the number of requests, and so
-// the cost: one ask is one request. They are also the longest wait when a look call fails.
-const ASK_WITH_PAGE_MS = 20_000;
-const ASK_WITHOUT_PAGE_MS = 60_000;
+// How often this host asks the service, whether a page is open or not. One ask is one request,
+// so these set the cost: asking every 20 s all day from every host would pass the service's
+// free tier. They are also the longest wait when a look call fails.
+const ASK_IN_USE_MS = 20_000; // a timer runs, is paused, or ended less than IN_USE_AFTER_END_MS ago
+const ASK_AT_REST_MS = 60_000;
+const IN_USE_AFTER_END_MS = 10 * 60_000;
 const FULL_MS = 15 * 60_000;
 const OLD_SERVICE_MS = 5 * 60_000;
 const WAKE_MS = 30_000;
@@ -31,11 +34,11 @@ const FRESH_MS = 30_000;
 const hostsIn = (entries) => new Set(Object.values(entries ?? {}).flatMap((e) => Object.values(e?.v?.events ?? {})).map((e) => e?.host).filter((h) => typeof h === 'string' && h));
 const larger = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
 
-// `host`: as given to the store. `pages()`: how many pages are connected.
+// `host`: as given to the store.
 // `onChange({now, timer, documents, news})`: pages should look again. `onSent()`: the service
 // took events made here, so the other hosts should look. `onHosts(names)`: hosts that the
 // service's timer document names.
-export function createPomodoroSync({ store, settings, service, host, pages = () => 0, now = Date.now, onChange, onSent, onHosts }) {
+export function createPomodoroSync({ store, settings, service, host, now = Date.now, onChange, onSent, onHosts }) {
   const hostName = typeof host === 'function' ? host : () => host;
   let status = { state: 'waiting', message: null, at: null };
   let running = null;
@@ -46,6 +49,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
   let lastTick = now();
   let looks = []; // times of the look passes of the last hour
   let lookWaits = null;
+  let inUse = false; // as of the last pass
   let saveTimer = null;
   const wanted = new Set(); // year documents to read, until that worked
 
@@ -97,7 +101,10 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     const early = (await unsentDocs()).filter((name) => isPomodoroDoc(name) && /\d{4}$/.test(name));
     await each(early);
     await syncDoc(c, account, TIMER, seen);
-    if (kind === 'look') return null;
+    if (kind === 'look') {
+      await each([...wanted]);
+      return failed[0] ?? null;
+    }
     if (kind === 'full') {
       const listed = (await service.call(c, 'GET', '/v1/learner'))?.docs ?? [];
       const known = await store.links();
@@ -109,6 +116,8 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     await each(new Set([...wanted, ...await unsentDocs()]));
     return failed[0] ?? null;
   }
+
+  const isInUse = ({ timer, now: at }) => !!timer && (timer.state !== 'ended' || at - timer.end < IN_USE_AFTER_END_MS);
 
   function newsOf(before, after) {
     const t = after.timer;
@@ -130,6 +139,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     const seen = { documents: new Set(), own: 0 };
     const set = (state, message = null) => { status = { state, message, at: now() }; };
     const before = await store.read();
+    inUse = isInUse(before);
     let switched = false;
     if (!c.enabled || c.problem) {
       needFull = true;
@@ -151,6 +161,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     if (seen.own > 0) onSent?.();
     if (!switched && seen.documents.size === 0 && seen.own === 0 && status.state === was) return;
     const after = await store.read();
+    inUse = isInUse(after);
     const news = seen.documents.size > 0 && !switched ? newsOf(before, after) : null;
     onChange?.({ now: after.now, timer: after.timer, documents: [...seen.documents], news });
   }
@@ -200,7 +211,7 @@ export function createPomodoroSync({ store, settings, service, host, pages = () 
     const step = at - lastTick;
     lastTick = at;
     if (step < 0 || step > TICK_MS + WAKE_MS) return void syncNow();
-    const every = status.state === 'old-service' ? OLD_SERVICE_MS : pages() > 0 ? ASK_WITH_PAGE_MS : ASK_WITHOUT_PAGE_MS;
+    const every = status.state === 'old-service' ? OLD_SERVICE_MS : inUse ? ASK_IN_USE_MS : ASK_AT_REST_MS;
     if (at - lastPass < every - TOLERANCE_MS) return;
     void run(at - lastFull >= FULL_MS ? 'full' : 'ask');
   }

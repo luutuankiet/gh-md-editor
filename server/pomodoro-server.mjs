@@ -35,7 +35,7 @@ export function createPomodoroServer({ configHome, settings, offReason, sendJson
   const store = createPomodoroStore({ configHome, host: () => host });
   const sync = createPomodoroSync({
     store, settings: async () => { const conf = await settings(); await learnHost(); return conf; },
-    service, host: () => host, pages,
+    service, host: () => host,
     onChange: ({ documents, news }) => void publish({ documents, news }),
     onSent: () => void hostNudge.nudge(),
     onHosts: (names) => void hostNudge.meet(names),

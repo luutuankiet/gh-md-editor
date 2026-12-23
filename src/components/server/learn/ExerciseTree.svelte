@@ -2,6 +2,8 @@
   // Folded branches, kept while the window lives and apart from the Map's.
   const branches = $state<Record<string, boolean>>({});
   const FIRST = 50;
+  // The arrival already shown. Coming back to it keeps the reader's scroll place.
+  const shown = { n: -1, id: '' };
 </script>
 
 <script lang="ts">
@@ -71,14 +73,19 @@
 
   // Arriving at an item opens its path, scrolls to it and marks it.
   $effect(() => {
-    void landing.n;
+    const n = landing.n;
     const id = current;
-    if (id && box) untrack(() => void land(id));
+    if (!id || !box || (shown.n === n && shown.id === id)) return;
+    shown.n = n;
+    shown.id = id;
+    untrack(() => void land(id));
   });
   async function land(id: string) {
     if (kept && !kept.has(id)) onclear();
     for (const up of graph.upward(id).slice(1)) { branches[up] = true; shut[up] = false; }
     focused = id;
+    // Opened before the list was read, the address still names a folder.
+    if (/^#view=tree&at=/.test(location.hash)) markEntry(id);
     await tick();
     // After the page has put its own scroll place back.
     requestAnimationFrame(() => {
@@ -86,6 +93,11 @@
       row?.scrollIntoView({ block: 'center' });
       if (row && document.activeElement === document.body) row.focus({ preventScroll: true });
     });
+  }
+
+  // Back to a marked entry is a return, not an arrival. A pasted address has no mark.
+  function markEntry(id: string) {
+    history.replaceState({ ...history.state, gmdLanded: true }, '', `${location.pathname}${location.search}${treeHash(id)}`);
   }
 
   function toggle(r: Row) {
@@ -105,7 +117,8 @@
     if (row && !row.inWorkspace) window.open(exerciseUrl(row), '_blank', 'noopener');
     else if (here) {
       // Back from the exercise returns to its own row.
-      history.replaceState(history.state, '', `${location.pathname}${location.search}${treeHash(r.node.id)}`);
+      markEntry(r.node.id);
+      shown.id = r.node.id;
       openFromHome(here);
     } else if (url) window.open(url, '_blank', 'noopener');
   }
@@ -139,7 +152,7 @@
       {@const sum = leaf ? null : graph.rollUp(n.id)}
       {@const title = leaf ? n.title || titleOf(n.id) : n.id === UNPLACED_ID ? 'Not placed yet' : n.title}
       <div class="tr" class:xrow={leaf} class:head={!leaf} class:revealed={n.id === current} role="treeitem" data-node={n.id} data-path={at?.here ?? undefined}
-        aria-level={r.depth + 1} aria-expanded={r.open ?? undefined} aria-selected={n.id === current} tabindex={n.id === stop ? 0 : -1}
+        aria-level={r.depth + 1} aria-expanded={r.open ?? undefined} aria-selected={n.id === current} aria-current={n.id === current ? 'location' : undefined} tabindex={n.id === stop ? 0 : -1}
         style:padding-left="{r.depth * 18 + 4}px" onclick={() => act(r)} onkeydown={(e) => keys(e, i)} onfocus={() => (focused = n.id)}>
         <i class="codicon {leaf ? '' : r.open ? 'codicon-chevron-down' : 'codicon-chevron-right'} fold" aria-hidden="true"></i>
         {#if leaf}

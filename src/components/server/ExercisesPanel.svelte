@@ -3,7 +3,8 @@
   // and below it a file tree rooted at the current exercise.
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
-  import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { setPlace } from '../../lib/learn-place.svelte';
   import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, nextOf, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
@@ -217,6 +218,12 @@
     if (!want) return;
     // Restoring the saved tabs replaces every open tab, so open the link after it.
     const find = () => topics.flatMap((t) => t.exercises).find((e) => e.path === want || e.path.endsWith(`/${want}`));
+    // The current item is known before the scan ends, so a view pressed meanwhile shows it,
+    // and the late opening must not cover that view.
+    if (exerciseDirOf(want)) setPlace(want);
+    let left = false;
+    const leave = () => { left = true; };
+    window.addEventListener('gmd:show-home', leave);
     void Promise.all([refresh(), ready]).then(async () => {
       // A full path needs no scan. A short name the cached scan does not know
       // may be newer than it, so look again once.
@@ -229,9 +236,11 @@
       q.delete('exercise');
       history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
       if (!ex) return;
+      if (left) { setPlace(ex.path); return; }
       onShow?.();
-      void openExercise(ex);
-    });
+      await openExercise(ex);
+      if (left) showHome();
+    }).finally(() => window.removeEventListener('gmd:show-home', leave));
   });
   // The home tab asks for an exercise to be opened in this window.
   $effect(() => {

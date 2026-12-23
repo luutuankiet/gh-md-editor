@@ -172,7 +172,7 @@
     // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
       const to = pageOfHash(location.hash);
-      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); landing.n++; } if (to.page === 'search') followAddress(); }
+      if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); if (!history.state?.gmdLanded) landing.n++; } if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
     };
     fromHash();
@@ -593,12 +593,12 @@
           {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
         {#if tools}
-          <span class="seg" role="group" aria-label="Cards">
+          {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
             <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} onclick={() => setCardDetail('compact')}>Compact</button>
             <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} onclick={() => setCardDetail('full')}>Full</button>
-          </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />
+          </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />{/if}
           {#if group !== 'host'}
-            <select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>
+            {#if group !== 'tree'}<select aria-label="Sort" bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
           <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>

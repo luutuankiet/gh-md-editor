@@ -118,10 +118,11 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'alt+left', command: 'workbench.action.navigateBack', when: '!isMac && !inputFocus' },
   { key: 'alt+right', command: 'workbench.action.navigateForward', when: '!isMac && !inputFocus' },
   // The current exercise or Map item in another view. A terminal keeps Alt+key
-  // (App-server's onKey), and the search editor has its own Alt+L.
-  { key: 'alt+l', command: 'gmd.exercises.showInList', when: '!searchEditorActive' },
-  { key: 'alt+m', command: 'gmd.exercises.showOnMap' },
-  { key: 'alt+o', command: 'gmd.exercises.openCurrent' },
+  // (App-server's onKey), and the search editor has its own Alt+L. On macOS
+  // Option+letter types a character, so a text field or an editor keeps it.
+  { key: 'alt+l', command: 'gmd.exercises.showInList', when: '!searchEditorActive && (!isMac || !textFieldFocus)' },
+  { key: 'alt+m', command: 'gmd.exercises.showOnMap', when: '!isMac || !textFieldFocus' },
+  { key: 'alt+o', command: 'gmd.exercises.openCurrent', when: '!isMac || !textFieldFocus' },
   // Editor (CodeMirror) bindings.
   { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
   { key: 'alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
@@ -331,6 +332,8 @@ export function domContext(target?: EventTarget | null): WhenContext {
     explorerFocus: inEl('.tree'),
     filesExplorerFocus: inEl('.tree'),
     inputFocus: !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable),
+    // Narrower than inputFocus: a checkbox or a slider takes no typed text.
+    textFieldFocus: !!el && (el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable || (el.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|color|file)$/.test((el as HTMLInputElement).type))),
     searchViewletFocus: inEl('.spanel'),
     panelFocus: inEl('.bottompanel'),
     isMac: IS_MAC,

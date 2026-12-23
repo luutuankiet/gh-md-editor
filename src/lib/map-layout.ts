@@ -156,9 +156,11 @@ export type Point = { x: number; y: number };
 export class MapSimulation {
   readonly bodies: Body[];
   private readonly sim: Simulation<Body, SimulationLinkDatum<Body>>;
+  private readonly tight: boolean;
 
   constructor(tree: MapTree, settings: MapSettings, from?: (node: MapNode) => Point) {
     const f = forcesFor(settings);
+    this.tight = !f.loose;
     const trunk = tree.nodes.filter((n) => n.kind !== 'principle');
     this.bodies = trunk.map((node) => {
       const at = from?.(node) ?? { x: node.hx, y: node.hy };
@@ -196,6 +198,11 @@ export class MapSimulation {
 
   /** Runs towards rest for at most `budget` ms, so one frame never blocks. True once it is at rest. */
   settle(budget = Infinity): boolean {
+    // At full hold rest IS home. Letting the links have a say would pull the neighbours of a dropped branch.
+    if (this.tight) {
+      for (const b of this.bodies) { b.x = b.node.hx; b.y = b.node.hy; }
+      return true;
+    }
     const until = performance.now() + budget;
     do {
       this.sim.tick();

@@ -79,6 +79,7 @@
   }));
   const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
 
+  const guessedMain = $derived(new Set(graph.edges.filter((e) => e.main && e.by === 'suggested').map((e) => e.from)));
   const shown = $derived.by(() => {
     const byId = new Map(folded.nodes.map((v) => [v.node.id, v]));
     const keep = new Set<string>();
@@ -102,7 +103,7 @@
     for (const v of folded.nodes) {            // parents come first
       const id = v.node.id, up = v.under;
       if (id === only || (up && branch.has(up))) branch.add(id);
-      const guess = !set.showGuesses && (v.node.suggested || tree?.byId.get(id)?.guessed || graph.edges.some((e) => e.main && e.from === id && e.by === 'suggested'));
+      const guess = !set.showGuesses && (v.node.suggested || guessedMain.has(id));
       if (hidden.has(id) || guess || (up && cut.has(up))) { cut.add(id); continue; }
       if (!keep.has(id) || filter.hiddenKinds.includes(v.node.kind)) continue;
       if (only && !branch.has(id) && !above.has(id)) continue;
@@ -439,6 +440,7 @@
     }
 
     // Everything else: along its branch, or below when it is a big or a loose one.
+    const moving = !!(press?.moved || settling || move || glide);   // outlining 200 names is most of a frame's cost
     const placed: Tag[] = taken.map((b) => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 }));
     const plated = new Set(plates.map((p) => p.d.t.id));
     for (const d of seen.slice().sort((a, b) => a.t.level - b.t.level)) {
@@ -469,7 +471,7 @@
       c.lineWidth = 4;
       c.strokeStyle = theme.bg;
       c.globalAlpha = Math.min(1, d.a * 1.4);
-      c.strokeText(text, 0, 0);
+      if (!moving) c.strokeText(text, 0, 0);
       c.globalAlpha = d.a < 0.99 ? d.a * 1.7 > 1 ? 1 : d.a * 1.7 : 1;
       c.fillStyle = d.t.level > 3 ? theme.dim : theme.fg;
       c.fillText(text, 0, 0);
@@ -512,7 +514,8 @@
     const v = shown.get(d.t.id);
     if (!v?.canOpen) return null;
     const active = d.t.id === pointed || d.t.id === marked.selected;
-    if (v.folded ? cam.k < 0.55 && !active : !active) return null;
+    const faded = lit.on && !lit.nodes.has(d.t.id);
+    if (!active && (!v.folded || cam.k < 0.55 || faded)) return null;
     const text = v.folded ? `+${v.folded}` : '−';
     return { text, w: Math.max(15, textWidth(c, text, `600 10px ${theme.font}`) + 8), open: !v.folded };
   }
@@ -523,7 +526,7 @@
     const spots = [[Math.cos(d.t.angle), Math.sin(d.t.angle)], [0.75, -0.75], [-0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]];
     if (d.t.level <= 2 || set.hold < 0.6) spots.shift();
     const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
-    const b = boxes.find((s) => !taken.some((t) => hits(t, s))) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
+    const b = boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s))) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
     if (!b) return;
     c.globalAlpha = Math.max(d.a, 0.35);
     c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 7);
@@ -604,6 +607,7 @@
       onpins?.(was.pins);
       redraw();
     } else if (!was.moved && e.button === 0) onselect?.(was.id);
+    else redraw();
   }
   function cancelDrag() {
     if (!press) return;

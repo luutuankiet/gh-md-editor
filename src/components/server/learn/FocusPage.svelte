@@ -181,7 +181,8 @@
                           onkeydown={(e) => { if (e.key === 'Enter') endRename(s, true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
                       {:else}<a class="open" href={focusHash(s.id)} onclick={(e) => show(e, s.id)}>{s.title}</a>{/if}
                       <small class="dim">{#if !home.loaded}Loading...{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}</small>
-                      {#if home.loaded && n.total}<span class="bar" aria-hidden="true"><i style:width="{((n.total - n.left) / n.total) * 100}%"></i></span>{/if}
+                      <!-- always there, so rows keep their height when progress loads and a reload lands on the same row -->
+                      <span class="bar" aria-hidden="true"><i style:width="{home.loaded && n.total ? ((n.total - n.left) / n.total) * 100 : 0}%"></i></span>
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}
                       {#if refused?.id === s.id}<LinkField link={refused.link} />{/if}
                       {#if blocked?.id === s.id}<span role="alert">The browser blocked the new tab. <a class="open" href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></span>{/if}

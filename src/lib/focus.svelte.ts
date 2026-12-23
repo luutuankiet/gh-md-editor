@@ -351,13 +351,15 @@ export function doneSince(s: FocusSession, rows: FocusRow[]): number | null {
   }
   return since;
 }
-const lastWorked = (s: FocusSession, rows: FocusRow[]) => Math.max(Date.parse(s.updatedAt), ...rows.flatMap((r) => r.worked.map((t) => Date.parse(t))));
 /** The unfinished session, not the active one, that was changed or worked on last. */
 export function pausedLast(): FocusSession | null {
   const all = unfinished().filter((s) => s.id !== focus.active);
   const rows = rowsOfAll(all);
-  const paused = all.filter((s) => workedSince(s, rows.get(s.id)!));
-  return paused.sort((a, b) => lastWorked(b, rows.get(b.id)!) - lastWorked(a, rows.get(a.id)!))[0] ?? null;
+  // An exercise can be in many sessions, and sorting compares each session many times: read every date once.
+  const latest = new Map<FocusRow, number>();
+  for (const r of new Set([...rows.values()].flat())) latest.set(r, Math.max(0, ...r.worked.map((t) => Date.parse(t))));
+  const at = new Map(all.map((s) => [s.id, Math.max(Date.parse(s.updatedAt), ...rows.get(s.id)!.map((r) => latest.get(r)!))]));
+  return all.sort((a, b) => at.get(b.id)! - at.get(a.id)!).find((s) => workedSince(s, rows.get(s.id)!)) ?? null;
 }
 export const canBeNext = (r: FocusRow) => (r.state === 'progress' || r.state === 'new') && (!!r.here || r.away.some((a) => a.url));
 

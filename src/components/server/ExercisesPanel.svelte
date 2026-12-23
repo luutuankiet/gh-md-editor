@@ -284,7 +284,7 @@
 </script>
 
 <div class="xpanel">
-  <div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} /></div>
+  <div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} front={!!activeDir} /></div>
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>

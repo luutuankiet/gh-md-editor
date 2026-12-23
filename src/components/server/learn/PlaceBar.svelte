@@ -8,13 +8,15 @@
   import { goMap, revealItem } from '../../../lib/reveal-item.svelte';
   import MapPath from './MapPath.svelte';
 
-  let { view, folder = '', on = true, id: shown, onselect }: {
+  let { view, folder = '', on = true, front = true, id: shown, onselect }: {
     view: 'list' | 'map' | 'exercise'; folder?: string;
     on?: boolean;                        // false while hidden: nothing is loaded
+    front?: boolean;                     // false in the left panel while another page covers the exercise
     id?: string | null;                  // the Map says what it has selected
     onselect?: (id: string) => void;     // where a path step goes; the Map when absent
   } = $props();
 
+  const inExercise = $derived(view === 'exercise' && front);
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 600);
   const graph = $derived(map.graph);
@@ -73,7 +75,7 @@
   <div class="switch" role="group" aria-label="Show the current item in">
     <button type="button" aria-label="Show in Exercises" title="Show in Exercises" aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList()}>Exercises</button>
     <button type="button" aria-label="Show on Map" title="Show on Map" aria-pressed={view === 'map'} onclick={() => view !== 'map' && toMap(id)}>Map</button>
-    <button type="button" aria-label="Open exercise" title={open.title} disabled={open.off && view !== 'exercise'} aria-pressed={view === 'exercise'} onclick={() => view !== 'exercise' && open.run()}>Exercise</button>
+    <button type="button" aria-label="Open exercise" title={open.title} disabled={open.off && !inExercise} aria-pressed={inExercise} onclick={() => !inExercise && open.run()}>Exercise</button>
   </div>
   {#if graph && (id || !place.at)}
     <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? toMap} />

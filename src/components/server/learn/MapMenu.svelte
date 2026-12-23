@@ -55,10 +55,11 @@
   const roadmaps = $derived(roadmapsThrough(graph, id));
 
   const lit = (l: MapLight) => l.kind === view.light.kind
-    && (l.kind === 'lineage' ? l.id === (view.light as typeof l).id : l.kind === 'route' && l.roadmap === (view.light as typeof l).roadmap);
-  const lightEntry = (label: string, light: MapLight): Entry => (lit(light)
+    && (l.kind === 'lineage' ? l.id === (view.light as typeof l).id : l.kind === 'route' ? l.roadmap === (view.light as typeof l).roadmap
+      : l.kind === 'matches' && l.ids.join('\n') === (view.light as typeof l).ids.join('\n'));
+  const lightEntry = (label: string, light: MapLight, icon = 'lightbulb', hint?: string): Entry => (lit(light)
     ? { label: 'Turn off the highlight', icon: 'circle-slash', run: () => actions.light({ kind: 'none' }) }
-    : { label, icon: 'lightbulb', run: () => actions.light(light) });
+    : { label, hint, icon, run: () => actions.light(light) });
 
   // Groups are parted by a line.
   const groups = $derived.by((): Entry[][] => {
@@ -71,11 +72,11 @@
     const light: Entry[] = [];
     if (kind === 'roadmap') light.push(lightEntry('Light up its route', { kind: 'route', roadmap: id }));
     else if (placeable && !unplaced) light.push(lightEntry('Light up what it belongs to', { kind: 'lineage', id }));
-    if (shared) light.push({
-      label: kind === 'principle' || kind === 'skill' ? `Light up what uses this ${kind}` : 'Light up what shares its skill',
-      hint: kind === 'principle' || kind === 'skill' ? undefined : shared.title, icon: 'references',
-      run: () => actions.light({ kind: 'matches', ids: shared.ids, current: null }),
-    });
+    if (shared) {
+      const itself = kind === 'principle' || kind === 'skill';
+      light.push(lightEntry(itself ? `Light up what uses this ${kind}` : 'Light up what shares its skill',
+        { kind: 'matches', ids: shared.ids, current: null }, 'references', itself ? undefined : shared.title));
+    }
     if (roadmaps.length) light.push({ label: 'Show its roadmaps', hint: String(roadmaps.length), icon: 'milestone', more: true, run: () => void go('roadmaps') });
 
     const branch: Entry[] = [];

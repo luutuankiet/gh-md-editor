@@ -121,7 +121,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 <div class="overlay" role="presentation" onclick={onCancel}>
-  <div class="modal" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <div class="mtitle">{title}</div>
     <div class="mbar">
       <input bind:this={input} class="minput" bind:value onkeydown={onKeydown} oninput={() => { sel = -1; }} spellcheck="false" />

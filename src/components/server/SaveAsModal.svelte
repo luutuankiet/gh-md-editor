@@ -102,7 +102,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 <div class="overlay" role="presentation" onclick={onCancel}>
-  <div class="modal" onclick={(e) => e.stopPropagation()}>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Save As" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <div class="mtitle">Save As</div>
     <input bind:this={input} class="minput" bind:value onkeydown={onKeydown} spellcheck="false" />
     {#if listError}<div class="merror">{listError}</div>{/if}

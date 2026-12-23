@@ -1151,6 +1151,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let guideHeight = $state(0);
   import { hostAsk, HOST_ENTRIES } from '../lib/host-data.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
+  import TimerBar from './server/learn/TimerBar.svelte';
+  import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
@@ -1471,7 +1473,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const leaf = leafOf(title) || 'gh-md-editor';
     const anchor = rootInfo?.host ? `${rootInfo.host}:${leaf}` : leaf;
     const name = activeTab?.name;
-    document.title = (linkFlash ? '● ' : '') + (name ? `${name} — ${anchor}` : anchor);
+    document.title = pomodoro.title ?? ((linkFlash ? '● ' : '') + (name ? `${name} — ${anchor}` : anchor));
   });
 
   // Size of the active buffer in the unit that matters when it is headed for a
@@ -3300,6 +3302,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // Teaching features (opt-in via settings): load settings, open the events
   // socket, and turn server-pushed effects into confetti or a short shake.
   let shaking = $state(false);
+  let bodyEl = $state<HTMLElement | null>(null);
   $effect(() => {
     void loadSettings();
     startEvents();
@@ -3492,6 +3495,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" /><path d="M10.5 10.5 14 14" stroke="currentColor" /></svg>
       <span class="cmd-center-label">{folder ? baseName(folder) : 'Search'}</span>
     </button>
+    {#if teach.settings['exercises.enabled']}
+      <TimerBar {folder} exerciseDir={activeExerciseDir} panelShows={layout.showLeft && sideView === 'exercises'} body={bodyEl} />
+    {/if}
     <div class="layout-toggles">
       <button type="button" class:on={layout.showLeft} title={`Toggle explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`} aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" /><path d="M6 3v10" stroke="currentColor" />{#if layout.showLeft}<rect x="2.75" y="3.75" width="2.25" height="8.5" fill="currentColor" />{/if}</svg>
@@ -3533,7 +3539,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     onpick={qoPickItem}
     oninput={() => void qoSearch()}
   />
-  <div class="body" class:shake={shaking} class:learn={activeTab?.kind === 'exercises'}>
+  <div class="body" bind:this={bodyEl} class:shake={shaking} class:learn={activeTab?.kind === 'exercises'}>
     <nav class="activitybar">
       <button
         type="button"

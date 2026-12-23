@@ -29,6 +29,8 @@ const tab = () => sessionStorage, kept = () => localStorage;
 // Plain http has no crypto.randomUUID.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+const sameAs = (id: string) => (e: { topic: string; name: string }) => exerciseNodeId(e.topic, e.name) === id;
+
 class Pomodoro {
   loaded = $state(false);
   now = $state(Date.now());                    // the server's corrected time
@@ -96,11 +98,20 @@ class Pomodoro {
     };
   });
 
-  #placeOf(id: string, startedOn: string | null): TimerPlace {
+  /** The timer's exercise on this host, or null. */
+  get pathHere(): string | null {
+    const id = this.current ? this.current.object.id : this.suggested.id;
+    return id === null ? null : this.#here(id)?.path ?? null;
+  }
+  #here(id: string) {
     // The sync rows carry an id of their own, one per host; the timer uses the Map's. The home list
     // is the one that also exists while sync is off.
-    const same = (e: { topic: string; name: string }) => exerciseNodeId(e.topic, e.name) === id;
-    const here = home.items.find((e) => !e.missing && same(e)) ?? fleet.local.find((e) => !e.localDeleted && same(e));
+    const same = sameAs(id);
+    return home.items.find((e) => !e.missing && same(e)) ?? fleet.local.find((e) => !e.localDeleted && same(e));
+  }
+
+  #placeOf(id: string, startedOn: string | null): TimerPlace {
+    const same = sameAs(id), here = this.#here(id);
     const href = here && exerciseHref(here.path);
     if (href) return { at: 'here', href };
     if (!home.loaded || !fleet.loaded) return { at: 'looking' };

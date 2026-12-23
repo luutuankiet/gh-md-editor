@@ -202,7 +202,9 @@ export function demoServer(root) {
       if (change) {
         const now = new Date().toISOString();
         if (change.restart === true) {
-          fs.cpSync(path.join(HERE, 'demo', 'space'), root, { recursive: true });
+          // Only files that differ: a rewrite marks an open one as changed on disk.
+          const same = (a, b) => { try { return fs.readFileSync(a).equals(fs.readFileSync(b)); } catch { return false; } };
+          fs.cpSync(path.join(HERE, 'demo', 'space'), root, { recursive: true, filter: (from, to) => fs.statSync(from).isDirectory() || !same(from, to) });
           kept = { version: 1, startedAt: now, closed: false, facts: {}, skipped: [] };
         }
         if (typeof change.closed === 'boolean') kept.closed = change.closed;

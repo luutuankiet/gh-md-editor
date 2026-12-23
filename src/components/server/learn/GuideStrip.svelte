@@ -8,9 +8,10 @@
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { factsNow, guide, loadGuide, STEPS, type StepId } from '../../../lib/walkthrough.svelte';
 
-  let { inHome, openExercise, height = $bindable(0), onPanel }: {
+  let { inHome, openExercise, height = $bindable(0), onPanel, saveFirst }: {
     inHome: boolean; openExercise: string | null; height?: number;
     onPanel: () => void;   // shows the Exercises left panel
+    saveFirst: () => Promise<unknown>;   // the server is about to rewrite ex.md, so no unsaved text may be left
   } = $props();
 
   const p = $derived(guide.progress);
@@ -82,9 +83,12 @@
     }
     lost = true;
   }
+  const saveOpen = async () => { if (openExercise) await saveFirst(); };
+  async function answer() { await saveOpen(); await loadGuide({ answer: true }); }
   // Sessions of an earlier walk end first, so step 4 offers a new one. Only the
   // practice space has this strip, so no other session can be ended here.
   async function start() {
+    await saveOpen();
     await loadFocus();
     for (const s of unfinished()) await finishFocus(s.id);
     await loadGuide({ restart: true });
@@ -113,7 +117,7 @@
         {#if lost}<p class="result">That control is not on the screen now. Open an exercise from the list, then try again.</p>{/if}
       </div>
       {#if step}
-        {#if step.id === 'passed' && p.tries >= 2}<button type="button" onclick={() => loadGuide({ answer: true })}>Show the answer</button>{/if}
+        {#if step.id === 'passed' && p.tries >= 2}<button type="button" onclick={answer}>Show the answer</button>{/if}
         <button type="button" class="go" onclick={showMe}>Show me</button>
         <button type="button" onclick={() => skip(step.id)}>Skip step</button>
       {/if}

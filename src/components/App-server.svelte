@@ -3999,7 +3999,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   {#if toastState.list.length}
     {#await import('./server/ToastStack.svelte') then m}<m.default />{/await}
   {/if}
-  <GuideStrip inHome={activeTab?.kind === 'exercises'} openExercise={activeExerciseDir} bind:height={guideHeight}
+  <GuideStrip saveFirst={() => saveExercise(activeExerciseDir ?? '')} inHome={activeTab?.kind === 'exercises'} openExercise={activeExerciseDir} bind:height={guideHeight}
     onPanel={() => { layout.showLeft = true; sideView = 'exercises'; }} />
   <StatusBar
     host={rootInfo?.host ?? ''}

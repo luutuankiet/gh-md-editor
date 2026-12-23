@@ -30,6 +30,7 @@
 import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createPendingMarks } from './pending-marks.mjs';
 
 const TIMEOUT = 10_000;
 const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
@@ -40,6 +41,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TAG_RE = /^[a-z0-9-]{1,32}$/; // same rule as lesson.json tags
 const MAX_ROADMAP_BYTES = 512 * 1024;
 const KINDS = ['milestone', 'topic', 'skill'];
+const SEND_EVERY_MS = 30_000; // state marks made offline
 const STATES = ['done', 'learning', 'skip'];
 const SOURCES = ['exercise', 'manual', 'agent'];
 const RESULTS = ['pass', 'fail', 'open'];
@@ -645,7 +647,7 @@ function cloudStore(c) {
       return { ...r, nodeCount: d.nodeCount, version: d.version, updatedAt: d.updatedAt };
     },
     getProgress: async (rid) => (await call('GET', `/v1/progress/${enc(rid)}`))?.nodes ?? {},
-    setProgress: async (rid, node, entry) => { await call('POST', `/v1/progress/${enc(rid)}`, entry ? { node, ...entry } : { node, state: null }); return entry; },
+    setProgress: async (rid, node, entry, more = {}) => { await call('POST', `/v1/progress/${enc(rid)}`, { ...(entry ? { node, ...entry } : { node, state: null }), ...more }); return entry; },
     listLinks: (filter = {}) => links(filter),
     // One exercise per call: every link here shares host, exId, result, tries and at.
     upsertLinks: async (list) => {
@@ -697,11 +699,53 @@ export function createRoadmaps(deps) {
   let lastNote = '';
   const note = (line) => { if (line !== lastNote) { lastNote = line; console.log(`[roadmaps] ${line}`); } };
 
+  const pending = createPendingMarks(() => path.join(configHome(), 'map', 'pending-marks.json'));
+  // The service is away, refuses for now, or its daily limit is reached: the mark can go later.
+  const canWait = (e) => [429, 502].includes(e?.code);
+
+  // The cloud store, with the marks that wait on this host shown and kept.
+  function withPending(cloud, account) {
+    return {
+      ...cloud,
+      getProgress: async (rid) => pending.over(account, rid, await cloud.getProgress(rid)),
+      setProgress: async (rid, node, entry) => {
+        const at = entry?.at ?? new Date().toISOString();
+        try {
+          await cloud.setProgress(rid, node, entry, { at });
+        } catch (e) {
+          if (!canWait(e)) throw e;
+          await pending.keep(account, rid, node, entry, at);
+          return entry;
+        }
+        await pending.drop(account, rid, node, at);
+        return entry;
+      },
+    };
+  }
+
+  let sending = false;
+  async function sendPending() {
+    if (sending) return;
+    sending = true;
+    try {
+      const conf = await settings();
+      const c = syncConfig(conf);
+      if (!conf['exercises.enabled'] || !usesCloud(c) || !(await pending.waiting([c.endpoint, c.username]))) return;
+      const { plain } = await storeFor(conf);
+      await pending.send([c.endpoint, c.username], plain);
+      note('the state marks made offline were sent');
+    } catch (e) {
+      note(`state marks wait on this host: ${e?.message ?? e}`);
+    } finally { sending = false; }
+  }
+  setInterval(() => void sendPending(), SEND_EVERY_MS).unref();
+
   const usesCloud = (c) => !!(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint));
 
   // The store for these settings: the cloud when sync is on and usable and
   // the service has roadmap routes; the local folder otherwise.
-  async function storeFor(conf) {
+  // `mayBeAway`: also give the cloud store when the service cannot be asked.
+  async function storeFor(conf, mayBeAway = false) {
     const c = syncConfig(conf);
     if (!usesCloud(c)) return { store: withSkills(local()), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
     const key = `${c.endpoint}|${c.username}`;
@@ -712,12 +756,14 @@ export function createRoadmaps(deps) {
         probed.set(key, 'ok');
         note('roadmaps are read from and written to the sync service');
       } catch (e) {
+        if (canWait(e) && mayBeAway) return { store: withSkills(withPending(cloud, [c.endpoint, c.username])), host: c.host };
         if (e?.code !== 404) throw e;
         probed.set(key, 'off');
         note('the sync service has no roadmap routes (older version); the local store serves roadmaps until restart');
       }
     }
-    return { store: withSkills(probed.get(key) === 'ok' ? cloud : local()), host: c.host };
+    const plain = probed.get(key) === 'ok' ? cloud : local();
+    return { store: withSkills(plain === cloud ? withPending(cloud, [c.endpoint, c.username]) : plain), plain, host: c.host };
   }
 
   // Opening the Map asks for every roadmap at once, and each answer needs all
@@ -884,8 +930,10 @@ export function createRoadmaps(deps) {
 
   async function apiProgress({ store }, id, body) {
     // `skills` comes from withSkills(), so its nodes are checked like any other.
-    const roadmap = await getOr404(store, id);
-    need(typeof body?.node === 'string' && roadmap.nodes.some((n) => n.id === body.node), `node must be a node of ${id}`);
+    need(ROADMAP_ID_RE.test(id), 'bad roadmap id');
+    // Without the service the roadmap cannot be read; the page took the node from it.
+    const roadmap = await getOr404(store, id).catch((e) => { if (canWait(e)) return null; throw e; });
+    need(typeof body?.node === 'string' && ID_RE.test(body.node) && (!roadmap || roadmap.nodes.some((n) => n.id === body.node)), `node must be a node of ${id}`);
     // state null clears the node, as the sync service does.
     if (body.state === null) { await store.setProgress(id, body.node, null); return { node: body.node, entry: null }; }
     need(STATES.includes(body.state), 'state must be done, learning, skip or null (clear)');
@@ -1055,7 +1103,7 @@ export function createRoadmaps(deps) {
     try {
       const conf = await settings();
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));
-      const body = await handler(await storeFor(conf));
+      const body = await handler(await storeFor(conf, m === 'POST' && p.endsWith('/progress')));
       // The brief's text forms go out as plain text, everything else as JSON.
       if (body && typeof body[PLAIN] === 'string') {
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });

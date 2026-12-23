@@ -174,8 +174,8 @@
   $effect(() => {
     if (!graph || !canvas || started || !home.loaded) return;
     started = true;
-    void readHash().then(async (named) => {
-      if (!named && here) await show(here);
+    // An address that names no item leaves the Map at domains and areas; "Where am I" opens the reader's own exercise.
+    void readHash().then(async () => {
       // Back from "Show as a list": the same search is lit again, over the view it would give back.
       while (canvas && !canvas.measured()) await new Promise(requestAnimationFrame);
       const words = canvas ? wordsForMap() : '';

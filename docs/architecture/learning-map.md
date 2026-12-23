@@ -124,7 +124,7 @@ the last 12 weeks for each skill and topic; `MapPracticeLegend.svelte` explains 
 
 | address | opens |
 |---|---|
-| `#view=map` | the Map, on the reader's current or last exercise the first time |
+| `#view=map` | the Map, at domains and areas; the Where am I button opens the current or last exercise |
 | `#item=<id or exercise path>` | that item, with the branches above it unfolded |
 | `#skill=<id>` | that skill and its card |
 | `#roadmap=<id>`, `#roadmap=<id>&node=<id>` | that roadmap's route, and one step of it |

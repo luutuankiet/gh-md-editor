@@ -989,10 +989,10 @@
     if (frame) cancelAnimationFrame(frame);
     step(performance.now());     // same frame, so a resize never flashes empty
   }
-  // The first view: around the reader's place, or everything when there is none.
+  // The first view: around the selected item, or everything when none is selected.
   function openView() {
     cam = whole();
-    const start = drawn.get(marked.here ?? marked.selected ?? '');
+    const start = drawn.get(marked.selected ?? '');
     if (start) { framing = [start.t.id]; cam = pathView(framing) ?? cam; }
   }
   function readTheme() {

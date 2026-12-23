@@ -338,10 +338,19 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
 
 Opening `#focus=<id>` only shows the session. The active session is one value shared by
-every synced host, so it changes on `Start`, `Continue` or this page's `Reopen`, never on load:
+every synced host, so it changes on `Start` or `Continue`, never on load and not on a page's `Reopen`:
 otherwise a reload or a restored tab would switch it everywhere. The address holds the
 id, so a rename keeps it working, and `focusLink` leaves the query out, so a copied
 link never carries a token. An unknown id says so and never shows another session.
+`Reopen` on the session page and the Focus sessions page clears `endedAt` and leaves `active`
+alone. `ReopenedLine.svelte` then offers `Undo` (puts the first `endedAt` back) and `Continue`.
+The left panel's own `Reopen` still makes the session active.
+The left panel follows `focus.active` through an effect in `ExercisesPanel.svelte`; only a
+session that was just finished stays without being active.
+`WorkingOn.svelte` names the host of an exercise that is elsewhere. It opens the tab without
+`noopener`, because with it `window.open` always returns null and a blocked tab looks the same.
+`canBeNext` skips an exercise on a host without an address, so `WorkingOn` falls back to it
+itself, to offer `Copy path`.
 The page reads the other hosts' exercises when it opens; `Refresh` reads them again. Until a
 host has uploaded its list, about 5 seconds after it starts, its exercises can show as
 `Not found on any host`.

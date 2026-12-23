@@ -1,6 +1,6 @@
 <script lang="ts">
   // "Working on": the active focus session, its current exercise and one click back
-  // to it. The same line in every view. Looking around never changes it.
+  // to it. The same line in every view but Today, where the session card says it. Looking around never changes it.
   import { countOf, focus, loadFocus, rowsOf, urlOfRow, wayBack } from '../../../lib/focus.svelte';
   import { openFromHome } from '../../../lib/exercises-home.svelte';
   import { place, sameFolder } from '../../../lib/learn-place.svelte';

@@ -12,11 +12,12 @@
   import MapPath from './MapPath.svelte';
   import WorkingOn from './WorkingOn.svelte';
 
-  let { view, folder = '', compact = false, on = true, front = true, id: shown, onselect }: {
+  let { view, folder = '', compact = false, on = true, front = true, working = true, id: shown, onselect }: {
     view: 'list' | 'map' | 'exercise' | 'page'; folder?: string;  // 'page': another page of the Exercises tab
     compact?: boolean;                   // one short line beside the breadcrumbs, without the switch
     on?: boolean;                        // false while hidden: nothing is loaded
     front?: boolean;                     // false in the left panel while another page covers the exercise
+    working?: boolean;                   // false where the page itself shows the active session
     id?: string | null;                  // the Map says what it has selected
     onselect?: (id: string) => void;     // where a path step goes; the Map when absent
   } = $props();
@@ -55,7 +56,7 @@
     {/if}
   </div>
 {:else}
-<WorkingOn {on} {inExercise} {narrow} />
+{#if working}<WorkingOn {on} {inExercise} {narrow} />{/if}
 <div class="place" class:narrow bind:clientWidth={width}>
   <div class="switch" role="group" aria-label="Show the current item in">
     <button type="button" aria-label="Show in Exercises" title={`Show in Exercises${labelSuffix('gmd.exercises.showInList')}`} aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList(id)}>Exercises</button>

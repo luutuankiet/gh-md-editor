@@ -621,7 +621,7 @@
   </div>
   </div>
   <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
-    {#if home.page !== 'map'}<PlaceBar view={home.page === 'exercises' ? 'list' : 'page'} {folder} />{/if}
+    {#if home.page !== 'map'}<PlaceBar view={home.page === 'exercises' ? 'list' : 'page'} {folder} working={!(todaySession && activeSession)} />{/if}
     <header>
       <h1 tabindex="-1">{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} use:tip={'Looks again for new exercises and progress, here and on your other computers.'} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
@@ -645,7 +645,7 @@
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
       {#if todaySession}<SessionToday session={todaySession} rows={todayRows} active={!!activeSession} next={sessionNext} topic={next && inCard(nextExercise) ? nodeName(next.roadmap, next.id) : ''} />{/if}
       {#if rm.today.data && !inCard(nextExercise)}
-      <section class="nextup" aria-label="Do this next">
+      <section class="nextup" class:calm={!!todaySession} aria-label="Do this next">
         <div class="muted">Do this next</div>
         {#if next}
           <div><strong class="big">{nodeName(next.roadmap, next.id)}</strong> <span class="muted">in {roadmapName(next.roadmap)}{next.why ? `, ${whyWords(next.why).join(', ')}` : ''}</span></div>
@@ -847,7 +847,7 @@
   .sessions ul { list-style: none; margin: 0; padding: 0; } .sessions li { padding: 8px 0; border-top: 1px solid var(--line); } .sessions h3 { font-size: 13px; margin: 12px 0 8px; }
   .only { margin: 0 0 10px; } .only select { max-width: 320px; padding: 4px 8px; font: inherit; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; }
   .nodays :global(.tile.days) { display: none; }
-  .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup .go, .nextup .gap { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
+  .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup.calm { border-color: var(--line); } .nextup .go, .nextup .gap { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
   .streakline:not(.failed) { min-height: 1.5em; } .daynote { color: var(--dim); }
   .daypill { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
   .said { position: sticky; top: var(--menu-h, 48px); z-index: 5; padding: 6px 0; background: var(--bg); } /* the list scrolls to the item, so the line stays in view */

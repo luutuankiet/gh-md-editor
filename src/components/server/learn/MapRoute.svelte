@@ -135,7 +135,7 @@
     {#if roadmap.summary}<p class="goal">{roadmap.summary}</p>{/if}
     {#if next}
       <button type="button" class="next" onclick={() => onnext(next.id)} onmouseenter={() => report(next.id)} onmouseleave={() => report(null)} onfocus={() => report(next.id)} onblur={() => report(null)}>
-        <span class="dim">Next</span><span>{next.number}. {next.title}{#if !exercisesOfNode(next.id).some((i) => i.state !== 'done')} <span class="dim">(suggested level: {next.difficulty})</span>{/if}</span>
+        <span class="dim">Next</span><span>{next.number}. {next.title}{#if !exercisesOfNode(next.id).some((i) => i.state !== 'done')}{' '}<span class="dim">(suggested level: {next.difficulty})</span>{/if}</span>
       </button>
     {/if}
     {#if view && steps.length}

@@ -390,7 +390,7 @@
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
-  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{:else}<WorkingOn />{/if}
+  {#if graph}<PlaceBar view="map" {folder} id={card ?? map.selected ?? itemAt ?? here} onselect={(id) => void show(id)} />{:else}<WorkingOn />{/if}
 
   {#if asking}
     <p class="note" role="status">

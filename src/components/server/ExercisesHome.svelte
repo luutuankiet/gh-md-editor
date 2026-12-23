@@ -670,7 +670,7 @@
         {@render hostView()}
       {:else if group === 'tree' && map.graph}
         {#if noSkillMap}<p class="daypill" role="status">Your skill map could not be loaded, so exercises have no place yet. <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
-        <ExerciseTree graph={map.graph} keep={treeKeep} leaves={leavesOf} onclear={() => { cleared = true; clear(); }} />
+        <ExerciseTree graph={map.graph} keep={treeKeep} leaves={leavesOf} onclear={(what) => { if (what === 'route') linked = null; else { cleared = true; clear(); } }} />
       {:else if group === 'tree' && !map.loaded}
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
       {:else if group === 'topic' || group === 'tree'}

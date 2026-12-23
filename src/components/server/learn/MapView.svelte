@@ -285,11 +285,15 @@
       await showRoute(roadmap);
       if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
       else if (node) { await openNode(node); await show(node); }
+      // A roadmap has no spot on the canvas, so its card and the path say which one is open.
+      else if (graph?.node(roadmapNodeId(roadmap))) { map.select(null); card = roadmapNodeId(roadmap); setPlace(card); }
     } else if (at || set) {
       side = 'none';   // the panel of the address before does not belong to this item
       const id = at ? graph?.resolve(at) ?? nodeOfPath(at) : nodeOfSet(graph, set!);
       const node = id ? graph?.node(id) : null;
-      if (node) { await show(node.id); if (node.kind !== 'exercise') card = node.id; }
+      if (node) { await show(node.id); if (node.kind !== 'exercise') card = node.id;
+        // The set stays in the address, so the list opens the set and not only its topic.
+        if (!at && set) history.replaceState(history.state, '', `${location.pathname}${location.search}${itemHash('map', { set })}`); }
       else missing(at ? `item "${at.replace(/^skills\./, '')}"` : `exercise set "${set}"`);
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
     else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }

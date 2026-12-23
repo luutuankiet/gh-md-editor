@@ -24,7 +24,7 @@
     graph: LearningGraph;
     keep?: ((n: GraphNode) => boolean) | null;  // the page's filter; null when nothing is filtered
     leaves: (id: string) => string[];           // what picking a parent takes
-    onclear: () => void;                        // the filter hides the item to show
+    onclear: (what: 'route' | 'filter') => void;  // the linked roadmap or the filter hides the item to show
   } = $props();
 
   const KIND: Record<string, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet' };
@@ -93,7 +93,9 @@
     untrack(() => void land(id));
   });
   async function land(id: string) {
-    if (kept && !kept.has(id)) onclear();
+    if (graph.node(id)?.kind === 'roadmap') return;   // a route has no row, and nothing hides it
+    if (kept && !kept.has(id)) onclear('route');
+    if (kept && !kept.has(id)) onclear('filter');
     for (const up of graph.upward(id).slice(1)) { branches[up] = true; shut[up] = false; }
     focused = id;
     // Opened before the list was read, the address still names a folder.

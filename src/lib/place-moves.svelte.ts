@@ -3,8 +3,8 @@
 // them, so a key works where no bar is on screen.
 
 import { exerciseUrl, goPage, home, openFromHome, remoteUrl, showHome, titleOf } from './exercises-home.svelte';
-import { copiesOf, fleetRowOf, nodeOf, place, rowOf, sameFolder } from './learn-place.svelte';
-import { itemHash } from './learn-link';
+import { copiesOf, fleetRowOf, nodeOf, nodeOfSet, place, rowOf, sameFolder } from './learn-place.svelte';
+import { itemHash, itemOfHash } from './learn-link';
 import { map } from './map-store.svelte';
 import { goMap, goTree, revealItem } from './reveal-item.svelte';
 
@@ -24,8 +24,16 @@ const lookUp = (id: string | null) => {
 /** Only a folder reads as a name; an id such as skills.de.x waits for the Map. */
 export const titleAt = (path: string) => titleOf(path.split('/').pop() ?? path);
 
+/** The set the address names, while its topic is still the item shown. */
+function setInAddress(id: string | null) {
+  const set = itemOfHash(location.hash)?.set;
+  return set && id && nodeOfSet(map.graph, set) === id ? set : null;
+}
+
 export function toMap(id: string | null) {
-  if (id?.startsWith('roadmap:')) goMap({ roadmap: id.slice(8) });
+  const linked = setInAddress(id);
+  if (linked) goMap({ set: linked });
+  else if (id?.startsWith('roadmap:')) goMap({ roadmap: id.slice(8) });
   else if (id) goMap(id.startsWith('skills.') ? { skill: id.slice(7) } : { item: id });
   else if (place.at) goMap({ item: place.at });
   else goPage('map');
@@ -35,7 +43,9 @@ export function toMap(id: string | null) {
 export function toList(id: string | null) {
   const { node, here, away } = lookUp(id);
   const set = node?.kind === 'topic' ? node.set : null;
-  if (id?.startsWith('roadmap:')) location.hash = itemHash('tree', { roadmap: id.slice(8) });
+  const linked = setInAddress(id);
+  if (linked) location.hash = itemHash('tree', { set: linked });
+  else if (id?.startsWith('roadmap:')) location.hash = itemHash('tree', { roadmap: id.slice(8) });
   else if (here || away) void revealItem('exercise', here ?? away!.id);
   else if (set && home.group !== 'tree') void revealItem('topic', set);
   else if (id) goTree(id);

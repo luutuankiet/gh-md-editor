@@ -3,7 +3,7 @@
   // own row, so it covers nothing, and moves focus only when Show me is pressed.
   import { onMount, tick, untrack } from 'svelte';
   import { openFromHome, showHome } from '../../../lib/exercises-home.svelte';
-  import { finishFocus, loadFocus, unfinished } from '../../../lib/focus.svelte';
+  import { finishFocus, focus, loadFocus, unfinished } from '../../../lib/focus.svelte';
   import { place } from '../../../lib/learn-place.svelte';
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { factsNow, guide, loadGuide, STEPS, type StepId } from '../../../lib/walkthrough.svelte';
@@ -91,6 +91,7 @@
     await saveOpen();
     await loadFocus();
     for (const s of unfinished()) await finishFocus(s.id);
+    focus.shown += 1;   // the left panel lets go of a session that just ended
     await loadGuide({ restart: true });
     if (guide.progress && !guide.error) openFromHome(guide.progress.exercise);
   }

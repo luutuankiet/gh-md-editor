@@ -161,6 +161,13 @@ a folder of that name. The marker file `.gmd-demo` keeps its exercises out of an
 list, and `--remove` deletes nothing without it. `IS_DEMO` switches off sync, search by meaning,
 the version check and the schema catalogue, so a new outside request needs the same guard.
 
+The guide in the practice space is `src/components/server/learn/GuideStrip.svelte`. Its steps, words and
+facts are in `src/lib/walkthrough.svelte.ts`: a step is done when the app's own state shows it, and
+`GUIDE_FACTS` in `server/demo-space.mjs` must list every fact, or it is dropped without an error. Progress is
+`walkthrough.json` in the practice config home, behind `/api/walkthrough`, which answers null on an ordinary
+server. The strip names buttons by their visible text, so renaming one there means changing `find` and the words
+too. `Start over` ends unfinished sessions and saves the open exercise before the server rewrites it.
+
 `gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
 the state of every item. A folder named `focus` is served instead, by the same rule. The code is
 `server/focus-cli.mjs`, and it writes nothing:

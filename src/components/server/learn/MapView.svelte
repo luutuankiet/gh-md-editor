@@ -263,14 +263,15 @@
 {/if}
 
 <style>
-  .map { display: flex; flex-direction: column; gap: 6px; height: calc(100vh - 170px); min-height: 460px; }
+  .map { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
   .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
   .bar button:hover:not(:disabled), .note button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
   .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .grow { flex: 1; }
-  .body { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  /* Its height comes from the room left on the page, never from a long side panel. */
+  .body { flex: 1 0 280px; min-height: 280px; contain: size; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .stage { flex: 1; min-width: 0; position: relative; }
   .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; flex: none; }
   .side.skills, .side.roadmaps { width: 440px; padding: 10px; box-sizing: border-box; }

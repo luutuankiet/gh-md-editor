@@ -474,7 +474,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="home" bind:this={root} style:--menu-h={topH ? `${topH}px` : undefined} onkeydown={searchKeys} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
+<div class="home" class:onmap={home.page === 'map'} bind:this={root} style:--menu-h={topH ? `${topH}px` : undefined} onkeydown={searchKeys} onscroll={() => { if (root) places[home.page] = root.scrollTop; }}>
   <div class="top" bind:offsetHeight={topH}>
   <nav aria-label="Learning pages">
     {#each PAGES as [page, label] (page)}
@@ -666,6 +666,9 @@
   nav button:hover { color: var(--fg); } nav button[aria-current=page] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
   nav .quiet { margin-left: auto; font-size: 12px; } nav button:focus-visible { outline-offset: -2px; }
   main { max-width: 900px; margin: 0 auto; padding: 24px; } main.wide { max-width: 1200px; }
+  /* The Map takes the height that is left, so the page does not scroll around it. */
+  .home.onmap { display: flex; flex-direction: column; } .onmap .top { flex: none; }
+  .onmap main { flex: 1 0 auto; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 1248px; }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   h1 { font-size: 20px; margin: 0; } h1:focus, h2:focus { outline: none; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 22px 0 4px; }

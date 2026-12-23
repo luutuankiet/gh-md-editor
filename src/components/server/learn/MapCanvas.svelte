@@ -164,6 +164,10 @@
     untrack(() => { aimFades(); redraw(); });
   });
   $effect(() => {
+    const on = set.showPrinciples;
+    untrack(() => { if (withPrinciples !== null && withPrinciples !== on && width) framePrinciples(on); withPrinciples = on; });
+  });
+  $effect(() => {
     void [marked, set, extra];
     redraw();
   });
@@ -813,6 +817,26 @@
     let k = scale(padX, padY);
     if (k >= named) k = Math.max(scale(200, 190), Math.min(k, named - 0.01));
     return { k, x: width / 2 - ((x0 + x1) / 2) * k, y: height / 2 - ((y0 + y1) / 2) * k };
+  }
+  // Principles stand beside the circle, usually outside the view: turning them on
+  // shows the whole field, turning them off goes back, or closes the gap they leave.
+  let withPrinciples: boolean | null = null;
+  type View = { k: number; x: number; y: number };
+  let aside: { from: View; to: View; before: View | null; framing: string[] | null } | null = null;
+  function framePrinciples(on: boolean) {
+    const now = glide?.to ?? cam;
+    if (on) {
+      const kept = { from: { ...now }, before, framing }, to = whole();
+      fit();
+      aside = { ...kept, to };
+      return;
+    }
+    const back = aside;
+    aside = null;
+    if (back && back.to.k === now.k && back.to.x === now.x && back.to.y === now.y) {
+      glideTo(back.from);
+      ({ before, framing } = back);
+    } else if (tree?.nodes.some((n) => { const x = n.hx * now.k + now.x, y = n.hy * now.k + now.y; return n.kind === 'principle' && x > 0 && x < width && y > 0 && y < height; })) fit();
   }
   /** Shows everything that is drawn. */
   export function fit() { before = null; glideTo(whole()); }

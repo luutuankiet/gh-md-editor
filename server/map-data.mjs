@@ -20,7 +20,7 @@ const MAX_ID = 500;
 const MAX_OFFSET = 1e6;
 const EDGE_KINDS = ['in', 'trains', 'shows', 'needs', 'route'];
 const NUMBER_SETTINGS = ['hold', 'center', 'repel', 'link', 'linkDistance', 'nodeSize', 'linkThickness', 'labelZoom'];
-const SWITCH_SETTINGS = ['showPrinciples', 'showGuesses', 'onlyMatches'];
+const SWITCH_SETTINGS = ['showPrinciples', 'showGuesses', 'onlyMatches', 'practiceColours'];
 const LOCK_STALE_MS = 3000;
 const LOCK_WAIT_MS = 6000; // longer than LOCK_STALE_MS, so a save outlives the lock of a killed process
 

@@ -12,11 +12,15 @@
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
+  import { PRACTICE_INK, type Practice } from '../../../lib/map-practice';
+  import MapPracticeLegend from './MapPracticeLegend.svelte';
+
   type Props = {
     graph: LearningGraph;
     opened?: Iterable<string>; closed?: Iterable<string>;
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
+    practice?: Map<string, Practice> | null;  // set: skills and topics are filled by practice, the rest is neutral
     selected?: string | null; hovered?: string | null;
     onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
@@ -30,7 +34,7 @@
   let {
     graph, opened = [], closed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    settings = {}, pins = {}, selected = null, hovered = null, here = null,
+    settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -53,6 +57,7 @@
   let box: HTMLDivElement;
   let canvas: HTMLCanvasElement;
   let cursor = $state('grab');
+  let dark = $state(true);
   let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
   let before: typeof cam | null = null; // the view to come back to
   let width = 0, height = 0, left = 0, top = 0;
@@ -265,6 +270,8 @@
     if (again) redraw();
   }
 
+  $effect(() => { void practice; redraw(); });
+
   // ---------- drawing
 
   const hueOf = (d: Drawn) => (d.t.hue < 0 ? theme.dim : HUES[theme.dark ? 'dark' : 'light'][d.t.hue % 6]);
@@ -370,7 +377,9 @@
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
       if (v) icons.push({ id, x: x - r, y: y - r, w: r * 2, h: r * 2 });
       const glow = lit.on && lit.nodes.has(id);
-      const ink = glow && (lit.names.has(id) || lit.links.has(id)) ? hot : hueOf(d);
+      const onPath = glow && (lit.names.has(id) || lit.links.has(id));
+      const ink = onPath ? hot : practice ? theme.dim : hueOf(d);
+      const step = onPath ? 0 : practice?.get(id)?.step ?? 0;
       const hollow = d.g.suggested || d.t.kind === 'unplaced' || (d.t.kind === 'exercise' && d.g.state !== 'done');
       c.globalAlpha = 1;
       shape(c, d.t.kind, x, y, r);
@@ -380,7 +389,8 @@
       c.lineWidth = 1.6;
       c.strokeStyle = c.fillStyle = ink;
       c.setLineDash(d.g.suggested || d.t.kind === 'unplaced' ? [3, 2.5] : []);
-      if (!hollow) c.fill();
+      if (step) { c.fillStyle = PRACTICE_INK[theme.dark ? 'dark' : 'light'][step - 1]; c.fill(); }
+      else if (!hollow) { if (practice && !onPath) c.fillStyle = theme.line; c.fill(); }
       else if (d.g.state === 'attempted') { c.globalAlpha = d.a * 0.4; c.fill(); c.globalAlpha = d.a; }
       c.stroke();
       c.setLineDash([]);
@@ -934,7 +944,7 @@
     probe.fillStyle = bg;
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
-    const dark = r * 0.3 + g * 0.6 + b * 0.1 < 128;
+    dark = r * 0.3 + g * 0.6 + b * 0.1 < 128;
     theme = {
       bg, dark, font: css.fontFamily, fg: get('--fg', dark ? '#d0d0d0' : '#1f2328'), dim: get('--dim', dark ? '#a0a0a0' : '#59636e'),
       line: dark ? '#565c66' : '#b4bac3', accent: get('--accent', dark ? '#58a6ff' : '#0969da'), warm: get('--warm', dark ? '#e58520' : '#b35900'),
@@ -975,6 +985,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
+  {#if practice}<MapPracticeLegend {dark} any={practice.size > 0} />{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

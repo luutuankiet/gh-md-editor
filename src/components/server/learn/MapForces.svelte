@@ -37,6 +37,8 @@
     { key: 'onlyMatches', label: 'Only search matches', hint: 'Off: a search dims the rest instead of hiding it.' },
   ];
 
+  const COLOURS: Switch = { key: 'practiceColours', label: 'Practice colours', hint: 'Stronger colour: more practice in the last 12 weeks.' };
+
   let asking = $state(false);
   let panel: HTMLElement;
   let back: HTMLElement | null = null;
@@ -81,14 +83,17 @@
   </header>
 
   <h3>Show</h3>
-  {#each SHOW as s (s.key)}
+  {#each SHOW as s (s.key)}{@render toggle(s)}{/each}
+
+  {#snippet toggle(s: Switch)}
     <label class="switch">
       <input type="checkbox" data-key={s.key} checked={now[s.key]} onchange={(e) => onchange({ [s.key]: e.currentTarget.checked })} />
       <span class="name">{s.label}</span><span class="hint">{s.hint}</span>
     </label>
-  {/each}
+  {/snippet}
 
   <h3>Look</h3>
+  {@render toggle(COLOURS)}
   {#each LOOK as s (s.key)}{@render slider(s)}{/each}
 
   <h3>Forces</h3>

@@ -7,7 +7,9 @@
   import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
   import { toClipboard } from '../../../lib/clipboard';
+  import { activity } from '../../../lib/activity.svelte';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
+  import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
   import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
@@ -40,6 +42,11 @@
 
   $effect(() => map.open(folder));
   const graph = $derived(map.graph);
+  const practice = $derived.by(() => {
+    if (!graph || !map.settings.practiceColours) return null;
+    return activity.data ? practiceOf(graph, activity.data, map.settings.showGuesses ?? DEFAULT_SETTINGS.showGuesses) : new Map();
+  });
+  $effect(() => { if (map.settings.practiceColours && !activity.data && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
   // The exercise the reader is on: the last one touched on this host that is not finished, else the last one touched.
   const here = $derived.by(() => {
@@ -229,12 +236,12 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} {light} {filter} settings={map.settings} pins={map.pins}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} {light} {filter} settings={map.settings} pins={map.pins} {practice}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+          <MapCard {graph} id={card} {anchor} practised={practice} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
         {/if}
       {:else}<p class="note">Loading the Map…</p>{/if}
     </div>

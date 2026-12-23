@@ -111,8 +111,11 @@ export const saveCheckin = (date: string, c: Partial<CheckIn> & { energy: number
   call<{ checkin: CheckIn }>(`/api/checkins/${date}`, { method: 'PUT', body: c });
 
 // "I already know this" writes progress done by hand, which the learner view shows as claimed.
-export const setProgress = (roadmap: string, node: string, state: 'done' | 'learning' | 'skip') =>
-  call(`/api/roadmaps/${encodeURIComponent(roadmap)}/progress`, { method: 'POST', body: { node, state, source: 'manual' } });
+// null clears the mark. `source` is only passed to put an earlier mark back as it was.
+export const setProgress = (roadmap: string, node: string, state: 'done' | 'learning' | 'skip' | null, source = 'manual') =>
+  call(`/api/roadmaps/${encodeURIComponent(roadmap)}/progress`, { method: 'POST', body: { node, state, source } });
+export const fetchProgress = (roadmap: string) =>
+  call<{ progress: Record<string, { state: 'done' | 'learning' | 'skip'; at?: string; source?: string }> }>(`/api/roadmaps/${encodeURIComponent(roadmap)}/progress`).then((r) => r.progress);
 
 // ---------- display helpers
 

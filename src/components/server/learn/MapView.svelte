@@ -11,6 +11,7 @@
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
   import { endInMap, inMap, itemOf, listFromMap, retry, search, typeInMap, wordsForMap, type SearchRow } from '../../../lib/learner-search.svelte';
   import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
+  import { MARKS, markTarget, readMark, writeMark, type Mark, type MarkEntry } from '../../../lib/map-actions';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
   import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
@@ -20,7 +21,7 @@
   import TodayPanel from '../roadmaps/TodayPanel.svelte';
   import SkillMap from '../SkillMap.svelte';
   import MapCanvas from './MapCanvas.svelte';
-  import MapCard from './MapCard.svelte';
+  import MapCard, { type CardNote } from './MapCard.svelte';
   import MapForces from './MapForces.svelte';
   import MapMenu from './MapMenu.svelte';
   import { nodeOf, nodeOfPath as nodeAt, place, setPlace } from '../../../lib/learn-place.svelte';
@@ -51,6 +52,37 @@
     return activity.data ? practiceOf(graph, activity.data, map.settings.showGuesses ?? DEFAULT_SETTINGS.showGuesses) : new Map();
   });
   $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
+
+  // ---------- marks by hand, from the card and from the menu; the card says what happened
+
+  let own = $state.raw<{ id: string; entry: MarkEntry | null } | null>(null);
+  let note = $state.raw<(CardNote & { id: string }) | null>(null);
+  let marking = false;
+  $effect(() => {
+    const id = card, node = id ? graph?.node(id) : null, target = node && markTarget(graph!, node);
+    if (!id || !target) return;
+    let gone = false;
+    // A failed read shows no pressed button; pressing one says what is wrong.
+    readMark(target, node).then((entry) => { if (!gone && !marking) own = { id, entry }; }, () => {});
+    return () => { gone = true; };
+  });
+  async function setMark(id: string, entry: MarkEntry | null, undoing = false) {
+    const node = graph?.node(id), target = node && markTarget(graph!, node);
+    if (!target || marking) return;
+    marking = true;
+    try {
+      const before = await readMark(target, node);
+      await writeMark(target, entry);
+      own = { id, entry };
+      const text = undoing ? 'Undone.' : entry ? `${MARKS.find((m) => m.mark === entry.state)!.said}.` : 'Mark cleared.';
+      note = { id, text, undo: undoing ? undefined : () => void setMark(id, before, true) };
+      void map.refresh();
+      if ('roadmap' in target && rm.openId === target.roadmap) void openRoadmap(target.roadmap);
+    } catch (e) {
+      note = { id, bad: true, text: `Nothing was changed. ${(e as Error)?.message ?? e}` };
+    } finally { marking = false; }
+  }
+  const mark = (id: string, to: Mark | null) => void setMark(id, to && { state: to });
 
   // The item being looked at, which any selection moves.
   const itemAt = $derived(nodeOf(graph, place.at));
@@ -338,7 +370,7 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
+          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={note?.id === card ? note : null} onmark={mark} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)} />
         {/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>

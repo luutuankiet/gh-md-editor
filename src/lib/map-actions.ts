@@ -2,6 +2,7 @@
 // card and the right-click menu both read this, so they never offer different things.
 import type { GraphNode, LearningGraph } from './learning-graph';
 import { markExerciseComplete, reopenExercise } from './exercises-home.svelte';
+import { fetchProgress, setProgress } from './roadmaps.svelte';
 
 export type Mark = 'learning' | 'done' | 'skip';
 export type MarkEntry = { state: Mark; at?: string; source?: string };
@@ -31,6 +32,9 @@ export const marksFor = (target: MarkTarget | null) => (!target ? [] : 'path' in
 // A pass comes from the checker. A mark by hand must not replace or hide it.
 export const passed = (node: GraphNode) => (node.kind === 'exercise' ? node.state === 'done' && node.byHand !== true : node.progress === 'done');
 
+// The words for a finished item: the checker's pass, the reader's own mark, or neither known.
+export const doneWord = (node: GraphNode) => (node.kind !== 'exercise' || node.byHand === false ? 'Passed' : node.byHand ? 'Marked done' : 'Done');
+
 export const localPath = (node: GraphNode) => node.copies?.find((c) => !c.host && c.path && !c.archived)?.path ?? null;
 
 // Why Delete from disk cannot run here; null when it can.
@@ -40,23 +44,14 @@ export function deleteBlocked(node: GraphNode): string | null {
   return hosts.length ? `Only on ${hosts.join(', ')}. Delete it there.` : 'Its folder is already gone from disk.';
 }
 
-async function progressCall<T>(roadmap: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/roadmaps/${encodeURIComponent(roadmap)}/progress`, body === undefined ? undefined
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const answer = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(answer?.error ?? `The server answered ${res.status}.`);
-  return answer as T;
-}
-
 // The item's own mark. `node.progress` is not it: for a parent that is worked out from what is inside.
 export async function readMark(target: MarkTarget, node: GraphNode): Promise<MarkEntry | null> {
   if ('path' in target) return node.state === 'done' && node.byHand === true ? { state: 'done', source: 'manual' } : null;
-  const { progress } = await progressCall<{ progress: Record<string, MarkEntry> }>(target.roadmap);
-  return progress[target.node] ?? null;
+  return (await fetchProgress(target.roadmap))[target.node] ?? null;
 }
 
 // Writes a mark, or clears it with null. Undo passes the earlier entry back, with its source.
 export async function writeMark(target: MarkTarget, entry: MarkEntry | null): Promise<void> {
   if ('path' in target) await (entry ? markExerciseComplete(target.path) : reopenExercise(target.path));
-  else await progressCall(target.roadmap, { node: target.node, state: entry?.state ?? null, source: entry?.source ?? 'manual' });
+  else await setProgress(target.roadmap, target.node, entry?.state ?? null, entry?.source);
 }

@@ -1,18 +1,26 @@
+<script module lang="ts">
+  export type CardNote = { text: string; bad?: boolean; undo?: () => void };
+</script>
+
 <script lang="ts">
   // The Map's preview card: read an item without leaving the Map. It floats
   // beside its node inside the nearest positioned parent, which should be the
-  // canvas box. Clicking any item in it only selects that item; "Open exercise"
-  // is the one control that opens something. Esc closes it and gives focus back.
+  // canvas box. Clicking any item in it only selects that item. The bar at
+  // the bottom acts on the item and never scrolls away. Esc closes it and gives focus back.
   import { onMount, tick, untrack } from 'svelte';
   import type { GraphEdge, GraphKind, GraphNode, LearningGraph } from '../../../lib/learning-graph';
   import { practiceLine, type Practice } from '../../../lib/map-practice';
+  import { doneWord, markTarget, marksFor, passed, type Mark, type MarkEntry } from '../../../lib/map-actions';
   import InlineCode from './InlineCode.svelte';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, practised = null, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, practised = null, own = null, said = null, onmark, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
+    own?: MarkEntry | null;                    // the mark stored on this item itself
+    said?: CardNote | null;                    // what the last action did, or why it failed
+    onmark: (id: string, mark: Mark | null) => void;  // null clears it
     onselect: (id: string) => void; onopen: (id: string) => void; onclose: () => void;
     returnTo?: () => HTMLElement | SVGElement | null;  // who gets focus on close; default: whoever had it before
   } = $props();
@@ -23,6 +31,7 @@
     attempted: { icon: 'circle-large-outline mark-doing', label: 'In progress' },
     done: { icon: 'pass-filled', label: 'Done' },
   };
+  const MARK_ICON: Record<Mark, string> = { learning: 'circle-large-outline mark-doing', done: 'pass', skip: 'circle-slash' };
   const FIRST = 6;  // rows of "Inside" shown before "Show all"
   const WIDTH = 360, GAP = 14, MARGIN = 8;
 
@@ -78,6 +87,10 @@
   const summary = $derived(node?.text?.trim() || node?.principleText?.trim() || '');
   const copies = $derived(node?.copies ?? []);
   const elsewhere = $derived(copies.length && copies.every((c) => c.host) ? [...new Set(copies.map((c) => c.host))].join(', ') : '');
+
+  const marks = $derived(node && !passed(node) ? marksFor(markTarget(graph, node)) : []);
+  const markTip = (mark: Mark, label: string) => (own?.state === mark ? `Press again to clear "${label}"`
+    : `Mark this ${KIND[node!.kind].toLowerCase()}: ${label}.${isLeaf ? '' : ' What is inside it is not marked.'}`);
 
   let card: HTMLElement | undefined = $state();
   let height = $state(0);
@@ -173,7 +186,7 @@
       <div class="line">
         <span class="kind">{KIND[node.kind]}</span>
         {#if node.state}
-          <span class="state s-{node.state}"><i class="codicon codicon-{STATE[node.state].icon}" aria-hidden="true"></i>{STATE[node.state].label}</span>
+          <span class="state s-{node.state}"><i class="codicon codicon-{STATE[node.state].icon}" aria-hidden="true"></i>{node.state === 'done' ? doneWord(node) : STATE[node.state].label}</span>
         {:else if practice?.all}
           <span class="state">{practice.done} of {practice.all} {practice.all === 1 ? 'exercise' : 'exercises'} done</span>
         {:else if practice}
@@ -237,12 +250,30 @@
       {/if}
     </div>
 
-    {#if node.kind === 'exercise'}
-      <footer>
-        <button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>
-        {#if elsewhere}<span class="dim">Only on {elsewhere}</span>{/if}
-      </footer>
-    {/if}
+    <footer>
+      <!-- Main actions have their own row, so more of them never push the state buttons off the card. -->
+      {#if node.kind === 'exercise'}
+        <div class="acts">
+          <button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>
+          {#if elsewhere}<span class="dim">Only on {elsewhere}</span>{/if}
+        </div>
+      {/if}
+      {#if marks.length || passed(node)}
+        <div class="acts">
+          {#if marks.length}
+            <div class="marks" role="group" aria-label="Mark it by hand">
+              {#each marks as m (m.mark)}
+                <button type="button" aria-pressed={own?.state === m.mark} title={markTip(m.mark, m.label)} onclick={() => onmark(id, own?.state === m.mark ? null : m.mark)}>
+                  <i class="codicon codicon-{MARK_ICON[m.mark]}" aria-hidden="true"></i>{m.label}</button>
+              {/each}
+            </div>
+          {:else}
+            <span class="state s-done"><i class="codicon codicon-pass-filled" aria-hidden="true"></i>{doneWord(node)}</span>
+          {/if}
+        </div>
+      {/if}
+      <div class="said" class:bad={said?.bad} role="status">{#if said}{said.text}{#if said.undo}<button type="button" class="more" onclick={said.undo}>Undo</button>{/if}{/if}</div>
+    </footer>
   </div>
 {/if}
 
@@ -289,7 +320,20 @@
   .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   em { flex: none; font-size: 11px; }
   .more { margin-top: 4px; padding: 0; font: inherit; font-size: 12px; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; }
-  footer { display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 12px; border-top: 1px solid var(--line, #383838); }
+  footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; font-size: 12px; border-top: 1px solid var(--line, #383838); }
+  footer:not(:has(.acts, .prompts, .said:not(:empty))) { display: none; }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .marks { display: inline-flex; }
+  .marks button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font: inherit; font-size: 12px; color: inherit; background: none; border: 1px solid var(--edge, #757a80); cursor: pointer; }
+  .marks button + button { margin-left: -1px; }
+  .marks button:first-child { border-radius: 4px 0 0 4px; }
+  .marks button:last-child { border-radius: 0 4px 4px 0; }
+  .marks button:only-child { border-radius: 4px; }
+  .marks button:hover { background: var(--hover, #272a2c); }
+  .marks button[aria-pressed='true'] { position: relative; border-color: var(--accent, #58a6ff); background: color-mix(in srgb, var(--accent, #58a6ff) 28%, transparent); font-weight: 600; }
+  .said:empty { display: none; }
+  .said .more { margin: 0 0 0 8px; }
+  .said.bad { color: var(--warm, #e58520); }
   .open { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--bg, #1e1e1e); background: var(--accent, #58a6ff); border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
   .open:hover { filter: brightness(1.1); }
   button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }

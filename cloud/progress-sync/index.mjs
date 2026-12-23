@@ -446,20 +446,25 @@ async function putSnapshot(user, host, body) {
   hostDoc.linksRepaired = true;
 
   const writer = db.bulkWriter();
-  writer.set(hostRef, hostDoc, { merge: true });
+  const writes = [];
   // mergeFields: each sent field is replaced whole (a lesson that lost its tags loses them here
   // too, where merge: true would keep them), and fields not sent are kept: the old inline
   // blueprint, and blueprintHash/Bytes/Files set by the blueprint route.
   for (const doc of toWrite) {
-    writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) });
+    writes.push(writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) }));
   }
-  for (const snap of toMark) writer.update(snap.ref, { localDeleted: true });
+  for (const snap of toMark) writes.push(writer.update(snap.ref, { localDeleted: true }));
   for (const snap of archived) {
-    if (lessons.has(snap.id)) writer.update(snap.ref, { lesson: lessons.get(snap.id) });
+    if (lessons.has(snap.id)) writes.push(writer.update(snap.ref, { lesson: lessons.get(snap.id) }));
   }
-  await writer.close();
-  await charge(user, 1 + toWrite.length + toMark.length + lessons.size);
+  const [results] = await Promise.all([Promise.allSettled(writes), writer.close()]);
+  // The host record goes last: its snapshotHash and linksRepaired say "all of this is stored", so
+  // after a failed write it must stay as it was, and the host's next push tries again.
+  const failed = results.find((r) => r.status === 'rejected');
+  if (!failed) await hostRef.set(hostDoc, { merge: true });
+  await charge(user, writes.length + (failed ? 0 : 1));
   fleetCache.delete(user);
+  if (failed) throw failed.reason;
 
   return { ok: true, upserted: toWrite.length, markedDeleted: toMark.length };
 }

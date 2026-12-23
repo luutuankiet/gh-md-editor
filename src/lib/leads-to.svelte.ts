@@ -2,11 +2,12 @@
 // the skill map, with the names, path, state and exercise count a chip and its
 // peek show. Every lookup on either map that the home needs goes through here.
 
-import { home, fleet } from './exercises-home.svelte';
+import { home, fleet, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
+import { buildLineage, type Item, type Related } from './lineage';
 import type { Lesson } from './lesson';
-import type { Roadmap, RoadmapNode } from './roadmap';
+import { SKILLS_ROADMAP_ID, type Roadmap, type RoadmapNode } from './roadmap';
 import type { LearnerView } from './roadmap-fill';
-import { lookOf, type Look } from './roadmaps.svelte';
+import { loadList, lookOf, rm, type Look } from './roadmaps.svelte';
 import { fillSkillMap, loadSkillMap, mapExercises, skillMap, skillNode, skillParent, skillsInOrder, type MapExercise, type SkillMarks } from './skill-map.svelte';
 
 export type Link = { kind: 'node' | 'skill'; id: string };
@@ -137,4 +138,74 @@ export function countOf(l: Link): { done: number; total: number } {
   const lessonOf = (e: MapExercise) => e.local?.lesson ?? e.remote?.lesson;
   const rows = exercises.filter((e) => rawLinks(lessonOf(e)).some((x) => wanted.has(linkKey(x))));
   return { done: rows.filter((e) => e.state === 'done').length, total: rows.length };
+}
+
+// ---------- where an item sits: exercise, topic, skill, roadmap
+
+// Every roadmap, not only the ones a lesson names: a skill's roadmap items can be on any of them.
+let everyAsked = false;
+async function askEvery() {
+  if (!rm.list.data) await loadList();
+  for (const { id } of rm.list.data ?? []) if (id !== SKILLS_ROADMAP_ID && !asked.has(id)) { asked.add(id); void fetchInto(id); }
+}
+export function needAllMaps() {
+  if (everyAsked) return;
+  everyAsked = true;
+  if (!skillsAsked) { skillsAsked = true; void fetchSkills(); }
+  void askEvery();
+}
+
+// An exercise here goes by its path, one on another host by host and id.
+export function exerciseItem(item?: HomeExercise, remote?: FleetRow): Item {
+  const own = item ?? (remote && (!remote.host || remote.host === fleet.host)
+    ? home.items.find((i) => [i.path, i.dir].some((p) => p && (p === remote.clientPath || p === remote.path))) : undefined);
+  return { kind: 'exercise', id: own?.path ?? remoteId(remote) };
+}
+const remoteId = (r?: FleetRow) => (r ? `${r.host ?? ''}~${r.id}` : '');
+
+// A topic on another host has no folder here, so its id names the host.
+const HOST_TOPIC = 'host:';
+const hostTopic = (host: string, topic: string) => `${HOST_TOPIC}${host}/${topic}`;
+export function parseHostTopic(id: string): { host: string; topic: string } | null {
+  if (!id.startsWith(HOST_TOPIC)) return null;
+  const rest = id.slice(HOST_TOPIC.length), cut = rest.indexOf('/');
+  return { host: rest.slice(0, cut), topic: rest.slice(cut + 1) };
+}
+
+const lineage = $derived(buildLineage({
+  exercises: exercises.map((e) => {
+    const lesson = e.local?.lesson ?? e.remote?.lesson;
+    return {
+      id: e.local?.path ?? remoteId(e.remote ?? undefined),
+      topic: e.local?.topicPath ?? hostTopic(e.host ?? '', e.topic),
+      nodes: lesson?.nodes, skills: lesson?.skills,
+    };
+  }),
+  topics: [...new Set(home.items.map((i) => i.topicPath))].map((id) => ({ id, nodes: home.topicMeta[id]?.nodes })),
+  nodes: Object.values(byId).flatMap((m) => [...m.nodes.values()]),
+}));
+export const lineageOf = (item: Item): Related[] => lineage.of(item);
+
+export type Step = { title: string; map: string; host: string; look: Look | null; known: boolean | null };
+export function stepOf(item: Item): Step {
+  if (item.kind === 'node' || item.kind === 'skill') return { host: '', ...describe({ kind: item.kind, id: item.id }) };
+  const plain = { map: '', host: '', look: null, known: true };
+  if (item.kind === 'topic') {
+    const away = parseHostTopic(item.id);
+    return { ...plain, title: titleOf(away?.topic ?? item.id.split('/').pop() ?? item.id), host: away?.host ?? '' };
+  }
+  const e = exercises.find((x) => (x.local?.path ?? remoteId(x.remote ?? undefined)) === item.id);
+  return { ...plain, title: titleOf(e?.name ?? item.id.split('/').pop() ?? item.id), host: e?.host ?? '' };
+}
+
+// What holds a skill or a roadmap item on its own map, nearest first, the roadmap last.
+export function holdersOf(item: Item): { kind: 'skill' | 'node' | 'roadmap'; id: string; title: string }[] {
+  const out: { kind: 'skill' | 'node' | 'roadmap'; id: string; title: string }[] = [];
+  if (item.kind === 'skill') for (let up = skillParent(item.id); up; up = skillParent(up.id)) out.push({ kind: 'skill', id: up.id, title: up.title });
+  if (item.kind === 'node') {
+    const map = byId[roadmapOf(item.id)];
+    for (let up = map?.nodes.get(map.nodes.get(item.id)?.parent ?? ''); up; up = map!.nodes.get(up.parent ?? '')) out.push({ kind: 'node', id: up.id, title: up.title });
+    if (map?.status === 'ready') out.push({ kind: 'roadmap', id: roadmapOf(item.id), title: map.title });
+  }
+  return out;
 }

@@ -572,7 +572,7 @@
           <div class="fwrap"><FilterBar bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
-      {#if cleared && !filtered()}<p class="daypill" role="status">Filter cleared to show this item.</p>{/if}
+      {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
       {#if group === 'host' ? hostAll.length && !hostRows.length : home.items.length && !shown.length}<p class="empty">Nothing matches these filters. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
@@ -693,6 +693,7 @@
   .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup .go { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
   .streakline:not(.failed) { min-height: 1.5em; } .daynote { color: var(--dim); }
   .daypill { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
+  .said { position: sticky; top: var(--menu-h, 48px); z-index: 5; padding: 6px 0; background: var(--bg); } /* the list scrolls to the item, so the line stays in view */
   .card { border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .card > :global(.lineage) { margin: 8px 0 10px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; } .bar label { display: flex; gap: 5px; align-items: center; }
   .bar select { font: inherit; background: var(--ctl); color: inherit; border: 1px solid var(--edge); border-radius: 4px; padding: 4px 8px; }

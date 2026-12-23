@@ -47,7 +47,7 @@ function canon(value) {
 
 // ---------- focus sessions
 
-const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
+export const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 function sessionProblem(id, s) {
   if (!SESSION_ID.test(id)) return 'its id must be 1 to 80 letters, digits, - or _';

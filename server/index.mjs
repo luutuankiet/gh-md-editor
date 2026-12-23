@@ -60,7 +60,9 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   const isFolder = (name) => {
     try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
   };
-  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  // `focus list` and `focus <id or link>`: a word after it is never a server option.
+  const asksFocus = sub === 'focus' && process.argv[3] !== undefined && !process.argv[3].startsWith('-');
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
   if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
     process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
@@ -247,6 +249,8 @@ for (let i = 0; i < argv.length; i++) {
     console.log('');
     console.log('  learning:');
     console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
+    console.log('    gh-md-editor focus list [--json]         every focus session, with its progress and its link');
+    console.log("    gh-md-editor focus '<id or link>'        show one focus session; quote a link, it holds a #");
     console.log('');
     console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');
     console.log('    gh-md-editor demo --reset | --remove     start it over, or stop and delete it');

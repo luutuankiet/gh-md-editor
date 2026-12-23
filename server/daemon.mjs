@@ -127,10 +127,10 @@ function displayHost(h) {
   return h;
 }
 
-function urlOf(e) {
-  const q = e.auth ? `?token=${e.auth}` : '';
-  return e.tunnelUrl ? `${e.tunnelUrl}/${q}` : `http://${displayHost(e.host)}:${e.port}/${q}`;
-}
+// The address of a server without its token, for text that may be passed on.
+export const addressOf = (e) => (e.tunnelUrl ? `${e.tunnelUrl}/` : `http://${displayHost(e.host)}:${e.port}/`);
+
+const urlOf = (e) => `${addressOf(e)}${e.auth ? `?token=${e.auth}` : ''}`;
 
 function tildify(p) {
   if (!p) return '-';

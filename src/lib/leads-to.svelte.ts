@@ -173,7 +173,7 @@ export function stepOf(item: Item): Step {
   const plain = { map: '', host: '', look: null, known: true };
   if (item.kind === 'topic') {
     const away = parseHostTopic(item.id);
-    return { ...plain, title: titleOf(away?.topic ?? item.id.split('/').pop() ?? item.id), host: away?.host ?? '' };
+    return { ...plain, title: home.topicMeta[item.id]?.title ?? titleOf(away?.topic ?? item.id.split('/').pop() ?? item.id), host: away?.host ?? '' };
   }
   const e = exercises.find((x) => (x.local?.path ?? remoteId(x.remote ?? undefined)) === item.id);
   return { ...plain, title: titleOf(e?.name ?? item.id.split('/').pop() ?? item.id), host: e?.host ?? '' };

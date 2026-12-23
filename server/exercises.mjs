@@ -299,9 +299,16 @@ export function createExercises(deps) {
     return { topics, partial };
   }
 
+  // → topic folder path → its cleaned topic.json; a topic without a readable one is left out.
+  async function topicMetaOf(items) {
+    const folders = new Map(items.filter((i) => !i.missing).map((i) => [i.topicPath, path.dirname(i.dir)]));
+    const read = await pool([...folders], 8, async ([key, abs]) => [key, await readTopicMeta(abs)]);
+    return Object.fromEntries(read.filter(([, meta]) => meta));
+  }
+
   async function apiHome(params) {
     const [list, conf] = await Promise.all([listAll(params.get('workspace'), params.get('fresh') === '1'), settings()]);
-    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items, pastWins: await pastWins() };
+    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items, topicMeta: await topicMetaOf(list.items), pastWins: await pastWins() };
   }
 
   async function exerciseAt(p) {

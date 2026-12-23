@@ -110,7 +110,9 @@ export async function readTopicMeta(topicAbs) {
     const file = path.join(topicAbs, 'topic.json');
     const st = await fs.lstat(file);
     if (!st.isFile() || st.size > MAX_FILE) return null;
-    return cleanTopic(JSON.parse(await fs.readFile(file, 'utf8')));
+    const buf = await fs.readFile(file);
+    if (buf.length > MAX_FILE) return null;
+    return cleanTopic(JSON.parse(buf.toString('utf8')));
   } catch {
     return null;
   }

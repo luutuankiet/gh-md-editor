@@ -207,7 +207,7 @@
   // Exercises have no due review: progress maps to `learning`.
   const LEARN_STATE = { progress: 'learning', new: 'new', done: 'done', missing: 'missing' } as const;
   const learnItem = (i: HomeExercise) => ({
-    text: `${i.name} ${i.topic} ${i.projectName} ${i.project} ${i.task ?? ''} ${lessonText(i.lesson)}`,
+    text: `${i.name} ${i.topic} ${home.topicMeta[i.topicPath]?.title ?? ''} ${i.projectName} ${i.project} ${i.task ?? ''} ${lessonText(i.lesson)}`,
     tags: i.lesson?.tags ?? [], state: LEARN_STATE[groupOf(i)],
   });
   const tagList = $derived(tagCounts(home.items.map((i) => ({ tags: i.lesson?.tags ?? [] }))));
@@ -215,7 +215,7 @@
   function metaOf(t: Topic): TopicMeta {
     const own = home.topicMeta[t.path];
     const fb = topicFallback(t.rows.map((r) => r.lesson));
-    return { about: own?.about, tags: own?.tags?.length ? own.tags : fb.tags, origin: own?.origin ?? fb.origin };
+    return { title: own?.title, about: own?.about, tags: own?.tags?.length ? own.tags : fb.tags, origin: own?.origin ?? fb.origin };
   }
   const pickTag = (t: string) => (home.filter = { ...home.filter, tags: toggleTag(home.filter.tags, t) });
   // The pressed control went away with its page: the focus moves to the new heading.
@@ -576,7 +576,7 @@
           <div class="thead">
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
-              <span class="tname"><b>{titleOf(t.name)}</b>{#if t.done === t.total}<span title="Topic finished"> 🏆</span>{/if}
+              <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span title="Topic finished"> 🏆</span>{/if}
                 <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
             </button></h2>
             <span class="meter" role="progressbar" aria-label="{t.name} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>

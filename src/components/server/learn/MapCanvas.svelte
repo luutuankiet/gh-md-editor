@@ -92,7 +92,7 @@
       for (let at = id; at && byId.has(at) && !keep.has(at); at = byId.get(at)!.under) keep.add(at);
     };
     const wanted = (v: VisibleNode) => {
-      if (set.onlyMatches && light.kind === 'matches' && !v.match && !v.matchesInside) return false;
+      if (set.onlyMatches && light.kind === 'matches' && !v.match && !v.matchesInside && v.node.id !== standsFor(here)) return false;
       if (filter.status === 'all') return true;
       const done = filter.status === 'done';
       if (v.node.kind === 'exercise') return (v.node.state === 'done') === done;
@@ -879,6 +879,9 @@
     const d = drawn.get(standsFor(id) ?? '');
     return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: sizeOf(d) } : null;
   }
+  /** The view now, and back to one kept earlier. */
+  export function view(): View { return { ...(glide?.to ?? cam) }; }
+  export function returnTo(to: View) { before = framing = null; glideTo(to); }
   /** Out to the whole field; asked again, back to exactly where the reader was. */
   export function zoomOutAndBack() {
     const back = before, now = glide?.to ?? cam;

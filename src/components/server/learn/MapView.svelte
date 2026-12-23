@@ -3,10 +3,11 @@
   // side panel (roadmaps, one roadmap's steps, skills or settings), the menu
   // and the preview card. Only "Open exercise" leaves it. The address names the
   // item: #skill=, #roadmap=&node=, and #item= for a topic or an exercise.
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { exerciseUrl, home, openFromHome, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
+  import { inMap, itemOf, listFromMap, retry, search, typeInMap, type SearchRow } from '../../../lib/learner-search.svelte';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
   import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
@@ -51,6 +52,50 @@
     return graph?.nodes.find((n) => n.copies?.some((c) => c.path === path))?.id
       ?? graph?.nodes.find((n) => n.kind === 'topic' && (n.id === path || n.set === path))?.id ?? null;
   }
+
+  // ---------- the home's search box, answered in the Map
+
+  function nodeOfRow(row: SearchRow): string | null {
+    const o = row.open;
+    if (o.type === 'exercise') return nodeOfPath(itemOf(row)?.path ?? o.path);
+    return graph?.resolve(o.type === 'roadmap' ? roadmapNodeId(o.roadmap) : o.node) ?? null;
+  }
+  const asking = $derived(inMap.on && search.words.trim() !== '');
+  const answered = $derived(asking && search.answered === search.words.trim());
+  // Matches by word first, then by meaning; an item both found counts once.
+  const found = $derived(asking ? [...new Set([...(search.found?.results ?? []), ...(search.meaning?.results ?? [])].map(nodeOfRow).filter((id): id is string => !!id))] : []);
+  let current = $state<string | null>(null);
+  const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
+  // What the reader saw before the search, given back when it ends.
+  let kept: { view: { k: number; x: number; y: number }; opened: string[]; closed: string[] } | null = null;
+  $effect(() => {
+    const on = asking;
+    untrack(() => {
+      if (on && !kept && canvas) kept = { view: canvas.view(), opened: map.opened, closed: map.closed };
+      if (on || !kept) return;
+      const back = kept;
+      kept = current = null;
+      map.opened = back.opened;
+      map.closed = back.closed;
+      void tick().then(() => canvas?.returnTo(back.view));
+    });
+  });
+  $effect(() => { void search.words; current = null; });
+  // Enter pressed before the answer came is taken when it does.
+  $effect(() => {
+    const steps = inMap.steps;
+    if (!answered || !steps) return;
+    untrack(() => {
+      inMap.steps = 0;
+      if (!found.length) return;
+      const at = current ? found.indexOf(current) : steps > 0 ? -1 : 0;
+      const id = found[(((at + steps) % found.length) + found.length) % found.length];
+      current = id;
+      unfoldTo(id);
+      void tick().then(() => canvas?.framePath(id));
+    });
+  });
+  onDestroy(() => { if (inMap.on) typeInMap(''); });
 
   function select(id: string | null) {
     map.select(id);
@@ -171,7 +216,7 @@
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-    if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else select(null); }
+    if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else select(null); }
     else if (e.key === 'z') canvas?.zoomOutAndBack();
     else if (e.key === 'h' && here) void show(here);
     else return;
@@ -197,6 +242,18 @@
   </div>
   {#if graph}<MapPath {graph} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
 
+  {#if asking}
+    <p class="note" role="status">
+      {#if search.error && answered}Search failed: {search.error} <button type="button" onclick={retry}>Try again</button>
+      {:else if !answered}Searching…
+      {:else if found.length}{current ? `${found.indexOf(current) + 1} of ${found.length}` : `${found.length} ${found.length === 1 ? 'match' : 'matches'}`}
+        <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => (inMap.steps -= 1)}>Previous</button>
+        <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => (inMap.steps += 1)}>Next</button>
+      {:else}Nothing on the Map matches "{search.words.trim()}".{/if}
+      <button type="button" onclick={listFromMap}>Show as a list</button>
+      <button type="button" title="Back to the view from before the search (Esc)" onclick={() => typeInMap('')}>Clear search</button>
+    </p>
+  {/if}
   {#each map.missing as m (m.source + m.what)}
     <p class="note" role="status">{m.what} could not be loaded: {m.why}.{m.kept ? ' Showing what was loaded earlier.' : ''} <button type="button" onclick={() => void map.refresh()}>Try again</button></p>
   {/each}
@@ -210,7 +267,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} {light} {filter} settings={map.settings} pins={map.pins}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

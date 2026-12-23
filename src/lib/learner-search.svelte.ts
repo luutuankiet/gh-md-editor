@@ -90,6 +90,26 @@ const problem = (e: unknown) => String((e as Error)?.message ?? e);
 export const hashOf = (words: string) => `#view=search${words ? `&q=${encodeURIComponent(words)}` : ''}`;
 const wordsOfHash = (hash: string) => new URLSearchParams(hash.slice(1)).get('q') ?? '';
 
+// The Map answers the same box in place: same questions, every match instead of
+// the first rows, and the address stays. `steps` are Enter presses not yet taken.
+export const inMap = $state({ on: false, steps: 0 });
+const nothing = () => ({ words: '', answered: null, found: null, error: null, off: false, meaning: null, lead: false, unfolded: {}, opened: null });
+export function typeInMap(words: string) {
+  const same = inMap.on && words.trim() === search.words.trim();
+  if (!inMap.on) Object.assign(search, nothing());
+  inMap.on = !!words;
+  search.words = words;
+  if (same && words) return;
+  inMap.steps = 0;
+  ask(KEYWORD_WAIT);
+}
+// The same words as the ordinary results list.
+export function listFromMap() {
+  const words = search.words;
+  inMap.on = false;
+  typeWords(words);
+}
+
 export function typeWords(words: string) {
   if (home.page !== 'search') {
     if (!words) return;
@@ -156,7 +176,7 @@ function ask(wait: number) {
   }
   timer = setTimeout(async () => {
     try {
-      const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}`, signal);
+      const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}${inMap.on ? '&all=1' : ''}`, signal);
       if (mine !== asked) return;
       rowsCame = performance.now();
       Object.assign(search, { found, error: null, off: false, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
@@ -194,7 +214,7 @@ async function askMeaning(mine: number, words: string, signal: AbortSignal) {
     ...groupsOf(search.found?.results ?? []).flatMap((g) => (search.unfolded[g.key] ? g.rows : g.rows.slice(0, SHOWN)).map((r) => r.id)),
   ]);
   search.meaning = { ...answer, none: !answer.results.length, results: answer.results.filter((r) => !above.has(r.id)) };
-  if (answer.state === 'building' && home.page === 'search') timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
+  if (answer.state === 'building' && (home.page === 'search' || inMap.on)) timer = setTimeout(() => void askMeaning(mine, words, signal), BUILDING_WAIT);
 }
 
 export function retry() {

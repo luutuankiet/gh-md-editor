@@ -257,11 +257,11 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     return current.promise;
   }
 
-  async function keyword(query, kinds = []) {
+  async function keyword(query, kinds = [], limit = KEYWORD_LIMIT) {
     const { items, index, missing, stale } = await data();
     const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
     const exactMatch = hasFullMatch(ranked);
-    const top = ranked.slice(0, KEYWORD_LIMIT);
+    const top = ranked.slice(0, limit);
     return {
       query,
       results: top.map((row) => ({ ...shown(row.item, whyKeyword(row)), weaker: exactMatch && !row.strong })),
@@ -359,7 +359,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(text), true;
       }
-      sendJson(res, 200, await (url.pathname.endsWith('/meaning') ? meaning(query, s, args.kinds) : keyword(query, args.kinds)));
+      sendJson(res, 200, await (url.pathname.endsWith('/meaning') ? meaning(query, s, args.kinds) : keyword(query, args.kinds, url.searchParams.get('all') === '1' ? Infinity : KEYWORD_LIMIT)));
     } catch (e) {
       console.error(`[learner-search] ${e?.message ?? e}`);
       sendJson(res, 500, { error: 'learner search failed; the server log says why' });

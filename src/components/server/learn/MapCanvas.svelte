@@ -54,6 +54,7 @@
   let cam = { x: 0, y: 0, k: 1 };       // screen = world * k + (x, y)
   let before: typeof cam | null = null; // the view to come back to
   let width = 0, height = 0, left = 0, top = 0;
+  let framing: string | null = null;   // the item last framed, until the view is moved some other way
   let tree: MapTree | null = null;
   let laidOut = '';
   let drawn = new Map<string, Drawn>();
@@ -717,6 +718,7 @@
 
   function glideTo(to: typeof cam) {
     held = null;
+    framing = null;
     if (calm) { cam = to; glide = null; } else glide = { from: { ...cam }, to, at: performance.now() };
     redraw();
   }
@@ -766,13 +768,14 @@
   }
   /** Frames an item with everything above it, up to its domain. */
   export function framePath(id: string) {
-    const view = pathView(id);
+    const view = width ? pathView(id) : null;
     if (view) { before = null; glideTo(view); }
+    framing = id;
   }
   /** Where an item is drawn, in px from the canvas box; null when it is not. */
   export function placeOf(id: string) {
     const d = drawn.get(standsFor(id) ?? '');
-    return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: 12 * cam.k } : null;
+    return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: sizeOf(d) } : null;
   }
   /** Out to the whole field; asked again, back to exactly where the reader was. */
   export function zoomOutAndBack() {
@@ -784,6 +787,7 @@
     const r = box.getBoundingClientRect(), first = !width, ratio = window.devicePixelRatio || 1;
     if (!r.width || !r.height) return;
     held = null;
+    const again = first || glide ? framing : null;
     // Keep every node where it is on the screen, even when the left edge is what moved.
     if (!first) { cam = { ...cam, x: cam.x + left - r.left, y: cam.y + top - r.top }; glide = null; }
     ({ width, height, left, top } = r);
@@ -792,6 +796,7 @@
     if (first) {
       if (goal.size) openView();
     }
+    if (again) cam = pathView(again) ?? cam;
     if (frame) cancelAnimationFrame(frame);
     step(performance.now());     // same frame, so a resize never flashes empty
   }

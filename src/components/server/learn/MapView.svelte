@@ -241,9 +241,9 @@
   .map { display: flex; flex-direction: column; gap: 6px; height: calc(100vh - 170px); min-height: 460px; }
   .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
-  .body { flex: 1; min-height: 0; display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .body { flex: 1; min-height: 0; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .stage { flex: 1; min-width: 0; position: relative; }
-  .side { overflow: auto; border-left: 1px solid var(--border); width: 340px; flex: none; }
+  .side { overflow: auto; border-left: 1px solid var(--line); width: 340px; flex: none; }
   .side.skills, .side.roadmaps { width: 440px; padding: 10px; box-sizing: border-box; }
   .note { margin: 0; padding: 4px 8px; }
   .bad { color: var(--danger, #e5534b); }

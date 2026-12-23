@@ -91,7 +91,7 @@
   const finishedOpen = $derived(showFinished || !!words.trim());
 
   const begun = (s: FocusSession) => rows.get(s.id)!.some((r) => isCleared(r) || r.state === 'progress');
-  const lineOf = (notes: string) => notes.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? '';
+  const lineOf = (notes: string) => notes.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
 
   // Moving or removing a row drops the keyboard focus, so it is put back by session id.
   async function focusRow(id: string | undefined) {
@@ -215,7 +215,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
   .what { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
-  .open { color: var(--accent); } .open:hover { text-decoration: underline; }
+  .open { color: var(--accent); text-decoration: none; } .open:hover { text-decoration: underline; }
   .bar { width: 160px; height: 4px; background: var(--ctl); border-radius: 2px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .note { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

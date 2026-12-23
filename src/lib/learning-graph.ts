@@ -121,7 +121,8 @@ export type VisibleNode = {
   node: GraphNode;
   under: string | null;              // its main parent
   open: boolean; canOpen: boolean;   // open: nothing directly in it is folded away
-  folded: number;                    // items directly in it that are not drawn
+  folded: number;                    // items directly in it that opening it would draw
+  left: number;                      // items directly in it held back by the limit, though it is open
   inside: { exercises: number; done: number; guessed: number };  // guessed: placed here only by a guess
   match: boolean; matchesInside: number;  // folded matches this node stands for
 };
@@ -132,13 +133,17 @@ export type VisibleEdge = {
 };
 export type FoldedGraph = {
   nodes: VisibleNode[]; edges: VisibleEdge[];
-  shownAs: Map<string, string>;      // any item on the map: the drawn node that stands for it
+  shownAs: (id: string) => string | null;  // any item: the drawn node that stands for it
   matchesElsewhere: string[];        // matches that are not drawn on the tree: roadmaps, principles
 };
 export type FoldOptions = {
   closedIds?: Iterable<string>;      // folded even though the level would open them; wins over opened
   matches?: Iterable<string>;
   principles?: boolean;              // draw principles too, beside the tree
+  accept?: (id: string) => boolean;  // a refused item takes its whole branch with it; asked before the limit
+  limit?: number;                    // most items drawn directly in one branch
+  pages?: Readonly<Record<string, number>>;  // branch: how many more times `limit` it may draw
+  revealed?: Iterable<string>;       // drawn beyond the limit, as is everything above them
 };
 export type Found = { ids: string[]; lineage: Set<string> };
 
@@ -486,14 +491,22 @@ export function buildLearningGraph(input: LearningGraphInput) {
     const mine = kind === 'exercise' ? 1 : 0, done = mine && state === 'done';
     rollUps.set(id, { total: mine, passed: done && !byHand ? 1 : 0, selfDone: done && byHand ? 1 : 0, inProgress: mine && state === 'attempted' ? 1 : 0, guessed: 0 });
   }
+  const bare = new Set<string>();   // holds, or is, an item with no exercise in it
   for (let i = nodeList.length - 1; i >= 0; i -= 1) {   // children come after their parent
     const { id } = nodeList[i], link = mainEdge.get(id);
+    if (!rollUps.get(id)!.total) bare.add(id);
+    if (link && bare.has(id)) bare.add(link.to);
     if (!link) continue;
     const own = rollUps.get(id)!, up = rollUps.get(link.to)!;
     up.total += own.total; up.passed += own.passed; up.selfDone += own.selfDone; up.inProgress += own.inProgress;
     up.guessed += link.by === 'suggested' ? own.total : own.guessed;
   }
   const NOTHING: RollUp = { total: 0, passed: 0, selfDone: 0, inProgress: 0, guessed: 0 };
+
+  // What folding needs of the whole graph, found once: where drawing starts, and
+  // the links beside the tree. A counted link repeats its exercises' own links.
+  const tops = nodeList.filter((n) => !mainOf.has(n.id) && (n.kind === 'domain' || n.kind === 'unplaced' || n.kind === 'principle'));
+  const crossEdges = edgeList.filter((e) => !e.main && e.by !== 'derived');
 
   // Main ancestors, nearest first.
   function ancestors(id: string, used?: Set<string>): string[] {
@@ -513,6 +526,10 @@ export function buildLearningGraph(input: LearningGraphInput) {
     links: (id: string): GraphEdge[] => { const own = resolve(id); return own ? [...outs(own), ...ins(own)] : []; },
     /** Progress of the item's whole branch, closed or open. Computed with the graph, so reading it is free. */
     rollUp: (id: string): Readonly<RollUp> => rollUps.get(id) ?? rollUps.get(resolve(id) ?? '') ?? NOTHING,
+    /** Whether the branch holds, or is, an item with no exercise in it. */
+    hasBare: (id: string): boolean => bare.has(id),
+    /** The item itself and its main ancestors, nearest first. */
+    upward: (id: string): string[] => { const own = resolve(id); return own ? [own, ...ancestors(own)] : []; },
     children: (id: string): string[] => [...(kids.get(resolve(id) ?? '') ?? [])],
     ofKind: (kind: GraphKind): string[] => nodeList.filter((n) => n.kind === kind).map((n) => n.id),
     pathUp, lineage, route, routesOf, neighbours, sharing, foldTo, find,
@@ -681,59 +698,73 @@ export function buildLearningGraph(input: LearningGraphInput) {
 
   // Draws every item down to `level`, plus whatever sits directly in an opened
   // node. An opened node inside a folded one stays hidden and comes back with it.
-  // To open the map on an item, pass the ids of its `pathUp` as `openedIds`.
+  // Only drawn items and their direct children are visited, so a closed branch
+  // costs nothing however much it holds.
   function foldTo(level: Level, openedIds: Iterable<string> = [], options: FoldOptions = {}): FoldedGraph {
     const ids = (list: Iterable<string> = []) => new Set([...list].map(resolve).filter((x) => x !== null));
     const opened = ids(openedIds), closed = ids(options.closedIds), matches = ids(options.matches);
-    const shownAs = new Map<string, string>();
-    const folded = new Map<string, number>(), matchesInside = new Map<string, number>();
-    const inside = new Map<string, VisibleNode['inside']>();
-    const add = (map: Map<string, number>, id: string) => map.set(id, (map.get(id) ?? 0) + 1);
+    const accept = options.accept ?? (() => true), limit = options.limit ?? Infinity, deepest = LEVELS.indexOf(level);
+    const forced = new Set([...ids(options.revealed)].flatMap((id) => [id, ...ancestors(id)]));
+    const visible: VisibleNode[] = [], drawn = new Set<string>();
 
-    for (const { id, kind, state } of nodeList) {   // parents come first
-      const parent = mainOf.get(id);
-      if (!parent) {
-        if (kind === 'domain' || kind === 'unplaced' || (kind === 'principle' && options.principles)) shownAs.set(id, id);
-        continue;
-      }
-      const drawn = shownAs.get(parent) === parent && !closed.has(parent) && (levelOf(kind) <= LEVELS.indexOf(level) || opened.has(parent));
-      shownAs.set(id, drawn ? id : shownAs.get(parent)!);
-      if (!drawn) { add(folded, parent); if (matches.has(id)) add(matchesInside, shownAs.get(id)!); }
-      if (kind !== 'exercise') continue;
-      let guessed = false;
-      for (let e = mainEdge.get(id); e; e = mainEdge.get(e.to)) {
-        guessed ||= e.by === 'suggested';
-        const sum = inside.get(e.to) ?? inside.set(e.to, { exercises: 0, done: 0, guessed: 0 }).get(e.to)!;
-        sum.exercises += 1;
-        if (state === 'done') sum.done += 1;
-        if (guessed) sum.guessed += 1;
-      }
+    const visit = (id: string, under: string | null) => {
+      const inIt = (kids.get(id) ?? []).filter(accept);
+      const unfolded = closed.has(id) ? [] : opened.has(id) ? inIt : inIt.filter((kid) => levelAt(kid) <= deepest);
+      const room = limit * (1 + (options.pages?.[id] ?? 0));
+      const now = unfolded.length <= room ? unfolded : unfolded.filter((kid, i) => i < room || forced.has(kid));
+      const sum = rollUps.get(id)!;
+      drawn.add(id);
+      visible.push({
+        node: nodes.get(id)!, under,
+        open: inIt.length > 0 && unfolded.length === inIt.length, canOpen: inIt.length > 0,
+        folded: inIt.length - unfolded.length, left: unfolded.length - now.length,
+        inside: { exercises: sum.total, done: sum.passed + sum.selfDone, guessed: sum.guessed },
+        match: matches.has(id), matchesInside: 0,
+      });
+      for (const kid of now) visit(kid, id);
+    };
+    for (const { id, kind } of tops) if ((kind !== 'principle' || options.principles) && accept(id)) visit(id, null);
+
+    const known = new Map<string, string | null>();
+    const shownAs = (asked: string): string | null => {
+      const id = resolve(asked);
+      if (!id) return null;
+      let found = known.get(id);
+      if (found !== undefined) return found;
+      let up: string | undefined = id;
+      while (up && !drawn.has(up)) up = mainOf.get(up);
+      found = up ?? null;
+      known.set(id, found);
+      return found;
+    };
+    const elsewhere: string[] = [], hiddenMatches = new Map<string, number>();
+    for (const id of matches) {
+      const stand = shownAs(id);
+      if (!stand) elsewhere.push(id);
+      else if (stand !== id) hiddenMatches.set(stand, (hiddenMatches.get(stand) ?? 0) + 1);
     }
-    const visible = nodeList.filter((n) => shownAs.get(n.id) === n.id).map((node): VisibleNode => ({
-      node, under: mainOf.get(node.id) ?? null,
-      open: kids.has(node.id) && !folded.has(node.id), canOpen: kids.has(node.id), folded: folded.get(node.id) ?? 0,
-      inside: inside.get(node.id) ?? { exercises: 0, done: 0, guessed: 0 },
-      match: matches.has(node.id), matchesInside: matchesInside.get(node.id) ?? 0,
-    }));
+    for (const v of visible) v.matchesInside = hiddenMatches.get(v.node.id) ?? 0;
 
     const lines = new Map<string, { edge: VisibleEdge; items: Set<string> }>();
-    for (const e of edgeList) {
-      const from = shownAs.get(e.from), to = shownAs.get(e.to);
+    for (const { node, under } of visible) {
+      const e = under && mainEdge.get(node.id);
+      if (e) lines.set(e.id, { edge: { id: e.id, from: e.from, to: e.to, kind: e.kind, by: e.by, main: true, count: 0, edges: [e.id] }, items: new Set([e.from]) });
+    }
+    for (const e of crossEdges) {
+      const from = shownAs(e.from), to = shownAs(e.to);
       if (!from || !to || from === to) continue;
       const exact = from === e.from && to === e.to;
-      if (e.main ? !exact : e.by === 'derived') continue;   // a counted link repeats its exercises' own links
       // The tree already says this one: the other end holds the item.
-      if (!e.main && e.kind !== 'needs' && ancestors(from).includes(to)) continue;
+      if (e.kind !== 'needs' && ancestors(from).includes(to)) continue;
       const id = edgeId(from, e.kind, to);
       const line = lines.get(id) ?? lines.set(id, { edge: { id, from, to, kind: e.kind, by: 'suggested', main: false, count: 0, edges: [] }, items: new Set() }).get(id)!;
-      line.edge.main ||= !!e.main;
       line.edge.by = surest(line.edge.by, !exact && e.by === 'author' ? 'derived' : e.by);
       line.edge.edges.push(e.id);
       line.items.add(e.from);
     }
     const drawnEdges = [...lines.values()].map(({ edge, items }) => ({ ...edge, count: items.size })).sort((a, b) =>
       at(a.from) - at(b.from) || Number(b.main) - Number(a.main) || at(a.to) - at(b.to) || plain(a.kind, b.kind));
-    return { nodes: visible, edges: drawnEdges, shownAs, matchesElsewhere: sorted([...matches].filter((id) => !shownAs.has(id))) };
+    return { nodes: visible, edges: drawnEdges, shownAs, matchesElsewhere: sorted(elsewhere) };
   }
 
   // ---------- filtering

@@ -88,48 +88,35 @@
 
   // ---------- what to draw
 
-  const folded = $derived(graph.foldTo('topic', opened, {
-    closedIds: closed, matches: light.kind === 'matches' ? light.ids : [], principles: set.showPrinciples,
-  }));
-  const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
-
+  // What the filters let through, open or closed. Reads no light, so the lit items can be chosen from it.
   const guessedMain = $derived(new Set(graph.edges.filter((e) => e.main && e.by === 'suggested').map((e) => e.from)));
-  const shown = $derived(filtered(folded, light));
-  // Everything the filters would let through with every branch open. Reads no light, so the lit items can be chosen from it.
-  const reachable = $derived(filtered(graph.foldTo('exercise', [], { principles: set.showPrinciples }), { kind: 'none' }));
-  export const canShow = (id: string) => reachable.has(graph.resolve(id) ?? id);
-  function filtered(folded: FoldedGraph, light: MapLight) {
-    const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
-    const byId = new Map(folded.nodes.map((v) => [v.node.id, v]));
-    const keep = new Set<string>();
-    const withAbove = (id: string | null | undefined) => {
-      for (let at = id; at && byId.has(at) && !keep.has(at); at = byId.get(at)!.under) keep.add(at);
+  const passes = $derived.by(() => {
+    const hidden = new Set(filter.hiddenIds), { status, only: asked, hiddenKinds } = filter;
+    const only = asked ? graph.resolve(asked) : null, aboveOnly = new Set(only ? graph.upward(only) : []);
+    return (id: string) => {
+      const node = graph.node(id)!;
+      if (hidden.has(id) || (!set.showGuesses && (node.suggested || guessedMain.has(id)))) return false;
+      if (node.kind === 'exercise' && hiddenKinds.includes('exercise')) return false;
+      if (only && !aboveOnly.has(id) && !graph.upward(id).includes(only)) return false;
+      if (status === 'all') return true;
+      const sum = graph.rollUp(id), done = sum.passed + sum.selfDone;
+      return status === 'done' ? done > 0 : done < sum.total || graph.hasBare(id);
     };
-    const wanted = (v: VisibleNode) => {
-      if (set.onlyMatches && light.kind === 'matches' && !v.match && !v.matchesInside && v.node.id !== standsFor(here)) return false;
-      if (filter.status === 'all') return true;
-      const done = filter.status === 'done';
-      if (v.node.kind === 'exercise') return (v.node.state === 'done') === done;
-      if (done) return v.node.kind === 'topic' && v.inside.done > 0;
-      return v.inside.exercises === 0 || v.inside.done < v.inside.exercises;
-    };
-    for (const v of folded.nodes) if (wanted(v)) withAbove(v.node.id);
-    const only = standsFor(filter.only);
-    const branch = new Set<string>(), above = new Set<string>();
-    if (only) for (let at: string | null | undefined = only; at; at = byId.get(at)?.under) above.add(at);
-    const hidden = new Set(filter.hiddenIds), cut = new Set<string>();
-    const out = new Map<string, VisibleNode>();
-    for (const v of folded.nodes) {            // parents come first
-      const id = v.node.id, up = v.under;
-      if (id === only || (up && branch.has(up))) branch.add(id);
-      const guess = !set.showGuesses && (v.node.suggested || guessedMain.has(id));
-      if (hidden.has(id) || guess || (up && cut.has(up))) { cut.add(id); continue; }
-      if (!keep.has(id) || filter.hiddenKinds.includes(v.node.kind)) continue;
-      if (only && !branch.has(id) && !above.has(id)) continue;
-      out.set(id, v);
-    }
-    return out;
-  }
+  });
+  export const canShow = (id: string) => {
+    const path = graph.upward(id), kind = graph.node(id)?.kind, top = graph.node(path[path.length - 1] ?? '')?.kind;
+    const drawable = top === 'domain' || top === 'unplaced' || (top === 'principle' && set.showPrinciples);
+    return drawable && !filter.hiddenKinds.includes(kind!) && path.every(passes);
+  };
+  const folded = $derived.by(() => {
+    const matches = light.kind === 'matches' ? light.ids : [];
+    const near = set.onlyMatches && light.kind === 'matches' ? new Set([...matches, ...(here ? [here] : [])].flatMap(graph.upward)) : null;
+    return graph.foldTo('area', opened, {
+      closedIds: closed, matches, principles: set.showPrinciples, accept: near ? (id) => near.has(id) && passes(id) : passes,
+    });
+  });
+  const standsFor = (id: string | null | undefined) => (id ? folded.shownAs(id) : null);
+  const shown = $derived(new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind)).map((v) => [v.node.id, v])));
   const extra = $derived(folded.edges.filter((e) => !e.main && shown.has(e.from) && shown.has(e.to)));
 
   // Which nodes and lines are lit, and the number a route puts on its steps.

@@ -186,12 +186,15 @@
     return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', on); };
   });
 
+  const ROUTE_STEPS = 60;   // a longer roadmap shows its later steps on the branches that hold them
   async function showRoute(id: string) {
     side = 'route';
     light = { kind: 'route', roadmap: roadmapNodeId(id) };
+    const steps = (graph?.route(id)?.steps ?? []).map((s) => s.id);
+    for (const step of steps.slice(0, ROUTE_STEPS)) unfoldTo(step);
     if (here) unfoldTo(here);
     await tick();
-    canvas?.frameAll((graph?.route(id)?.steps ?? []).map((s) => s.id));
+    canvas?.frameAll(steps);
   }
   // A roadmap opened in the list becomes the lit route.
   $effect(() => { if (side === 'roadmaps' && rm.openId) void showRoute(rm.openId); });

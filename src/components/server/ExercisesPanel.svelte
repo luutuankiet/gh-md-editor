@@ -227,6 +227,11 @@
       let ex: Pick<Exercise, 'path' | 'exFile'> | null | undefined = find();
       if (!ex && exerciseDirOf(want)) ex = await fetchExercise(want, folder).catch(() => null);
       if (!ex) { await refresh(true); ex = find(); }
+      // The link acts once: left in the address, every reload would open it again
+      // over the place the reader has moved to since.
+      const q = new URLSearchParams(location.search);
+      q.delete('exercise');
+      history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
       if (!ex) return;
       onShow?.();
       void openExercise(ex);

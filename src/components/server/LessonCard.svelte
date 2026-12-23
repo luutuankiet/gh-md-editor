@@ -7,7 +7,7 @@
   // The lesson part of one exercise row, open by default so the learner sees
   // where an exercise came from without a click:
   //   1. pattern (the memorable name), 2. principle, 3. origin line
-  //   (project, repo link, created date), 4. tag chips. Where it leads is a line of its own (learn/LeadsTo.svelte).
+  //   (project, repo link, created date), 4. tag chips. Where it leads is a line of its own (learn/Lineage.svelte).
   // Story, prerequisites and the difficulty text sit behind a More toggle,
   // open from the start when `detail` is 'full'.
   //

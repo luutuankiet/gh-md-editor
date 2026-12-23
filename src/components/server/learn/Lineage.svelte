@@ -2,7 +2,7 @@
   // Where an item sits, from low to high: exercise, topic, skill, roadmap. The
   // item itself is marked, and every other step goes to that item. A link that
   // was worked out instead of written is dashed and says "guess".
-  import { holdersOf, lineageOf, needAllMaps, stepOf } from '../../../lib/leads-to.svelte';
+  import { countOf, holdersOf, lineageOf, needAllMaps, stepOf } from '../../../lib/leads-to.svelte';
   import { itemKey, type Item, type ItemKind, type Related } from '../../../lib/lineage';
   import { revealItem, type RevealKind } from '../../../lib/reveal-item.svelte';
   import { LOOKS } from '../../../lib/roadmaps.svelte';
@@ -25,6 +25,18 @@
   const unlinked = $derived(!related.some((r) => r.kind === 'skill' || r.kind === 'node'));
   const HERE: Record<ItemKind, string> = { exercise: 'This exercise', topic: 'This topic', skill: 'This skill', node: 'This roadmap item' };
   const go = (kind: RevealKind, id: string) => void revealItem(kind, id);
+  // What the step is and how far along it is, for the hover text.
+  function hover(r: Related): string {
+    const s = stepOf(r);
+    if (s.known === false) return `${r.id} is not on the map`;
+    const lines = [s.path && s.path.length > 1 ? s.path.join(' › ') : s.title, s.about ?? ''];
+    if (r.kind === 'skill' || r.kind === 'node') {
+      const n = countOf({ kind: r.kind, id: r.id });
+      lines.push(`${s.look ? `${LOOKS[s.look].label}. ` : ''}${n.done} of ${n.total} ${n.total === 1 ? 'exercise' : 'exercises'} done`);
+    }
+    lines.push(r.how === 'guess' ? `Guess, through ${through(r)}` : 'Linked by name');
+    return lines.filter(Boolean).join('\n');
+  }
   const through = (r: Related) => (r.via ? stepOf(r.via).title : '');
 </script>
 
@@ -42,10 +54,9 @@
           {#each unfolded[level.kind] ? level.rows : level.rows.slice(0, max) as r (itemKey(r))}
             {@const s = stepOf(r)}
             {@const look = s.look ? LOOKS[s.look] : null}
-            {@const why = r.how === 'guess' ? `Guess, through ${through(r)}` : 'Linked by name'}
             <button type="button" class="to {s.look ?? ''}" class:guess={r.how === 'guess'} data-to={itemKey(r)} data-how={r.how}
               disabled={s.known === false && r.kind === 'node'}
-              title={s.known === false ? `${r.id} is not on the map` : `${why}${look ? `. ${look.label}` : ''}`} onclick={() => go(r.kind, r.id)}>
+              title={hover(r)} onclick={() => go(r.kind, r.id)}>
               {#if look}<i class="codicon codicon-{look.icon}" aria-hidden="true"></i>{/if}
               <span class="txt">{#if s.map}<span class="dim">{s.map} › </span>{/if}{s.title}{#if s.host}<span class="dim"> on {s.host}</span>{/if}</span>
               {#if s.known === false}<span class="dim">not on the map</span>{/if}

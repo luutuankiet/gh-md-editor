@@ -18,21 +18,6 @@ const SKILL_PREFIX = 'skills.';
 export const linkOfNode = (id: string): Link => (id.startsWith(SKILL_PREFIX) ? { kind: 'skill', id: id.slice(SKILL_PREFIX.length) } : { kind: 'node', id });
 const rawLinks = (l: Lesson | null | undefined): Link[] => [...(l?.nodes ?? []).map(linkOfNode), ...(l?.skills ?? []).map((id): Link => ({ kind: 'skill', id }))];
 
-// The links of one lesson, or of all lessons of a topic: most used first, each once.
-export function linksOf(lessons: (Lesson | null | undefined)[], topicNodes: string[] = []): Link[] {
-  const used = new Map<string, { link: Link; n: number }>();
-  const add = (link: Link, n: number) => {
-    const key = linkKey(link);
-    const seen = used.get(key);
-    if (seen) seen.n += n; else used.set(key, { link, n });
-  };
-  for (const lesson of lessons) {
-    const once = new Map(rawLinks(lesson).map((link) => [linkKey(link), link]));
-    for (const link of once.values()) add(link, 1);
-  }
-  for (const id of topicNodes) add(linkOfNode(id), 0);
-  return [...used.values()].sort((a, b) => b.n - a.n).map((u) => u.link);
-}
 
 // ---------- the maps, loaded once per page and again after a grader run
 
@@ -74,17 +59,6 @@ async function fetchInto(id: string) {
 }
 const fetchSkills = () => loadSkillMap().then((m) => { marks = m; }, () => {});
 
-// Loads the maps these links live on, each once.
-export function needMaps(links: Link[]) {
-  for (const l of links) {
-    if (l.kind === 'skill') {
-      if (!skillsAsked) { skillsAsked = true; void fetchSkills(); }
-      continue;
-    }
-    const id = roadmapOf(l.id);
-    if (!asked.has(id)) { asked.add(id); void fetchInto(id); }
-  }
-}
 export function refreshMaps() {
   if (skillsAsked) void fetchSkills();
   for (const id of asked) void fetchInto(id);
@@ -130,14 +104,20 @@ function nodeInfo(id: string): LinkInfo {
 
 export const describe = (l: Link): LinkInfo => (l.kind === 'skill' ? skillInfo(l.id) : nodeInfo(l.id));
 
+// Many rows ask for the same count, so each is worked out once per version of the data.
+const counts = $derived.by(() => { void exercises; void byId; return new Map<string, { done: number; total: number }>(); });
 // The exercises that count toward a link, on every host. A roadmap topic also
 // counts the ones that name a skill it covers, as its own page does.
 export function countOf(l: Link): { done: number; total: number } {
+  const seen = counts.get(linkKey(l));
+  if (seen) return seen;
   const covers = l.kind === 'node' ? byId[roadmapOf(l.id)]?.nodes.get(l.id)?.aliases ?? [] : [];
   const wanted = new Set([linkKey(l), ...covers.map((id) => linkKey({ kind: 'skill', id }))]);
   const lessonOf = (e: MapExercise) => e.local?.lesson ?? e.remote?.lesson;
   const rows = exercises.filter((e) => rawLinks(lessonOf(e)).some((x) => wanted.has(linkKey(x))));
-  return { done: rows.filter((e) => e.state === 'done').length, total: rows.length };
+  const n = { done: rows.filter((e) => e.state === 'done').length, total: rows.length };
+  counts.set(linkKey(l), n);
+  return n;
 }
 
 // ---------- where an item sits: exercise, topic, skill, roadmap
@@ -166,6 +146,7 @@ const remoteId = (r?: FleetRow) => (r ? `${r.host ?? ''}~${r.id}` : '');
 // A topic on another host has no folder here, so its id names the host.
 const HOST_TOPIC = 'host:';
 const hostTopic = (host: string, topic: string) => `${HOST_TOPIC}${host}/${topic}`;
+export const topicIdOf = (r: FleetRow) => hostTopic(r.host ?? '', r.topic);
 export function parseHostTopic(id: string): { host: string; topic: string } | null {
   if (!id.startsWith(HOST_TOPIC)) return null;
   const rest = id.slice(HOST_TOPIC.length), cut = rest.indexOf('/');
@@ -186,7 +167,7 @@ const lineage = $derived(buildLineage({
 }));
 export const lineageOf = (item: Item): Related[] => lineage.of(item);
 
-export type Step = { title: string; map: string; host: string; look: Look | null; known: boolean | null };
+export type Step = { title: string; map: string; host: string; look: Look | null; known: boolean | null; path?: string[]; about?: string };
 export function stepOf(item: Item): Step {
   if (item.kind === 'node' || item.kind === 'skill') return { host: '', ...describe({ kind: item.kind, id: item.id }) };
   const plain = { map: '', host: '', look: null, known: true };

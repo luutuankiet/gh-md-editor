@@ -2,6 +2,7 @@
 // opens the home page that holds it, selected and in view. Callers know only
 // the kind and the id, so the pages behind them can change or merge.
 
+import { tick } from 'svelte';
 import { fleet, goPage, home, loadFleet, type HomePage } from './exercises-home.svelte';
 import { roadmapOf } from './leads-to.svelte';
 import type { ItemKind } from './lineage';
@@ -20,12 +21,19 @@ export const reveal = $state<{
 }>({ waiting: null, at: null });
 export const isRevealed = (kind: 'exercise' | 'topic', id: string) => reveal.at?.kind === kind && reveal.at.id === id;
 
+// The pressed button is gone with its page: the new page's heading takes the focus, unless something there did.
+async function keepFocus() {
+  await tick();
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>('.home main h1')?.focus({ preventScroll: true });
+}
+
 export async function revealItem(kind: RevealKind, id: string): Promise<void> {
   if (kind === 'skill') {
     history.pushState(null, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(id)}`);
     home.page = 'skills';
     // pushState is silent, and a skill map already on screen listens for this.
     window.dispatchEvent(new HashChangeEvent('hashchange'));
+    void keepFocus();
     return;
   }
   if (kind === 'node' || kind === 'roadmap') {
@@ -33,6 +41,7 @@ export async function revealItem(kind: RevealKind, id: string): Promise<void> {
     if (kind === 'node') void openNode(id);
     places.roadmaps = 0;
     goPage('roadmaps');
+    void keepFocus();
     return;
   }
   // Another host's rows are only in the By host list, which needs the fleet.

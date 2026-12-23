@@ -63,6 +63,7 @@ async function request(conf, input, timeoutMs) {
   let res;
   let data;
   let refusedKey = false;
+  let unknownModel = false;
   try {
     res = await fetch(`${conf.endpoint}/embeddings`, {
       method: 'POST',
@@ -73,7 +74,11 @@ async function request(conf, input, timeoutMs) {
     });
     if (res.ok) ({ data } = await res.json());
     // Gemini answers a bad key with 400, so only its text tells. Read, never shown.
-    else if (res.status === 400) refusedKey = /api[ _]?key/i.test(await res.text());
+    else if (res.status === 400 || res.status === 404) {
+      const said = await res.text();
+      refusedKey = res.status === 400 && /api[ _]?key/i.test(said);
+      unknownModel = res.status === 404 ? /model/i.test(said) : /model_not_found|(invalid|unknown) model|model\b.{0,80}(not found|not exist|not supported)/i.test(said);
+    }
     else await res.body?.cancel();
   } catch (e) {
     throw new EmbedError(e?.name === 'TimeoutError' ? 'the service did not answer in time' : 'the service could not be reached or sent an unreadable answer', RETRIES_BROKEN);
@@ -83,6 +88,7 @@ async function request(conf, input, timeoutMs) {
     throw new EmbedError('the service is limiting requests', RETRIES_LIMITED, Number.isFinite(seconds) ? seconds * 1000 : 0);
   }
   if (refusedKey || res.status === 401 || res.status === 403) throw new EmbedError('the service refused the key');
+  if (unknownModel) throw new EmbedError('the service does not know this model');
   if (res.status === 404) throw new EmbedError('the service does not know this model or address');
   if (!res.ok) throw new EmbedError(`the service answered with status ${res.status}`, res.status >= 500 ? RETRIES_BROKEN : 0);
   if (!Array.isArray(data) || data.length !== input.length) return null;
@@ -205,7 +211,28 @@ function createSpace(file) {
     }
   }
 
-  return { ensure, search };
+  // The state without starting a build: nothing leaves the host.
+  async function look(conf, docs) {
+    await load();
+    const hashes = docs.map((d) => hashOf(d.text));
+    const done = hashes.filter((h) => vectors.has(h)).length;
+    if (done === hashes.length) return { state: 'ready' };
+    if (build) return { state: 'building', done, total: hashes.length };
+    if (failure && failure.key === conf.apiKey) return { state: 'unavailable', reason: failure.reason };
+    return { state: 'waiting', done, total: hashes.length };
+  }
+
+  return { ensure, search, look, forgetFailure: () => { failure = null; } };
+}
+
+// One fixed word, so a test never sends anything of the reader's.
+export async function testService(conf) {
+  try {
+    if (!(await request(conf, ['hello'], QUERY_TIMEOUT_MS))) return { ok: false, reason: 'the service returned the wrong number of vectors' };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e instanceof EmbedError ? e.message : 'the test could not run' };
+  }
 }
 
 export function createEmbedder(folder) {

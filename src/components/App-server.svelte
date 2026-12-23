@@ -3852,7 +3852,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                     <KeybindingsTab onOpenJson={() => void openSettingsJson('user')} />
                   {:else if at.kind === 'exercises'}
                     {#if teach.settings['exercises.enabled']}
-                      <ExercisesHome {folder} dirtyPaths={groups.flatMap((x) => x.tabs.filter(isDirty).map((t) => t.path))} onDeleted={(paths) => closeTabsUnder(paths, true)} onOpenSettings={() => openSettings('exercises.graderCommand')} />
+                      <ExercisesHome {folder} dirtyPaths={groups.flatMap((x) => x.tabs.filter(isDirty).map((t) => t.path))} onDeleted={(paths) => closeTabsUnder(paths, true)} onOpenSettings={(q = 'exercises.graderCommand') => openSettings(q)} />
                     {/if}
                   {:else if at.kind === 'graph' && at.graph}
                     {#key at.graph.nonce}

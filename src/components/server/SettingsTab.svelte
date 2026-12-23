@@ -11,6 +11,7 @@
   import { LANGS, describeLang } from '../../lib/lang-detect';
   import { SETTINGS, settingError, type SettingDef } from '../../lib/settings-schema.svelte';
   import DbtSettings from './dbt/DbtSettings.svelte';
+  import SearchSettings from './SearchSettings.svelte';
 
   type Scope = 'user' | 'workspace';
   type Layer = { file: string; scope: Scope | 'vscode'; values: Record<string, unknown>; error?: string };
@@ -35,6 +36,7 @@
 
   let scope = $state<Scope>('user');
   let query = $state('');
+  let searchShown = $state(true);
   $effect(() => { if (preset) query = preset; });
   let data = $state<View | null>(null);
   let loadError = $state<string | null>(null);
@@ -225,6 +227,7 @@
         {@const n = shown.filter((d) => top(d) === c).length}
         <button type="button" class="toc-item" disabled={!n} onclick={() => jump(c)}>{c}<span class="toc-n">{n || ''}</span></button>
       {/each}
+      <button type="button" class="toc-item" onclick={() => jump('learner-search')}>Search by meaning</button>
       <button type="button" class="toc-item" onclick={() => jump('dbt')}>dbt</button>
       <button type="button" class="toc-item mod" onclick={() => { query = query.includes('@modified') ? query.replace('@modified', '').trim() : `@modified ${query}`.trim(); }}>
         Modified<span class="toc-n">{modifiedCount || ''}</span>
@@ -355,10 +358,11 @@
           {/each}
         </section>
       {:else}
-        <div class="note">No settings match "{query}".</div>
+        {#if !searchShown}<div class="note">No settings match "{query}".</div>{/if}
       {/each}
     {/if}
     <!-- dbt launch settings: their own per-workspace store, not the User/Workspace files above. -->
+    <SearchSettings {query} bind:shown={searchShown} />
     <DbtSettings {query} />
   </div>
   </div>

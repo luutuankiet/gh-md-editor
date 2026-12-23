@@ -8,7 +8,7 @@ import path from 'node:path';
 import { readmeOf } from './activity.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
 import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
-import { createEmbedder, endpointProblem, modelProfile } from './learner-search-embed.mjs';
+import { createEmbedder, endpointProblem, modelProfile, testService } from './learner-search-embed.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 const REUSE_MS = 2_000;
@@ -183,7 +183,9 @@ function nextAfter({ item: best }, items) {
 
 // deps: root, cacheHome(), settings, offReason, sendJson, snapshotItems
 // (progress-sync) and roadmapSource() from roadmaps.mjs.
-export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, buildVectors = true }) {
+const KEY_ELSEWHERE = 'the saved API key was entered for another address; enter the key again to use it here';
+
+export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, buildVectors = true, keyAllowed = async () => true }) {
   const folder = () => path.join(cacheHome(), 'learner-search');
   const embedder = createEmbedder(folder);
   const copies = new Map(); // sync account → { views, at, stale, loading }
@@ -264,11 +266,11 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     };
   }
 
-  async function meaning(query, s, kinds = []) {
+  // → { conf, profile } for the service, or { stop } saying why there is none.
+  async function serviceOf(s, { pin = true } = {}) {
     const model = String(s['learnerSearch.model'] || 'gemini-embedding-2').trim();
     const profile = modelProfile(model);
     const size = Number(s['learnerSearch.dimensions'] || NaN);
-    const cutOff = Number.parseFloat(s['learnerSearch.minScore']);
     const conf = {
       endpoint: String(s['learnerSearch.endpoint'] ?? '').trim().replace(/\/+$/, ''),
       model,
@@ -278,12 +280,14 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       build: buildVectors,
       apiKey: String(s['learnerSearch.apiKey'] ?? '').trim(),
     };
-    const none = (status) => ({ query, ...status, results: [] });
-    if (s['learnerSearch.enabled'] === false) return none({ state: 'off', reason: 'learnerSearch.enabled is false' });
-    if (!conf.endpoint) return none({ state: 'off', reason: 'learnerSearch.endpoint is empty' });
+    if (!conf.endpoint) return { stop: { state: 'off', reason: 'learnerSearch.endpoint is empty' } };
     const problem = endpointProblem(conf.endpoint);
-    if (problem) return none({ state: 'unavailable', reason: problem });
+    if (problem) return { stop: { state: 'unavailable', reason: problem } };
+    if (conf.apiKey && !(await keyAllowed(conf.apiKey, conf.endpoint, pin))) return { stop: { state: 'unavailable', reason: KEY_ELSEWHERE, needsKey: true } };
+    return { conf, profile };
+  }
 
+  async function docsFor(profile) {
     const { items, scrub } = await data();
     // One empty text makes the service refuse its whole batch.
     const docs = items.map((item) => ({
@@ -291,6 +295,32 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       title: scrub(item.title),
       content: SENT_FIELDS.flatMap((f) => item.fields[f] ?? []).map(scrub).filter(Boolean).join('. '),
     })).filter((d) => d.title || d.content).map((d) => ({ item: d.item, text: profile.document({ title: d.title, text: d.content }) }));
+    return { docs, scrub };
+  }
+
+  // Only looks. Opening Settings must never send item text or start a build.
+  async function status(s) {
+    if (s['learnerSearch.enabled'] === false) return { state: 'off', reason: 'learnerSearch.enabled is false' };
+    const { conf, profile, stop } = await serviceOf(s, { pin: false });
+    if (stop) return stop;
+    return embedder(conf).look(conf, (await docsFor(profile)).docs);
+  }
+
+  async function test(s) {
+    const { conf, stop } = await serviceOf(s);
+    if (stop) return { ok: false, reason: stop.reason };
+    const answer = await testService(conf);
+    if (answer.ok) embedder(conf).forgetFailure();
+    return answer;
+  }
+
+  async function meaning(query, s, kinds = []) {
+    const none = (state) => ({ query, ...state, results: [] });
+    if (s['learnerSearch.enabled'] === false) return none({ state: 'off', reason: 'learnerSearch.enabled is false' });
+    const { conf, profile, stop } = await serviceOf(s);
+    if (stop) return none(stop);
+    const cutOff = Number.parseFloat(s['learnerSearch.minScore']);
+    const { docs, scrub } = await docsFor(profile);
     const space = embedder(conf);
     const asked = scrub(query);
     if (!asked) return none(await space.ensure(conf, docs));
@@ -307,10 +337,12 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function route(req, res, url) {
-    if (req.method !== 'GET' || !['/api/learner-search', '/api/learner-search/meaning'].includes(url.pathname)) return false;
+    const own = { 'GET /api/learner-search/status': status, 'POST /api/learner-search/test': test }[`${req.method} ${url.pathname}`];
+    if (!own && (req.method !== 'GET' || !['/api/learner-search', '/api/learner-search/meaning'].includes(url.pathname))) return false;
     try {
       const s = await settings();
       if (!s['exercises.enabled']) return sendJson(res, 403, { error: offReason(s, 'exercises.enabled') }), true;
+      if (own) return sendJson(res, 200, await own(s)), true;
       const query = (url.searchParams.get('q') ?? '').trim().slice(0, MAX_QUERY);
       const kind = url.searchParams.get('kind');
       let args;

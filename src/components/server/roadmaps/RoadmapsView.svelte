@@ -186,7 +186,7 @@
     {:else if !rm.list.data.length}
       <p class="empty">No roadmaps yet. A roadmap is a list of topics for one subject. Ask your agent: "make me a roadmap for X".</p>
     {:else}
-      <FilterBar bind:filter={listFilter} tags={tagCounts(listItems)} matchCount={shownList.length} states={['all', 'new', 'learning', 'done']} searchLabel="Search roadmaps" placeholder="Search roadmaps and their topics" />
+      <FilterBar bind:filter={listFilter} tags={tagCounts(listItems)} matchCount={shownList.length} states={['all', 'new', 'learning', 'done']} searchLabel="Filter roadmaps" placeholder="Filter this list" />
       <p class="muted fcount" aria-live="polite">{shownList.length} of {listItems.length} roadmaps shown</p>
       {#if !shownList.length}<p class="empty">No roadmap matches these filters. <button type="button" onclick={() => (listFilter = emptyFilter())}>Clear filters</button></p>{/if}
       <ul class="list">
@@ -257,7 +257,7 @@
           </span>
         </div>
         <div class="find" aria-label="Find a topic">
-          <FilterBar bind:filter={graphFilter} tags={nodeTags} matchCount={matchN} bind:colorBy onNext={nextMatch} states={['all', 'new', 'learning', 'done', 'due', 'skip']} searchLabel="Find a topic" placeholder="Find a topic by name or tag" />
+          <FilterBar bind:filter={graphFilter} tags={nodeTags} matchCount={matchN} bind:colorBy onNext={nextMatch} states={['all', 'new', 'learning', 'done', 'due', 'skip']} searchLabel="Filter topics" placeholder="Filter this roadmap" />
           {#if isFiltering(graphFilter)}
             {#if matchN}<p class="muted fcount">{matchN} {matchN === 1 ? 'topic matches' : 'topics match'}; the rest are dimmed. Press Enter to open the first.</p>
             {:else}<p class="empty fcount">No topic matches. <button type="button" onclick={() => (graphFilter = emptyFilter())}>Clear filters</button></p>{/if}

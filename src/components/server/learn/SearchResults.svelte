@@ -7,7 +7,7 @@
   import { toClipboard } from '../../../lib/clipboard';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
-  let { onOpen }: { onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
+  let { onOpen, onSettings }: { onSettings: () => void; onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
 
   const SHOWN = 3;
   const NEEDS_SHOWN = 3;
@@ -137,9 +137,9 @@
     {#if !search.words.trim()}<span>Type to search exercises, roadmap topics and skills.</span>
     {:else if search.off}<span>Search is switched off.</span>
     {:else if !meaning}<span>Looking for related items…</span>
-    {:else if meaning.state === 'off'}<span>Word matches only. Search by meaning is not set up.</span>
+    {:else if meaning.state === 'off'}<span>Word matches only. Search by meaning is off.</span> <button type="button" onclick={onSettings}>Set it up</button>
     {:else if meaning.state === 'building'}<span>Preparing search by meaning{meaning.total ? `: ${meaning.done ?? 0} of ${meaning.total}` : ''}…</span>
-    {:else if meaning.state === 'unavailable'}<span>Search by meaning is unavailable. Word matches only.</span> <button type="button" title={meaning.reason} onclick={retryMeaning}>Retry</button>
+    {:else if meaning.state === 'unavailable'}<span>Search by meaning is unavailable. Word matches only.</span> <button type="button" title={meaning.reason} onclick={retryMeaning}>Retry</button> <button type="button" onclick={onSettings}>Settings</button>
     {:else if meaning.results.length}<span>{meaning.results.length} related by meaning{!best ? '' : search.lead ? ', shown first' : ', below the word matches'}.</span>
     {:else}<span>Nothing {best ? 'more ' : ''}is related by meaning.</span>{/if}
   </p>

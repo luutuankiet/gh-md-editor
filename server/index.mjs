@@ -17,6 +17,7 @@ import { createProgressSync } from './progress-sync.mjs';
 import { createRoadmaps } from './roadmaps.mjs';
 import { createActivity } from './activity.mjs';
 import { createLearnerSearch } from './learner-search.mjs';
+import { createKeyPin } from './learner-search-key.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -4544,7 +4545,10 @@ async function apiSettingsPatch(req, res) {
   for (const k of Object.keys(body)) {
     if (!SETTING_KEY_RE.test(k) || UNSAFE_KEYS.has(k)) return sendJson(res, 400, { error: `not a settings key: ${k}` });
   }
-  try { await patchUserSettings(body); } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
+  try {
+    await searchKey.saving(await effectiveSettings(), body);
+    await patchUserSettings(body);
+  } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
   broadcastEvent({ t: 'settings' });
   return sendJson(res, 200, redactSettings(await effectiveSettings()));
 }
@@ -4655,7 +4659,8 @@ const progressSync = createProgressSync({
 });
 const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
-const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource() });
+const searchKey = createKeyPin(() => path.join(LSP_CONFIG_HOME, 'learner-search-key.json'));
+const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), keyAllowed: searchKey.allowed });
 
 async function readExerciseBody(req, res) {
   // Grading starts a program, so it must not answer while the feature is off,
@@ -5756,6 +5761,10 @@ async function apiSettingsPut(req, res) {
     if (!st?.isDirectory()) return sendJson(res, 400, { error: 'workspace is not a folder' });
   }
   const file = t.file;
+  if (SECRET_KEYS.has(key) && file !== userSettingsFile()) return sendJson(res, 400, { error: `${key} can only be saved in the user settings` });
+  if (file === userSettingsFile()) {
+    try { await searchKey.saving(await effectiveSettings(), { [key]: value }); } catch { return sendJson(res, 500, { error: 'the settings folder cannot be written' }); }
+  }
   const prev = settingsChains.get(file) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(async () => {
     let text = '';

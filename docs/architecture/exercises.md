@@ -271,6 +271,10 @@ not being edited, and a character otherwise. State and requests are in `src/lib/
 `src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
 beside it, and the box and its keys in `ExercisesHome.svelte`.
 
+The boxes inside Exercises, Roadmaps, an open roadmap and Skill map (`learn/FilterBar.svelte`)
+only narrow that page by words. They are named "Filter ..." and are smaller than the search
+box on purpose. With words typed, "Search everything for ..." passes them to the search page.
+
 - Typing replaces the address and adds no history entry, so one Back leaves the search. The
   answer stays in memory: Back from a result shows the same rows, unfolded groups, scroll and
   focus, and only refreshes the states and prerequisites on the rows.

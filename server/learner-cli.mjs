@@ -507,10 +507,12 @@ async function searchHere(query, args) {
   const root = process.cwd();
   const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
   const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside };
+  const { createKeyPin } = await import('./learner-search-key.mjs');
+  const { allowed: keyAllowed } = createKeyPin(() => path.join(configHome(), 'learner-search-key.json'));
   const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });
   const { roadmapSource } = createRoadmaps({ ...deps, snapshotItems });
   const cacheHome = () => process.env.GH_MD_EDITOR_HOME || path.join(process.env.HOME || '', '.cache', 'gh-md-editor');
-  const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, buildVectors: false });
+  const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, buildVectors: false, keyAllowed });
   return { root, ...(await askBoth(() => search.keyword(query, args.kinds), () => search.meaning(query, settings, args.kinds))) };
 }
 

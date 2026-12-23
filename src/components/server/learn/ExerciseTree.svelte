@@ -36,6 +36,12 @@
     for (const n of graph.nodes) if (n.kind === 'exercise' && keep(n)) for (const up of graph.upward(n.id)) ids.add(up);
     return ids;
   });
+  // Levels that hold an exercise. The progress count cannot tell: it also counts skills.
+  const filled = $derived.by(() => {
+    const ids = new Set<string>();
+    for (const n of graph.nodes) if (n.kind === 'exercise' && !n.archived) for (const up of graph.upward(n.id)) ids.add(up);
+    return ids;
+  });
   let shut = $state<Record<string, boolean>>({});  // folded by hand while filtering
   let all = $state<Record<string, boolean>>({});   // `Show all` was pressed
   let showEmpty = $state(false);
@@ -49,7 +55,7 @@
       if (!n || !(n.kind in KIND)) return false;
       if (kept) return kept.has(id);
       if (path.has(id)) return true;
-      return n.kind === 'exercise' ? !n.archived : showEmpty || graph.rollUp(id).total > 0;
+      return n.kind === 'exercise' ? !n.archived : showEmpty || filled.has(id);
     };
     const walk = (id: string, depth: number) => {
       const node = graph.node(id)!;

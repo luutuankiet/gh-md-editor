@@ -72,6 +72,16 @@ npx -y @luutuankiet/gh-md-editor down                          # stop; picks whe
 
 `down` stops a lone server outright, offers an arrow-key picker when several are up, and also takes `--port <n>` or `--all`. It sends `SIGTERM`, so the server's own shutdown sweeps the terminal shells it spawned, and it warns before taking any that are still live (`--yes` skips the prompt). Each detached server's stdout lands in `~/.cache/gh-md-editor/logs/<port>.log`.
 
+### The Map from the command line
+
+```bash
+npx -y @luutuankiet/gh-md-editor unplaced --json               # what the Map could not place
+npx -y @luutuankiet/gh-md-editor guesses links.json --dry-run  # what a file of guessed links would change
+npx -y @luutuankiet/gh-md-editor guesses links.json            # check it and install it
+```
+
+The first two change nothing. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
+
 ### What the host needs
 
 Node ≥ 20. That is the whole list — no compiler, no Python, no Xcode command line tools, nothing to `apt-get` or `brew install` first. The terminal and search both need native binaries, and both ship as prebuilts for macOS and Linux (x64 and arm64), so npm downloads the one matching the host and nothing gets built.

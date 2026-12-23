@@ -183,6 +183,7 @@ function matcher(topic) {
 // ---------- brief data (shared by the CLI and GET /api/learner/brief) ----------
 
 const CAP_FOCUS = 6;
+const CAP_SESSION = 8;
 const tagsOf = (list) => (list ?? []).filter((t) => typeof t === 'string');
 const neighbour = (byId, state) => (id) => ({ id, title: byId.get(id)?.title ?? id, state: state.get(id)?.state ?? 'new', passes: state.get(id)?.evidence?.passes ?? 0 });
 
@@ -253,6 +254,7 @@ export function briefData(data, cards, activity, args) {
     focusDays: args.days,
     tags: [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
     node: args.node ? node : undefined,
+    session: data.session?.session || data.session?.error ? data.session : undefined,
   };
 }
 
@@ -340,6 +342,7 @@ export function renderBrief(b, args) {
       `folder: ${n.folder ?? '(unknown)'}`,
     ] });
   }
+  if (b.sessionRows) sections.push({ name: 'SESSION', ...b.sessionRows, cap: CAP_SESSION });
   sections.push(
     { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: b.suggest.map((s) => `${s.id} ${GLYPH[s.state] ?? '.'} r${s.readiness} aim:${s.difficulty} why: ${s.why}`), cap: CAPS.suggest, floor: 3 },
     { name: 'FOCUS', title: `FOCUS (last ${b.focusDays} days; focus = tries + 2 x passes)`, rows: b.focus.map((f) => `${f.kind} ${f.id} tries ${f.tries} pass ${f.passes} last ${f.last}${f.tags.length ? ` tags ${f.tags.join(',')}` : ''}`), cap: CAP_FOCUS, floor: 3 },
@@ -358,7 +361,7 @@ export function briefOutput(data, cards, activity, args) {
   if (args.node && !b.node) return null;
   if (args.prompt) return { type: 'text', body: exercisePrompt(b.node) };
   if (args.json) return { type: 'json', body: b };
-  return { type: 'text', body: renderBrief(b, args) };
+  return { type: 'text', body: renderBrief({ ...b, sessionRows: data.sessionRows }, args) };
 }
 
 // Lay out sections, then cut until the text fits the budget: drop the lowest
@@ -471,6 +474,7 @@ export async function runBrief(argv) {
     exercises: scanned.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
     checkins: {}, days: args.days,
   });
+  if (!args.prompt) await (await import('./focus-cli.mjs')).addSession(data);
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
   console.log(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);

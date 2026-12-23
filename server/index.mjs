@@ -48,10 +48,11 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     search: learner('runSearch'),
     guesses: map('runGuesses'),
     unplaced: map('runUnplaced'),
+    focus: async (args) => (await import('./focus-cli.mjs')).runFocus(args),
   };
   // These came later: a folder of that name was served before, and still is
   // unless a flag says the command is meant.
-  const FOLDER_FIRST = ['unplaced'];
+  const FOLDER_FIRST = ['unplaced', 'focus'];
   const sub = process.argv[2];
   const isFolder = (name) => {
     try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
@@ -240,6 +241,9 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor down [-p PORT] [--all]   stop one, pick from a list, or stop all');
     console.log('    gh-md-editor upgrade [-p PORT]        restart running servers onto this version');
     console.log('    gh-md-editor up --help                more on background mode');
+    console.log('');
+    console.log('  learning:');
+    console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
     console.log('');
     console.log('  the Map:');
     console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
@@ -4701,7 +4705,17 @@ const progressSync = createProgressSync({
   version: VERSION,
   broadcastEvent,
 });
-const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems() });
+// This server's own GET answers, for the focus section of /api/learner/brief.
+async function ownRoute(route) {
+  const url = new URL(route, 'http://here');
+  const part = url.pathname === '/api/focus' ? learnerSync : url.pathname.startsWith('/api/sync/') ? progressSync : exercises;
+  const res = { writeHead(code) { this.code = code; }, end(body) { this.body = JSON.parse(body); } };
+  if (!(await part.route({ method: 'GET', headers: {} }, res, url))) throw new Error(`${route} is not known`);
+  if (res.code !== 200) throw Object.assign(new Error(res.body.error), { status: res.code });
+  return res.body;
+}
+const openFocus = async () => ({ get: ownRoute, focus: await ownRoute('/api/focus'), root: ROOT, from: 'server', elsewhere: false });
+const roadmaps = createRoadmaps({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, snapshotItems: () => progressSync.snapshotItems(), openFocus });
 const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody });
 const learnerSync = createLearnerSync({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, service: progressSync.service, broadcastEvent });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });

@@ -181,6 +181,12 @@ counts tokens as chars / 3.6, the same ratio as the design doc's size script;
 sections drop from the bottom, SUGGEST never below 3 rows, and the last line
 always says what was cut. Exit 3 means no learner data.
 
+SESSION, above SUGGEST, is the active focus session: progress, next item, the first 280 characters
+of its notes and what is left. It is there only when a session is active or could not be read. The
+row with the progress and the next item survives any `--budget`, and so does an INCOMPLETE row.
+In the JSON it is `session`, with the full notes. `addSession` in `server/focus-cli.mjs` builds it
+for the command and for `GET /api/learner/brief`. FOCUS is something else: recent activity.
+
 Further sections and flags: FOCUS lists topic, tag and node rows from graded
 attempts over the last `--days` (default 14), ranked by tries + 2 x passes; a
 node row appears only when the exercise's `lesson.json` names a node id that

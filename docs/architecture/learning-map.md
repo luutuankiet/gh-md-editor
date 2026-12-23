@@ -122,6 +122,19 @@ broken one as `guesses.broken-<time>.json`. An open Map shows new guesses on its
 `gh-md-editor unplaced [--json]` lists what the Map shows under "Not placed yet". A folder
 named `unplaced` is served instead, unless `--json` or `--help` is given.
 
+`gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
+the state of every item. A folder named `focus` is served instead, by the same rule. The code is
+`server/focus-cli.mjs`, and it writes nothing:
+
+- It asks the first running server that has `/api/focus`. Without one it reads `map/focus.json` in
+  the config folder itself, because the route would also start a sync.
+- `missing` names what did not load. With sync on and no server it always has a `sync` entry, since
+  newer changes from other hosts may not have arrived; `complete` is then false.
+- An item without a copy is `not-found` only when all data loaded, else `unknown`. With sync off,
+  other hosts are not looked at, so an exercise that exists only there is `not-found`.
+- Exit 0 with or without a session, 1 when the sessions did not load, 2 for a bad argument, 3 when
+  exercises are off.
+
 - Both commands are in `server/map-cli.mjs` and place items with the Map's own code:
   `src/lib/map-placement.ts`, bundled to `server/dist/map-placement.mjs` by
   `npm run build:server`. A source checkout needs that build first.

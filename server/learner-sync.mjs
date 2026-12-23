@@ -92,6 +92,12 @@ function focusProblemOf(f) {
   return Object.entries(f.sessions).some(([id, s]) => sessionProblem(id, s)) ? 'has a bad session' : null;
 }
 
+// The saved sessions, for a reader outside a server: no sync starts.
+export async function readFocusFile(configHome) {
+  const { value, problem } = await readChecked(path.join(configHome, 'map', 'focus.json'), focusProblemOf);
+  return { value: value ?? emptyFocus(), problem };
+}
+
 // ---------- files as entries, and back
 // `read(value)` → Map of key → {v, n?}; `write(base, entries)` → the file's value.
 

@@ -78,9 +78,10 @@ npx -y @luutuankiet/gh-md-editor down                          # stop; picks whe
 npx -y @luutuankiet/gh-md-editor unplaced --json               # what the Map could not place
 npx -y @luutuankiet/gh-md-editor guesses links.json --dry-run  # what a file of guessed links would change
 npx -y @luutuankiet/gh-md-editor guesses links.json            # check it and install it
+npx -y @luutuankiet/gh-md-editor focus                         # the active focus session: progress, notes, what is left
 ```
 
-The first two change nothing. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
+Only `guesses` without `--dry-run` changes anything. `focus --json` is for a script or an agent, and `brief` shows a short form of the same session. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
 
 ### What the host needs
 

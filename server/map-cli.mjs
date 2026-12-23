@@ -7,7 +7,7 @@ import { cleanTopic } from './exercise-lesson.mjs';
 import { installGuesses, readGuesses } from './map-data.mjs';
 
 const SERVER_LIMIT = 20_000; // ms; other hosts' rows come from the sync service
-const fail = (message, code) => Object.assign(new Error(message), { code });
+export const fail = (message, code) => Object.assign(new Error(message), { code });
 
 async function placement() {
   try { return await import('./dist/map-placement.mjs'); } catch (e) {
@@ -19,7 +19,7 @@ async function placement() {
 // ---------- the Map's data
 
 // `get(route)` answers the JSON body or throws an error with its `status`.
-function askServer(e) {
+export function askServer(e) {
   return async (route) => {
     const token = e.auth ? `${route.includes('?') ? '&' : '?'}token=${encodeURIComponent(e.auth)}` : '';
     const res = await fetch(`${e.base}${route}${token}`, { signal: AbortSignal.timeout(SERVER_LIMIT) });
@@ -30,7 +30,7 @@ function askServer(e) {
 }
 
 // No server: the same routes in this process, over the working folder.
-async function askHere() {
+export async function askHere() {
   const settings = await readSettings();
   const [{ createExercises }, { createProgressSync }, { createRoadmaps }, { createMapData }] = await Promise.all([
     import('./exercises.mjs'), import('./progress-sync.mjs'), import('./roadmaps.mjs'), import('./map-data.mjs'),
@@ -59,7 +59,7 @@ async function askHere() {
 }
 
 // Exercises read as off when settings.json is broken: say that instead.
-async function refused(message) {
+export async function refused(message) {
   const { _error } = await readSettings();
   return _error ? fail(_error, 1) : fail(message, 3);
 }
@@ -124,7 +124,7 @@ async function loadMap() {
   return { root, from, elsewhere, missing, guesses: map.guesses ?? null, build, UNPLACED_ID };
 }
 
-function warnings({ missing, elsewhere, root }) {
+export function warnings({ missing, elsewhere, root }) {
   const lines = missing.map((m) => `  ${m.what}: ${m.why}`);
   if (lines.length) lines.unshift('INCOMPLETE: some data did not load, so this can be wrong:');
   if (elsewhere) lines.unshift(`note: no server covers this folder; answered by the one for ${root}`);

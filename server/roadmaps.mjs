@@ -689,7 +689,7 @@ function usableEndpoint(endpoint) {
 // ---------- routes ----------
 
 export function createRoadmaps(deps) {
-  const { configHome, settings, offReason, sendJson, readBody, snapshotItems } = deps;
+  const { configHome, settings, offReason, sendJson, readBody, snapshotItems, openFocus } = deps;
   // configHome is a getter: index.mjs declares its config folder further down
   // the module than this call, so reading it here would throw.
   let localCache = null;
@@ -1064,7 +1064,9 @@ export function createRoadmaps(deps) {
       exercises: cards.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
       checkins, days: args.days,
     });
-    return briefOutput({ src: 'server', root: null, items }, cards, activity, args);
+    const data = { src: 'server', root: null, items };
+    if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
+    return briefOutput(data, cards, activity, args);
   }
 
   // Marks a handler result to be sent as plain text.

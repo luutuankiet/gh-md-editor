@@ -33,7 +33,7 @@
     <span class="tag"><ActionIcon name="focus" />Working on</span>
     <span class="name" title={session.title}>{session.title}</span>
     <span class="dim">· {amount}</span>
-    {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}<span class="dim">(open now)</span>
+    {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}{#if !narrow}<span class="dim">(open now)</span>{/if}
     {:else if current}<button type="button" title="Back to {current.title}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span></button>{/if}
   </div>
 {/if}
@@ -41,7 +41,7 @@
 <style>
   .work { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; font-size: 12px; line-height: 18px; white-space: nowrap; }
   .narrow .tag :global(svg), .narrow button :global(svg) { display: none; }
-  .narrow button { flex: none; }
+  .narrow .tag, .narrow button { flex: none; gap: 0; }
   .tag { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--warm, #e58520); font-weight: 600; }
   .name, .now, .txt { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dim { flex: none; color: var(--dim, #a0a0a0); }

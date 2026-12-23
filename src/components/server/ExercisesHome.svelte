@@ -242,6 +242,8 @@
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
     return !!row && matches(home.filter, fleetItem(row));
   };
+  // The rows read the skill map on their own, so both are asked again.
+  const retry = () => { void map.refresh(folder); refreshMaps(); };
   // With the sync service down there is no skill to place anything under.
   const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
@@ -506,7 +508,7 @@
     <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
     <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
   </div>
-  {#if fleet.error}<p class="notice"><span title={fleet.error}>Your other computers could not be reached, so this list may be incomplete. Your work here is saved.</span> <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Try again</button></p>{/if}
+  {#if fleet.error}<p class="notice"><span title={fleet.error}>Your other computers could not be reached, so this list may be incomplete. Your work here is saved.</span> <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
   {#each hostGroups as [name, rows] (name)}
     <section data-host={name}>
       {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `This host (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
@@ -649,7 +651,7 @@
       {#if group === 'host'}
         {@render hostView()}
       {:else if group === 'tree' && map.graph}
-        {#if noSkillMap}<p class="daypill" role="status">Your skill map could not be loaded, so exercises have no place yet. <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Try again</button></p>{/if}
+        {#if noSkillMap}<p class="daypill" role="status">Your skill map could not be loaded, so exercises have no place yet. <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
         <ExerciseTree graph={map.graph} keep={treeKeep} leaves={leavesOf} onclear={() => { cleared = true; clear(); }} />
       {:else if group === 'tree' && !map.loaded}
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>

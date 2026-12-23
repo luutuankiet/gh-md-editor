@@ -19,7 +19,9 @@
   const onRequest = (r: Related) => r.how === 'guess' && ((item.kind === 'skill' && r.kind === 'node') || (item.kind === 'node' && r.kind === 'skill'));
   const related = $derived(lineageOf(item));
   const hidden = $derived(related.filter(onRequest).length);
-  const shown = $derived(related.filter((r) => guesses || !onRequest(r)));
+  // Until the skill map is read, a skill has only its id, which says nothing to a reader.
+  const nameless = (r: Related) => r.kind === 'skill' && stepOf(r).known === null;
+  const shown = $derived(related.filter((r) => (guesses || !onRequest(r)) && !nameless(r)));
   // The exercises of a topic, skill or roadmap item are the rows under it, so only an exercise shows that level.
   const levels = $derived(LEVELS.map(([kind, label]) => ({ kind, label, rows: shown.filter((r) => r.kind === kind) }))
     .filter((l) => l.kind === item.kind || (l.kind !== 'exercise' && l.rows.length)));

@@ -10,7 +10,7 @@ A focus timer for your exercises, in the title bar.
 ## Before you use it on more than one host
 
 - Update and restart gh-md-editor on each host. A host on an older version does not show the timer.
-- On each host, open the Exercises page, then its sync settings, and fill in `Open URL`. It must be an address your other machines can reach, not `localhost`.
+- On each host, open the Exercises page, then its `Sync` tab, and fill in `Open URL`. It must be an address your other machines can reach, not `localhost`.
 - When the hosts can reach each other, a start shows on the others within about a second. Otherwise it shows within a minute. A host that has just joined can also take up to a minute the first time.
 
 ## Not yet

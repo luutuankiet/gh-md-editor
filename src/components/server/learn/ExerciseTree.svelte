@@ -16,7 +16,7 @@
   import { copiesOf, fleetRowOf, landing, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
   import { UNPLACED_ID, type GraphNode, type LearningGraph } from '../../../lib/learning-graph';
   import { goMap } from '../../../lib/reveal-item.svelte';
-  import { pickedOf, picks } from '../../../lib/pick.svelte';
+  import { leavesUnder, pickedOf, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
 
   let { graph, keep = null, leaves, onclear }: {
@@ -180,7 +180,7 @@
         {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em use:tip={'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.'}>Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
         {#if at?.host}<span class="dim" title={at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url ? 'on' : 'Only on'} {at.host}</span>{/if}
-        {#if sum}{#if sum.total}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim" title="Ask your coding agent to make an exercise for this.">No exercises yet</span>{/if}{/if}
+        {#if sum}{#if leavesUnder(graph, n.id).length}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim" title="Ask your coding agent to make an exercise for this.">No exercises yet</span>{/if}{/if}
         <button type="button" class="tomap" tabindex="-1" aria-label="Show {title} on Map" use:tip={'Go to this item on the Map, to see what is around it.'} onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
       </div>
     {/if}

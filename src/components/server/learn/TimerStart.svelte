@@ -13,7 +13,7 @@
   const minutes = $derived(Math.round(planned / 60_000));
 </script>
 
-<button type="button" class="start" disabled={!connected} title={`Start a ${minutes} min timer on ${name}`} onclick={onstart}>
+<button type="button" class="start" disabled={!connected} title={connected ? `Start a ${minutes} min timer on ${name}. It counts down in the title bar, on every host you sync.` : 'The timer needs the server, which does not answer right now.'} onclick={onstart}>
   <TimerIcon name="timer" size={14} /><span>Start timer</span><span class="length">{minutes} min</span>
 </button>
 

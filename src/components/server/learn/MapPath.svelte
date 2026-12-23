@@ -26,7 +26,7 @@
       {#each steps as s, i (s.id)}
         <li class:last={i === steps.length - 1}>
           {#if i === steps.length - 1}
-            <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}{suffix ? ` ${suffix}` : ''}</span></span>
+            <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}</span></span>{#if suffix}<span class="dim host">{suffix}</span>{/if}
           {:else}
             <button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>
               <span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}
@@ -58,6 +58,7 @@
   .stop { flex: 0 1000 auto; }   /* the reason gives way before the path does */
   .cur { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--accent, #58a6ff); font-weight: 600; }
   .cur .codicon { font-size: 12px; }
+  .host { flex: none; margin-left: 8px; font-size: 11px; }
   .to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0 7px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--line, #383838); border-radius: 4px; cursor: pointer; }
   .to:hover { border-color: var(--accent, #58a6ff); }
   .to:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }

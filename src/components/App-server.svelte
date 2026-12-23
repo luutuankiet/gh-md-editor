@@ -1133,6 +1133,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
   import { toastState, info as toastInfo } from '../lib/toasts.svelte';
+  import { place, setOpenExercise } from '../lib/learn-place.svelte';
   import { goMap, revealItem } from '../lib/reveal-item.svelte';
   import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
   import GitGraphTab from './server/GitGraphTab.svelte';
@@ -1145,7 +1146,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
-  import { followHistory, goPage, loadHome, pageOfHash, winLine } from '../lib/exercises-home.svelte';
+  import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
@@ -2389,7 +2390,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   let hadHome = false;
   $effect(() => {
     const has = groups.some((g) => g.tabs.some((t) => t.kind === 'exercises'));
-    if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    if (hadHome && !has && pageOfHash(location.hash)) history.replaceState(history.state?.gmdHome ? null : history.state, '', `${location.pathname}${location.search}`);
     hadHome = has;
   });
   function revealCurrentExercise(where: 'list' | 'map' = 'list') {
@@ -2412,6 +2413,26 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     activeGroupId = g.id;
   }
   $effect(() => followHistory(openExercisesHome));
+  // What is in front is the current place, and one Back step. The saved tabs come first:
+  // until they are back, the address says more than the active tab.
+  let tabsBack = $state(false);
+  void sessionReady.then(() => { tabsBack = true; });
+  let frontWas: 'home' | 'exercise' | null = null;
+  $effect(() => {
+    const dir = activeExerciseDir, isHome = activeTab?.kind === 'exercises';
+    if (!tabsBack || !teach.settings['exercises.enabled']) return;
+    untrack(() => {
+      if (dir) {
+        setOpenExercise(dir);
+        if (frontWas) enterExercise(dir, frontWas === 'home');
+        else if (!history.state?.gmdExercise && !pageOfHash(location.hash)) history.replaceState({ gmdExercise: dir }, '');
+        frontWas = 'exercise';
+      } else if (isHome) {
+        if (frontWas === 'exercise') enterHome(place.at);
+        frontWas = 'home';
+      }
+    });
+  });
   // A deleted exercise takes its tabs with it. An unsaved one stays, unless
   // this window is where the delete was confirmed.
   function closeTabsUnder(dirs: string[], force: boolean) {
@@ -2438,7 +2459,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         const hasHome = groups.some((g) => g.tabs.some((t) => t.kind === 'exercises'));
         // A reload keeps the tab the reader was in, whatever page the home left in the address.
         const reloaded = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
-        const deep = /[#&](skill|roadmap)=/.test(location.hash);
+        const deep = /[#&](skill|roadmap|item)=/.test(location.hash);
         if (pageOfHash(location.hash) && (!hasHome || (deep && !reloaded))) openExercisesHome();
         return;
       }

@@ -4,23 +4,29 @@
   // step reached through a guess is dashed and says "guess".
   import type { GraphKind, LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, id, onselect }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void } = $props();
+  let { graph, id, onselect, narrow = false, suffix = '' }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void; narrow?: boolean; suffix?: string } = $props();
 
   const KIND: Record<GraphKind, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet', roadmap: 'Roadmap', milestone: 'Milestone', principle: 'Principle' };
   const place = $derived(id ? graph.pathUp(id) : null);
   // `by` says how a step was reached from the one below it, so it stays with its step when reversed.
-  const steps = $derived(place ? [...place.steps].reverse() : []);
+  const all = $derived(place ? [...place.steps].reverse().map((s) => (s.kind === 'unplaced' ? { ...s, title: 'Not on the Map yet' } : s)) : []);
+  // Narrow: the last two steps stay, the wider ones fold into one button.
+  const folded = $derived(narrow ? all.slice(0, -2) : []);
+  const steps = $derived(all.slice(folded.length));
+  let unfolded = $state(false);
+  $effect(() => { void id; unfolded = false; });
 </script>
 
 <nav class="path" aria-label="Where it sits on the map">
   {#if !steps.length}
     <span class="dim">Select an item to see where it sits.</span>
   {:else}
+    {#if folded.length}<button type="button" class="to" aria-expanded={unfolded} aria-label="Show the levels above" title={folded.map((s) => s.title).join(' › ')} onclick={() => (unfolded = !unfolded)}>...</button>{/if}
     <ol>
       {#each steps as s, i (s.id)}
         <li class:last={i === steps.length - 1}>
           {#if i === steps.length - 1}
-            <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}</span></span>
+            <span class="cur" aria-current="location" title="{KIND[s.kind]}: {s.title}"><i class="codicon codicon-location" aria-hidden="true"></i><span class="txt">{s.title}{suffix ? ` ${suffix}` : ''}</span></span>
           {:else}
             <button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}{s.by === 'suggested' ? '\nThis link is a guess' : ''}" onclick={() => onselect(s.id)}>
               <span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}
@@ -32,6 +38,11 @@
     {#if place?.stop}<span class="dim stop" title={place.stop}>{place.stop}</span>{/if}
   {/if}
 </nav>
+{#if unfolded && folded.length}
+  <ol class="above" aria-label="Levels above">
+    {#each folded as s (s.id)}<li><button type="button" class="to" class:guess={s.by === 'suggested'} title="{KIND[s.kind]}: {s.title}" onclick={() => onselect(s.id)}><span class="txt">{s.title}</span>{#if s.by === 'suggested'}<em>guess</em>{/if}</button></li>{/each}
+  </ol>
+{/if}
 
 <style>
   /* One height with or without steps, so the canvas below never moves. */
@@ -40,6 +51,8 @@
   li { display: flex; align-items: center; flex: 0 1 auto; min-width: 44px; margin: 0; }
   li.last { flex-shrink: 0.05; min-width: 0; }   /* the item itself is cut last */
   li + li::before { content: '›'; color: var(--dim, #a0a0a0); margin-right: 6px; }
+  ol.above { flex-direction: column; gap: 3px; font-size: 12px; }
+  ol.above li::before { content: none; }
   .dim, em { color: var(--dim, #a0a0a0); }
   .txt, .stop { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .stop { flex: 0 1000 auto; }   /* the reason gives way before the path does */

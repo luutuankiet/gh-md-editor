@@ -5,6 +5,7 @@
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
+import { sameFolder } from './learn-place.svelte';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
 export type HomeExercise = {
@@ -55,38 +56,48 @@ export type HomeGroup = 'topic' | 'state' | 'host';
 export function goPage(page: HomePage, group?: HomeGroup) {
   // With the home closed the address can move on by itself, so it has to agree too.
   const at = pageOfHash(location.hash);
-  if (home.page === page && (!group || home.group === group) && (!at || at.page === page)) return;
+  if (home.page === page && (!group || home.group === group) && (!at || at.page === page) && !history.state?.gmdExercise) return;
   // Back from a new grouping returns to the old one, so the entry left behind names it.
   if (group && home.page === 'exercises' && location.hash === '#view=exercises') history.replaceState(history.state, '', `#view=${home.group}`);
   home.page = page;
   if (group) home.group = group;
-  history.pushState(null, '', `${location.pathname}${location.search}#view=${group ?? page}`);
+  history.pushState({ gmdHome: page }, '', `${location.pathname}${location.search}#view=${group ?? page}`);
 }
 
 // An exercise opened from the home is a history entry too. The address stays, so a
 // reload works as before; the entry's state says what Back and Forward should show.
-// Only these two write that state: other new entries start with none.
 const askOpen = (path: string) => window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path } }));
 export function openFromHome(path: string) {
-  // Reached by its tab from an open exercise, the home already has the entry before this one.
-  if (history.state?.gmdExercise) history.replaceState({ gmdExercise: path }, '');
-  else {
-    history.replaceState({ ...history.state, gmdHome: home.page }, '');
-    history.pushState({ gmdExercise: path }, '');
-  }
+  enterExercise(path, true);
   askOpen(path);
 }
-export function followHistory(showHome: () => void) {
+// An exercise that came to the front, however it was opened, is one entry.
+export function enterExercise(path: string, fromHome: boolean) {
+  const now = history.state?.gmdExercise;
+  if (now && sameFolder(now, path)) return;
+  if (fromHome && !now) history.replaceState({ ...history.state, gmdHome: home.page }, '');
+  history.pushState({ gmdExercise: path }, '');
+}
+// The home came to the front by its own tab: an entry too, naming its page.
+export function enterHome(at: string | null) {
+  if (!history.state?.gmdExercise) return;
+  const hash = home.page === 'map' && at ? new URLSearchParams({ item: at }) : `view=${home.page === 'exercises' ? home.group : home.page}`;
+  history.pushState({ gmdHome: home.page }, '', `${location.pathname}${location.search}#${hash}`);
+}
+// Brings the home tab forward, from anywhere.
+export const showHome = () => window.dispatchEvent(new CustomEvent('gmd:show-home'));
+export function followHistory(toFront: () => void) {
   const on = () => {
     if (history.state?.gmdExercise) askOpen(history.state.gmdExercise);
     else if (history.state?.gmdHome) {
       // Today can have an empty address, which a home that mounts now cannot read.
       if (!location.hash) home.page = history.state.gmdHome;
-      showHome();
+      toFront();
     }
   };
   window.addEventListener('popstate', on);
-  return () => window.removeEventListener('popstate', on);
+  window.addEventListener('gmd:show-home', toFront);
+  return () => { window.removeEventListener('popstate', on); window.removeEventListener('gmd:show-home', toFront); };
 }
 
 // The page an address names, or null when it names none.

@@ -29,7 +29,7 @@ async function keepFocus() {
 // The Map reads its item from the address. pushState is silent, and a Map already on screen listens for hashchange.
 export function goMap(at: Record<string, string>) {
   const hash = `#${new URLSearchParams(at)}`;
-  if (hash !== location.hash) history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
+  if (hash !== location.hash || history.state?.gmdExercise) history.pushState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}${hash}`);
   home.page = 'map';
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }

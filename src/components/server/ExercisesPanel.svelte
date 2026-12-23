@@ -9,6 +9,7 @@
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
+  import PlaceBar from './learn/PlaceBar.svelte';
   import type { ComponentProps } from 'svelte';
 
   let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
@@ -278,6 +279,7 @@
 </script>
 
 <div class="xpanel">
+  <div style="padding: 6px 8px 2px"><PlaceBar view="exercise" {folder} on={visible} /></div>
   <div class="xbar">
     <span class="xbar-label">Exercises</span>
     <span class="xbar-gap"></span>

@@ -23,7 +23,8 @@
   import MapCard from './MapCard.svelte';
   import MapForces from './MapForces.svelte';
   import MapMenu from './MapMenu.svelte';
-  import MapPath from './MapPath.svelte';
+  import { nodeOf, nodeOfPath as nodeAt, place, setPlace } from '../../../lib/learn-place.svelte';
+  import PlaceBar from './PlaceBar.svelte';
   import MapRoute from './MapRoute.svelte';
 
   let { folder = '', onOpenExercise }: { folder?: string; onOpenExercise: (i: HomeExercise) => void } = $props();
@@ -50,16 +51,17 @@
   });
   $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
-  // The exercise the reader is on: the last one touched on this host that is not finished, else the last one touched.
+  // The reader's current item. With none yet: the last exercise touched on this host that is not finished, else the last one touched.
   const here = $derived.by(() => {
     if (!graph) return null;
+    const at = nodeOf(graph, place.at);
+    if (at) return at;
     const touched = home.items.filter((i) => i.lastActivity && !i.missing).sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!));
     const row = touched.find((i) => i.state !== 'done') ?? touched[0];
     return row ? nodeOfPath(row.path) : null;
   });
   function nodeOfPath(path: string): string | null {
-    return graph?.nodes.find((n) => n.copies?.some((c) => c.path === path))?.id
-      ?? graph?.nodes.find((n) => n.kind === 'topic' && (n.id === path || n.set === path))?.id ?? null;
+    return nodeAt(graph, path);
   }
 
   // ---------- the home's search box, answered in the Map
@@ -142,18 +144,20 @@
 
   const kindOf = (id: string | null) => (id ? graph?.node(id)?.kind : undefined);
   function remember(id: string | null) {
+    if (id) setPlace(id);
     const h = new URLSearchParams();
     // A step of the open roadmap keeps the roadmap, so a reload shows both again.
     if (id && side === 'route' && rm.openId && rm.open.data?.roadmap.nodes.some((n) => n.id === id)) { h.set('roadmap', rm.openId); h.set('node', id); }
     else if (id && kindOf(id) !== 'roadmap') h.set(kindOf(id) === 'skill' ? 'skill' : 'item', kindOf(id) === 'skill' ? id.replace(/^skills\./, '') : id);
     else if (side === 'route' && rm.openId) h.set('roadmap', rm.openId);
     else h.set('view', 'map');
-    if (`#${h}` !== location.hash) history.replaceState(null, '', `${location.pathname}${location.search}#${h}`);
+    if (`#${h}` !== location.hash) history.replaceState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}#${h}`);
   }
 
   // An address, new or from before the Map, lands on its item. What an earlier
   // address put on screen goes first, so Back shows what it showed then.
   async function readHash() {
+    if (history.state?.gmdExercise) return true;   // Back is opening that exercise, not a Map item
     const h = new URLSearchParams(location.hash.slice(1));
     const roadmap = h.get('roadmap'), node = h.get('node'), skill = h.get('skill'), item = h.get('item');
     card = null; menu = null; problem = '';
@@ -168,6 +172,7 @@
       if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
     else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
+    else if (!started && h.get('view') === 'map' && place.at && here) await show(here);   // the page tab opens on the current item
     else { if (started && h.get('view') === 'map') { side = 'none'; map.select(null); light = { kind: 'none' }; } return false; }
     return true;
   }
@@ -292,7 +297,7 @@
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
-  {#if graph}<MapPath {graph} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
+  {#if graph}<PlaceBar view="map" {folder} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
 
   {#if asking}
     <p class="note" role="status">

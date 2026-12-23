@@ -26,6 +26,7 @@
   import FilterBar from './learn/FilterBar.svelte';
   import Lineage from './learn/Lineage.svelte';
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
+  import PlaceBar from './learn/PlaceBar.svelte';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
@@ -497,6 +498,7 @@
   </div>
   </div>
   <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
+    {#if home.page === 'exercises'}<PlaceBar view="list" {folder} />{/if}
     <header>
       <h1 tabindex="-1">{PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search'}</h1>
       {#if home.page !== 'search'}<button type="button" disabled={home.loading} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}

@@ -50,6 +50,13 @@
     void fleet.settings;
     if (active) untrack(() => void load());
   });
+  // The rows of an ignored folder leave the service later, with a push; the server says when.
+  $effect(() => {
+    if (!active) return;
+    const on = () => void loadFleet();
+    window.addEventListener('gmd:exercises', on);
+    return () => window.removeEventListener('gmd:exercises', on);
+  });
   // Back with a dialog open: hidden with its page, it would still block every click.
   $effect(() => {
     if (!active) { previewDialog.close(); removeDialog.close(); }
@@ -84,6 +91,7 @@
     try {
       preview = await previewFolder(target.trim());
       dialogError = '';
+      busy = ''; // Cancel is disabled while busy, and a disabled button takes no focus
       await tick();
       if (active) open(previewDialog);
     } catch (e) {

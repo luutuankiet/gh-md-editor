@@ -242,7 +242,10 @@ export function createProgressSync(deps) {
     cleaned = ''; // a failure is tried again on the next push
     const { removed, waiting } = await hostData.cleanUp(c);
     cleaned = waiting === 0 ? key : '';
-    if (removed > 0) console.log(`[progress-sync] removed ${removed} rows of ignored folders`);
+    if (removed > 0) {
+      console.log(`[progress-sync] removed ${removed} rows of ignored folders`);
+      broadcastEvent?.({ t: 'exercises' }); // a page showing this host's row count reads it again
+    }
   }
 
   // Uploads the copy of every exercise whose copy the service lacks. A hash

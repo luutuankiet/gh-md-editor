@@ -206,6 +206,8 @@ service marks them `localDeleted`; `cleanUp` then deletes the recorded rows stil
 marked so. Rows that were already archived are recorded only when another host has
 the same exercise: the last copy is kept. Only the ignore route records rows, so a
 folder added by hand in `settings.json` is ignored but its rows show as Archived.
+The rows go with a later push, not with the click; the server then sends the
+`exercises` event, and an open page reads its row count again.
 
 **Removal order** (`removeHost`):
 

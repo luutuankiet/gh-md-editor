@@ -70,9 +70,9 @@
 
     const light: Entry[] = [];
     if (kind === 'roadmap') light.push(lightEntry('Light up its route', { kind: 'route', roadmap: id }));
-    else if (tree) light.push(lightEntry('Light up what it belongs to', { kind: 'lineage', id }));
+    else if (placeable && !unplaced) light.push(lightEntry('Light up what it belongs to', { kind: 'lineage', id }));
     if (shared) light.push({
-      label: kind === 'principle' ? 'Light up what uses this principle' : 'Light up what shares its skill',
+      label: kind === 'principle' || kind === 'skill' ? `Light up what uses this ${kind}` : 'Light up what shares its skill',
       hint: kind === 'principle' || kind === 'skill' ? undefined : shared.title, icon: 'references',
       run: () => actions.light({ kind: 'matches', ids: shared.ids, current: null }),
     });
@@ -131,7 +131,8 @@
     onclose();
   }
   // Focus goes back first, so a card opened by the action can return it there too.
-  function act(run: () => void) { close(true); run(); }
+  // Closing comes last: after it, `id` may already be gone.
+  function act(run: () => void) { back?.focus(); run(); onclose(); }
   const choose = (e: Entry) => (e.more ? e.run() : act(e.run));
 
   function onkeydown(e: KeyboardEvent) {
@@ -220,6 +221,7 @@
   hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line, #383838); }
   button { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; padding: 4px 8px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
   button:focus { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; background: color-mix(in srgb, var(--accent, #58a6ff) 18%, transparent); }
+  .place:hover { background: color-mix(in srgb, var(--fg, #d0d0d0) 10%, transparent); }
   .codicon { flex: none; font-size: 14px; color: var(--dim, #a0a0a0); }
   .label { flex: 1 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list .label { flex: 1 1 0; min-width: 0; }

@@ -121,6 +121,18 @@ The state words in the side panels, the topic drawer and the lineage view come f
 in `src/lib/roadmaps.svelte.ts`: `Passed` is the grader's word, `Marked done` the learner's
 own. In lists the in-progress icon is the `mark-doing` class in `src/app.css`.
 
+### Focus session marks
+
+`src/lib/map-session.ts` turns the active session into a flag per exercise and a
+"cleared/total" count per branch above it. Counts follow main parents only, as the branch's
+own "6/9" does, so an exercise under two skills counts once. `MapView.svelte` passes null
+without a session, and then nothing is worked out or drawn. `sessionMarksOf` in
+`MapCanvas.svelte` picks which branches show the count and which only the flag. Selected
+branches come first, then lit ones, then the rest by level; the rest give way to any icon,
+flag or count they would touch, while a selected or lit one gives way only to a count
+placed before it. Items off the screen take part, so panning never changes which counts
+show. A mark never moves from the top left of its icon; names and fold marks move instead.
+
 ## Saved data
 
 Everything is in `<config home>/map/` on the host and shared by all servers there. With

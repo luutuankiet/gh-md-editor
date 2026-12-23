@@ -55,6 +55,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/FocusSessionPanel.svelte` | | the sidebar in a focus session: the queue, `Next`, rename |
 | `src/components/server/learn/FocusPage.svelte` | `make`, `focusRow`, `remove` | the page of all focus sessions: find, make, rename, finish, delete |
 | `src/components/server/learn/SessionPage.svelte` | `start`, `place`, `take` | the page of one focus session: its menu, and the order of its exercises |
+| `src/components/server/learn/SessionToday.svelte` | `go` | the session card on Today: the active session with `Next`, or the one paused last with `Resume` |
+| `src/components/server/learn/SessionLine.svelte` | | one session as its name, `5 of 12 done` and a bar, on Today and Progress |
 | `src/lib/learn-link.ts` | `focusLink`, `focusOfHash`, `copyFocusLink` | the address of a focus session: building, reading and copying it |
 | `src/components/server/learn/LinkField.svelte` | | the link, selected, when the browser refuses to copy |
 | `src/components/server/FocusNotes.svelte` | `save`, `choose` | the notes of a session: drafts, saving, the three choices |
@@ -190,6 +192,25 @@ the active session with its notes.
 - `GET /api/exercises` says `opened` for an exercise with saved open files. The set view shows it
   as `In progress`, as a session does.
 
+### Sessions on Today and Progress
+
+`ExercisesHome.svelte` picks what both pages show; the rules are in `src/lib/focus.svelte.ts`.
+
+- Today shows the active session, else `pausedLast`: of the sessions that count as paused, the one changed or
+  worked on last. Planned sessions never show there.
+- `Next` on the card is `todayNext`: the left panel's own `panelNext`, or the exercise the panel is on when that
+  is the only one left. The panel and the card must use the same rule, or they offer different exercises.
+- The cards below leave out the exercise the session card offers (`inCard`), and `WorkingOn` is hidden on Today
+  while the card shows the active session.
+- Progress lists every unfinished session and those finished in the last 14 days. `doneSince` counts exercises
+  first finished after `createdAt`. It returns null when a date is missing, or is only the bare day the session
+  was made on, and the page then leaves the count out.
+- `Show` on Progress narrows the activity squares, topics and tags to one session (`onlySession`). A click there opens
+  Exercises for that session (`listSession`), with `Clear`. Neither is stored. Study minutes belong to a day,
+  not to an exercise, so one session's squares have none.
+- `rowsOfAll` reads the exercise lists once for many sessions. `pausedLast` goes through every unfinished
+  session, so read each date once there and not inside the sort.
+
 ## Progress
 
 Streak, totals and badges are computed in the page on every load, because a day is
@@ -306,12 +327,12 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | page | address | what it shows |
 |---|---|---|
 | Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
-| Today | `#view=today` | the streak, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
+| Today | `#view=today` | the streak, the active or paused focus session, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
 | Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
 | Focus sessions | `#view=focus` | all sessions: active, paused, planned, finished; the left panel's `Switch session` opens it |
 | One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus sessions |
-| Progress | `#view=progress` | streak, totals, badges, the activity squares, and the topics and tags practised most in the last 14 days |
+| Progress | `#view=progress` | streak, totals, badges, focus sessions, the activity squares, and the topics and tags practised most in the last 14 days |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
 
 Opening `#focus=<id>` only shows the session. The active session is one value shared by

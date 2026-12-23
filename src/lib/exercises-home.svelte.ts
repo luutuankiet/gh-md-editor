@@ -139,7 +139,11 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
   if (session) return { page: 'focus', focus: session };
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
   // By map, on one item: #view=tree&at=<node id or ex:<folder>/<name>>.
-  if (/^#view=tree(&|$)/.test(hash)) return { page: 'exercises', group: 'tree', at: new URLSearchParams(hash.slice(1)).get('at') || undefined };
+  if (/^#view=tree(&|$)/.test(hash)) {
+    const item = itemOfHash(hash);
+    // A set opens in the list by set; a roadmap alone is its own item.
+    return { page: 'exercises', group: item?.set ? 'topic' : 'tree', at: item?.at ?? (item?.roadmap ? `roadmap:${item.roadmap}` : undefined) };
+  }
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
   if (itemOfHash(hash)?.view === 'map' || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   if (hash === '#view=focus') return { page: 'sessions' };

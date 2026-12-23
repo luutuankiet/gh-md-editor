@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyItemLink } from '../../../lib/item-link.svelte';
   // The Map tab: the whole learning tree with the reader's place marked, one
   // side panel (roadmaps, one roadmap's steps, skills or settings), the menu
   // and the preview card. Only "Open exercise" leaves it. The address names the
@@ -515,6 +516,7 @@
     view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
     actions={{
       details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,
+      link: (i) => void copyItemLink('map', i, graph!.node(i)?.title ?? i),
       focus: (i, act) => void doFocus(i, act),
       mark: (i, to) => { openCard(i); mark(i, to); }, light: (l) => { light = l; },
       only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },

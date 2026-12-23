@@ -7,6 +7,8 @@
   import { labelSuffix } from '../../../lib/keybindings.svelte';
   import { openMove, titleAt, toList, toMap } from '../../../lib/place-moves.svelte';
   import { goTree } from '../../../lib/reveal-item.svelte';
+  import { copyItemLink, refused } from '../../../lib/item-link.svelte';
+  import LinkField from './LinkField.svelte';
   import MapPath from './MapPath.svelte';
   import WorkingOn from './WorkingOn.svelte';
 
@@ -61,6 +63,7 @@
   {#if id || place.at}<span class="dim tag">Looking at</span>{/if}
   {#if graph && (id || !place.at)}
     <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />
+    {#if id}<button type="button" class="copy" aria-label="Copy link" title="Copy link" onclick={() => void copyItemLink(view === 'list' ? 'tree' : 'map', id, node?.title ?? id)}><i class="codicon codicon-link" aria-hidden="true"></i></button>{/if}
   {:else if gone}
     <span class="dim">This item is no longer here. It may have been renamed or removed.</span>
   {:else if place.at}
@@ -70,6 +73,7 @@
     <span class="dim">Open an exercise to see where it sits.</span>
   {/if}
 </div>
+{#if refused.link && front}<div class="refused" role="alert"><LinkField link={refused.link} /> <button type="button" onclick={() => (refused.link = '')}>Close</button></div>{/if}
 {/if}
 
 <style>
@@ -90,4 +94,6 @@
   .dim { color: var(--dim, #a0a0a0); }
   .wait { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
   .wait i { width: 90px; height: 6px; border-radius: 3px; background: var(--line, #383838); }
+  .copy { flex: none; padding: 2px 5px; color: inherit; background: none; border: 0; cursor: pointer; }
+  .refused { display: flex; align-items: end; gap: 8px; padding: 4px 8px; }
 </style>

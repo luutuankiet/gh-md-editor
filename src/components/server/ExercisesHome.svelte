@@ -26,7 +26,7 @@
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { focus } from '../../lib/focus.svelte';
-  import { focusHash } from '../../lib/learn-link';
+  import { focusHash, itemOfHash } from '../../lib/learn-link';
   import FocusPage from './learn/FocusPage.svelte';
   import SessionPage from './learn/SessionPage.svelte';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
@@ -39,7 +39,7 @@
   import PickBox from './learn/PickBox.svelte';
   import { leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { map } from '../../lib/map-store.svelte';
-  import { copiesOf, fleetRowOf, landing, setPlace } from '../../lib/learn-place.svelte';
+  import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
   import { UNPLACED_ID, type GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
@@ -181,6 +181,8 @@
     if (rm.openId) void refreshOpen();
     // The address names the page; an empty one reached by Back is Today.
     const fromHash = (ev?: Event) => {
+      const item = itemOfHash(location.hash);
+      linked = item?.view === 'tree' ? item : null;
       const to = pageOfHash(location.hash);
       if (to) { home.page = to.page; if (to.group) home.group = to.group; if (to.focus) home.focusId = to.focus; if (to.at) { setPlace(to.at); if (!history.state?.gmdLanded) landing.n++; } if (to.page === 'search') followAddress(); }
       else if (!location.hash && ev) home.page = 'today';
@@ -236,7 +238,21 @@
   const clear = () => { home.filter = emptyFilter(); home.hereOnly = false; day = null; };
   // By map: the filter as a test on the graph's exercises.
   const shownPaths = $derived(new Set(shown.map((i) => i.path)));
+  // A link to a roadmap keeps the list to the exercises of its steps; a link to a set opens and marks it.
+  let linked = $state<{ roadmap?: string; set?: string } | null>(null);
+  const route = $derived(linked?.roadmap && home.page === 'exercises' && group === 'tree' ? map.graph?.node(`roadmap:${linked.roadmap}`) ?? null : null);
+  const routeIds = $derived(route ? new Set(leavesUnder(map.graph!, route.id)) : null);
+  const linkedSet = $derived(home.page === 'exercises' && group === 'topic' ? linked?.set : undefined);
+  $effect(() => {
+    if (!linkedSet) return;
+    if (!map.graph) { untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); return; }
+    const own = nodeOfSet(map.graph, linkedSet);
+    if (own) untrack(() => setPlace(own));
+  });
+  const clearRoute = () => { linked = null; history.replaceState(history.state, '', `${location.pathname}${location.search}#view=tree`); };
   const keepNode = (n: GraphNode) => {
+    if (routeIds && !routeIds.has(n.id)) return false;
+    if (!filtered()) return true;
     if (n.copies?.some((c) => !c.host && c.path && shownPaths.has(c.path))) return true;
     const { here, away } = copiesOf(n);
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
@@ -362,7 +378,7 @@
   const filtering = $derived(isFiltering(home.filter) || !!dayPaths);
   // Topics start collapsed, so the list reads as an overview; a search opens
   // every topic that has a match.
-  const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? false);
+  const isOpen = (t: Topic) => filtering || (home.toggled[t.path] ?? linkedSet === t.name);
   const allOpen = $derived(topics.length > 0 && topics.every(isOpen));
   const toggleAll = () => { const on = !allOpen; for (const t of topics) home.toggled[t.path] = on; };
   const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
@@ -481,7 +497,7 @@
   });
 
   // Picking: what a parent takes (only what the filter lets through), and the list's order.
-  const treeKeep = $derived(filtered() ? keepNode : null);
+  const treeKeep = $derived(filtered() || routeIds ? keepNode : null);
   const leavesOf = (key: string): string[] => {
     if (group === 'topic' || !map.graph) {
       const t = topics.find((x) => x.path === key);
@@ -647,6 +663,8 @@
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
       {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
+      {#if route}<p class="daypill" role="status">Showing roadmap {route.title}{routeIds?.size ? '' : '. Its steps have no exercises yet'} <button type="button" class="small" onclick={clearRoute}>Clear</button></p>
+      {:else if linkedSet && home.loaded && !topics.some((t) => t.name === linkedSet)}<p class="daypill" role="status">The exercise set "{linkedSet}" is no longer here. It may have been renamed or removed.</p>{/if}
       <div use:pickGestures={leavesOf}>
       {#if group === 'host'}
         {@render hostView()}
@@ -664,7 +682,7 @@
       {#each topics as t (t.path)}
         {@const open_ = isOpen(t)}
         {@const meta = metaOf(t)}
-        <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path)} data-topic={t.path}>
+        <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path) || linkedSet === t.name} data-topic={t.path}>
           <div class="thead" data-pick-parent={t.path}>
             {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} name={meta.title ?? titleOf(t.name)} />{/if}
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>

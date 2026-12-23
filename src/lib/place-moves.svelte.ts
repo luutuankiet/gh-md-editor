@@ -4,6 +4,7 @@
 
 import { exerciseUrl, goPage, home, openFromHome, remoteUrl, showHome, titleOf } from './exercises-home.svelte';
 import { copiesOf, fleetRowOf, nodeOf, place, rowOf, sameFolder } from './learn-place.svelte';
+import { itemHash } from './learn-link';
 import { map } from './map-store.svelte';
 import { goMap, goTree, revealItem } from './reveal-item.svelte';
 
@@ -24,7 +25,8 @@ const lookUp = (id: string | null) => {
 export const titleAt = (path: string) => titleOf(path.split('/').pop() ?? path);
 
 export function toMap(id: string | null) {
-  if (id) goMap(id.startsWith('skills.') ? { skill: id.slice(7) } : { item: id });
+  if (id?.startsWith('roadmap:')) goMap({ roadmap: id.slice(8) });
+  else if (id) goMap(id.startsWith('skills.') ? { skill: id.slice(7) } : { item: id });
   else if (place.at) goMap({ item: place.at });
   else goPage('map');
   showHome();
@@ -33,7 +35,8 @@ export function toMap(id: string | null) {
 export function toList(id: string | null) {
   const { node, here, away } = lookUp(id);
   const set = node?.kind === 'topic' ? node.set : null;
-  if (here || away) void revealItem('exercise', here ?? away!.id);
+  if (id?.startsWith('roadmap:')) location.hash = itemHash('tree', { roadmap: id.slice(8) });
+  else if (here || away) void revealItem('exercise', here ?? away!.id);
   else if (set && home.group !== 'tree') void revealItem('topic', set);
   else if (id) goTree(id);
   else if (!node && place.at && rowOf(place.at)) void revealItem('exercise', place.at);

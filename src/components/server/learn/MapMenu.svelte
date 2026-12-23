@@ -15,6 +15,7 @@
     mark: (id: string, mark: Mark | null) => void;   // null clears it
     focus: (id: string, act: FocusAct) => void;
     copy: (id: string, text: string, what: string) => void;
+    link: (id: string) => void;
     deleteExercise: (id: string) => void;
     light: (light: MapLight) => void;
     only: (id: string | null) => void;
@@ -91,6 +92,7 @@
     const { practice, plan } = promptsFor(graph, node);
     if (practice) does.push({ label: 'Copy practice prompt', svg: 'beaker', run: () => actions.copy(id, practice, 'Practice prompt') });
     if (plan) does.push({ label: 'Copy planning prompt', svg: 'plan', run: () => actions.copy(id, plan, 'Planning prompt') });
+    does.push({ label: 'Copy link', icon: 'link', run: () => actions.link(id) });
     if (kind === 'exercise') does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
 
     const light: Entry[] = [];

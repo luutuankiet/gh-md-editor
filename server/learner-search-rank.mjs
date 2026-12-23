@@ -13,7 +13,7 @@ const FILLER_WEIGHT = 0.3;
 const TOGETHER_WORDS = 30; // about two sentences
 const CLOSE_SCORE = 0.5; // share of the best focused score that also counts as strong
 const FIELD_WEIGHT = {
-  title: 3, aliases: 2, tags: 2, principle: 2, pattern: 2, summary: 2, blurb: 2, topic: 2,
+  title: 3, aliases: 2, tags: 2, principle: 2, pattern: 2, summary: 2, blurb: 2, topic: 2, topicTitle: 2,
   about: 1, task: 1, readme: 1, code: 1, roadmap: 1,
 };
 // `this`, `with`, `for` and `while` stay full words: they are also code.

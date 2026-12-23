@@ -58,7 +58,7 @@ found only through a similar spelling does not count as held, so a search with a
 typo is a weak match even when its first row is the right one.
 
 An item is **focused** when its short fields (title, aliases, tags, principle,
-pattern, summary, blurb, topic) together hold every meaningful typed word, or 30
+pattern, summary, blurb, topic, topic title) together hold every meaningful typed word, or 30
 neighbouring words of one long field (about, task, readme, code, roadmap) do.
 Words scattered through a long text do not count.
 

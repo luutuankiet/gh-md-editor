@@ -9,7 +9,7 @@
   import FileTree from './FileTree.svelte';
   import type { ComponentProps } from 'svelte';
 
-  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShow, onHome, treeProps }: {
+  let { folder, ready, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
     folder: string;
     // Settles once the saved tabs are back.
     ready: Promise<void>;
@@ -18,6 +18,7 @@
     activePath?: string | null;
     openPaths?: string[];
     onOpen: (path: string, opts: { pinned: boolean }) => Promise<void>;
+    onShowOnMap: (path: string) => void;
     // Bring this view to the front, for a ?exercise= link.
     onShow?: () => void;
     // Open the home tab, which lists every workspace's exercises.
@@ -241,6 +242,7 @@
     <div class="xmenu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
       <button type="button" role="menuitem" onclick={() => menu && check(menu.ex)}>Check solution</button>
       <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)}>Mark complete</button>
+      <button type="button" role="menuitem" onclick={() => menu && onShowOnMap(menu.ex.path)}>Show on Map</button>
       <button type="button" role="menuitem" onclick={() => menu && void copyExerciseLink(menu.ex.path)}>Copy link</button>
     </div>
   {/if}

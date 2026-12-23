@@ -60,10 +60,15 @@
     if (card && id) card = id;
     remember(id);
   }
-  // Opens the branches above an item and frames its whole path.
+  function unfoldTo(id: string) {
+    for (const step of graph?.pathUp(id).steps.slice(1) ?? []) map.setFold(step.id, true);
+  }
+  // Opens the branches above an item and frames its whole path. The reader's own
+  // exercise is unfolded with it, so every framed view shows it by name.
   async function show(id: string) {
     if (!graph?.node(id)) return;
-    for (const step of graph.pathUp(id).steps.slice(1)) map.setFold(step.id, true);
+    unfoldTo(id);
+    if (here) unfoldTo(here);
     filter = noFilter();
     select(id);
     await tick();
@@ -79,10 +84,12 @@
     if (`#${h}` !== location.hash) history.replaceState(null, '', `${location.pathname}${location.search}#${h}`);
   }
 
-  // An address, new or from before the Map, lands on its item.
+  // An address, new or from before the Map, lands on its item. What an earlier
+  // address put on screen goes first, so Back shows what it showed then.
   async function readHash() {
     const h = new URLSearchParams(location.hash.slice(1));
     const roadmap = h.get('roadmap'), node = h.get('node'), skill = h.get('skill'), item = h.get('item');
+    card = null; menu = null; problem = '';
     if (roadmap) {
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
@@ -91,8 +98,8 @@
       const id = skill ? graph?.resolve(`skills.${skill.replace(/^skills\./, '')}`) ?? `skills.${skill}` : nodeOfPath(item!) ?? item!;
       if (graph?.node(id)) { await show(id); if (skill) card = graph.resolve(id) ?? id; } else problem = `The Map has no item "${skill ?? item}". It may have been renamed or removed.`;
     } else if (h.get('view') === 'roadmaps') { if (rm.openId) void openRoadmap(null); side = 'roadmaps'; light = { kind: 'none' }; }
-    else if (h.get('view') === 'skills') side = 'skills';
-    else return false;
+    else if (h.get('view') === 'skills') { side = 'skills'; light = { kind: 'none' }; }
+    else { if (started && h.get('view') === 'map') { side = 'none'; map.select(null); light = { kind: 'none' }; } return false; }
     return true;
   }
   let started = false;
@@ -111,6 +118,7 @@
   async function showRoute(id: string) {
     side = 'route';
     light = { kind: 'route', roadmap: roadmapNodeId(id) };
+    if (here) unfoldTo(here);
     await tick();
     canvas?.frameAll((graph?.route(id)?.steps ?? []).map((s) => s.id));
   }

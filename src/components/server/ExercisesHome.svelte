@@ -26,7 +26,7 @@
   import FilterBar from './learn/FilterBar.svelte';
   import Lineage from './learn/Lineage.svelte';
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
-  import { isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
+  import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
@@ -38,7 +38,7 @@
   import { search, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak } from '../../lib/activity.svelte';
-  import { rm, loadToday, openRoadmap, openNode, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
+  import { rm, loadToday, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
 
   import InlineCode from './learn/InlineCode.svelte';
 
@@ -267,10 +267,8 @@
   const offer = $derived(starting && (home.page !== 'search' || !search.words) && !!(next || recent.length));
   const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
   async function openStep(s: TodaySuggestion) {
-    await openRoadmap(s.roadmap);
-    void openNode(s.id);
     places.map = 0;
-    goPage('map');
+    goMap({ roadmap: s.roadmap, node: s.id });
     void focusPage();
   }
   // Something asked for one exercise or topic: show the list that holds it, then scroll to it and mark it.
@@ -399,6 +397,7 @@
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
     ...(i.state === 'done' ? [] : [{ label: 'Mark complete', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${i.name} marked complete`)) }]),
     ...(i.state === 'done' && i.byHand ? [{ label: 'Mark not complete', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${i.name} marked not complete`)) }] : []),
+    { label: 'Show on Map', run: () => { goMap({ item: i.path }); void focusPage(); } },
     { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete topic ${i.topic}…`, danger: true, run: () => askTopic(i) },

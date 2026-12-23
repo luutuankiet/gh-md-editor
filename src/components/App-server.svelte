@@ -1133,7 +1133,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
   import { toastState, info as toastInfo } from '../lib/toasts.svelte';
-  import { revealItem } from '../lib/reveal-item.svelte';
+  import { goMap, revealItem } from '../lib/reveal-item.svelte';
   import { copyExerciseLink, exerciseDirFor } from '../lib/exercise-link';
   import GitGraphTab from './server/GitGraphTab.svelte';
   import { estimateTokens } from '../lib/token-estimate';
@@ -2396,8 +2396,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     // Only the active tab counts: the open folder would name an exercise the reader is not looking at.
     const dir = activeTab?.path ? exerciseDirFor(activeTab.path) : null;
     if (!dir) { toastInfo('The active tab is not part of an exercise. Open one of its files first.', { key: 'reveal' }); return; }
-    if (where === 'map') location.hash = new URLSearchParams({ item: dir }).toString();
-    else void revealItem('exercise', dir);
+    if (where === 'map') { showOnMap(dir); return; }
+    void revealItem('exercise', dir);
+    openExercisesHome();
+  }
+  function showOnMap(exercise: string) {
+    goMap({ item: exercise });
     openExercisesHome();
   }
   function openExercisesHome() {
@@ -3660,6 +3664,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             ready={sessionReady}
             {folder}
             visible={layout.showLeft && sideView === 'exercises'}
+            onShowOnMap={showOnMap}
             activePath={activeTab && !activeTab.path.includes(':') ? activeTab.path : null}
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}

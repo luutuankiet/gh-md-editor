@@ -4194,7 +4194,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     text-overflow: ellipsis;
   }
   .crumb-row { display: flex; flex: none; align-items: center; min-width: 0; }
-  .crumb-row:has(> *) { border-bottom: 1px solid #2d2d2d; }
+  .crumb-row:has(> :global(*)) { border-bottom: 1px solid #2d2d2d; }
   .crumb-row > :global(.crumbs) { flex: 1 1 0; min-width: 160px; border-bottom: 0; }
   .crumb-place { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 10px; }
   /* A phone-width window showing the Exercises home: the side panels would

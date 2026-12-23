@@ -50,7 +50,7 @@ export type GraphEdge = {
   id: string; from: string; to: string; kind: EdgeKind; by: By;
   main?: boolean;                    // `to` is the main parent of `from`
   n?: number;                        // derived: how many exercises it was counted from
-  reason?: string; confidence?: Confidence;  // suggested only
+  reason?: string; confidence?: Confidence;  // of a guess; `reason` also says why an item was left unplaced
 };
 
 // Fits both a home page row and a fleet row.
@@ -62,11 +62,14 @@ export type GraphExercise = {
   lesson?: { nodes?: string[]; skills?: string[]; buildsOn?: string[]; principles?: string[]; principle?: string; tags?: string[] } | null;
 };
 export type GraphPrinciple = { id: string; title: string; blurb?: string };
-export type ProposedSkill = { id: string; title: string; parent?: string; area?: string; blurb?: string; reason?: string };
+export type ProposedSkill = { id: string; title: string; role?: 'area' | 'skill'; parent?: string; blurb?: string; why?: string };
 export type GuessedLink = { from: string; to: string; kind: EdgeKind; main?: boolean; confidence?: Confidence; reason?: string };
 export type Guesses = {
   version: number; links: readonly GuessedLink[];
   proposedSkills?: readonly ProposedSkill[]; principles?: readonly GraphPrinciple[];
+  // Which of its written links is the main one. It only picks: it never adds a link.
+  writtenMain?: readonly { from: string; to: string }[];
+  unplaced?: readonly { id: string; why?: string }[];  // looked at, and no place fits
 };
 // What the owner corrected. It wins over guesses and over written links, and
 // deleting an entry brings the earlier state back.
@@ -88,7 +91,7 @@ export type InputReport = {
   used: number;                      // guessed links in the graph
   alreadyLinked: number;             // guesses that repeat a link which is there anyway
   removed: number;                   // guesses the owner rejected
-  ignored: { what: 'guess' | 'override'; why: 'unknown id' | 'does not fit' | 'makes a loop'; from: string; to: string }[];
+  ignored: { what: 'guess' | 'override'; why: 'unknown id' | 'does not fit' | 'makes a loop' | 'no such link'; from: string; to: string }[];
 };
 
 export type PathStep = { id: string; kind: GraphKind; title: string; by: By | null };  // `by`: the link up to this step
@@ -236,7 +239,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
   for (const n of skillItems) {
     addNode({ id: n.id, kind: n.kind === 'skill' ? 'skill' : n.kind === 'milestone' ? 'domain' : 'area', title: n.title, text: n.blurb, tags: n.tags });
   }
-  for (const p of proposed) addNode({ id: skillNodeId(p.id), kind: 'skill', title: p.title, text: p.blurb ?? p.reason, suggested: true });
+  for (const p of proposed) addNode({ id: skillNodeId(p.id), kind: p.role === 'area' ? 'area' : 'skill', title: p.title, text: p.blurb ?? p.why, suggested: true });
   for (const r of roadmaps) {
     for (const n of r.items) addNode({ id: n.id, kind: n.kind === 'milestone' ? 'milestone' : 'topic', title: n.title, text: n.blurb, tags: n.tags });
   }
@@ -337,10 +340,8 @@ export function buildLearningGraph(input: LearningGraphInput) {
     if (kind === 'shows') return item && b === 'principle';
     return kind === 'needs' && levelOf(a) >= 0 && levelOf(b) >= 0;
   };
-  const wanted: GuessedLink[] = proposed.flatMap((p) => {
-    const to = p.parent ?? p.area;
-    return to ? [{ from: skillNodeId(p.id), to, kind: 'in' as const, main: true, reason: p.reason }] : [];
-  });
+  const wanted: GuessedLink[] = proposed.flatMap((p) =>
+    (p.parent ? [{ from: skillNodeId(p.id), to: p.parent, kind: 'in' as const, main: true, reason: p.why }] : []));
   const guessKey = (g: GuessedLink) => JSON.stringify([g.from, g.to, g.kind, !g.main, -sureness(g.confidence), g.reason ?? '']);
   const links = [...wanted, ...(guesses?.links ?? [])].map((g) => ({ g, key: guessKey(g) })).sort((a, b) => plain(a.key, b.key));
   for (const { g } of links) {
@@ -353,6 +354,22 @@ export function buildLearningGraph(input: LearningGraphInput) {
     if (g.main) guessedMain.add(id);
     const added = addEdge(from, to, kind, 'suggested', { reason: g.reason, confidence: g.confidence });
     if (added) report.used += 1; else report.alreadyLinked += 1;
+  }
+  const ignoreGuess = (why: InputReport['ignored'][number]['why'], from: string, to: string) => { report.ignored.push({ what: 'guess', why, from, to }); };
+  const writtenMain = new Set<string>();
+  for (const w of [...(guesses?.writtenMain ?? [])].sort((a, b) => plain(a.from, b.from) || plain(a.to, b.to))) {
+    const from = resolve(w.from), to = resolve(w.to);
+    if (!from || !to) { ignoreGuess('unknown id', w.from, w.to); continue; }
+    const ids = [edgeId(from, 'in', to), edgeId(from, 'trains', to)];
+    const link = ids.find((id) => edges.has(id) && edges.get(id)!.by !== 'suggested');
+    if (link) writtenMain.add(link); else if (!ids.some((id) => removed.has(id))) ignoreGuess('no such link', w.from, w.to);
+  }
+  const leftOut = new Map<string, string | undefined>();   // item id: why no place fits
+  for (const u of [...(guesses?.unplaced ?? [])].sort((a, b) => plain(a.id, b.id) || plain(a.why ?? '', b.why ?? ''))) {
+    const id = resolve(u.id);
+    if (!id) ignoreGuess('unknown id', u.id, UNPLACED_ID);
+    else if (kindOf(id) !== 'topic' && kindOf(id) !== 'exercise') ignoreGuess('does not fit', u.id, UNPLACED_ID);
+    else if (!leftOut.has(id)) leftOut.set(id, u.why);
   }
   // The weakest guess: which of the folder's topics it is, nobody said.
   for (const e of exercises) {
@@ -394,28 +411,28 @@ export function buildLearningGraph(input: LearningGraphInput) {
   function parentsInOrder(id: string): GraphEdge[] {
     const up = (outOf.get(id) ?? []).filter((e) => e.kind === 'in' || e.kind === 'trains');
     const sorted = up.map((e, i) => ({ e, i })).filter(({ e }) => e.by !== 'suggested' || guessedMain.has(e.id)).sort((a, b) =>
-      BY_RANK[a.e.by] - BY_RANK[b.e.by] || (b.e.n ?? 0) - (a.e.n ?? 0)
+      Number(writtenMain.has(b.e.id)) - Number(writtenMain.has(a.e.id))
+      || BY_RANK[a.e.by] - BY_RANK[b.e.by] || (b.e.n ?? 0) - (a.e.n ?? 0)
       || Number(guessedMain.has(b.e.id)) - Number(guessedMain.has(a.e.id))
       || sureness(b.e.confidence) - sureness(a.e.confidence) || a.i - b.i).map(({ e }) => e);
     if (kindOf(id) === 'topic') return [...sorted.filter((e) => e.kind === 'trains' && e.by !== 'suggested'), ...sorted.filter((e) => e.kind === 'in'), ...sorted.filter((e) => e.by === 'suggested')];
     if (kindOf(id) !== 'exercise') return sorted;
-    // A topic is a closer place than a skill. A guessed topic may only narrow
-    // down a written skill, never move the exercise out of its branch.
-    const topics = sorted.filter((e) => e.kind === 'in');
-    const skills = sorted.filter((e) => e.kind === 'trains');
-    const written = new Set(skills.filter((e) => e.by !== 'suggested').map((e) => e.to));
-    const under = (topic: string) => { for (let up = mainOf.get(topic); up; up = mainOf.get(up)) if (written.has(up)) return true; return false; };
-    const near = topics.filter((e) => e.by !== 'suggested' || !written.size || under(e.to));
-    return [...near, ...skills];
+    // A topic is a closer place than a skill, even a guessed topic in another
+    // branch: whoever guessed it knew the written skill, which stays a link.
+    return [...sorted.filter((e) => e.kind === 'in'), ...sorted.filter((e) => e.kind === 'trains')];
   }
+  // An item named as unplaced stays out even when it has a written or counted
+  // skill. A written topic or a main guess does place it.
+  const staysOut = (id: string, best: GraphEdge | undefined) => leftOut.has(id) && !(best && (best.kind === 'in' || best.by === 'suggested'));
   const trunk = [...nodes.values()].filter((n) => levelOf(n.kind) >= 0);
   for (const level of LEVELS) {
     for (const { id, kind } of trunk) {
       if (kind !== level || chosen.has(id) || kind === 'domain') continue;
-      if (parentsInOrder(id).some((e) => setMain(id, e.to))) continue;
+      const parents = parentsInOrder(id);
+      if (!staysOut(id, parents[0]) && parents.some((e) => setMain(id, e.to))) continue;
       addNode({ id: UNPLACED_ID, kind: 'unplaced', title: 'Not placed yet' });
       mainOf.set(id, UNPLACED_ID);
-      addEdge(id, UNPLACED_ID, 'in', 'derived');
+      addEdge(id, UNPLACED_ID, 'in', 'derived', leftOut.get(id) ? { reason: leftOut.get(id) } : {});
     }
   }
 
@@ -480,6 +497,8 @@ export function buildLearningGraph(input: LearningGraphInput) {
     if (top.kind === 'roadmap' || top.kind === 'milestone') return { steps, stop: 'A roadmap is a route across the skills, so it has no single place.' };
     if (top.kind === 'principle') return { steps, stop: 'A principle runs across every domain, so nothing sits above it.' };
     const last = nodes.get(steps[steps.length - 2]?.id ?? id)!;
+    const why = mainEdge.get(last.id)?.reason;
+    if (why) return { steps, stop: why };
     const lost = last.unknown?.length ? ` It names ${last.unknown.join(', ')}, which no loaded map has.` : '';
     return { steps, stop: `This ${last.kind} has no ${last.kind === 'exercise' ? 'topic or skill' : last.kind === 'topic' ? 'skill' : 'parent'} yet.${lost}` };
   }

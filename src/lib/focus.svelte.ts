@@ -333,10 +333,10 @@ export function countOf(rows: FocusRow[]): { total: number; passed: number; self
   const [passed, selfMarked, unconfirmed] = [n('passed'), n('self-marked'), n('unconfirmed')];
   return { total, passed, selfMarked, unconfirmed, left: total - passed - selfMarked - unconfirmed };
 }
-/** Where "Back to" goes: the exercise of this session the reader opened last while it is left, else the first one left. */
+/** Where "Back to" goes: the exercise of this session the reader opened last; once that is finished, the next one after it, as "Next" in the panel; else the first one left. */
 export function wayBack(session: string, rows: FocusRow[]): string | null {
   const worked = rows.find((r) => r.id === place.work[session]);
-  return worked && (worked.state === 'progress' || worked.state === 'new') ? worked.id : nextOf(rows);
+  return worked && (worked.state === 'progress' || worked.state === 'new') ? worked.id : nextOf(rows, worked?.id);
 }
 /** The reader has this exercise folder in front: it is what they work on, if the active session has it. */
 export function openedInSession(dir: string) {

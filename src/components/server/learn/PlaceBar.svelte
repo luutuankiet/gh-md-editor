@@ -64,8 +64,9 @@
   </div>
   {#if id || (place.at && !nowhere)}<span class="dim tag">Looking at</span>{/if}
   {#if graph && (id || !place.at || nowhere)}
-    <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)} />
-    {#if id}<button type="button" class="copy" aria-label="Copy link" title="Copy link" onclick={() => void copyItemLink(view === 'list' ? 'tree' : 'map', id, node?.title ?? id)}><i class="codicon codicon-link" aria-hidden="true"></i></button>{/if}
+    <MapPath {graph} {id} {narrow} suffix={away ? `on ${away.host}` : ''} onselect={onselect ?? (view === 'list' ? goTree : toMap)}>
+      {#if id}<button type="button" class="copy" aria-label="Copy link" title="Copy link" onclick={() => void copyItemLink(view === 'list' ? 'tree' : 'map', id, node?.title ?? id)}><i class="codicon codicon-link" aria-hidden="true"></i></button>{/if}
+    </MapPath>
   {:else if gone}
     <span class="dim">This item is no longer here. It may have been renamed or removed.</span>
   {:else if place.at}

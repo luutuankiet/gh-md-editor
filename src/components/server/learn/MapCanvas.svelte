@@ -603,14 +603,24 @@
     // keep clear of them, and names that touch a session mark move out, lose their count or go.
     const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
     for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) placeBadge(c, d, pointed, named);
-    const flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
-    const flags = flagged.map((m) => asTag(m.box)), folds = flagged.length ? badges.map((b) => asTag(b.box)) : [];
-    if (flagged.length) for (const p of plates) {
+    let flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
+    const moveOut = () => { for (const p of plates) {
       const solid = flagged.filter((m) => m.d.a > 0.9);
       if (!p.others || !solid.some((m) => hits(m.box, p.box))) continue;
       const free = p.others.find((b) => ![...solid, ...badges].some((m) => hits(m.box, b)) && !plates.some((o) => o !== p && hits(o.box, b)) && !names.some((n) => tagsHit(n.tag, asTag(b))));
       if (free) { p.box = free; p.pull = false; }
+    } };
+    if (session && flagged.length) {
+      moveOut();
+      // A count a name still covers shrinks to its pennant, which is drawn over the name. Fold marks and route numbers win over both.
+      const marks = session, covers = (b: Box, numbered = false) => plates.some((p) => (!numbered || p.number) && hits(p.box, b));
+      flagged = flagged.flatMap((m) => {
+        const kept = m.text && covers(m.box) ? sessionMark(c, marks, m.d, true) : m;
+        return kept && (kept === m || !badges.some((b) => hits(b.box, kept.box))) && !covers(kept.box, true) ? kept : [];
+      });
+      moveOut();
     }
+    const flags = flagged.map((m) => asTag(m.box)), folds = flagged.length ? badges.map((b) => asTag(b.box)) : [];
     for (const n of names) {
       const { d, name, font, strong, nameW, along } = n;
       let { tag, count } = n;
@@ -649,7 +659,7 @@
     }
 
     for (const b of badges) drawBadge(c, b);
-    for (const m of flagged) drawSession(c, m);
+    for (const m of flagged) if (m.text) drawSession(c, m);
 
     for (const p of plates.reverse()) {
       const { box: b, d } = p, x = sx(d.x), y = sy(d.y);
@@ -678,6 +688,7 @@
       c.fillText(p.text, at, b.y + b.h / 2 + 0.5);
       tags.push({ id: d.t.id, cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
     }
+    for (const m of flagged) if (!m.text) drawSession(c, m);
   }
 
   // The reader's own place, when it is outside the view: where on the edge to point at it.

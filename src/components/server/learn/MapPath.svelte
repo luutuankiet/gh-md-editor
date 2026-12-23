@@ -2,10 +2,11 @@
   // "Where am I" on the Map, on one line from domain to exercise. The item
   // itself is marked; every other step selects that item and opens nothing. A
   // step reached through a guess is dashed and says "guess".
+  import type { Snippet } from 'svelte';
   import { GUESS_TIP } from './MapCard.svelte';
   import type { GraphKind, LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, id, onselect, narrow = false, suffix = '' }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void; narrow?: boolean; suffix?: string } = $props();
+  let { graph, id, onselect, narrow = false, suffix = '', children }: { graph: LearningGraph; id: string | null; onselect: (id: string) => void; narrow?: boolean; suffix?: string; children?: Snippet } = $props();
 
   const KIND: Record<GraphKind, string> = { domain: 'Domain', area: 'Area', skill: 'Skill', topic: 'Topic', exercise: 'Exercise', unplaced: 'Not placed yet', roadmap: 'Roadmap', milestone: 'Milestone', principle: 'Principle' };
   const place = $derived(id ? graph.pathUp(id) : null);
@@ -38,6 +39,7 @@
     </ol>
     {#if place?.stop}<span class="dim stop" title={place.stop}>{place.stop}</span>{/if}
   {/if}
+  {@render children?.()}
 </nav>
 {#if unfolded && folded.length}
   <ol class="above" aria-label="Levels above">

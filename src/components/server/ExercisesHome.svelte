@@ -35,7 +35,7 @@
   import FocusReport from './learn/FocusReport.svelte';
   import SearchResults from './learn/SearchResults.svelte';
   import SearchStart from './learn/SearchStart.svelte';
-  import { search, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
+  import { search, inMap, typeInMap, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak } from '../../lib/activity.svelte';
   import { rm, loadToday, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
@@ -73,11 +73,18 @@
   function typed() {
     enterWaits = false;
     editing = true;
+    if (home.page === 'map') return typeInMap(box!.value);
     places.search = 0;
     typeWords(box!.value);
     if (root) root.scrollTop = 0;
   }
   function searchKeys(e: KeyboardEvent) {
+    if (home.page === 'map' && inMap.on && e.target === box && !e.isComposing && (e.key === 'Enter' || e.key === 'Escape')) {
+      if (e.key === 'Escape') typeInMap('');
+      else inMap.steps += e.shiftKey ? -1 : 1;
+      e.preventDefault();
+      return;
+    }
     if ((home.page !== 'search' && !offer) || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const inBox = e.target === box;
     const hits = [...(root?.querySelectorAll<HTMLElement>(offer ? '.find .pick' : '.results :is(.hit, .next)') ?? [])];
@@ -265,7 +272,7 @@
   const nextExercise = $derived(next ? exercisesOfNode(next.id).find((i) => i.state !== 'done' || next.why.startsWith('review')) : undefined);
   const recent = $derived(home.items.filter((i) => i.lastActivity && groupOf(i) !== 'missing' && i !== nextExercise)
     .sort((a, b) => b.lastActivity!.localeCompare(a.lastActivity!)).slice(0, 3));
-  const offer = $derived(starting && (home.page !== 'search' || !search.words) && !!(next || recent.length));
+  const offer = $derived(starting && !inMap.on && (home.page !== 'search' || !search.words) && !!(next || recent.length));
   const unstarted = $derived(home.items.find((i) => i.inWorkspace && groupOf(i) === 'new'));
   async function openStep(s: TodaySuggestion) {
     places.map = 0;
@@ -484,7 +491,7 @@
   </nav>
   <ExerciseRowMenu name="exercises on this host" items={HOST_ENTRIES.map(([part, label]) => ({ label, run: () => { hostAsk.part = part; goPage('sync'); } }))} />
   <div class="find" role="search" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) starting = false; }}>
-    <input type="search" bind:this={box} value={home.page === 'search' ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
+    <input type="search" bind:this={box} value={home.page === 'search' || (home.page === 'map' && inMap.on) ? search.words : ''} oninput={typed} onclick={() => { editing = true; offerStart(); }}
       onblur={() => { if (document.activeElement !== box) editing = false; }} aria-label="Search exercises, topics and skills" placeholder="Search all exercises, roadmaps and skills ( / )" autocomplete="off" spellcheck="false" />
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>

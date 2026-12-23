@@ -94,7 +94,7 @@
   .percent { min-width: 2.1em; text-align: right; }
   /* One width while running, paused and done: the mark keeps its place, "Done" fills time and percent. */
   .state { display: grid; place-items: center; flex: none; width: 16px; height: 16px; }
-  .end { min-width: calc(4.85em + 6px); text-align: right; }
+  .end { min-width: calc(4.85em + 6px); text-align: left; }
   .tick { color: var(--ok, #89d185); }
   .ring { flex: none; box-sizing: border-box; width: 6px; height: 6px; border: 1.5px solid var(--warn, #cca700); border-radius: 50%; }
   .track { position: absolute; inset: auto 0 0; height: 2px; background: #ffffff1f; pointer-events: none; }

@@ -282,6 +282,7 @@ export function createExercises(deps) {
     // A folder inside a tree (a topic, an exercise) comes back with `only`:
     // its own topic, or its one exercise.
     const { roots, partial, only } = await scanner.find(base, params.get('fresh') === '1');
+    const recs = await records.all();
     const topics = [];
     for (const exRoot of roots) {
       for (const name of await subfolders(exRoot)) {
@@ -298,6 +299,7 @@ export function createExercises(deps) {
             path: toClientPath(exAbs),
             exFile: ex.entry ? toClientPath(path.join(exAbs, ex.entry)) : null,
             state: exerciseState(ex.attempts),
+            opened: recs.has(await fs.realpath(exAbs).catch(() => exAbs)),
             lastVerdict: ex.last?.verdict ?? null,
             lastMessage: ex.last?.message ?? null,
             lastSessionId: ex.lastSessionId,

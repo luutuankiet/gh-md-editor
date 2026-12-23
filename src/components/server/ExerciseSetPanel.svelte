@@ -1,7 +1,7 @@
 <script module lang="ts">
   export type PanelExercise = {
     name: string; path: string; exFile: string | null;
-    state: 'new' | 'attempted' | 'done';
+    state: 'new' | 'attempted' | 'done'; opened: boolean;
     lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;
   };
   export type PanelSet = { name: string; path: string; root: string; done: number; total: number; exercises: PanelExercise[] };
@@ -70,7 +70,7 @@
     asking = null;
     onStart(s, titleOfSet(s), (how === 'first' ? left.slice(0, FIRST) : rows).map((e) => `ex:${s.name}/${e.name}`));
   }
-  const word = (e: PanelExercise) => (e.state === 'attempted' ? 'In progress' : e.state === 'new' ? 'Not started'
+  const word = (e: PanelExercise) => (e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'In progress' : e.state === 'new' ? 'Not started'
     : ({ true: 'Self-marked', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
 </script>
 

@@ -1772,9 +1772,16 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (at) void openFile(path, { pinned: true, line: at });
   }
   async function isDirectory(path: string): Promise<boolean> {
+    const list = async (at: string) => {
+      const r = await fetch(`/api/tree?path=${encodeURIComponent(at)}&ws=${encodeURIComponent(folder)}`);
+      return r.ok ? await r.json() : null;
+    };
     try {
-      const r = await fetch(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
-      return r.ok;
+      // Ask the parent folder first: listing a file is a failed request in the console.
+      const clean = path.replace(/\/+$/, '');
+      const cut = clean.lastIndexOf('/');
+      const entry = (await list(cut > 0 ? clean.slice(0, cut) : cut === 0 ? '/' : '.'))?.entries?.find((e: { name: string; type: string }) => e.name === clean.slice(cut + 1));
+      return entry ? entry.type === 'dir' : !!(await list(path));
     } catch { return false; }
   }
   // Shows the explorer and hands the path to the tree, which expands its

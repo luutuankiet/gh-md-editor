@@ -96,9 +96,11 @@ function applyChange(s: MapState, c: MapChange): MapState {
 }
 const samePin = (a: Pin | undefined, b: Pin | undefined) => a?.parent === b?.parent && a?.dx === b?.dx && a?.dy === b?.dy;
 
-// Only what the graph reads, so an opened file or a new chat does not rebuild it.
+// Only what the graph reads, so a new chat or a second look at a file does not rebuild it.
 function graphRow(e: GraphExercise): GraphExercise {
-  const { topic, name, state, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson } = e;
+  const { topic, name, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson } = e;
+  // Opened counts as in progress, as in every list (groupOf) and focus session.
+  const state = (e.state ?? 'new') === 'new' && (e as { opened?: boolean }).opened ? 'attempted' : e.state;
   return $state.snapshot({ topic, name, state, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson }) as GraphExercise;
 }
 const asOverrides = (o: MapOverrides) => o as LearningGraphInput['overrides'];

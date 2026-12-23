@@ -3702,7 +3702,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
             openPaths={groups.flatMap((g) => g.tabs.map((t) => t.path))}
             onOpen={openFile}
             onHome={openExercisesHome}
-            onShow={() => { layout.showLeft = window.innerWidth >= 700; sideView = 'exercises'; }}
+            onShow={() => { if (window.innerWidth < 700) layout.showLeft = false; sideView = 'exercises'; }}
             treeProps={{ onReveal: () => { layout.showLeft = true; sideView = 'exercises'; }, rootInfo, onOpenWorkspace: openWorkspaceIn, onNewTerminal: newTerminalAt, onCompare: compareFiles, onFindInFolder: findInFolder }}
           />
         </div>
@@ -4175,7 +4175,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     text-overflow: ellipsis;
   }
   .crumb-row { display: flex; flex: none; align-items: center; min-width: 0; }
-  .crumb-row > :global(.crumbs) { flex: 1 1 0; min-width: 160px; }
+  .crumb-row:has(> *) { border-bottom: 1px solid #2d2d2d; }
+  .crumb-row > :global(.crumbs) { flex: 1 1 0; min-width: 160px; border-bottom: 0; }
   .crumb-place { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 10px; }
   /* A phone-width window showing the Exercises home: the side panels would
      squeeze it to ~150 px, so the learning page takes the whole width. */

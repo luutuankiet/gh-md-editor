@@ -46,9 +46,9 @@
   {#if colorBy !== null}
     <span class="seg" role="group" aria-label="Color by">
       <span class="lbl">Color by</span>
-      <button type="button" aria-pressed={colorBy === 'progress'} onclick={() => (colorBy = 'progress')}>progress</button>
-      <button type="button" aria-pressed={colorBy === 'focus'} onclick={() => (colorBy = 'focus')}>focus</button>
-      <InfoTip label="Color by" text="Progress colors each topic by how far you got. Focus colors it by how much you practised it lately (tries plus passes counted twice)." />
+      <button type="button" aria-pressed={colorBy === 'progress'} onclick={() => (colorBy = 'progress')}>Progress</button>
+      <button type="button" aria-pressed={colorBy === 'focus'} onclick={() => (colorBy = 'focus')}>Recent practice</button>
+      <InfoTip label="Color by" text="Progress colours items by how far you got. Recent practice colours them by how much you worked on them lately." />
     </span>
   {/if}
   <span class="count" aria-live="polite">{matchCount} {matchCount === 1 ? 'match' : 'matches'}</span>

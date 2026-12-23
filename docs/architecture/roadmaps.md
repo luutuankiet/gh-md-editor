@@ -259,7 +259,7 @@ the rest of the page uses.
 ## Known gaps
 
 - `skills` in the lesson card is not checked against the tree, since the map
-  shows skills it does not know as unmapped.
+  shows skills it does not know under "Unknown skill".
 - In cloud mode the streak sees at most 400 days of check-ins (one page).
 - The cloud accepts a check-in with `energy` null; the local route requires 1 to 5.
 

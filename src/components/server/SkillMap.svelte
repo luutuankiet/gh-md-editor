@@ -189,7 +189,7 @@
   {/if}
   <div class="legend muted">
     {#each ['empty', 'planned', 'started', 'done'] as const as s (s)}<span class="chip {s}">{WORD[s]}</span>{/each}
-    <InfoTip label="What the colours mean" text="Grey: no exercise names this skill yet. Not started (dashed blue): an exercise exists but you have not tried it. In progress (orange): you began it. Done (green): an exercise for it passed the grader." />
+    <InfoTip label="the colours" text="Grey: no exercise names this skill yet. Not started (dashed blue): an exercise exists but you have not tried it. In progress (orange): you began it. Done (green): an exercise for it passed the grader." />
   </div>
 
   <div class="split" class:open={!!pickedNode}>
@@ -205,7 +205,7 @@
           <h3 id="sm-{d.node.id}">
             <button type="button" class="link" onclick={() => pick(d.node.id)}>{d.node.title}</button>
             <span class="muted">{d.done}/{d.total}</span>
-            {#if d.node.about}<InfoTip label="About {d.node.title}" text={d.node.about} />{/if}
+            {#if d.node.about}<InfoTip label={d.node.title} text={d.node.about} />{/if}
           </h3>
           {#each d.areas as a (a.node.id)}
             {@const visible = a.skills.filter((s) => shown(s.node.id))}
@@ -250,7 +250,7 @@
 
   {#if fill.unmapped.length}
     <section class="unmapped" aria-labelledby="sm-unmapped">
-      <h3 id="sm-unmapped">Unmapped <InfoTip label="What unmapped means" text="Exercises that name a skill id this map does not have, often a typo or a skill added on another machine. Fix the id in the exercise's .grade/lesson.json to place it on the map." /></h3>
+      <h3 id="sm-unmapped">Unknown skill <InfoTip label="Unknown skill" text="Exercises that name a skill id this map does not have, often a typo or a skill added on another machine. Fix the id in the exercise's .grade/lesson.json to place it on the map." /></h3>
       <div class="chips">
         {#each fill.unmapped as u (u.node.id)}
           <button type="button" class="chip {u.state}" aria-pressed={picked === u.node.id} onclick={() => pick(u.node.id)}><code>{u.node.id}</code> ({u.exercises.length})</button>

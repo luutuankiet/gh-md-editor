@@ -1,9 +1,10 @@
 <script lang="ts">
   // An (i) button that explains one control or section. Click (not hover, so
   // touch works) opens a small popover; Escape or a click outside closes it.
-  // Props: label (names the control: aria-label is "About <label>"), text (the
+  // Props: label (the bare name, such as "Tags": aria-label adds "About"), text (the
   // explanation, plain text). The popover is position: fixed and clamped to the
   // viewport, so it fits a 420 px pane.
+  import { placeTip } from '../../../lib/tip';
   let { label, text }: { label: string; text: string } = $props();
 
   let open = $state(false);
@@ -13,13 +14,7 @@
   const id = `infotip-${Math.random().toString(36).slice(2, 9)}`;
 
   function place() {
-    if (!btn) return;
-    const r = btn.getBoundingClientRect();
-    const w = Math.min(260, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
-    const h = pop?.offsetHeight ?? 80;
-    const below = r.bottom + 6;
-    pos = { left, top: below + h > window.innerHeight - 8 ? Math.max(8, r.top - h - 6) : below };
+    if (btn) pos = placeTip(btn, pop);
   }
   function toggle(e: MouseEvent) {
     e.stopPropagation();

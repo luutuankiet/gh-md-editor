@@ -419,7 +419,8 @@ box on purpose. With words typed, "Search everything for ..." passes them to the
 After each snapshot the server uploads a full text copy (a *blueprint*) of every
 exercise whose copy changed. `collectBlueprint` in `server/exercise-blueprint.mjs`
 walks the folder, `.grade/` included, and leaves out `.grade/attempts.jsonl`,
-symlinks, hidden and build folders, binary files and files over 64 KB, within 256 KB,
+symlinks, hidden and build folders, hidden files, files named like secrets (`.env`, keys,
+`credentials.json`; by name only), binary files and files over 64 KB, within 256 KB,
 200 files and 6 levels; each left-out path is listed in `skipped` with a reason.
 The hash is sha1 over the files sorted by path, each fed as `path + "\0" + text +
 "\0"`; the service computes the same and refuses a body whose hash does not match,

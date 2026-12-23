@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { GraphNode, LearningGraph, VisibleEdge, VisibleNode } from '../../../lib/learning-graph';
+  import type { FoldedGraph, GraphNode, LearningGraph, VisibleEdge, VisibleNode } from '../../../lib/learning-graph';
   import type { MapFilter, MapLight, MapSettings, Pin } from '../../../lib/map-types';
   import { applyPins, buildMapTree, DEFAULT_SETTINGS, MapSimulation, pinAt, type MapNode, type MapTree } from '../../../lib/map-layout';
 
@@ -94,7 +94,12 @@
   const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
 
   const guessedMain = $derived(new Set(graph.edges.filter((e) => e.main && e.by === 'suggested').map((e) => e.from)));
-  const shown = $derived.by(() => {
+  const shown = $derived(filtered(folded, light));
+  // Everything the filters would let through with every branch open. Reads no light, so the lit items can be chosen from it.
+  const reachable = $derived(filtered(graph.foldTo('exercise', [], { principles: set.showPrinciples }), { kind: 'none' }));
+  export const canShow = (id: string) => reachable.has(graph.resolve(id) ?? id);
+  function filtered(folded: FoldedGraph, light: MapLight) {
+    const standsFor = (id: string | null | undefined) => (id ? folded.shownAs.get(graph.resolve(id) ?? id) ?? null : null);
     const byId = new Map(folded.nodes.map((v) => [v.node.id, v]));
     const keep = new Set<string>();
     const withAbove = (id: string | null | undefined) => {
@@ -124,7 +129,7 @@
       out.set(id, v);
     }
     return out;
-  });
+  }
   const extra = $derived(folded.edges.filter((e) => !e.main && shown.has(e.from) && shown.has(e.to)));
 
   // Which nodes and lines are lit, and the number a route puts on its steps.
@@ -908,9 +913,9 @@
     const d = drawn.get(standsFor(id) ?? '');
     return d ? { x: d.x * cam.k + cam.x, y: d.y * cam.k + cam.y, r: sizeOf(d) } : null;
   }
-  /** The view now, and back to one kept earlier. */
-  export function view(): View { return { ...(glide?.to ?? cam) }; }
-  export function returnTo(to: View) { before = framing = null; glideTo(to); }
+  /** The view now, and back to one kept earlier. In window coordinates: the canvas may have moved in between. */
+  export function view(): View { const v = glide?.to ?? cam; return { k: v.k, x: v.x + left, y: v.y + top }; }
+  export function returnTo(to: View) { before = framing = null; glideTo({ k: to.k, x: to.x - left, y: to.y - top }); }
   /** Out to the whole field; asked again, back to exactly where the reader was. */
   export function zoomOutAndBack() {
     const back = before, now = glide?.to ?? cam;
@@ -923,7 +928,11 @@
     held = null;
     const again = framing;
     // Keep every node where it is on the screen, even when the left edge is what moved.
-    if (!first) { cam = { ...cam, x: cam.x + left - r.left, y: cam.y + top - r.top }; glide = null; }
+    if (!first) {
+      const moved = (v: View) => ({ ...v, x: v.x + left - r.left, y: v.y + top - r.top });
+      cam = moved(cam);
+      if (glide) glide = again ? null : { ...glide, from: moved(glide.from), to: moved(glide.to) };
+    }
     ({ width, height, left, top } = r);
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);

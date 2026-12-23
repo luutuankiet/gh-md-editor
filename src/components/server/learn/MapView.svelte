@@ -71,7 +71,11 @@
   const asking = $derived(inMap.on && search.words.trim() !== '');
   const answered = $derived(asking && search.answered === search.words.trim());
   // Matches by word first, then by meaning; an item both found counts once.
-  const found = $derived(asking ? [...new Set([...(search.found?.results ?? []), ...(search.meaning?.results ?? [])].map(nodeOfRow).filter((id): id is string => !!id))] : []);
+  const rows = $derived(asking ? [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])] : []);
+  const places = $derived(new Map(rows.map((r) => [r.id, nodeOfRow(r)])));
+  // Only what the Map can draw now: a roadmap is a route, not a place, and a filter may hide an item.
+  const found = $derived([...new Set(places.values())].filter((id): id is string => !!id && (canvas?.canShow(id) ?? true)));
+  const elsewhere = $derived([...places.values()].filter((id) => !id || !found.includes(id)).length);
   let current = $state<string | null>(null);
   const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
   // What the reader saw before the search, given back when it ends.
@@ -275,6 +279,7 @@
         <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => (inMap.steps -= 1)}>Previous</button>
         <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => (inMap.steps += 1)}>Next</button>
       {:else}Nothing on the Map matches "{search.words.trim()}".{/if}
+      {#if answered && elsewhere}<span>{elsewhere} {elsewhere === 1 ? "match is" : "matches are"} not shown on the Map.</span>{/if}
       <button type="button" onclick={listFromMap}>Show as a list</button>
       <button type="button" title="Back to the view from before the search (Esc)" onclick={() => typeInMap('')}>Clear search</button>
     </p>

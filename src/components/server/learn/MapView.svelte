@@ -314,7 +314,8 @@
     });
   });
   onMount(() => {
-    const on = () => { if (started) void readHash(); };
+    // An address of the list is not the Map's to read, or it would write its own over it.
+    const on = () => { if (started && itemOfHash(location.hash)?.view !== 'tree') void readHash(); };
     window.addEventListener('hashchange', on);
     window.addEventListener('popstate', on);
     return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', on); };

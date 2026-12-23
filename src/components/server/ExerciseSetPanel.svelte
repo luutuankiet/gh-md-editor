@@ -13,6 +13,7 @@
   import { tick } from 'svelte';
   import { countOf, focus, rowsOf, saveForLater, sessionFor, unfinished } from '../../lib/focus.svelte';
   import { info } from '../../lib/toasts.svelte';
+  import { tip } from '../../lib/tip';
   import { home, titleOf } from '../../lib/exercises-home.svelte';
 
   let { sets, current, visible, offline, onOpen, onCheck, onMenu, onStart, onResume, onSwitch }: {
@@ -78,7 +79,7 @@
     info(`Saved for later: ${name}. It is on the Focus sessions page.`);
   }
   const word = (e: PanelExercise) => (e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'In progress' : e.state === 'new' ? 'Not started'
-    : ({ true: 'Marked done', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Cleared');
+    : ({ true: 'Marked done', false: 'Passed' } as Record<string, string>)[String(home.items.find((i) => i.path === e.path)?.byHand)] ?? 'Done');
 </script>
 
 {#snippet list(rows: PanelExercise[])}
@@ -88,7 +89,7 @@
         onclick={() => onOpen(ex)} oncontextmenu={(e) => { e.preventDefault(); onMenu(e, ex); }}>
         <span>{titleOf(ex.name)}</span><small>{word(ex)}</small>
       </button>
-      {#if ex.path === current}<button type="button" class="fb" disabled={offline} title="Check solution" onclick={() => onCheck(ex)}>Check</button>{/if}
+      {#if ex.path === current}<button type="button" class="fb" disabled={offline} aria-label="Check solution" use:tip={'The grader agent reads your saved work in this exercise and answers with a pass or a hint.'} onclick={() => onCheck(ex)}>Check</button>{/if}
     </li>
   {/each}
 {/snippet}
@@ -98,18 +99,18 @@
   {@const going = sessionFor({ kind: 'set', id: s.name })}
   <div class="fsec">
     <h3 title={s.path}>{label}{titleOfSet(s)}</h3>
-    <small>{s.done} of {s.total} cleared</small>
+    <small>{s.done} of {s.total} done</small>
     {#if focus.loaded && focus.available}
       {#if asking === s.path}
         <div>{left} left in {titleOfSet(s)}</div>
         <label>Session name <input class="ftext" maxlength="300" bind:value={title} use:pickAll onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); asking = null; } }} /></label>
-        <div class="fline">{#if left > LARGE}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'first')}>Queue the next {FIRST}</button><button type="button" class="fb" disabled={offline} onclick={() => start(s, 'all')}>Queue all {left}</button>{:else}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'all')}>Start</button>{/if}<button type="button" class="fb" disabled={offline} onclick={() => start(s, 'later')}>Save for later</button><button type="button" class="fb" onclick={() => (asking = null)}>Cancel</button></div>
+        <div class="fline">{#if left > LARGE}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'first')}>Start with the next {FIRST}</button><button type="button" class="fb" disabled={offline} onclick={() => start(s, 'all')}>Start with all {left}</button>{:else}<button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'all')}>Start</button>{/if}<button type="button" class="fb" disabled={offline} onclick={() => start(s, 'later')}>Save for later</button><button type="button" class="fb" onclick={() => (asking = null)}>Cancel</button></div>
       {:else if going}
         <div><button type="button" class="fb go" disabled={offline} onclick={() => onResume(going.id)}>Resume focus session ({countOf(rowsOf(going)).left} left)</button></div>
       {:else if left}
-        <div><button type="button" class="fb go" disabled={offline} onclick={() => start(s, 'ask')}>Start focus session ({left})</button></div>
+        <div><button type="button" class="fb go" disabled={offline} use:tip={'Work through these one by one. You can leave and come back.'} onclick={() => start(s, 'ask')}>Start focus session: {left} {left === 1 ? 'exercise' : 'exercises'}</button></div>
       {:else if s.total}
-        <div>Nothing left to queue in this set.</div>
+        <div>Every exercise in this set is done.</div>
       {/if}
     {/if}
   </div>

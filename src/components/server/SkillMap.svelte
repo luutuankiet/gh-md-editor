@@ -138,7 +138,7 @@
     if (e.key === '/' && !typing) { e.preventDefault(); root?.querySelector<HTMLInputElement>('input[type=search], input')?.focus(); return; }
     if (embedded && (e.key === 'Escape' || !(e.target instanceof HTMLElement && e.target.closest('[data-skill]') && root?.contains(e.target)))) return;
     if (e.key === 'Escape' && picked) { pick(null); return; }
-    if (typing || mode !== 'cards' || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
+    if (typing || (mode !== 'cards' && !embedded) || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
     const visible = ordered.filter((s) => shown(s.node.id));
     if (!visible.length) return;
     const from = embedded ? (e.target as HTMLElement).closest<HTMLElement>('[data-skill]')?.dataset.skill : picked;

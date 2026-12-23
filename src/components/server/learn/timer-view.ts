@@ -12,7 +12,8 @@ export type TimerPlace =
   | { at: 'host'; href: string; host: string }  // on another host, which may be switched off
   | { at: 'no-address'; host: string }          // on another host that has no address to link to
   | { at: 'coming' }                            // known, but not synced to this host yet
-  | { at: 'gone' };                             // on no host any more
+  | { at: 'gone' }                              // on no host any more
+  | { at: 'looking' };                          // the lists have not loaded yet: say nothing
 
 /** `null` where a timer has no item. `name` is the last known one. */
 export type TimerItem = {

@@ -2,7 +2,8 @@
 // decides; this file keeps its last answer, a clock corrected to it, and what only this page
 // knows (what is put away, which pop-up is open). When to show itself: timer-ping.ts.
 import { STEP_MS, LONGEST_MS, type TimerPlace, type TimerView } from '../components/server/learn/timer-view';
-import { fleet, loadFleet, remoteUrl } from './exercises-home.svelte';
+import { fleet, home, loadFleet, loadHome, remoteUrl } from './exercises-home.svelte';
+import { exerciseNodeId } from './learning-graph';
 import { exerciseHref } from './exercise-link';
 import { toClipboard } from './clipboard';
 import { error, info } from './toasts.svelte';
@@ -20,7 +21,7 @@ type ServerState = {
 };
 type Message = ServerState & { documents: string[]; news: TimerNews | null; by: string | null };
 
-const NUDGED = 'gmd.timer.nudged', CLOSED = 'gmd.timer.closed', LENGTH = 'gmd.timer.length', POPUP = 'gmd.timer.popup', NOTIFY = 'gmd.timer.notify';
+const NUDGED = 'gmd.timer.nudged', CLOSED = 'gmd.timer.closed', LENGTH = 'gmd.timer.length', POPUP = 'gmd.timer.popup', NOTIFY = 'gmd.timer.notify', OFFERED = 'gmd.timer.offered';
 const read = (s: () => Storage, k: string) => { try { return s().getItem(k); } catch { return null; } };
 const write = (s: () => Storage, k: string, v: string) => { try { s().setItem(k, v); } catch { /* storage is off */ } };
 const tab = () => sessionStorage, kept = () => localStorage;
@@ -34,14 +35,21 @@ class Pomodoro {
   popUp = $state(false);                       // the brief box is open
   wide = $state(false);                        // the compact form is wide
   nudge = $state<string | null>(null);         // the finish to play now: mount FinishNudge
+  /** `Done: <name>` until this tab is seen: whoever sets document.title puts this first. */
+  title = $state<string | null>(null);
   hoursChanged = $state(0);                    // goes up when recorded time may have changed
   planned = $state(25 * 60_000);
   switches = $state({ popUp: true, notify: false, notifyOff: null as string | null });
-  /** The exercise open in this page, or null. */
+  #answered = $state(true);                    // the notification offer had its answer
+  /** Offer system notifications: once, while a timer runs, and only where they can work. */
+  offer = $derived.by(() => !this.#answered && !this.switches.notify && !this.switches.notifyOff && this.current?.state === 'running');
+  /** The exercise open in this page, or null. The id is the Map's: `ex:<folder>/<name>`. */
   open = $state<{ id: string; name: string } | null>(null);
   /** Set by the placer: what else is on screen, and the colour of an exercise's domain. */
   page: () => { panelShows: boolean; overlayOpen: boolean } = () => ({ panelShows: false, overlayOpen: false });
   colorOf: (exerciseId: string) => string | null = () => null;
+  /** The folder this page shows, for the first look at the exercises of this host. */
+  folder: () => string = () => '';
 
   #state = $state.raw<ServerState | null>(null);
   #connected = $state(true);
@@ -57,7 +65,6 @@ class Pomodoro {
   #doneEnd: ReturnType<typeof setTimeout> | undefined;
   #starting = false;
   #askedFleetFor: string | null = null;
-  #title: string | null = null;
   #stop: (() => void) | null = null;
 
   /** The timer to show: an ended one only while its Done stays. */
@@ -90,10 +97,14 @@ class Pomodoro {
   });
 
   #placeOf(id: string, startedOn: string | null): TimerPlace {
-    const here = fleet.local.find((e) => e.id === id && !e.localDeleted);
+    // The sync rows carry an id of their own, one per host; the timer uses the Map's. The home list
+    // is the one that also exists while sync is off.
+    const same = (e: { topic: string; name: string }) => exerciseNodeId(e.topic, e.name) === id;
+    const here = home.items.find((e) => !e.missing && same(e)) ?? fleet.local.find((e) => !e.localDeleted && same(e));
     const href = here && exerciseHref(here.path);
     if (href) return { at: 'here', href };
-    const copies = fleet.exercises.filter((e) => e.id === id);
+    if (!home.loaded || !fleet.loaded) return { at: 'looking' };
+    const copies = fleet.exercises.filter(same);
     const live = copies.filter((e) => !e.localDeleted);
     const best = live.find((e) => e.host === startedOn) ?? live[0];
     if (best) {
@@ -114,6 +125,8 @@ class Pomodoro {
     const canNotify = typeof Notification !== 'undefined' && isSecureContext;
     this.switches.notifyOff = canNotify ? (Notification.permission === 'denied' ? 'Blocked in this browser' : null) : 'Needs an https address';
     this.switches.notify = canNotify && Notification.permission === 'granted' && read(kept, NOTIFY) === 'on';
+
+    this.#answered = read(kept, OFFERED) !== null;
 
     const off = new AbortController();
     const on = { signal: off.signal, capture: true };
@@ -150,7 +163,7 @@ class Pomodoro {
 
   async #cameBack() {
     this.touch();
-    this.#restoreTitle();
+    this.title = null;
     await this.refresh();
     void fetch('/api/pomodoro/check', { method: 'POST' }).catch(() => {});
     const news = this.#waiting;
@@ -174,13 +187,17 @@ class Pomodoro {
     clearTimeout(this.#doneEnd);
     if (t && t.state !== 'ended') {
       this.#sawRun.add(t.key);
-      if (this.#waiting?.key !== t.key) { this.#waiting = null; this.#restoreTitle(); }
+      if (this.#waiting?.key !== t.key) { this.#waiting = null; this.title = null; }
     } else if (t?.end) {
       this.#doneEnd = setTimeout(this.touch, Math.max(0, t.end + NUDGE_LATE_MS + 50 - this.now));
       // Seen running, and now finished: also when the message itself was missed.
       if (t.how === 'finished') this.#announce({ what: 'finish', key: t.key, at: t.end, host: t.host }, false);
     }
-    if (t?.object.id && this.#askedFleetFor !== t.object.id) { this.#askedFleetFor = t.object.id; void loadFleet(); }
+    if (t?.object.id && this.#askedFleetFor !== t.object.id) {
+      this.#askedFleetFor = t.object.id;
+      void loadFleet();
+      if (!home.loaded && !home.loading) void loadHome(this.folder());
+    }
     if (t?.state === 'running') this.#tick ??= setInterval(this.touch, 1000);
     else { clearInterval(this.#tick); this.#tick = undefined; }
   }
@@ -201,7 +218,7 @@ class Pomodoro {
       if (verdict === 'wait') {
         if (this.#waiting?.key === news.key && this.#waiting.what === 'finish') return;
         this.#waiting = news;
-        this.#markTitle();
+        this.title = doneTitle(this.#state?.timer?.object.name ?? null);
         this.#notify(news);
         return;
       }
@@ -225,15 +242,6 @@ class Pomodoro {
     if (!this.switches.notify || this.now - news.at > FRESH_MS) return;
     const name = this.#state?.timer?.object.name ?? null;
     try { new Notification(news.what === 'finish' ? doneTitle(name) : `Timer started${name ? `: ${name}` : ''}`, { tag: news.key, silent: true }); } catch { /* not allowed here */ }
-  }
-
-  #markTitle() {
-    this.#title ??= document.title;
-    document.title = doneTitle(this.#state?.timer?.object.name ?? null);
-  }
-  #restoreTitle() {
-    if (this.#title !== null && document.title.startsWith('Done: ')) document.title = this.#title;
-    this.#title = null;
   }
 
   async #act(body: Record<string, unknown>): Promise<string | null> {
@@ -268,7 +276,8 @@ class Pomodoro {
   };
   onpause = () => void this.#onCurrent('pause');
   oncontinue = () => void this.#onCurrent('continue');
-  onend = async () => { const key = await this.#onCurrent('end'); if (key) this.#endedHere = key; };
+  // Named before the answer: the message can come first, and Done would flash through ready.
+  onend = () => { this.#endedHere = this.current?.key ?? null; void this.#onCurrent('end'); };
   onlength = (by: number) => {
     if (this.current && this.current.state !== 'ended') return void this.#onCurrent('length', { by });
     this.planned = Math.min(LONGEST_MS, Math.max(STEP_MS, this.planned + by));
@@ -287,6 +296,11 @@ class Pomodoro {
     if (place?.at !== 'here' && place?.at !== 'host') return;
     if (await toClipboard(new URL(place.href, location.href).href)) info('Link copied');
     else error('Could not copy the link');
+  };
+  onoffer = (yes: boolean) => {
+    this.#answered = true;
+    write(kept, OFFERED, yes ? 'yes' : 'no');
+    if (yes) void this.onswitch('notify', true);
   };
   onswitch = async (name: 'popUp' | 'notify', on: boolean) => {
     if (name === 'popUp') { this.switches.popUp = on; write(kept, POPUP, on ? 'on' : 'off'); return; }

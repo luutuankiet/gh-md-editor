@@ -12,6 +12,12 @@ export const HEAT_INK = {
 };
 export const HEAT_WORDS = ['None', 'A little', 'Some', 'A lot', 'Most'];
 
+// One colour for each subject, taken in the order of the subjects and used again after the last.
+export const HUES = {
+  dark: ['#8ab4ff', '#7fd6a4', '#d3a6f5', '#f0b98a', '#7fd3dc', '#e7a0b8'],
+  light: ['#2f62c9', '#1c8050', '#8440b8', '#a4581a', '#137685', '#b03565'],
+};
+
 const EDGE = 0.8, GAP = 1;   // half the outline; the ring of background between outline and band
 const FLAT: Record<string, number> = { area: 0.95, skill: 0.78 };   // centre to flat side, for r = 1
 

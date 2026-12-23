@@ -15,7 +15,7 @@
 
   import type { Practice } from '../../../lib/map-practice';
   import MapLegend from './MapLegend.svelte';
-  import { countOf, drawMark, markOf, markReach, traceShape } from '../../../lib/map-marks';
+  import { HUES, countOf, drawMark, markOf, markReach, traceShape } from '../../../lib/map-marks';
 
   type Props = {
     graph: LearningGraph;
@@ -54,10 +54,6 @@
   const SIZE: Record<string, number> = { root: 5, domain: 11, area: 9, unplaced: 10, skill: 7, topic: 5, exercise: 4.5, more: 4.5, principle: 7 };
   const FONT: Record<string, number> = { domain: 15, area: 13, unplaced: 13, skill: 12, topic: 11.5, exercise: 11.5, more: 11.5, principle: 12 };
   const NAMED_FROM: Record<string, number> = { domain: 0, area: 0, unplaced: 0, skill: 0.36, topic: 0.72, exercise: 0.72, more: 0.3, principle: 0.3 };
-  const HUES = {
-    dark: ['#8ab4ff', '#7fd6a4', '#d3a6f5', '#f0b98a', '#7fd3dc', '#e7a0b8'],
-    light: ['#2f62c9', '#1c8050', '#8440b8', '#a4581a', '#137685', '#b03565'],
-  };
 
   const LIMIT = 40;   // most items drawn in one branch before "show more"
 

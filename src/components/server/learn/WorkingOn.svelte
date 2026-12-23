@@ -4,6 +4,8 @@
   import { countOf, focus, loadFocus, rowsOf, urlOfRow, wayBack } from '../../../lib/focus.svelte';
   import { openFromHome } from '../../../lib/exercises-home.svelte';
   import { place, sameFolder } from '../../../lib/learn-place.svelte';
+  import { toClipboard } from '../../../lib/clipboard';
+  import { tip } from '../../../lib/tip';
   import ActionIcon from './ActionIcon.svelte';
 
   let { on = true, inExercise = false, narrow = false }: { on?: boolean; inExercise?: boolean; narrow?: boolean } = $props();
@@ -18,10 +20,21 @@
   // A session made from one exercise has its name: it is said once.
   const sameName = $derived(!!current && !!session && current.title.trim() === session.title.trim());
   const amount = $derived(!rows.length ? 'empty' : left ? `${left} left` : 'nothing left');
+  const away = $derived(current && !current.here ? current.away.find((a) => a.url) ?? current.away[0] ?? null : null);
+  let blocked = $state<{ id: string; url: string } | null>(null);
+  let copied = $state<string | null>(null);
+  async function copyPath() {
+    const id = current!.id;
+    if (await toClipboard(away!.path)) copied = id;
+  }
   function back() {
     if (current?.here?.inWorkspace) return openFromHome(current.here.path);
     const url = current && urlOfRow(current);
-    if (url) window.open(url, '_blank', 'noopener');
+    if (!url) return;
+    // With 'noopener' the call always returns null, which would hide a blocked tab.
+    const tab = window.open(url, '_blank');
+    if (tab) tab.opener = null;
+    blocked = tab ? null : { id: current!.id, url };
   }
 </script>
 
@@ -31,7 +44,10 @@
     <span class="name" title={session.title}>{session.title}</span>
     <span class="dim" title="Exercises in this session that are not done yet.">· {amount}</span>
     {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}{#if !narrow}<span class="dim">(open now)</span>{/if}
-    {:else if current}<button type="button" title="Back to {current.title}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span></button>{/if}
+    {:else if current && blocked?.id === current.id}<span class="said" role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener" onclick={() => (blocked = null)}>Open {current.title}</a></span>
+    {:else if current && away && !away.url}<span class="now" title={current.title}>{current.title}</span><span class="dim">on {away.host}</span>
+      <button type="button" class="path" use:tip={`This exercise is on ${away.host}, which has no address to open. Copies its folder path.`} onclick={() => void copyPath()}>{copied === current.id ? 'Copied' : 'Copy path'}</button>
+    {:else if current}<button type="button" title="Back to {current.title}{away ? ` on ${away.host}` : ''}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span>{#if away}{' '}<span class="host">on {away.host}</span>{/if}</button>{/if}
   </div>
 {/if}
 
@@ -41,6 +57,11 @@
   .narrow .tag, .narrow button { flex: none; gap: 0; }
   .tag { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--warm, #e58520); font-weight: 600; }
   .name, .now, .txt { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .host, .path { flex: none; }
+  .said a { color: var(--accent, #58a6ff); }
+  /* The left panel is narrow: the message takes its own lines. */
+  .narrow:has(.said, .path) { flex-wrap: wrap; height: auto; }
+  .narrow .said { white-space: normal; }
   .dim { flex: none; color: var(--dim, #a0a0a0); }
   button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 1px 8px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--line, #383838); border-radius: 4px; cursor: pointer; }
   button:hover { border-color: var(--accent, #58a6ff); }

@@ -94,7 +94,7 @@ export function followHistory(toFront: () => void) {
       // Today can have an empty address, which a home that mounts now cannot read.
       if (!location.hash) home.page = history.state.gmdHome;
       toFront();
-    }
+    } else if (!history.state && pageOfHash(location.hash)) toFront(); // an address pasted over an open exercise
   };
   window.addEventListener('popstate', on);
   window.addEventListener('gmd:show-home', toFront);

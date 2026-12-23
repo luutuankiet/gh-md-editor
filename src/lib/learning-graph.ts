@@ -23,6 +23,7 @@
 // tree order, parents first, whatever order the input arrived in, because the
 // layout depends on it.
 
+import { exerciseTitle } from '../../server/exercise-prompt.mjs';
 import { treeOrder } from './roadmap-fill';
 import { SKILLS_ROADMAP_ID, type Roadmap } from './roadmap';
 
@@ -272,7 +273,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
     const unknown = [...places.filter((n) => !isPlace(n)), ...skills.filter((s) => !isSkill(s))];
     const states = rows.map((r) => r.state ?? 'new');
     addNode({
-      id, kind: 'exercise', title: m.name, set: m.topic, setTitle: metas.find((x) => x.title)?.title,
+      id, kind: 'exercise', title: exerciseTitle(m.name || id.split('/').pop() || id), set: m.topic, setTitle: metas.find((x) => x.title)?.title,
       text: rows.find((r) => r.summary)?.summary ?? undefined,
       tags: union(rows, (l) => l.tags),
       state: states.reduce((a, b) => (STATE_RANK[b] > STATE_RANK[a] ? b : a)),

@@ -321,12 +321,12 @@ class MapStore {
     const limit = setTimeout(() => request.abort(new Error(`No answer after ${SAVE_LIMIT / 1000} seconds.`)), SAVE_LIMIT);
     const body = JSON.stringify(change);
     try {
-      const answer = await call<MapState | { state: MapState }>('/api/map/state', {
+      const answer = await call<{ state: MapState }>('/api/map/state', {
         method: 'PATCH', headers: { 'content-type': 'application/json' }, body, signal: request.signal,
         keepalive: leaving && new TextEncoder().encode(body).length < KEEPALIVE_BYTES,
       });
       if (this.#request !== request) return;
-      this.#server = asState('state' in answer ? answer.state : answer);
+      this.#server = asState(answer.state);
       this.#stateKnown = true;
       this.#answers += 1;
       this.#sending = {};

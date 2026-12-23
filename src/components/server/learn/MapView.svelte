@@ -4,8 +4,9 @@
   // and the preview card. Only "Open exercise" leaves it. The address names the
   // item: #skill=, #roadmap=&node=, and #item= for a topic or an exercise.
   import { onMount, tick } from 'svelte';
-  import { exerciseUrl, home, openFromHome, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
+  import { toClipboard } from '../../../lib/clipboard';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
@@ -144,10 +145,22 @@
   function openExercise(id: string) {
     const copies = graph?.node(id)?.copies ?? [];
     const row = home.items.find((i) => copies.some((c) => c.path === i.path));
-    if (row) { if (row.inWorkspace) onOpenExercise(row); else window.open(exerciseUrl(row), '_blank'); return; }
+    if (row) { if (row.inWorkspace) onOpenExercise(row); else window.open(exerciseUrl(row), '_blank', 'noopener'); return; }
     const mine = copies.find((c) => !c.host && c.path);
     if (mine?.path) openFromHome(mine.path);
-    else problem = `This exercise is only on ${copies.map((c) => c.host).filter(Boolean).join(', ') || 'another host'}. Open it there.`;
+    else openElsewhere(copies);
+  }
+  // Only on other hosts: the same as a click on its row in the Exercises list.
+  function openElsewhere(copies: { host: string | null; id: string | null }[]) {
+    const rows = fleet.exercises.filter((e) => copies.some((c) => c.host === e.host && c.id === e.id));
+    const live = rows.filter((e) => !e.localDeleted);
+    const url = live.map(remoteUrl).find(Boolean);
+    if (url) { window.open(url, '_blank', 'noopener'); return; }
+    if (!live.length && rows.length) { problem = 'This exercise is archived: its folder was deleted. Read or restore it from the Exercises page.'; return; }
+    const at = live[0];
+    const where = `This exercise is only on ${at?.host ?? 'another host'}, and that host has no address to open.`;
+    problem = where;
+    if (at) void toClipboard(at.clientPath ?? at.path).then((ok) => { if (ok && problem === where) problem = `${where} Its path is copied.`; });
   }
   const said = (r: { ok: boolean; why?: string }) => { problem = r.ok ? '' : r.why ?? 'That did not work.'; };
   function foldInside(id: string, open: boolean) {
@@ -180,6 +193,9 @@
     e.preventDefault();
   }
 
+  // Only when everything loaded: a failed request is not an empty Map.
+  const empty = $derived(!!graph && home.loaded && !map.missing.length && !graph.nodes.some((n) => n.kind === 'exercise' || n.kind === 'roadmap'));
+
   const open = $derived(rm.open.data);
   const learner = $derived(new Map((open?.view.nodes ?? []).map((n) => [n.id, n])));
   const narrowed = $derived(!!filter.only || filter.hiddenIds.length > 0 || filter.status !== 'all');
@@ -193,15 +209,16 @@
     <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
     <span class="grow"></span>
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
-    <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I</button>
+    <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
   {#if graph}<MapPath {graph} id={map.selected ?? here} onselect={(id) => void show(id)} />{/if}
 
   {#each map.missing as m (m.source + m.what)}
-    <p class="note" role="status">{m.what} could not be loaded: {m.why}.{m.kept ? ' Showing what was loaded earlier.' : ''} <button type="button" onclick={() => void map.refresh()}>Try again</button></p>
+    <p class="note" role="status">{m.what} could not be loaded: {m.why.replace(/\.$/, '')}.{m.kept ? ' Showing what was loaded earlier.' : ''} <button type="button" onclick={() => void map.refresh()}>Try again</button></p>
   {/each}
+  {#if empty}<p class="note" role="status">Your Map is empty: there are no exercises and no roadmaps yet. They show here as soon as you have one.</p>{/if}
   {#if map.saveError}
     <p class="note bad" role="alert">Your change to the Map is not saved: {map.saveError.message}{map.saveError.retrying ? ' Trying again by itself.' : ''}
       <button type="button" onclick={() => map.retrySave()}>Try again</button> <button type="button" onclick={() => map.discardUnsaved()}>Discard</button></p>

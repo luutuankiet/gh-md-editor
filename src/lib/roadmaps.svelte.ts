@@ -97,7 +97,7 @@ export async function refreshOpen(): Promise<void> {
 
 // The server's `why` as the words the map uses; "prereqs done" is always true here, so it is dropped.
 export function whyWords(why: string): string[] {
-  if (why.startsWith('review')) return ['Done, due for review'];
+  if (why.startsWith('review')) return ['Passed, due for review'];
   return [why.includes('in progress') ? 'In progress' : 'Not started', ...(why.includes('optional') ? ['Optional'] : [])];
 }
 
@@ -127,14 +127,15 @@ export function lookOf(n: LearnerNode | undefined, frontier: Set<string>, isLeaf
 }
 
 // Codicon names, each checked against @vscode/codicons/dist/codicon.css.
+// Passed is the grader's word, Marked done is the reader's own.
 export const LOOKS: Record<Look, { icon: string; label: string }> = {
   locked: { icon: 'lock', label: 'Not started (learn earlier topics first)' },
   todo: { icon: 'circle-large-outline', label: 'Not started' },
   learning: { icon: 'circle-large-outline mark-doing', label: 'In progress' },
-  claimed: { icon: 'pass', label: 'Done (self-marked)' },
-  done: { icon: 'pass-filled', label: 'Done' },
-  due: { icon: 'history', label: 'Done, due for review' },
-  rusty: { icon: 'warning', label: 'Done, review overdue' },
+  claimed: { icon: 'pass', label: 'Marked done' },
+  done: { icon: 'pass-filled', label: 'Passed' },
+  due: { icon: 'history', label: 'Passed, due for review' },
+  rusty: { icon: 'warning', label: 'Passed, review overdue' },
   skip: { icon: 'circle-slash', label: 'Skipped' },
 };
 

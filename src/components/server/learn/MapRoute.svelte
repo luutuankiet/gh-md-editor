@@ -1,12 +1,3 @@
-<script module lang="ts">
-  import { LOOKS, type Look } from '../../../lib/roadmaps.svelte';
-  // The state words a reader sees: Passed is the grader's word, Marked done is the reader's own.
-  const WORDS: Partial<Record<Look, string>> = {
-    claimed: 'Marked done', done: 'Passed', due: 'Passed, due for review', rusty: 'Passed, review overdue',
-  };
-  export const lookWord = (l: Look) => WORDS[l] ?? LOOKS[l].label;
-</script>
-
 <script lang="ts">
   // The Map's side panel for one roadmap: its steps in order, with the same
   // numbers the canvas puts on their nodes. Hovering or focusing a row reports
@@ -16,7 +7,7 @@
   import type { LearningGraph, RouteStep } from '../../../lib/learning-graph';
   import type { Roadmap, RoadmapNode } from '../../../lib/roadmap';
   import type { LearnerView } from '../../../lib/roadmap-fill';
-  import { lookOf } from '../../../lib/roadmaps.svelte';
+  import { lookOf, LOOKS, type Look } from '../../../lib/roadmaps.svelte';
   import { exercisesOfNode } from '../../../lib/exercises-home.svelte';
   import { emptyFilter, matches, tagCounts, type LearnFilter } from '../../../lib/learn-filter';
   import FilterBar from './FilterBar.svelte';
@@ -61,7 +52,7 @@
   // Filtering only shortens this list; the Map keeps its picture.
   let filter = $state<LearnFilter>(emptyFilter());
   const STATE_OF: Record<Look, string> = { locked: 'new', todo: 'new', learning: 'learning', claimed: 'done', done: 'done', due: 'due', rusty: 'due', skip: 'skip' };
-  const itemOf = (s: Step) => ({ text: `${s.title} ${s.id} ${lookWord(lookFor(s.id))}`, tags: s.node?.tags ?? [], state: STATE_OF[lookFor(s.id)] });
+  const itemOf = (s: Step) => ({ text: `${s.title} ${s.id} ${LOOKS[lookFor(s.id)].label}`, tags: s.node?.tags ?? [], state: STATE_OF[lookFor(s.id)] });
   const tags = $derived(tagCounts(steps.map(itemOf)));
   const found = $derived(steps.filter((s) => matches(filter, itemOf(s))));
   const sections = $derived.by(() => {
@@ -140,8 +131,7 @@
     {/if}
     {#if view && steps.length}
       <div class="legend" aria-label="Legend">
-        {#each counts as [l, n] (l)}<span><i class="codicon codicon-{LOOKS[l].icon} l-{l}" aria-hidden="true"></i> {n} {lookWord(l)}</span>{/each}
-        {#if counts.some(([l]) => l === 'claimed')}<InfoTip label="Marked done" text="You marked this topic done yourself. It becomes Passed when you pass two different exercises on two different days, one of them harder than intro. One exercise needs only one pass." />{/if}
+        {#each counts as [l, n] (l)}<span><i class="codicon codicon-{LOOKS[l].icon} l-{l}" aria-hidden="true"></i> {n} {LOOKS[l].label}{#if l === 'claimed'}{' '}<InfoTip label="Marked done" text="You marked this topic done yourself. It becomes Passed when you pass two different exercises on two different days, one of them harder than intro. One exercise needs only one pass." />{/if}</span>{/each}
         {#if steps.some((s) => frontier.has(s.id))}<span title="Earlier topics are done: work on an outlined topic next. Not counted again here."><span class="swatch" aria-hidden="true"></span> outline = ready next</span>{/if}
         <span>Your level right now: {view.aim.difficulty} <InfoTip label="your level" text="Based on how often you passed on the first try in your last 6 exercises. More than 85% moves it up one level; under 70% moves it down one." /></span>
       </div>
@@ -169,7 +159,7 @@
                   {#if s.node?.tailoring?.priority === 'skip'}<span class="tag">Skipped</span>{/if}
                   {#if note}<span class="note">{note}</span>{/if}
                 </span>
-                {#if view}<i class="codicon codicon-{LOOKS[look].icon} l-{look}" role="img" aria-label={lookWord(look)} title={lookWord(look)}></i>{/if}
+                {#if view}<i class="codicon codicon-{LOOKS[look].icon} l-{look}" role="img" aria-label={LOOKS[look].label} title={LOOKS[look].label}></i>{/if}
               </button>
               {#if details}<button type="button" class="ico" aria-label="Details of {s.title}" title="Details" onclick={() => ondetails(s.id)} onfocus={() => report(s.id)} onblur={() => report(null)}><i class="codicon codicon-chevron-right" aria-hidden="true"></i></button>{/if}
             </li>

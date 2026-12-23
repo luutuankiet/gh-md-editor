@@ -128,7 +128,7 @@
   {#if node.about || node.blurb}<p class="about">{node.about ?? node.blurb}</p>{/if}
   {#if node.tags?.length}<div class="tags">{#each node.tags as t (t)}<span class="tag">{t}</span>{/each}</div>{/if}
   {#if node.tailoring?.note}<p class="note"><i class="codicon codicon-note" aria-hidden="true"></i> {node.tailoring.note}</p>{/if}
-  {#if look === 'claimed'}<p class="notice">You said you know this. It shows as Done (self-marked) until you pass two different exercises on two different days, one of them harder than intro; then it is Done.</p>{/if}
+  {#if look === 'claimed'}<p class="notice">You said you know this. It shows as Marked done until you pass two different exercises on two different days, one of them harder than intro; then it is Passed.</p>{/if}
 
   <div class="muted sub">Exercises</div>
   {#if rm.links.loading && !rm.links.data}
@@ -185,7 +185,7 @@
     {#if look === 'claimed'}
       <button type="button" disabled={busy} onclick={() => void mark('learning')}>Undo, I do not know this yet</button>
     {:else if look !== 'done' && look !== 'due' && look !== 'rusty'}
-      <button type="button" disabled={busy} onclick={() => void mark('done')} title="Marks it Done (self-marked); passing two exercises on two days makes it Done">I already know this</button>
+      <button type="button" disabled={busy} onclick={() => void mark('done')} title="Shows it as Marked done; passing two exercises on two days makes it Passed">I already know this</button>
     {/if}
     {#if look === 'skip'}<button type="button" disabled={busy} onclick={() => void mark('learning')}>Undo skip</button>{:else}<button type="button" disabled={busy} onclick={() => void mark('skip')}>Skip</button>{/if}
     {#if actError}<span class="bad" role="alert">{actError}</span>{/if}

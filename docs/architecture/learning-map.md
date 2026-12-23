@@ -308,14 +308,17 @@ the right click there.
 | address | opens |
 |---|---|
 | `#view=map` | the Map, on the current item if this window has one, else at domains and areas |
-| `#item=<id or exercise path>` | that item, with the branches above it unfolded |
-| `#skill=<id>` | that skill and its card |
-| `#roadmap=<id>`, `#roadmap=<id>&node=<id>` | that roadmap's route, and one step of it |
-| `#view=tree&at=<id>` | not the Map: the Exercises page `By map`, on that row |
+| `#view=map&at=<id>` | that item, with the branches above it unfolded and its card open; an exercise is selected without a card |
+| `#view=map&roadmap=<id>`, and `&at=<step id>` | that roadmap lit as a route with its card, or one step of it |
+| `#view=map&set=<name>` | the topic that holds that exercise set; the set stays in the address |
+| `#view=tree` with the same keys | not the Map: the Exercises page. `at` lands on the row in `By map`, `roadmap` keeps only the exercises of its steps, `set` opens the list by set |
+| `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the older forms, still read, never written |
 | `#view=roadmaps`, `#view=skills` | the Roadmaps or Skills list panel; addresses of the old pages |
 
 The Map replaces the current history entry as the selection moves; it adds none. An
-address naming something that is gone shows a message.
+address naming something that is gone shows a message. `src/lib/learn-link.ts` builds and reads
+every form, without the query, so a copied link never holds the sign-in token. The Map ignores
+`#view=tree` addresses while it is still mounted; reading one would write its own over it.
 
 ## Keys
 

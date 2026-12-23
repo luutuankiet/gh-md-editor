@@ -263,7 +263,7 @@
   .skillmap { margin-top: 16px; --empty: #7d848b; --planned: var(--accent, #58a6ff); --started: var(--warm, #e58520); --done: #3fb950; }
   .muted { color: var(--dim, #a0a0a0); }
   h3 { font-size: 14px; margin: 0 0 8px; font-weight: 600; } h3 .muted { font-weight: 400; font-size: 12px; }
-  .legend { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 11px; } .legend .chip { cursor: default; }
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; font-size: 11px; } .legend .chip { cursor: default; }
   .domains { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
   .area { border: 1px solid var(--line, #383838); border-left: 3px solid var(--line, #383838); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
   .area.won { border-left-color: var(--done); }

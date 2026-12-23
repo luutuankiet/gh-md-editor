@@ -83,7 +83,7 @@
     {#if summary}<small class="concept">{summary}</small>{/if}
     <small class="meta">
       {#if where}{@render where()}{:else}
-        {topic}{#if item?.lastActivity} · {ago(item.lastActivity)}{/if}
+        {topic}{#if item?.lastActivity}{' · '}{ago(item.lastActivity)}{/if}
         {#if item && !item.inWorkspace} · <span class="codicon codicon-link-external"></span> other workspace{/if}
       {/if}
       {#if otherHost}· <span class="hbadge"><span class="codicon codicon-remote"></span> on host {remote?.host}</span>{/if}

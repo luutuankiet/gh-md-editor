@@ -5,12 +5,14 @@
   import { ago, fleet, loadFleet } from '../../lib/exercises-home.svelte';
   import { fetchHostData, hostAsk, ignoreFolder, previewFolder, removeHostData, unignoreFolder, HOST_ENTRIES, type FolderPreview, type HostInfo, type HostPart } from '../../lib/host-data.svelte';
 
-  let { active = true, answers = false, query = '', onChanged }: {
+  let { active = true, answers = false, query = '', visible = $bindable(true), onChanged }: {
     // Loading asks the sync service, so a hidden page does not.
     active?: boolean;
     // The home's page answers the palette and menu entries; the Settings tab does not.
     answers?: boolean;
     query?: string;
+    // Whether the query leaves this section on the page.
+    visible?: boolean;
     onChanged?: () => void;
   } = $props();
 
@@ -76,6 +78,7 @@
     const q = query.trim().toLowerCase();
     return !q || `exercises.ignoredFolders ${HOST_ENTRIES.map(([, label]) => label).join(' ')} exercise sync`.toLowerCase().includes(q);
   });
+  $effect(() => { visible = shown; });
 
   // Svelte does not write the autofocus attribute, so showModal would focus the list of exercises.
   function open(dialog: HTMLDialogElement) {
@@ -200,7 +203,7 @@
 
 <div class="host-data" hidden={!shown}>
   <section aria-labelledby={answers ? 'hd-ignored' : 'hd-ignored-set'}>
-    <h2 id={answers ? 'hd-ignored' : 'hd-ignored-set'} tabindex="-1" bind:this={ignoredHead}>Ignored folders</h2>
+    <h2 data-cat="host-data" id={answers ? 'hd-ignored' : 'hd-ignored-set'} tabindex="-1" bind:this={ignoredHead}>Ignored folders</h2>
     <p class="muted">Exercises in these folders stay out of the lists and out of sync on this host. Their files and progress are kept.</p>
     {#if loadError}<p class="bad" role="alert">Could not load this: {loadError} <button type="button" onclick={() => void load()}>Try again</button></p>
     {:else if !info}<p class="muted">Loading…</p>{/if}

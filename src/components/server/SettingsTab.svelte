@@ -38,6 +38,8 @@
   let scope = $state<Scope>('user');
   let query = $state('');
   let searchShown = $state(true);
+  let dbtShown = $state(true);
+  let hostDataShown = $state(true);
   $effect(() => { if (preset) query = preset; });
   let data = $state<View | null>(null);
   let loadError = $state<string | null>(null);
@@ -230,6 +232,7 @@
       {/each}
       <button type="button" class="toc-item" onclick={() => jump('learner-search')}>Search by meaning</button>
       <button type="button" class="toc-item" onclick={() => jump('dbt')}>dbt</button>
+      <button type="button" class="toc-item" onclick={() => jump('host-data')}>Exercise folders</button>
       <button type="button" class="toc-item mod" onclick={() => { query = query.includes('@modified') ? query.replace('@modified', '').trim() : `@modified ${query}`.trim(); }}>
         Modified<span class="toc-n">{modifiedCount || ''}</span>
       </button>
@@ -359,13 +362,13 @@
           {/each}
         </section>
       {:else}
-        {#if !searchShown}<div class="note">No settings match "{query}".</div>{/if}
+        {#if !searchShown && !dbtShown && !hostDataShown}<div class="note">No settings match "{query}".</div>{/if}
       {/each}
     {/if}
     <!-- dbt launch settings: their own per-workspace store, not the User/Workspace files above. -->
     <SearchSettings {query} bind:shown={searchShown} />
-    <DbtSettings {query} />
-    <HostDataSettings {query} />
+    <DbtSettings {query} bind:visible={dbtShown} />
+    <HostDataSettings {query} bind:visible={hostDataShown} />
   </div>
   </div>
 </div>

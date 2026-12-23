@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readmeOf } from './activity.mjs';
+import { readTopicMeta } from './exercise-lesson.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
 import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
 import { createEmbedder, endpointProblem, modelProfile, testService } from './learner-search-embed.mjs';
@@ -67,7 +68,7 @@ const SENT_FIELDS = ['topic', 'summary', 'principle', 'pattern', 'task', 'blurb'
 
 // --- items -------------------------------------------------------------------
 
-async function exerciseItem(ex, id) {
+async function exerciseItem(ex, id, topicTitle) {
   const lesson = ex.lesson ?? {};
   const code = ex.entry ? path.join(ex.path, ex.entry) : null;
   const readme = await readmeOf(ex.path, null);
@@ -75,7 +76,7 @@ async function exerciseItem(ex, id) {
     id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, state: ex.state,
     open: { type: 'exercise', path: ex.clientPath, entry: ex.entry },
     fields: {
-      topic: ex.topic, summary: ex.summary, principle: lesson.principle, pattern: lesson.pattern,
+      topic: ex.topic, topicTitle, summary: ex.summary, principle: lesson.principle, pattern: lesson.pattern,
       tags: list(lesson.tags), readme: await readText(readme), code: await readText(code),
     },
     refs: [['topic', lesson.nodes], ['skill', lesson.skills], ['buildsOn', lesson.buildsOn], ['prerequisite', lesson.prerequisites]],
@@ -231,12 +232,17 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       views = copy.views ?? [];
     } catch { missing.push('roadmaps'); }
 
+    const topicTitles = new Map(); // topic folder → its own title, read once per folder
+    const topicTitleOf = (folder) => {
+      if (!topicTitles.has(folder)) topicTitles.set(folder, readTopicMeta(folder).then((meta) => meta?.title));
+      return topicTitles.get(folder);
+    };
     const taken = new Set();
-    const items = await Promise.all(exercises.map((ex) => {
+    const items = await Promise.all(exercises.map(async (ex) => {
       const id = `exercise:${ex.topic}/${ex.name}`;
       const unique = taken.has(id) ? `${id}~${ex.id}` : id;
       taken.add(id);
-      return exerciseItem(ex, unique);
+      return exerciseItem(ex, unique, await topicTitleOf(path.dirname(ex.path)));
     }));
     items.push(...views.flatMap(roadmapItems));
     return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale };

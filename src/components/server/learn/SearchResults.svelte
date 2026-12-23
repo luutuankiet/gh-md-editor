@@ -14,7 +14,7 @@
   const SHOWN = 3;
   const NEEDS_SHOWN = 3;
   const FIELD: Record<string, string> = {
-    title: 'Title', topic: 'Topic', summary: 'Summary', principle: 'Principle', pattern: 'Pattern', tags: 'Tag', readme: 'Instructions',
+    title: 'Title', topic: 'Topic', topicTitle: 'Topic title', summary: 'Summary', principle: 'Principle', pattern: 'Pattern', tags: 'Tag', readme: 'Instructions',
     code: 'Code', blurb: 'Description', about: 'About', aliases: 'Also called', roadmap: 'Roadmap',
   };
   // [this row names the other item, the other item names this row]
@@ -207,6 +207,7 @@
   .hit:hover { background: var(--hover); } .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover); }
   /* The line goes under the strip, or the strip reads as part of the next result. */
   [data-group]:not([data-group=best]) li:has(> :global(.lineage)) { padding-bottom: 6px; border-bottom: 1px solid var(--line); } [data-group]:not([data-group=best]) li:has(> :global(.lineage)) > .hit { border-bottom-color: transparent; }
+  li > :global(.lineage) { margin-left: 115px; } /* under the result's text */
   [data-group=best] .hit { border-color: var(--edge); border-radius: 6px; }
   .text { flex: 1; min-width: 0; } .line { display: flex; } .name { display: block; font-weight: 600; } .summary { display: block; }
   .next { display: inline-block; margin: 4px 0 0 105px; padding: 3px 10px; color: inherit; } .next:hover { background: var(--hover); } .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

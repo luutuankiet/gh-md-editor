@@ -32,7 +32,7 @@
     open: ['next workspace open', 'Checked when the workspace opens'],
   };
 
-  let { query = '' }: { query?: string } = $props();
+  let { query = '', visible = $bindable(true) }: { query?: string; visible?: boolean } = $props();
   let present = $state<boolean | null>(null);
   let settings = $state<Record<string, any>>({});
   let file = $state('');
@@ -101,6 +101,7 @@
     return !q || ('dbt ' + f.label + ' ' + f.key + ' ' + (f.desc || '') + ' ' + TAG[f.when][0]).toLowerCase().includes(q);
   };
   let shown = $derived(FIELDS.filter(matches));
+  $effect(() => { visible = !!present && shown.length > 0; });
   const running = $derived(['ready', 'error', 'detecting', 'deps', 'parsing', 'reparsing'].includes(dbt.state));
 </script>
 

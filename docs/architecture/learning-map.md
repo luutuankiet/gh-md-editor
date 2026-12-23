@@ -22,6 +22,7 @@ branches of it. It replaced the separate Roadmaps and Skill map pages.
 | `src/lib/map-menu.ts` | what the right-click menu asks of the graph, such as the allowed parents of an item |
 | `src/components/server/learn/MapView.svelte` | the page: toolbar, panels, addresses, page-wide keys |
 | `src/components/server/learn/MapCanvas.svelte` | drawing, zoom, drag, and the keys of the focused canvas |
+| `src/lib/map-actions.ts` | what can be marked, copied or deleted on an item, for the card and the menu |
 | `src/components/server/learn/MapCard.svelte`, `MapMenu.svelte`, `MapPath.svelte` | the details card, the right-click menu, the path strip above the canvas |
 | `src/components/server/learn/MapRoute.svelte`, `MapForces.svelte` | the panel of one roadmap, the settings panel |
 | `src/components/server/learn/MapLegend.svelte` | the legend in the corner of the Map, for every mark |
@@ -74,6 +75,22 @@ pinned or selected. "Open everything inside" stops near 600 items (`OPEN_AT_ONCE
 
 Lines, icons and names outside the view are skipped. At rest the Map asks for no frames;
 `onframe` tells `MapView` to move the card after a frame.
+
+## Actions on the card and in the menu
+
+`src/lib/map-actions.ts` decides what an item offers; `MapCard.svelte` and `MapMenu.svelte`
+only draw it. Add an action there first, so the two never differ.
+
+- `markTarget` says where a mark is stored: a roadmap node (the skill map is the roadmap
+  `skills`) or an exercise folder on this host. A guessed skill has no target. A grader's
+  pass hides the mark buttons.
+- `promptsFor` gives the practice and planning texts. They name an exercise by its
+  `<folder>/<name>`, taken from the node id, because its title is a readable name.
+- `deleteBlocked` gives the reason delete is off. `syncedCopy` matches the fleet's row by
+  `clientPath`: a row's `path` is absolute, and the card's path is relative to the served folder.
+- `MapView` runs the actions. One taken from the menu opens the card, where the result and
+  Undo show. Roadmaps are not drawn on the canvas, so they have a card but no menu.
+- `MapCard` takes a snippet `main(node)`, drawn after Open exercise for every kind.
 
 ## Icons, progress and the legend
 

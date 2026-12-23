@@ -31,6 +31,7 @@
     onmenu?: (id: string | null, x: number, y: number) => void;  // window coordinates
     onfold?: (id: string, open: boolean) => void;
     onmore?: (id: string) => void;   // draw more of that branch
+    onframe?: () => void;            // a frame was drawn, so places on the screen may have changed
     onpins?: (pins: Record<string, Pin>) => void;
     onhover?: (id: string | null) => void;
   };
@@ -38,7 +39,7 @@
     graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
     settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
-    onselect, ondetails, onmenu, onfold, onmore, onpins, onhover, onhere,
+    onselect, ondetails, onmenu, onfold, onmore, onframe, onpins, onhover, onhere,
   }: Props = $props();
 
   // What is on screen. `a` is how strongly a node is drawn; it fades, its place does not.
@@ -298,6 +299,7 @@
     if (f < 1) again = true;
     else for (const id of drawn.keys()) if (!tree?.byId.has(id)) drawn.delete(id);
     draw();
+    onframe?.();
     if (again) redraw();
   }
 
@@ -325,15 +327,19 @@
   }
 
   // Leaves along the parent's direction and arrives along the child's, so a branch fans out without crossing.
+  // Adds the curve to the path. False when all of it is outside the view: a curve stays inside its four points.
   function line(c: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number }) {
     const ra = Math.hypot(a.x, a.y), rb = Math.hypot(b.x, b.y), mid = (ra + rb) / 2;
     const bend = Math.min(1, set.hold / 0.6) * (ra > 1 && rb > ra ? Math.min(1, (rb - ra) / 60) : 0);
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     const px = bend ? mx + ((a.x * mid) / ra - mx) * bend : mx, py = bend ? my + ((a.y * mid) / ra - my) * bend : my;
     const qx = bend ? mx + ((b.x * mid) / rb - mx) * bend : mx, qy = bend ? my + ((b.y * mid) / rb - my) * bend : my;
+    const xs = [sx(a.x), sx(px), sx(qx), sx(b.x)], ys = [sy(a.y), sy(py), sy(qy), sy(b.y)];
+    if (Math.max(...xs) < -8 || Math.min(...xs) > width + 8 || Math.max(...ys) < -8 || Math.min(...ys) > height + 8) return false;
     c.beginPath();
-    c.moveTo(sx(a.x), sy(a.y));
-    c.bezierCurveTo(sx(px), sy(py), sx(qx), sy(qy), sx(b.x), sy(b.y));
+    c.moveTo(xs[0], ys[0]);
+    c.bezierCurveTo(xs[1], ys[1], xs[2], ys[2], xs[3], ys[3]);
+    return true;
   }
 
   const widths = new Map<string, number>();
@@ -357,6 +363,11 @@
     }
     return true;
   }
+
+  const NAME_REACH = 400;
+
+  // The place to draw how much of an item is done. Called for each icon in the view, after its shape and before its rings.
+  function drawProgress(_c: CanvasRenderingContext2D, _d: Drawn, _x: number, _y: number, _r: number) {}
 
   function draw() {
     pointHome();
@@ -382,8 +393,7 @@
         c.strokeStyle = pass ? hot : theme.line;
         c.lineWidth = (pass ? 2.6 : Math.max(1, 2.6 - d.t.level * 0.35)) * thick;
         c.setLineDash(d.t.guessed ? [5, 4] : []);
-        line(c, from, d);
-        c.stroke();
+        if (line(c, from, d)) c.stroke();
       }
     }
     // Other links cross the whole picture, so they show only for what is lit or pointed at.
@@ -426,6 +436,7 @@
       else if (d.g.state === 'attempted') { c.globalAlpha = d.a * 0.4; c.fill(); c.globalAlpha = d.a; }
       c.stroke();
       c.setLineDash([]);
+      drawProgress(c, d, x, y, r);
       const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
       if (id === pointed && v) ring(4, theme.dim, 1.5);
       if (id === marked.selected && v) ring(4.5, theme.fg, 2);
@@ -435,7 +446,9 @@
     }
 
     tags = [];
-    writeLabels(c, seen, pointed, hot, blocked);
+    // A name can reach into the view from an icon just outside it.
+    const near = seen.filter((d) => { const x = sx(d.x), y = sy(d.y); return x > -NAME_REACH && x < width + NAME_REACH && y > -NAME_REACH && y < height + NAME_REACH; });
+    writeLabels(c, near, pointed, hot, blocked);
     c.globalAlpha = 1;
   }
 

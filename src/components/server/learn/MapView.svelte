@@ -255,18 +255,11 @@
   }
 
   // The card follows its node while the view moves.
-  $effect(() => {
-    const id = card;
-    if (!id || !canvas) { anchor = null; return; }
-    let frame = 0;
-    const follow = () => {
-      const p = canvas?.placeOf(id) ?? null;
-      if (p?.x !== anchor?.x || p?.y !== anchor?.y || p?.r !== anchor?.r) anchor = p;
-      frame = requestAnimationFrame(follow);
-    };
-    follow();
-    return () => cancelAnimationFrame(frame);
-  });
+  function follow() {
+    const p = card ? canvas?.placeOf(card) ?? null : null;
+    if (p?.x !== anchor?.x || p?.y !== anchor?.y || p?.r !== anchor?.r) anchor = p;
+  }
+  $effect(() => { void card; void canvas; untrack(follow); });
 
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -327,7 +320,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

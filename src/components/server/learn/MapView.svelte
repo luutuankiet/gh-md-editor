@@ -234,6 +234,7 @@
         {:else if open}
           <MapRoute {graph} roadmap={open.roadmap} view={open.view} {hovered} selected={map.selected} openId={rm.nodeId}
             onhover={(id) => (hovered = id)} onselect={(id) => void show(id)} ondetails={(id) => void openNode(id)}
+            onnext={(id) => void show(id).then(() => (card = id))}
             onback={backToList} onrefresh={() => void openRoadmap(rm.openId)}
             onclose={() => { pickSide('route'); void openRoadmap(null); }}>
             {#snippet prompts()}<PromptButtons node={null} coach={{ id: open.roadmap.id, title: open.roadmap.title, roadmap: { id: open.roadmap.id, title: open.roadmap.title } }} />{/snippet}

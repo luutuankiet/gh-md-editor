@@ -7,25 +7,28 @@
   //   searchLabel aria-label of the search box (default "Search")
   //   colorBy     bindable 'progress' | 'focus' | null; null hides the switch (list views)
   //   onNext      optional; Enter in the search box calls it (graph views pan to the next match)
+  //   foldTags    optional; keeps the tags behind a button, for narrow panels (picked tags stay visible)
   //   states      optional; which states to offer (default all five; exercises have no 'due')
   import { emptyFilter, isFiltering, toggleTag, type LearnFilter, type LearnState } from '../../../lib/learn-filter';
   import InfoTip from './InfoTip.svelte';
   import { typeWords } from '../../../lib/learner-search.svelte';
 
   let {
-    filter = $bindable(), tags, matchCount, colorBy = $bindable(null), onNext = undefined, searchLabel = 'Search',
+    filter = $bindable(), tags, matchCount, colorBy = $bindable(null), onNext = undefined, foldTags = false, searchLabel = 'Search',
     states = ['all', 'new', 'learning', 'done', 'due'], placeholder = 'Search name, topic, pattern, tag',
   }: {
     filter: LearnFilter; tags: [string, number][]; matchCount: number;
-    colorBy?: 'progress' | 'focus' | null; onNext?: () => void; states?: LearnState[]; searchLabel?: string; placeholder?: string;
+    colorBy?: 'progress' | 'focus' | null; onNext?: () => void; foldTags?: boolean; states?: LearnState[]; searchLabel?: string; placeholder?: string;
   } = $props();
 
   const LABEL: Record<LearnState, string> = { all: 'All', new: 'Not started', learning: 'In progress', done: 'Done', due: 'Due review', skip: 'Skipped' };
   let allOpen = $state(false);
+  let tagsOpen = $state(false);
+  const folded = $derived(foldTags && !tagsOpen);
   let tagQ = $state('');
   const top = $derived(tags.slice(0, 12));
   // Picked tags stay visible even when they are not in the top 12.
-  const shown = $derived([...top, ...tags.filter(([t]) => filter.tags.includes(t) && !top.some(([o]) => o === t))]);
+  const shown = $derived(folded ? tags.filter(([t]) => filter.tags.includes(t)) : [...top, ...tags.filter(([t]) => filter.tags.includes(t) && !top.some(([o]) => o === t))]);
   const listed = $derived(tags.filter(([t]) => t.toLowerCase().includes(tagQ.trim().toLowerCase())));
 
   const pick = (t: string) => (filter = { ...filter, tags: toggleTag(filter.tags, t) });
@@ -55,12 +58,15 @@
   {#if isFiltering(filter)}
     <button type="button" class="clear" onclick={() => (filter = emptyFilter())}><span class="codicon codicon-close"></span> Clear</button>
   {/if}
-  {#if tags.length}
+  {#if foldTags && tags.length}
+    <button type="button" aria-expanded={tagsOpen} onclick={() => { tagsOpen = !tagsOpen; allOpen = false; }}><span class="codicon codicon-tag"></span> Tags</button>
+  {/if}
+  {#if tags.length && (!folded || shown.length)}
     <div class="chips" aria-label="Tags">
       {#each shown as [t, n] (t)}
         <button type="button" class="chip" aria-pressed={filter.tags.includes(t)} onclick={() => pick(t)}>{t} <small>{n}</small></button>
       {/each}
-      {#if tags.length > 12}
+      {#if tags.length > 12 && !folded}
         <button type="button" class="chip all" aria-expanded={allOpen} onclick={() => (allOpen = !allOpen)} title="All tags">
           <span class="codicon codicon-tag"></span> All {tags.length}</button>
       {/if}

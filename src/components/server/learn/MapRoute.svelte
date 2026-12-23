@@ -8,13 +8,17 @@
   import type { Roadmap, RoadmapNode } from '../../../lib/roadmap';
   import type { LearnerView } from '../../../lib/roadmap-fill';
   import { lookOf, LOOKS, type Look } from '../../../lib/roadmaps.svelte';
+  import { exercisesOfNode } from '../../../lib/exercises-home.svelte';
+  import { emptyFilter, matches, tagCounts, type LearnFilter } from '../../../lib/learn-filter';
+  import FilterBar from './FilterBar.svelte';
   import InfoTip from './InfoTip.svelte';
 
-  let { graph, roadmap, view, hovered = null, selected = null, openId = null, onhover, onselect, ondetails, onclose, onback, onrefresh, checkin, prompts, details }: {
+  let { graph, roadmap, view, hovered = null, selected = null, openId = null, onhover, onselect, onnext, ondetails, onclose, onback, onrefresh, checkin, prompts, details }: {
     graph: LearningGraph; roadmap: Roadmap; view: LearnerView | null;
     hovered?: string | null; selected?: string | null;
     openId?: string | null;               // the step whose details are shown in place of the list
     onhover: (id: string | null) => void; onselect: (id: string) => void;
+    onnext: (id: string) => void;         // shows the step on the Map and opens its card
     ondetails: (id: string | null) => void; onclose: () => void;
     onback: () => void;                   // to the list of roadmaps
     onrefresh: () => void;
@@ -31,18 +35,26 @@
   const isDone = (id: string) => ['done', 'claimed'].includes(learners.get(id)?.state ?? '');
   const done = $derived(steps.filter((s) => isDone(s.id)).length);
   const next = $derived.by(() => {
-    for (const s of view?.suggestedNext ?? []) { const step = steps.find((x) => x.id === s.id); if (step) return step; }
+    for (const s of view?.suggestedNext ?? []) { const step = steps.find((x) => x.id === s.id); if (step) return { ...step, difficulty: s.difficulty }; }
     return null;
   });
+  // How many steps stand between a step and its milestone: 0 for a direct child.
+  function depthOf(step: Step): number {
+    let depth = 0;
+    for (let up = step.node?.parent; up && up !== step.milestone && depth < 6; up = byId.get(up)?.parent) depth++;
+    return depth;
+  }
   const counts = $derived.by(() => {
     const c: Partial<Record<Look, number>> = {};
     for (const s of steps) { const l = lookFor(s.id); c[l] = (c[l] ?? 0) + 1; }
     return Object.entries(c) as [Look, number][];
   });
-  // Finding a step only shortens this list; the Map keeps its picture.
-  let find = $state('');
-  const words = $derived(find.toLowerCase().split(/\s+/).filter(Boolean));
-  const found = $derived(steps.filter((s) => words.every((w) => `${s.title} ${LOOKS[lookFor(s.id)].label}`.toLowerCase().includes(w))));
+  // Filtering only shortens this list; the Map keeps its picture.
+  let filter = $state<LearnFilter>(emptyFilter());
+  const STATE_OF: Record<Look, string> = { locked: 'new', todo: 'new', learning: 'learning', claimed: 'done', done: 'done', due: 'due', rusty: 'due', skip: 'skip' };
+  const itemOf = (s: Step) => ({ text: `${s.title} ${s.id} ${LOOKS[lookFor(s.id)].label}`, tags: s.node?.tags ?? [], state: STATE_OF[lookFor(s.id)] });
+  const tags = $derived(tagCounts(steps.map(itemOf)));
+  const found = $derived(steps.filter((s) => matches(filter, itemOf(s))));
   const sections = $derived.by(() => {
     const list: { id: string | null; title: string; steps: Step[] }[] = [];
     for (const s of found) {
@@ -113,22 +125,23 @@
   <div class="scroll" class:away={openId && details}>
     {#if roadmap.summary}<p class="goal">{roadmap.summary}</p>{/if}
     {#if next}
-      <button type="button" class="next" onclick={() => onselect(next.id)} onmouseenter={() => report(next.id)} onmouseleave={() => report(null)} onfocus={() => report(next.id)} onblur={() => report(null)}>
-        <span class="dim">Next</span><span>{next.number}. {next.title}</span>
+      <button type="button" class="next" onclick={() => onnext(next.id)} onmouseenter={() => report(next.id)} onmouseleave={() => report(null)} onfocus={() => report(next.id)} onblur={() => report(null)}>
+        <span class="dim">Next</span><span>{next.number}. {next.title}{#if !exercisesOfNode(next.id).some((i) => i.state !== 'done')} <span class="dim">(suggested level: {next.difficulty})</span>{/if}</span>
       </button>
     {/if}
     {#if view && steps.length}
       <div class="legend" aria-label="Legend">
         {#each counts as [l, n] (l)}<span><i class="codicon codicon-{LOOKS[l].icon} l-{l}" aria-hidden="true"></i> {n} {LOOKS[l].label}</span>{/each}
         {#if counts.some(([l]) => l === 'claimed')}<InfoTip label="Done (self-marked)" text="You marked this done yourself. It becomes Done when you pass two different exercises on two different days, one of them harder than intro." />{/if}
+        {#if steps.some((s) => frontier.has(s.id))}<span title="Earlier topics are done: work on an outlined step next. Not counted again here."><span class="swatch" aria-hidden="true"></span> outline = ready next</span>{/if}
         <span>Your level right now: {view.aim.difficulty} <InfoTip label="your level" text="Based on how often you passed on the first try in your last 6 exercises. More than 85% moves it up one level; under 70% moves it down one." /></span>
       </div>
     {/if}
     {#if prompts}<details class="checkin"><summary>Prompts for the whole roadmap</summary>{@render prompts()}</details>{/if}
     {#if checkin}<details class="checkin"><summary>Today's check-in</summary>{@render checkin()}</details>{/if}
     {#if steps.length > 5}
-      <input class="find" type="search" placeholder="Find a step" aria-label="Find a step in this roadmap" bind:value={find} />
-      {#if words.length}<p class="dim" aria-live="polite">{found.length} of {steps.length} steps shown</p>{/if}
+      <FilterBar bind:filter {tags} matchCount={found.length} foldTags onNext={() => found[0] && onselect(found[0].id)}
+        states={['all', 'new', 'learning', 'done', 'due', 'skip']} searchLabel="Find a step in this roadmap" placeholder="Find a step" />
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div bind:this={list} class="list" onkeydown={onRowKey}>
@@ -138,9 +151,9 @@
           {#each sec.steps as s (s.id)}
             {@const look = LOOKS[lookFor(s.id)]}
             {@const note = s.node?.tailoring?.note}
-            <li data-step={s.id} class:hov={hovered === s.id} class:sel={selected === s.id} onmouseenter={() => report(s.id)} onmouseleave={() => report(null)}>
+            <li data-step={s.id} style:padding-left="{depthOf(s) * 14}px" class:hov={hovered === s.id} class:sel={selected === s.id} onmouseenter={() => report(s.id)} onmouseleave={() => report(null)}>
               <button type="button" class="go" aria-current={selected === s.id ? 'true' : undefined} title="Show on the Map" onclick={() => onselect(s.id)} onfocus={() => report(s.id)} onblur={() => report(null)}>
-                <span class="num">{s.number}</span>
+                <span class="num" class:ready={frontier.has(s.id)}>{s.number}</span>
                 <span class="what">
                   <span>{s.title}</span>
                   {#if s.node?.tailoring?.priority === 'optional'}<span class="tag">Optional</span>{/if}
@@ -173,7 +186,8 @@
   .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   .scroll.away { display: none; }
   .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 0; font-size: 12px; color: var(--dim, #a0a0a0); }
-  .find { width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 4px 8px; border: 1px solid var(--line, #383838); border-radius: 4px; background: transparent; color: inherit; font: inherit; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border: 1px solid var(--accent, #58a6ff); border-radius: 3px; vertical-align: -1px; }
+  .num.ready { outline: 1px solid var(--accent, #58a6ff); outline-offset: 1px; border-radius: 3px; }
   .goal { font-size: 12px; color: var(--dim, #a0a0a0); }
   .next { display: flex; gap: 8px; box-sizing: border-box; width: 100%; margin-top: 10px; padding: 6px 8px; font: inherit; text-align: left; color: var(--fg, #d0d0d0); background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; cursor: pointer; }
   .next:hover { border-color: var(--accent, #58a6ff); }

@@ -130,20 +130,23 @@
   });
 
   // Keyboard: "/" focuses search, arrows walk the visible skills in cards mode, Esc closes.
+  // Beside the Map, arrows only move the focus (Enter picks), and Esc and the arrows outside this list belong to the Map.
   let root: HTMLDivElement | undefined = $state();
   function onKey(e: KeyboardEvent) {
-    if (embedded) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.key === '/' && !typing) { e.preventDefault(); root?.querySelector<HTMLInputElement>('input[type=search], input')?.focus(); return; }
+    if (embedded && (e.key === 'Escape' || !(e.target instanceof HTMLElement && e.target.closest('[data-skill]') && root?.contains(e.target)))) return;
     if (e.key === 'Escape' && picked) { pick(null); return; }
     if (typing || mode !== 'cards' || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return;
     const visible = ordered.filter((s) => shown(s.node.id));
     if (!visible.length) return;
-    const at = visible.findIndex((s) => s.node.id === picked);
+    const from = embedded ? (e.target as HTMLElement).closest<HTMLElement>('[data-skill]')?.dataset.skill : picked;
+    const at = visible.findIndex((s) => s.node.id === from);
     const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
     const to = visible[(at + step + visible.length) % visible.length];
     e.preventDefault();
-    pick(to.node.id);
+    if (!embedded) pick(to.node.id);
     root?.querySelector<HTMLButtonElement>(`[data-skill="${to.node.id}"]`)?.focus();
   }
 

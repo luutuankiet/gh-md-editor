@@ -51,6 +51,10 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
 | `src/lib/clip-card.ts` | `offerCopy`, `note` | the card in the bottom-right corner |
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
+| `src/components/server/ExerciseSetPanel.svelte` | | the sidebar without a session: the set of the open exercise, all sets |
+| `src/components/server/FocusSessionPanel.svelte` | | the sidebar in a focus session: the queue, `Next`, rename |
+| `src/components/server/FocusNotes.svelte` | `save`, `choose` | the notes of a session: drafts, saving, the three choices |
+| `src/lib/focus.svelte.ts` | `startFocus`, `saveNotes` | the browser's copy of the sessions and every change to them |
 | `src/components/server/ExercisesHome.svelte` | | the home tab: the menu and its pages |
 | `src/components/server/SyncSettings.svelte` | | the Sync page: the cloud sync form, its status and last push |
 | `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
@@ -147,6 +151,30 @@ half-opened list would replace the good one.
 When the exercise folder is gone but its project is still there, `listAll` drops the
 record. When the project is gone too, the row stays as "Not available" with a Forget
 action, because a disk may only be unmounted.
+
+## Focus sessions and their notes
+
+A focus session is a queue of exercises with a title and notes. The server keeps it in
+`focus.json` (see [learning-map.md](learning-map.md)); `src/lib/focus.svelte.ts` is the only
+browser code that writes it, through `PATCH /api/focus`. `node server/index.mjs focus` prints
+the active session with its notes.
+
+- **Queue changes and notes are saved apart.** A failed queue change waits in the store behind
+  `Retry`. Failed notes stay with their text box.
+- **Typed text is in browser storage from the first key** (`gmd:focus-notes:<id>`), and is
+  removed only when the server has confirmed that same text. A page closed before the save sends
+  it at the next open.
+- Notes are saved one second after typing stops, when the box loses the focus, when the tab is
+  hidden, and when the block is removed (Leave, Finish, a switch).
+- `saveNotes` reads the server first. If the notes there are newer than the ones this edit began
+  from, nothing is written and the reader picks `Keep both`, `Use mine` or `Use theirs`.
+- **An answer can arrive late.** A rename answered before a notes save can land after it and
+  carry the older notes. `FocusNotes` ignores an answer older than its last save; without that
+  the next save would overwrite the newer text without asking.
+- The open row stays in the queue after a pass, and moves under `cleared` when another exercise
+  is opened.
+- `GET /api/exercises` says `opened` for an exercise with saved open files. The set view shows it
+  as `In progress`, as a session does.
 
 ## Progress
 

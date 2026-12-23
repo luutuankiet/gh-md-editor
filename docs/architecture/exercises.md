@@ -63,7 +63,7 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/SyncSettings.svelte` | | the Sync page: the cloud sync form, its status and last push |
 | `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
-| `src/components/server/GradeDialog.svelte` | `run`, `startChat` | the Check solution dialog |
+| `src/components/server/GradeDialog.svelte` | `run`, `trouble`, `openNextRow`, `startChat` | the Check solution dialog: Passed, Not yet or No result, with one main button. After a pass that button is the next exercise of the active session (`nextAfter` in `src/lib/focus.svelte.ts`), `Finish session`, or `See what is next`. No result is never recorded as a try |
 | `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below |
 | `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
 | `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |

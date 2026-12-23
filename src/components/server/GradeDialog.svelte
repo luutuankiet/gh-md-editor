@@ -60,7 +60,7 @@
     if (/could not start the grader/i.test(message)) return 'The grader agent could not start on this host. Look at the grader command in Settings, then check again.';
     if (/not (logged|signed) in|please (log|sign) ?in|run \/login|unauthori[sz]ed|authentication|invalid api key/i.test(said)) return 'The grader agent is not signed in on this host. Sign in to it in a terminal, then check again.';
     if (/timed? ?out/i.test(said)) return 'The grader agent took too long and stopped. Check again.';
-    if (/without a verdict line/i.test(message)) return 'The grader agent stopped before it gave a result. Read its log below, then check again.';
+    if (/without a verdict line/i.test(message)) return `The grader agent stopped before it gave a result. ${lines.length ? 'Read its log below, then check' : 'Check'} again.`;
     if (/failed to fetch|networkerror|load failed/i.test(message)) return 'The server did not answer. See that it is running, then check again.';
     return message ? `The check did not run: ${message}` : 'The connection ended before the result came. Check again.';
   });
@@ -89,7 +89,7 @@
     const unsaved = await saveFirst(target.path);
     if (mine.signal.aborted || !target) return;
     if (unsaved.length) {
-      message = `Not checked: ${unsaved.join(', ')} could not be saved, and the grader reads the saved file. Save it, then check again.`;
+      message = `${unsaved.join(', ')} could not be saved, so the grader agent would read an older version. Save it, then check again.`;
       notSaved = true;
       phase = 'done';
       return;
@@ -197,7 +197,7 @@
         <p class="gmsg"><InlineCode text={shownMessage} /></p>
       {:else}
         <h2>No result</h2>
-        <p class="gsub">This does not count as a try. Nothing is lost.</p>
+        <p class="gsub">This does not count as a try. {notSaved ? 'Your edits are still open in the editor.' : 'Nothing is lost.'}</p>
         <p class="gmsg">{trouble}</p>
       {/if}
       {#if blocked}<p class="gmsg">The browser blocked the new tab. <a href={blocked} target="_blank" rel="noopener" use:tip={'Opens the next exercise in a new tab.'}>Open it here</a></p>{/if}
@@ -255,7 +255,7 @@
     padding: 20px 22px 16px; background: #1f1f1f; color: #c5c8c6;
     border: 1px solid #404040; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   }
-  .gex { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8a8a; }
+  .gex { font-size: 11px; line-height: 1.4; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8a8a; }
   h2 { margin: 0; font-size: 20px; font-weight: 600; color: #e6e6e6; }
   h2.ok { color: #3fb950; }
   .gsub { margin: 0; color: #949494; }

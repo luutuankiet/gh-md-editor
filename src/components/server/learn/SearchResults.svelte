@@ -5,6 +5,8 @@
   import { groupOf, exerciseUrl, STATE_LOOK } from '../../../lib/exercises-home.svelte';
   import { search, groupsOf, keywordRows, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
+  import Lineage from './Lineage.svelte';
+  import { itemOfNode, type Item } from '../../../lib/lineage';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
   let { onOpen, onSettings }: { onSettings: () => void; onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
@@ -83,6 +85,8 @@
     if (search.opened) el?.querySelector<HTMLElement>(`[data-id="${CSS.escape(search.opened)}"]`)?.focus({ preventScroll: true });
     return () => { for (const act of ACTS) window.removeEventListener(act, touch, true); };
   });
+  const sits = (row: SearchRow): Item | null =>
+    row.open.type === 'exercise' ? { kind: 'exercise', id: itemOf(row)?.path ?? row.open.path } : row.open.type === 'node' ? itemOfNode(row.open.node) : null;
 </script>
 
 {#snippet marked(text: string, w: SearchWhy)}{#each parts(text, w) as part, i}{#if i % 2}<mark>{part}</mark>{:else}{part}{/if}{/each}{/snippet}
@@ -113,6 +117,7 @@
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
       </span>
     </a>
+    {#if sits(row)}<Lineage item={sits(row)!} />{/if}
   </li>
 {/snippet}
 
@@ -200,6 +205,8 @@
   .status { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0; white-space: nowrap; } .status span { overflow: hidden; text-overflow: ellipsis; }
   .hit { display: flex; gap: 12px; padding: 6px 10px; border: 1px solid transparent; border-bottom-color: var(--line); color: inherit; text-decoration: none; }
   .hit:hover { background: var(--hover); } .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover); }
+  /* The line goes under the strip, or the strip reads as part of the next result. */
+  [data-group]:not([data-group=best]) li:has(> :global(.lineage)) { padding-bottom: 6px; border-bottom: 1px solid var(--line); } [data-group]:not([data-group=best]) li:has(> :global(.lineage)) > .hit { border-bottom-color: transparent; }
   [data-group=best] .hit { border-color: var(--edge); border-radius: 6px; }
   .text { flex: 1; min-width: 0; } .line { display: flex; } .name { display: block; font-weight: 600; } .summary { display: block; }
   .next { display: inline-block; margin: 4px 0 0 105px; padding: 3px 10px; color: inherit; } .next:hover { background: var(--hover); } .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -1,7 +1,4 @@
 <script module lang="ts">
-  import type { HomePage } from '../../lib/exercises-home.svelte';
-  // Kept while the window lives: the home unmounts whenever another tab is shown.
-  const places: Partial<Record<HomePage, number>> = {};
   // The list row an exercise was opened from, and how far below the top edge it was.
   let left: { path: string; top: number } | null = null;
   // A day picked on Progress limits the Exercises list to what was practised that day.
@@ -14,7 +11,7 @@
   // Nothing polls. The list loads when the tab is shown, when the server says
   // exercises changed, and on Refresh.
   import { onMount, tick, untrack } from 'svelte';
-  import { home, goPage, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
   import ExerciseRowMenu from './ExerciseRowMenu.svelte';
@@ -27,8 +24,10 @@
   import { copyExerciseLink } from '../../lib/exercise-link';
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
-  import LeadsTo from './learn/LeadsTo.svelte';
-  import { linksOf, refreshMaps, roadmapOf, type Link } from '../../lib/leads-to.svelte';
+  import Lineage from './learn/Lineage.svelte';
+  import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
+  import { isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
+  import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
   import ExerciseRow from './learn/ExerciseRow.svelte';
@@ -274,22 +273,37 @@
     goPage('roadmaps');
     void focusPage();
   }
-  // A chip under an exercise or topic opens the thing it names on its own map.
-  async function jumpTo(l: Link) {
-    if (l.kind === 'skill') {
-      // The skill map reads this hash when it mounts.
-      history.pushState(null, '', `${location.pathname}${location.search}#skill=${encodeURIComponent(l.id)}`);
-      home.page = 'skills';
-      void focusPage();
+  // Something asked for one exercise or topic: show the list that holds it, then scroll to it and mark it.
+  // Declared after the scroll-restore effect, so this scroll is the one that stays.
+  $effect(() => {
+    const want = reveal.waiting;
+    if (want && root && home.page === 'exercises' && home.loaded) untrack(() => void land(want));
+  });
+  async function land(want: { kind: 'exercise' | 'topic'; id: string }) {
+    const away = isAway(want.id);
+    const find = () => home.items.find((i) => (want.kind === 'topic' ? i.topicPath : i.path) === want.id || (want.kind === 'exercise' && i.dir === want.id));
+    // A new exercise may not be in the list yet.
+    if (!away && !find()) await loadHome(folder, true);
+    if (reveal.waiting !== want) return;
+    const item = away ? undefined : find();
+    clear();
+    left = null;
+    if (item) home.toggled[item.topicPath] = true;
+    const id = item && want.kind === 'exercise' ? item.path : want.id;
+    reveal.at = { kind: want.kind, id };
+    reveal.waiting = null;
+    await tick();
+    const q = CSS.escape(id);
+    const el = root?.querySelector<HTMLElement>(want.kind === 'exercise' ? `.row[data-id="${q}"]` : `[data-topic="${q}"]`);
+    if (!el) {
+      reveal.at = null;
+      toastError(`This ${want.kind} is not in the list.`, [], { key: 'reveal' });
       return;
     }
-    await openRoadmap(roadmapOf(l.id));
-    void openNode(l.id);
-    places.roadmaps = 0;
-    goPage('roadmaps');
-    void focusPage();
+    el.scrollIntoView({ block: want.kind === 'exercise' ? 'center' : 'start' });
+    el.querySelector<HTMLElement>('.title, .fold')?.focus({ preventScroll: true });
+    said = `Showing ${titleOf(item ? (want.kind === 'topic' ? item.topic : item.name) : (el.querySelector('.title')?.textContent ?? ''))}`;
   }
-  const linksOfTopic = (t: Topic) => linksOf(home.items.filter((i) => i.topicPath === t.path && !i.missing).map((i) => i.lesson), home.topicMeta[t.path]?.nodes);
   // A mark set on a map shows on the chips when the list comes back.
   $effect(() => { if (home.page === 'exercises') untrack(refreshMaps); });
   const dayPaths = $derived(day && activity.data ? pathsOn(day) : null);
@@ -427,7 +441,6 @@
             <ExerciseRow remote={e} local={e.local}>
               {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'Local' : e.hostName}</span> {e.topic} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
               {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
-              <LeadsTo links={linksOf([e.lesson])} onJump={(l) => void jumpTo(l)} />
             </ExerciseRow>
           </li>
         {/each}
@@ -457,7 +470,6 @@
       {#if !i.missing && i.lesson}
         <LessonCard lesson={i.lesson} fallback={concept(i)} shown={i.summary ?? ''} prereq={prereqOf(i)} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />
       {:else if !i.missing && concept(i) && concept(i) !== i.summary}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
-      {#if !i.missing}<LeadsTo links={linksOf([i.lesson])} onJump={(l) => void jumpTo(l)} />{/if}
     </ExerciseRow>
   </li>
 {/snippet}
@@ -518,6 +530,7 @@
         {#if resume.summary || resume.task}<p>{resume.summary ?? concept(resume)}</p>{/if}
         {#if resume.lesson?.principle && resume.lesson.principle !== (resume.summary ?? concept(resume))}<p class="muted principle">{resume.lesson.principle}</p>{/if}
         {#if resume.lastMessage}<p class="muted">Last hint: <InlineCode text={resume.lastMessage} /></p>{/if}
+        <Lineage item={exerciseItem(resume)} />
         {@render open(resume, 'Continue', next ? '' : 'go')}
       </section>
     {/if}
@@ -559,7 +572,7 @@
       {#each topics as t (t.path)}
         {@const open_ = isOpen(t)}
         {@const meta = metaOf(t)}
-        <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} data-topic={t.path}>
+        <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path)} data-topic={t.path}>
           <div class="thead">
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
@@ -581,7 +594,7 @@
               {/if}
             </div>
           {/if}
-          <div class="tleads"><LeadsTo links={linksOfTopic(t)} onJump={(l) => void jumpTo(l)} /></div>
+          <div class="tleads"><Lineage item={{ kind: 'topic', id: t.path }} /></div>
           {#if !open_ && t.next}<div class="upnext muted">Next: {titleOf(t.next.name)}{t.next.summary ? `, ${t.next.summary}` : ''}</div>{/if}
           {#if open_}
             <ul>{#each sorted(t.rows) as i (i.path)}{@render row(i, false)}{/each}</ul>
@@ -677,6 +690,8 @@
   .count { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tmeta { padding: 0 12px 8px 28px; } .about { margin: 0 0 4px; font-size: 12px; color: var(--dim); }
   .tchips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; } .tchip { font-size: 11px; padding: 0 7px; border-radius: 9px; } .tchip[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .topicbox.revealed { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .topicbox, .home :global(.row) { scroll-margin: calc(var(--menu-h, 0px) + 12px) 0 12px; }
   .tleads { padding: 0 12px 8px 28px; }
   .tmeta a { color: var(--accent); } .activity { margin-top: 8px; } .activity h2 { display: flex; gap: 6px; align-items: center; }
   .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:not(:first-child) { margin-left: -1px; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; } .seg button[aria-pressed=true] { background: #3a3f44; border-color: var(--accent); }

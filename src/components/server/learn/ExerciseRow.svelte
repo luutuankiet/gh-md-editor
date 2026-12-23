@@ -20,6 +20,9 @@
   import { DIFFICULTY } from '../../../lib/lesson';
   import ArchivedExercises from '../ArchivedExercises.svelte';
   import InfoTip from './InfoTip.svelte';
+  import Lineage from './Lineage.svelte';
+  import { exerciseItem, topicIdOf } from '../../../lib/leads-to.svelte';
+  import { isRevealed } from '../../../lib/reveal-item.svelte';
   import { toClipboard } from '../../../lib/clipboard';
 
   let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false }: {
@@ -40,6 +43,10 @@
   const isLocal = $derived(local ?? (!!remote && (!remote.host || remote.host === fleet.host)));
   const otherHost = $derived(!!remote && !archived && !isLocal);
   const hostUrl = $derived(remote ? remoteUrl(remote) : null);
+  const me = $derived(exerciseItem(item, remote));
+  // A topic on another host has no box of its own: its rows stand for it.
+  const awayTopic = $derived(otherHost ? topicIdOf(remote!) : undefined);
+  const revealed = $derived(isRevealed('exercise', me.id) || (!!awayTopic && isRevealed('topic', awayTopic)));
   let copied = $state(false);
   let showArchived = $state(false);
 
@@ -68,7 +75,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="row xrow {st}" class:here class:archived data-path={path} onclick={rowClick} {oncontextmenu}>
+<div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} {oncontextmenu}>
   <span class="st" title={ST[st].word}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{archived ? 'Archived' : ST[st].word}</span></span>
   <div class="name">
     <button type="button" class="title" onclick={open} disabled={item?.missing}
@@ -84,6 +91,7 @@
         <InfoTip label="Archived" text="Deleted on its host; the sync service keeps a copy you can read or restore." />{/if}
     </small>
     {#if children}<div class="body">{@render children()}</div>{/if}
+    {#if !item?.missing}<Lineage item={me} />{/if}
   </div>
   {#if diff}<span class="diff" title={DIFFICULTY[diff]}>Level: {diff}</span>{/if}
   <span class="acts">
@@ -108,6 +116,7 @@
   .xrow { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center; padding: 7px 6px 7px 9px;
     border-top: 1px solid var(--line, #383838); border-left: 3px solid transparent; cursor: pointer; }
   .xrow:hover { background: var(--hover, #272a2c); } .xrow.here { border-left-color: var(--accent, #58a6ff); }
+  .xrow.revealed { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; background: var(--hover, #272a2c); }
   .st { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--dim, #a0a0a0); }
   .progress .st { color: var(--warm, #e58520); } .done .st { color: #3fb950; } .archived .st, .missing .st { color: var(--dim, #a0a0a0); }
   .name { min-width: 0; overflow-wrap: anywhere; }

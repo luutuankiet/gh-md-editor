@@ -12,8 +12,8 @@ import { isPomodoroDoc } from './pomodoro-store.mjs';
 const TIMER = 'pomodoro-timer';
 const KINDS = ['look', 'ask', 'full'];
 const PUT_TRIES = 5;
-const TICK_MS = 5000;
-const TOLERANCE_MS = 1000; // a tick at 19.99 s counts as 20
+const TICK_MS = 1000;
+const TOLERANCE_MS = TICK_MS; // the next tick would be too late
 const ASK_WITH_PAGE_MS = 20_000;
 const ASK_MS = 60_000;
 const FULL_MS = 15 * 60_000;

@@ -27,7 +27,7 @@ function show(title: string, preview: string, ms: number, onclick?: () => void):
   const el = document.createElement('button');
   el.type = 'button';
   el.dataset.clipCard = '';
-  el.style.cssText = 'position:fixed;right:16px;bottom:36px;z-index:10000;max-width:min(340px,calc(100vw - 32px));'
+  el.style.cssText = 'position:fixed;right:16px;bottom:calc(36px + var(--guide-height, 0px));z-index:10000;max-width:min(340px,calc(100vw - 32px));'
     + 'padding:10px 14px;text-align:left;font:12px/1.45 system-ui,sans-serif;color:#e6e6e6;background:#252526;'
     + 'border:1px solid #e58520;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.5);cursor:pointer';
   const head = document.createElement('div');

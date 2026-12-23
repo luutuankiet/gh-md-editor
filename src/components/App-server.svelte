@@ -1142,6 +1142,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import TerminalPanel from './server/TerminalPanel.svelte';
   import ExercisesPanel from './server/ExercisesPanel.svelte';
   import ExercisesHome from './server/ExercisesHome.svelte';
+  import GuideStrip from './server/learn/GuideStrip.svelte';
+  let guideHeight = $state(0);
   import { hostAsk, HOST_ENTRIES } from '../lib/host-data.svelte';
   import GradeDialog from './server/GradeDialog.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
@@ -3997,6 +3999,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   {#if toastState.list.length}
     {#await import('./server/ToastStack.svelte') then m}<m.default />{/await}
   {/if}
+  <GuideStrip inHome={activeTab?.kind === 'exercises'} openExercise={activeExerciseDir} bind:height={guideHeight}
+    onPanel={() => { layout.showLeft = true; sideView = 'exercises'; }} />
   <StatusBar
     host={rootInfo?.host ?? ''}
     {folder}
@@ -4015,7 +4019,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     <button
       type="button"
       class="check-solution"
-      style:bottom={layout.showBottom ? `${layout.bottomH + 40}px` : undefined}
+      style:bottom={layout.showBottom || guideHeight ? `${(layout.showBottom ? layout.bottomH : 0) + guideHeight + 40}px` : undefined}
       style:right={layout.showRight ? `${layout.rightW + 24}px` : undefined}
       title="Ask the grader to review this exercise"
       onclick={() => window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: activeExerciseDir, name: activeExerciseDir.split('/').pop() } }))}

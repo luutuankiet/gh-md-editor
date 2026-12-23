@@ -646,7 +646,7 @@
   .sb-toast {
     position: fixed;
     right: 10px;
-    bottom: 30px;
+    bottom: calc(30px + var(--guide-height, 0px));
     z-index: 42;
     max-width: 340px;
     padding: 6px 10px;

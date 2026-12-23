@@ -37,7 +37,7 @@
   .toasts {
     position: fixed;
     right: 12px;
-    bottom: 34px;
+    bottom: calc(34px + var(--guide-height, 0px));
     z-index: 300;
     display: flex;
     flex-direction: column;

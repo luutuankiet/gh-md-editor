@@ -8,7 +8,7 @@
     {
       "id": "skills.start",
       "title": "Learning here",
-      "kind": "domain",
+      "kind": "milestone",
       "order": 0,
       "aliases": [
         "start"

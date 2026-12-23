@@ -17,6 +17,7 @@ import { listServers } from './daemon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const IDLE_MS = 2 * 60 * 60_000;
+const GUIDE_FACTS = ['passed', 'mapped', 'up', 'queued', 'noted', 'listed', 'returned'];
 const STOP_ROUTE = '/api/demo/stop';
 // Everything else, sync, search and grader keys included, stays behind.
 const KEEP_ENV = /^(PATH|HOME|SHELL|USER|LOGNAME|LANG|LC_\w+|TZ|TERM|COLORTERM|TMPDIR|NODE_OPTIONS)$/;
@@ -190,6 +191,36 @@ export function demoServer(root) {
       res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
       res.end(JSON.stringify({ demo: id }), () => { if (req.method === 'POST') process.kill(process.pid, 'SIGTERM'); });
       return true;
+    },
+    // GET reads the guide's progress, POST changes it. Kept in this space only.
+    walkthrough(change) {
+      const file = path.join(configHome(), 'walkthrough.json');
+      const dir = path.join(root, 'teaching-exercises', 'first-steps', '01-fill-the-gap');
+      let kept = { version: 1, startedAt: null, closed: false, facts: {}, skipped: [] };
+      try { kept = { ...kept, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* not started */ }
+      const missing = !kind(path.join(dir, 'ex.md'));
+      if (change) {
+        const now = new Date().toISOString();
+        if (change.restart === true) {
+          fs.cpSync(path.join(HERE, 'demo', 'space'), root, { recursive: true });
+          kept = { version: 1, startedAt: now, closed: false, facts: {}, skipped: [] };
+        }
+        if (typeof change.closed === 'boolean') kept.closed = change.closed;
+        for (const f of Array.isArray(change.facts) ? change.facts : []) if (GUIDE_FACTS.includes(f)) kept.facts[f] ??= now;
+        for (const f of Array.isArray(change.skip) ? change.skip : []) if (GUIDE_FACTS.includes(f) && !kept.skipped.includes(f)) kept.skipped.push(f);
+        if (change.answer === true && !missing) fs.writeFileSync(path.join(dir, 'ex.md'), 'A map shows where you are.\n');
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify(kept, null, 2) + '\n');
+        fs.renameSync(`${file}.tmp`, file);
+      }
+      let lines = [];
+      try { lines = fs.readFileSync(path.join(dir, '.grade', 'attempts.jsonl'), 'utf8').split('\n'); } catch { /* none yet */ }
+      // Line by line: a half-written last line must not hide the ones before it.
+      const since = lines.flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })
+        .filter((l) => l?.event === 'graded' && kept.startedAt && l.ts >= kept.startedAt);
+      return {
+        ...kept, missing: missing && !(change?.restart === true), exercise: 'teaching-exercises/first-steps/01-fill-the-gap',
+        passed: since.some((l) => l.verdict === 'pass'), tries: since.filter((l) => l.verdict === 'retry').length,
+      };
     },
     stopWhenIdle(server) {
       let last = Date.now();

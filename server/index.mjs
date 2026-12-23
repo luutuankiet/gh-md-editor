@@ -1676,6 +1676,11 @@ const server = http.createServer(async (req, res) => {
     }
     return sendJson(res, 401, { error: 'auth token required (--auth is enabled); open /?token=<token>' });
   }
+  // Null on an ordinary server: the guide exists in the practice space only.
+  if (url.pathname === '/api/walkthrough') {
+    if (!DEMO || req.method === 'GET') return sendJson(res, 200, DEMO?.walkthrough() ?? null);
+    try { return sendJson(res, 200, DEMO.walkthrough(JSON.parse(String(await readBody(req))))); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+  }
   if (auth) {
     const signsIn = url.pathname === '/api/sign-in' && req.method === 'POST';
     // Later fetches and websockets authenticate by cookie; a page load renews it.

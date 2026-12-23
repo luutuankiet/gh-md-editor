@@ -123,3 +123,17 @@ export function drawMark(c: CanvasRenderingContext2D, d: MarkDrawing) {
   }
   c.globalAlpha = 1;
 }
+
+// Lemon: the one hue no branch, heat band, path (orange) or route (blue) uses.
+export const FLAG_INK = { dark: '#e9ec4e', light: '#6f7200' };
+export const FLAG = { w: 9, h: 12 };
+/** The pennant of the focus session, in a box of FLAG size at x, y. Solid: left to do. Hollow and grey: cleared. */
+export function drawFlag(c: CanvasRenderingContext2D, x: number, y: number, cleared: boolean, look: MarkLook & { dim: string }, alpha = 1) {
+  const pole = x + 1, tip = x + FLAG.w - 0.5, top = y + 1, low = y + 7.5;
+  const trace = () => { c.beginPath(); c.moveTo(pole, y + FLAG.h - 0.5); c.lineTo(pole, top); c.lineTo(tip, (top + low) / 2); c.lineTo(pole, low); };
+  c.setLineDash([]); c.lineJoin = 'round';
+  c.globalAlpha = alpha; c.strokeStyle = look.bg; c.lineWidth = 4; trace(); c.stroke();   // lifts it off lines and icons
+  c.fillStyle = cleared ? look.bg : FLAG_INK[look.dark ? 'dark' : 'light']; c.fill();
+  c.strokeStyle = cleared ? look.dim : FLAG_INK[look.dark ? 'dark' : 'light']; c.lineWidth = 1.3; trace(); c.stroke();
+  c.globalAlpha = 1;
+}

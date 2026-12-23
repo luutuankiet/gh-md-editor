@@ -1,10 +1,10 @@
 <script lang="ts">
   // What every mark on the Map means, drawn by the code that draws the Map.
   import { activity } from '../../../lib/activity.svelte';
-  import { doneOf, drawMark, HEAT_WORDS, type Mark, type MarkDrawing, type MarkLook } from '../../../lib/map-marks';
+  import { doneOf, drawFlag, drawMark, FLAG, HEAT_WORDS, type Mark, type MarkDrawing, type MarkLook } from '../../../lib/map-marks';
   import type { LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, look, ink, heat, any }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string }; ink: string; heat: boolean; any: boolean } = $props();
+  let { graph, look, ink, heat, any, session = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; session?: boolean } = $props();
 
   const KEY = 'gmd-map-legend';
   const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
@@ -25,11 +25,16 @@
   ];
   const SHAPES = [['Domain', 'domain'], ['Area', 'area'], ['Skill', 'skill'], ['Topic', 'topic'], ['Exercise', 'exercise'], ['Principle', 'principle']];
 
-  function icon(node: HTMLCanvasElement, d: Partial<MarkDrawing>) {
+  function blank(node: HTMLCanvasElement) {
     const ratio = devicePixelRatio || 1;
     node.width = node.height = 28 * ratio;
     const c = node.getContext('2d')!;
     c.scale(ratio, ratio);
+    return c;
+  }
+  const flag = (node: HTMLCanvasElement, cleared: boolean) => drawFlag(blank(node), 14 - FLAG.w / 2, 14 - FLAG.h / 2, cleared, look);
+  function icon(node: HTMLCanvasElement, d: Partial<MarkDrawing>) {
+    const c = blank(node);
     drawMark(c, { kind: 'topic', x: 14, y: 14, r: 6, mark: mark(), ink, look, ...d });
   }
 </script>
@@ -45,6 +50,14 @@
       <p>{add((s) => s.passed)} passed · {add((s) => s.selfDone)} marked done · {add((s) => s.inProgress)} in progress</p>
       <h4>Progress</h4>
       <ul>{#each PROGRESS as [words, kind, m] (words)}{@render row(words, { kind, mark: m })}{/each}</ul>
+      {#if session}
+        <h4>Focus session</h4>
+        <ul class="two">
+          <li><canvas use:flag={false} aria-hidden="true"></canvas><span>Left to do</span></li>
+          <li><canvas use:flag={true} aria-hidden="true"></canvas><span>Cleared</span></li>
+        </ul>
+        <p>On a branch, 2/5 beside the flag means 2 of its 5 session exercises are cleared.</p>
+      {/if}
       {#if heat}
         <h4>Recent practice, last 12 weeks</h4>
         {#if !activity.data && activity.error}<p>Your practice could not be loaded: {activity.error}</p>

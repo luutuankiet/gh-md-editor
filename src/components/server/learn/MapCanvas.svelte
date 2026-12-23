@@ -15,7 +15,8 @@
 
   import type { Practice } from '../../../lib/map-practice';
   import MapLegend from './MapLegend.svelte';
-  import { HUES, countOf, drawMark, markOf, markReach, traceShape } from '../../../lib/map-marks';
+  import { HUES, countOf, drawFlag, drawMark, FLAG, markOf, markReach, traceShape } from '../../../lib/map-marks';
+  import { partText, type SessionMarks } from '../../../lib/map-session';
 
   type Props = {
     graph: LearningGraph;
@@ -24,6 +25,7 @@
     light?: MapLight; filter?: MapFilter;
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     practice?: Map<string, Practice> | null;  // set: items with a step are filled by practice, the rest is neutral
+    session?: SessionMarks | null;           // the active focus session: pennants, and a count on the branches above
     selected?: string | null; hovered?: string | null;
     onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
@@ -39,7 +41,7 @@
   let {
     graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    settings = {}, pins = {}, practice = null, selected = null, hovered = null, here = null,
+    settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onmore, onframe, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -300,7 +302,7 @@
     if (again) redraw();
   }
 
-  $effect(() => { void practice; redraw(); });
+  $effect(() => { void practice; void session; redraw(); });
 
   // ---------- drawing
 
@@ -615,6 +617,7 @@
 
     const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
     for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) drawBadge(c, d, pointed, named);
+    if (session) drawSession(c, session, seen.filter((d) => shown.has(d.t.id) && onScreen(d)), [...placed, ...named.slice(taken.length).map(asTag)]);
 
     for (const p of plates.reverse()) {
       const { box: b, d } = p, x = sx(d.x), y = sy(d.y);
@@ -682,6 +685,39 @@
     c.fillStyle = theme.fg; c.font = `600 10px ${theme.font}`; c.textAlign = 'center';
     c.fillText(mark.text, b.x + b.w / 2, b.y + 7.5);
     badges.push({ id: d.t.id, open: mark.open, box: b });
+  }
+
+  const asTag = (b: Box): Tag => ({ id: '', cx: b.x + b.w / 2, cy: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, angle: 0 });
+  // Written last, in the room that is left: a session mark gives way to names, counts, fold marks and dots.
+  function drawSession(c: CanvasRenderingContext2D, marks: SessionMarks, seen: Drawn[], names: Tag[]) {
+    const busy = [...names, ...badges.map((b) => asTag(b.box)), ...icons.map(asTag)];
+    const font = `600 10.5px ${theme.font}`;
+    for (const d of seen) {
+      const id = d.t.id, state = marks.flags.get(id), part = marks.inside.get(id);
+      if (!state && !part) continue;
+      const text = part ? partText(part) : '';
+      const w = FLAG.w + (text ? textWidth(c, text, font) + 11 : 0), h = text ? 16 : FLAG.h;
+      const x = sx(d.x), y = sy(d.y), r = reachOf(d) + (id === marked.here ? 6 : 0);
+      const doing = markOf(d.g, graph.rollUp(id)).doing;
+      // Around the icon, the top left first; further out only when all of that is taken.
+      const spots = [2, 10, 20, 32].flatMap((gap) => {
+        const far = r + gap, near = far * 0.7;
+        const corners = [[x - near - w, y - near - h], [x - near - w, y + near], [x + near, y + near], [x + near + (doing ? 6 : 0), y - near - h - (doing ? 3 : 0)]];
+        return [...corners, [x - w / 2, y - far - h], [x - far - w, y - h / 2], [x + far, y - h / 2], [x - w / 2, y + far]];
+      });
+      const boxes = spots.map(([bx, by]): Box => ({ x: bx, y: by, w, h }));
+      const box = boxes.find((b) => { const t = asTag(b); return !busy.some((o) => tagsHit(o, t)); }) ?? boxes[0];
+      busy.push(asTag(box));
+      const alpha = Math.max(d.a, 0.45);
+      if (!part) { drawFlag(c, box.x, box.y, state === 'cleared', theme, alpha); continue; }
+      const done = part.cleared === part.total;
+      c.globalAlpha = alpha; c.fillStyle = theme.bg;
+      c.beginPath(); c.roundRect(box.x, box.y, w, h, 4); c.fill();
+      drawFlag(c, box.x + 3, box.y + 2, done, theme, alpha);
+      c.globalAlpha = alpha; c.fillStyle = done ? theme.dim : theme.fg; c.font = font; c.textAlign = 'left';
+      c.fillText(text, box.x + FLAG.w + 6, box.y + h / 2 + 0.5);
+    }
+    c.globalAlpha = 1;
   }
 
   // ---------- pointer
@@ -1039,7 +1075,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
-  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} />{/key}{/if}
+  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} />{/key}{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

@@ -31,7 +31,8 @@
   import PlaceBar from './PlaceBar.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
-  import { focus } from '../../../lib/focus.svelte';
+  import { focus, rowsOf } from '../../../lib/focus.svelte';
+  import { sessionMarks } from '../../../lib/map-session';
   import { focusEntries, focusLine, focusScope, runFocus, type FocusAct, type FocusDone } from '../../../lib/map-focus';
   import MapRoute from './MapRoute.svelte';
 
@@ -167,6 +168,8 @@
   const itemAt = $derived(nodeOf(graph, place.at));
   // The way back to the reader's own exercise, so a selection does not move it: the one opened
   // last in this window. With none yet: the one opened last on this host, finished or not.
+  const session = $derived(focus.active ? focus.sessions[focus.active] ?? null : null);
+  const inSession = $derived(graph && session ? sessionMarks(graph, session, rowsOf(session)) : null);
   const here = $derived.by(() => {
     if (!graph) return null;
     const last = nodeOf(graph, place.last);
@@ -467,7 +470,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice} session={inSession}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

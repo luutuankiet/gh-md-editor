@@ -726,7 +726,7 @@ export const SETTINGS: SettingDef[] = [
     title: 'Chat Enabled',
     type: 'boolean',
     default: false,
-    desc: 'User setting. Show Chat in the right panel beside Source Control, which runs the chat command in a terminal and can resume a saved session.',
+    desc: 'User setting. Show Chat in the right panel beside Source Control, which lists the chats started from grading and every other chat, and starts new ones. With tmux on the host each chat is a tmux session, so it survives a server restart.',
   },
   {
     key: 'chat.command',
@@ -753,7 +753,7 @@ export const SETTINGS: SettingDef[] = [
     title: 'Continue chat starts pair programming',
     type: 'boolean',
     default: false,
-    desc: 'User setting. When you continue a grading as a chat, or start a chat while an exercise file is open, the chat runs in the exercise folder and is told to follow your changes there, so it can tutor you as you edit. The folder is passed in the environment variable `PAIR_PROGRAMMING_WATCH`, so this needs a chat tool, or a hook in it, that reads that variable; other tools ignore it. Grading never gets it. Applies to the next chat you open, not to one already running.',
+    desc: 'User setting. When you continue a grading as a chat, or start a chat in an exercise folder, the chat runs in the exercise folder and is told to follow your changes there, so it can tutor you as you edit. The folder is passed in the environment variable `PAIR_PROGRAMMING_WATCH`, so this needs a chat tool, or a hook in it, that reads that variable; other tools ignore it. Grading never gets it. Applies to the next chat you open, not to one already running.',
   },
 ];
 

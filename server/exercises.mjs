@@ -145,7 +145,7 @@ async function graderStatus(cmd) {
 }
 
 export function createExercises(deps) {
-  const { root, configHome, resolveSafe, toClientPath, sendJson, readBody, settings, offReason, broadcast, chatTerminals, killTerminal } = deps;
+  const { root, configHome, resolveSafe, toClientPath, sendJson, readBody, settings, offReason, broadcast, chatTerminals, refreshChats, killTerminal } = deps;
   const rootReal = realpathSync(root);
   const scanner = createScanner(deps.limits);
   const records = createRecords(() => path.join(configHome(), 'exercises'));
@@ -185,7 +185,18 @@ export function createExercises(deps) {
     if (!abs) throw new HttpError(400, 'path escapes root');
     return await fs.realpath(abs).catch(() => abs);
   };
-  const liveTerminal = (id) => chatTerminals().find((s) => s.resume === id) ?? null;
+  // Only a chat whose program still runs; an ended one stays listed for its text.
+  const runningChats = () => chatTerminals().filter((s) => !['ended', 'idle'].includes(s.state));
+  const liveTerminal = (id) => runningChats().find((s) => s.resume === id) ?? null;
+  // The chats of an exercise: tagged with it, resumed from it, or started in it.
+  // Links in a chat's folder are resolved now, while the folder is still there.
+  async function chatsIn(real, ids) {
+    const hit = await Promise.all(chatTerminals().map(async (s) => {
+      const cwd = await fs.realpath(s.cwd).catch(() => s.cwd);
+      return s.exercise === real || ids.includes(s.resume) || cwd === real || cwd.startsWith(real + path.sep);
+    }));
+    return chatTerminals().filter((_, i) => hit[i]);
+  }
   const checkPath = (p) => checkDeletable(p, { toAbs, exerciseDirOf, root: rootReal, isGrading: (real) => grading.has(real) });
 
   async function exercisesIn(exRoot) {
@@ -249,6 +260,7 @@ export function createExercises(deps) {
   // Everything under the served folder and the open workspace, plus whatever
   // was opened before anywhere else.
   async function listAll(workspaceParam, fresh, { withIgnored = false } = {}) {
+    await refreshChats();
     const workspace = await realOf(workspaceParam || '.');
     const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
     const recs = await records.all();
@@ -398,30 +410,36 @@ export function createExercises(deps) {
   async function apiPreview(body) {
     const paths = await pathsToPreview(body);
     if (paths.length > MAX_ITEMS) throw new HttpError(400, `at most ${MAX_ITEMS} exercises at a time`);
+    await refreshChats();
     const items = await pool(paths, 4, async (p) => {
       try {
         const { real, token } = await checkPath(p);
         const attempts = await readAttempts(real);
         const ids = chatsOf(attempts);
         const own = (await pool(ids, 4, (c) => ownedChatFile(real, c.sessionId))).filter(Boolean);
+        const running = (await chatsIn(real, ids.map((c) => c.sessionId))).filter((s) => s.state !== 'ended')
+          .map((s) => ({ id: s.id, name: s.name ?? s.title, origin: s.origin }));
         const size = await measure(real);
         const chatBytes = own.reduce((n, c) => n + c.bytes, 0);
-        return { path: p, ok: true, reason: null, token, ...size, chats: own.length, chatsKept: ids.length - own.length, chatBytes, state: exerciseState(attempts) };
+        return { path: p, ok: true, reason: null, token, ...size, chats: own.length, chatsKept: ids.length - own.length, chatBytes, running, state: exerciseState(attempts) };
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        return { path: p, ok: false, reason: e.message, token: null, files: 0, bytes: 0, chats: 0, chatsKept: 0, chatBytes: 0, state: null };
+        return { path: p, ok: false, reason: e.message, token: null, files: 0, bytes: 0, chats: 0, chatsKept: 0, chatBytes: 0, running: [], state: null };
       }
     });
     return { items, bytes: items.reduce((n, i) => n + i.bytes + i.chatBytes, 0) };
   }
 
   // A chat that is still running would write its file again on the way out.
-  async function stopChats(match) {
-    const hit = chatTerminals().filter(match);
-    for (const s of hit) killTerminal(s.id);
+  // → the chats that would not stop.
+  async function stopChats(hit) {
+    // A failure here is one that is gone already, or shows as a survivor below.
+    await Promise.all(hit.map((s) => killTerminal(s).catch(() => {})));
     // The whole group: the login shell can be gone before the chat it ran.
     const alive = (pid) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
-    for (let i = 0; i < 40 && hit.some((s) => alive(s.pid)); i++) await new Promise((r) => setTimeout(r, 50));
+    const survivors = () => hit.filter((s) => (s.pids ?? [s.pid]).some(alive));
+    for (let i = 0; i < 60 && survivors().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    return survivors();
   }
 
   // The rename comes first: until it has proven to hold the previewed folder,
@@ -434,11 +452,16 @@ export function createExercises(deps) {
     deleting.add(real);
     try {
       await sweepLeftovers(path.dirname(real));
+      await refreshChats();
+      const running = await chatsIn(real, chatsOf(await readAttempts(real)).map((c) => c.sessionId));
       const parked = await takeAway(checked, deps.hooks);
       const attempts = await readAttempts(parked);
       const ids = chatsOf(attempts).map((c) => c.sessionId);
-      const inside = (dir) => dir === real || dir.startsWith(real + path.sep);
-      await stopChats((s) => inside(toAbs(s.cwd)) || ids.includes(s.resume));
+      const survivors = await stopChats(running);
+      if (survivors.length > 0) {
+        await fs.rename(parked, real);
+        throw new Refusal(`its chat ${survivors.map((s) => s.name ?? s.title).join(', ')} did not stop`);
+      }
       const freedChats = await pool(ids, 1, (id) => deleteOwnedChat(real, id).catch(() => null));
       const { bytes } = await measure(parked);
       await fs.rm(parked, { recursive: true, force: true });
@@ -492,7 +515,9 @@ export function createExercises(deps) {
     if (typeof body.sessionId !== 'string') throw new HttpError(400, 'sessionId is required');
     const { real } = await checkPath(body.path);
     if (!chatsOf(await readAttempts(real)).some((c) => c.sessionId === body.sessionId)) throw new HttpError(404, 'this exercise has no such chat');
-    await stopChats((s) => s.resume === body.sessionId);
+    await refreshChats();
+    const survivors = await stopChats(chatTerminals().filter((s) => s.resume === body.sessionId));
+    if (survivors.length > 0) throw new HttpError(409, 'the chat did not stop');
     const freed = await deleteOwnedChat(real, body.sessionId);
     await append(real, { event: 'chat-deleted', session_id: body.sessionId });
     return { ok: true, fileDeleted: freed !== null, freed: freed ?? 0 };

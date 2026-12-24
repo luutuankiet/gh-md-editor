@@ -29,6 +29,7 @@
   const going = $derived(items?.filter((i) => i.ok) ?? []);
   const refused = $derived(items?.filter((i) => !i.ok) ?? []);
   const bytes = $derived(going.reduce((n, i) => n + i.bytes + i.chatBytes, 0));
+  const running = $derived(going.flatMap((i) => i.running ?? []));
   const kept = $derived(going.reduce((n, i) => n + i.chatsKept, 0));
   const unfinished = $derived(going.filter((i) => i.state !== 'done').length);
   const unsaved = $derived(dirtyPaths.filter((p) => going.some((i) => p.startsWith(`${i.path}/`))).length);
@@ -89,6 +90,7 @@
       <p>{fate}</p>
       {#if unfinished}<p class="warn">{going.length === 1 ? 'It is not finished.' : `${unfinished} of them ${unfinished === 1 ? 'is' : 'are'} not finished.`}</p>{/if}
       {#if unsaved}<p class="warn">Unsaved changes in {many(unsaved, 'open file')} will be lost.</p>{/if}
+      {#if running.length}<p class="warn">Still running: {running.map((c) => c.name).join(', ')}.</p>{/if}
       {#if kept}<p class="dim">{many(kept, 'chat')} will be kept: the chat file is missing, or it cannot be proven to belong to the exercise.</p>{/if}
     {/if}
     {#if refused.length}

@@ -362,7 +362,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       rightView = 'scm';
       layout.showRight = !front;
     } },
-    ...(teach.settings['chat.enabled'] ? [{ id: 'gmd.view.showChat', label: 'View: Show Chat', run: showChat }] : []),
+    ...(teach.settings['chat.enabled'] ? [{ id: 'gmd.view.showChat', label: 'View: Show Chat', run: showChat }, { id: 'gmd.chat.new', label: 'Chat: New Chat', run: () => { showChat(); window.dispatchEvent(new CustomEvent('gmd:new-chat-form')); } }] : []),
     { id: 'workbench.action.togglePanel', label: 'View: Toggle Bottom Panel', run: () => { layout.showBottom = !layout.showBottom; } },
     { id: 'workbench.action.terminal.focus', label: 'Terminal: Focus Terminal', run: () => {
       // A hidden panel focuses its shell on reveal (or spawns one if none
@@ -980,12 +980,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // the served root (that is the point — /api/browse exists for it).
   let browse = $state<{ mode: 'workspace' | 'file' | 'compare' | 'lsp'; action: 'same' | 'tab' | 'window'; kind?: LspKind } | null>(null);
 
-  function browseStartPath(): string {
-    if (folder.startsWith('/')) return folder; // already an absolute anchor
+  function browseStartPath(at = folder): string {
+    if (at.startsWith('/')) return at; // already an absolute anchor
     const r = rootInfo?.root;
-    if (!r) return folder || '/';
+    if (!r) return at || '/';
     const s = rootInfo?.sep ?? '/';
-    return folder ? r + s + folder.split('/').join(s) : r;
+    return at ? r + s + at.split('/').join(s) : r;
   }
 
   // Inside the served root the short relative form keeps URLs and session
@@ -1157,7 +1157,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import ChatPanel from './server/ChatPanel.svelte';
   import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
-  import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, winLine } from '../lib/exercises-home.svelte';
+  import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
@@ -3312,10 +3312,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       if (kind === 'confetti') {
         confetti();
         const won = (e as CustomEvent).detail?.exercise;
+        // A pass given in a chat counts for the editor's button too.
+        if (won && won === missedDir) missedDir = null;
         // The streak and topic count land with the confetti, whatever tab is open.
-        if (won) void loadHome(folder).then(() => { const line = winLine(won); if (line) note(line); });
+        if (won) void loadHome(folder).then(() => { const line = winLine(won) ?? passedAgain(won); if (line) note(line); });
       }
       else if (kind === 'shake') {
+        const missed = (e as CustomEvent).detail?.exercise;
+        if (missed) missedDir = missed;
         shaking = false;
         requestAnimationFrame(() => { shaking = true; setTimeout(() => { shaking = false; }, 600); });
       }
@@ -4018,7 +4022,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           <button type="button" role="tab" id="right-tab-chat" aria-selected={rightShown === 'chat'} tabindex={rightShown === 'chat' ? 0 : -1} class:on={rightShown === 'chat'} onclick={showChat}>Chat</button>
         </div>
         <div class="panel-view" class:hidden={rightShown !== 'chat'}>
-          <ChatPanel visible={layout.showRight && rightShown === 'chat'} {folder} exercise={activeExerciseDir} />
+          <ChatPanel visible={layout.showRight && rightShown === 'chat'} {folder} startDir={browseStartPath(activeExerciseDir ?? folder)} />
         </div>
       {:else}
         <div class="panel-title">Source Control</div>

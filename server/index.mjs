@@ -12,7 +12,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { WebSocketServer } from 'ws';
-import { registerServer, patchServer, unregisterServer, run as runDaemon, VERSION } from './daemon.mjs';
+import { registerServer, patchServer, unregisterServer, listServers, run as runDaemon, VERSION } from './daemon.mjs';
 import { createProgressSync } from './progress-sync.mjs';
 import { createHostNudge } from './host-nudge.mjs';
 import { createPomodoroServer } from './pomodoro-server.mjs';
@@ -25,6 +25,7 @@ import { parseJsonc, readSettingsFile } from './user-settings.mjs';
 import { createLearnerSync } from './learner-sync.mjs';
 import { demoServer } from './demo-space.mjs';
 import { IS_DEMO, inDemoSpace } from './exercise-scan.mjs';
+import { chatLaunchCommand, claudeFlags, ensureLauncher, graderNote, sessionKnowsVerdict, verdictFiles } from './exercise-verdict-note.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
@@ -53,18 +54,20 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     guesses: map('runGuesses'),
     unplaced: map('runUnplaced'),
     focus: async (args) => (await import('./focus-cli.mjs')).runFocus(args),
+    verdict: async (args) => (await import('./verdict-cli.mjs')).runVerdict(args),
     demo: async (args) => (await import('./demo-space.mjs')).runDemo(args),
   };
   // These came later: a folder of that name was served before, and still is
   // unless a flag says the command is meant.
-  const FOLDER_FIRST = ['unplaced', 'focus'];
+  const FOLDER_FIRST = ['unplaced', 'focus', 'verdict'];
   const sub = process.argv[2];
   const isFolder = (name) => {
     try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
   };
   // `focus list` and `focus <id or link>`: a word after it is never a server option.
   const asksFocus = sub === 'focus' && process.argv[3] !== undefined && !process.argv[3].startsWith('-');
-  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  const givesVerdict = sub === 'verdict' && ['pass', 'retry'].includes(process.argv[3]);
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !givesVerdict && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
   if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
     process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
@@ -101,6 +104,10 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     }
   }
 }
+// Set for one grading only. A server started from inside one would hand it to
+// every chat, and `verdict` would then record nothing. The command above needs it.
+delete process.env.GMD_GRADING;
+
 // A pty and ripgrep are the two native pieces of this server, and both used to
 // be the user's problem: node-pty compiled from source (make/g++/python3, or
 // the whole install aborted) and ripgrep had to already be on PATH or search
@@ -171,7 +178,7 @@ try {
 if (!rgBin && onPath('rg')) rgBin = 'rg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { accessSync, existsSync, constants as fsConstants, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { accessSync, existsSync, constants as fsConstants, createWriteStream, closeSync, mkdirSync, watch as fsWatch, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
@@ -185,6 +192,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDbtManager } from './dbt/manager.mjs';
 import { resolveWrittenPaths } from './path-links.mjs';
 import { copyPrompt } from './prompt-copy.mjs';
+import { ChatError, SCROLL_KEYS, createTmuxChats, isTmuxId } from './tmux-chats.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
@@ -253,6 +261,9 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
     console.log('    gh-md-editor focus list [--json]         every focus session, with its progress and its link');
     console.log("    gh-md-editor focus '<id or link>'        show one focus session; quote a link, it holds a #");
+    console.log('');
+    console.log('    gh-md-editor verdict pass|retry --message "..."');
+    console.log('                                             record a check done in a chat, from the exercise folder');
     console.log('');
     console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');
     console.log('    gh-md-editor demo --reset | --remove     start it over, or stop and delete it');
@@ -1733,31 +1744,16 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/terminals' && req.method === 'GET') {
       // Chat terminals live in their own namespace so the Terminal tab never lists them.
       const ns = url.searchParams.get('ns') ?? '';
+      if (ns === 'chat') return await apiChatList(res);
       return sendJson(res, 200, { terminals: [...sessions.values()].filter((s) => s.ns === ns).map(sessionInfo) });
     }
     if (url.pathname === '/api/terminals' && req.method === 'POST') {
+      if (url.searchParams.get('ns') === 'chat') return await apiChatCreate(res, url.searchParams);
       // "Open new terminal here": optional workspace-relative cwd.
       const cwdRel = url.searchParams.get('cwd');
-      let cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
+      const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
       if (cwdRel && !cwdAbs) return sendJson(res, 400, { error: 'cwd escapes root' });
       try {
-        if (url.searchParams.get('ns') === 'chat') {
-          const settings = await effectiveSettings();
-          if (!settings['chat.enabled']) return sendJson(res, 403, { error: offReason(settings, 'chat.enabled') });
-          const resume = url.searchParams.get('resume') ?? '';
-          if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
-          if (resume && !cwdAbs) cwdAbs = await exercises.folderOfSession(resume);
-          const command = resume
-            ? String(settings['chat.resumeCommand']).replaceAll('{sessionId}', resume)
-            : String(settings['chat.command']);
-          // The client only names a folder; whether it is an exercise is decided here.
-          const pair = settings['chat.pairProgramming'] === true && settings['exercises.enabled']
-            ? await exercises.exerciseForChat(cwdAbs ?? ROOT) : null;
-          if (pair) cwdAbs = pair.cwd;
-          const env = { ...effectTarget(), ...(pair ? { PAIR_PROGRAMMING_WATCH: pair.real } : {}) };
-          const label = url.searchParams.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
-          return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined, { ns: 'chat', command, title: label, resume, env })));
-        }
         return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
       } catch (e) {
         return sendJson(res, 500, { error: `failed to spawn shell: ${String(e?.message ?? e)}` });
@@ -1765,7 +1761,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/terminals/prompt' && req.method === 'POST') return await apiPromptCopy(res, url.searchParams);
     if (url.pathname === '/api/terminals' && req.method === 'DELETE') {
-      const ok = killSession(url.searchParams.get('id') ?? '');
+      const id = url.searchParams.get('id') ?? '';
+      if (isTmuxId(id)) return await apiChatStop(res, id, url.searchParams.get('created'));
+      const ok = killSession(id);
       return sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'no such terminal' });
     }
     if (url.pathname === '/api/quickopen' && req.method === 'GET') return await apiQuickOpen(res, url.searchParams);
@@ -1793,6 +1791,7 @@ const server = http.createServer(async (req, res) => {
     if (/^\/api\/(exercises|chats)(\/|$)/.test(url.pathname) && (await exercises.route(req, res, url))) return;
     if (url.pathname === '/api/exercises/complete' && req.method === 'POST') return await apiExerciseComplete(req, res);
     if (url.pathname === '/api/exercises/reopen' && req.method === 'POST') return await apiExerciseReopen(req, res);
+    if (url.pathname === '/api/exercises/verdict' && req.method === 'POST') return await apiExerciseVerdict(req, res);
     if (url.pathname === '/api/exercises/grade' && req.method === 'POST') return await apiExerciseGrade(req, res);
     if (url.pathname === '/api/entry' && req.method === 'DELETE') return await apiDeleteEntry(res, url.searchParams);
     if (url.pathname === '/api/entry' && req.method === 'POST') return await apiCreateEntry(req, res);
@@ -4236,13 +4235,14 @@ async function apiOpen(req, res) {
   } catch {
     return sendJson(res, 404, { error: `no such file or directory: ${rel}` });
   }
-  const s = sessions.get(String(body.term ?? ''));
-  if (!s) return sendJson(res, 404, { error: 'unknown terminal session' });
+  const term = String(body.term ?? '');
+  const sockets = isTmuxId(term) ? tmuxChats.socketsOf(term) : sessions.get(term)?.sockets;
+  if (!sockets) return sendJson(res, 404, { error: 'unknown terminal session' });
   const kind = st.isDirectory() ? 'folder' : 'file';
   const clientPath = toClientPath(abs);
   const frame = JSON.stringify({ t: 'open', kind, path: clientPath, reuse: !!body.reuse });
   let delivered = 0;
-  for (const ws of s.sockets) {
+  for (const ws of sockets) {
     if (ws.readyState === ws.OPEN) {
       ws.send(frame);
       delivered += 1;
@@ -4259,7 +4259,8 @@ async function apiOpen(req, res) {
 // the directory it started in), ~ against the server user's home. The reach
 // is the same as /api/file, which already opens absolute paths anywhere.
 async function apiTermPaths(res, params) {
-  const s = sessions.get(params.get('term') ?? '');
+  const term = params.get('term') ?? '';
+  const s = isTmuxId(term) ? await tmuxChats.find(term) : sessions.get(term);
   let cwd = s?.cwd ?? ROOT;
   if (s?.pid) cwd = await fs.readlink(`/proc/${s.pid}/cwd`).catch(() => cwd);
   const home = os.homedir();
@@ -4292,19 +4293,130 @@ async function foldersUpToRepo(dir) {
   }
 }
 
+const inRoot = (abs) => abs === ROOT || abs.startsWith(ROOT + path.sep);
+
+// One shape for both kinds of chat: a tmux session, or a direct child of this
+// server where tmux is missing.
+function chatInfo(c) {
+  const abs = c.cwd ?? ROOT;
+  const home = os.homedir();
+  const exercise = c.exercise || exerciseDirOf(abs);
+  const views = c.sockets?.size;
+  return {
+    ...sessionInfo({ ...c, ns: 'chat', title: c.title ?? c.name }),
+    name: c.name ?? c.title,
+    mode: isTmuxId(c.id) ? 'tmux' : 'direct',
+    created: c.created,
+    origin: c.origin,
+    cwdLabel: abs === home || abs.startsWith(home + path.sep) ? `~${abs.slice(home.length)}` : abs,
+    inWorkspace: inRoot(abs),
+    exercise: exercise ? { path: toClientPath(exercise), name: path.basename(exercise), topic: path.basename(path.dirname(exercise)) } : null,
+    state: c.state ?? 'running',
+    ended: c.ended ?? null,
+    viewers: c.viewers ?? views,
+    ours: c.ours ?? views,
+    panes: c.panes ?? 1,
+  };
+}
+
+const directChats = () => [...sessions.values()].filter((s) => s.ns === 'chat');
+
+// Answers 403 itself and returns null while chats are switched off.
+async function chatSettings(res) {
+  const settings = await effectiveSettings();
+  if (settings['chat.enabled']) return settings;
+  sendJson(res, 403, { error: offReason(settings, 'chat.enabled') });
+  return null;
+}
+
+function sendChatError(res, e) {
+  if (e instanceof ChatError) return sendJson(res, e.status, { error: e.message, ...e.extra });
+  return sendJson(res, 500, { error: `the chat failed: ${String(e?.message ?? e)}` });
+}
+
+// GET /api/terminals?ns=chat -> {tmux, hidden, terminals: [Chat]}
+async function apiChatList(res) {
+  if (!(await chatSettings(res))) return;
+  const { tmux, hidden, chats } = await tmuxChats.list();
+  sendJson(res, 200, { tmux, hidden, terminals: [...chats, ...directChats()].map(chatInfo) });
+}
+
+// The folder a chat was asked to start in. Unlike a plain terminal's it may lie
+// outside the served root, as the folder picker returns it. It is never created.
+async function chatFolder(asked) {
+  const typed = asked === '~' || asked.startsWith('~/') ? path.join(os.homedir(), asked.slice(1)) : asked;
+  const abs = path.isAbsolute(typed) ? path.resolve(typed) : resolveSafe(typed);
+  const isFolder = abs && (await fs.stat(abs).catch(() => null))?.isDirectory();
+  if (!isFolder) throw new ChatError(400, `no such folder: ${asked}`, { field: 'folder' });
+  return abs;
+}
+
+// POST /api/terminals?ns=chat&cwd=&name=&origin=&resume= -> Chat + {attached}
+async function apiChatCreate(res, params) {
+  const settings = await chatSettings(res);
+  if (!settings) return;
+  const resume = params.get('resume') ?? '';
+  if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
+  const alreadyDirect = () => (resume ? directChats().find((s) => s.resume === resume) : null);
+  try {
+    let cwd = params.get('cwd') ? await chatFolder(params.get('cwd')) : null;
+    const ownerFolder = resume ? await exercises.folderOfSession(resume) : null;
+    cwd ??= ownerFolder ?? ROOT;
+    // The client only names a folder; whether it is an exercise is decided here.
+    const pair = settings['chat.pairProgramming'] === true && settings['exercises.enabled']
+      ? await exercises.exerciseForChat(cwd) : null;
+    if (pair) cwd = pair.cwd;
+    const exercise = exerciseDirOf(await fs.realpath(cwd).catch(() => cwd));
+    const plainCommand = resume ? String(settings['chat.resumeCommand']).replaceAll('{sessionId}', resume) : String(settings['chat.command']);
+    const { command, env: verdictEnv } = await chatVerdict(plainCommand, cwd, resume);
+    const env = { ...verdictEnv, ...(pair ? { PAIR_PROGRAMMING_WATCH: pair.real } : {}) };
+    const asked = params.get('origin');
+    const origin = ['grading', 'panel'].includes(asked) ? asked : ownerFolder ? 'grading' : 'panel';
+    const typedName = params.get('name') ?? '';
+
+    if (alreadyDirect()) return sendJson(res, 200, { ...chatInfo(alreadyDirect()), attached: true });
+    const made = await tmuxChats.create({ typedName, baseName: path.basename(exercise ?? cwd), resume, cwd, command, origin, exercise, env });
+    if (made) return sendJson(res, 200, { ...chatInfo(made.chat), attached: made.attached });
+
+    // No tmux: the chat is a child of this server and ends with it. Asked
+    // again, because the same resume may have arrived twice meanwhile.
+    if (alreadyDirect()) return sendJson(res, 200, { ...chatInfo(alreadyDirect()), attached: true });
+    const title = typedName || params.get('label') || (resume ? `chat ${resume.slice(0, 8)}` : 'chat');
+    const direct = createSession(cwd, { ns: 'chat', command, title, resume, origin, env: { ...effectTarget(), ...env } });
+    broadcastEvent({ t: 'chats' });
+    return sendJson(res, 200, { ...chatInfo(direct), attached: false });
+  } catch (e) {
+    return sendChatError(res, e);
+  }
+}
+
+async function apiChatStop(res, id, created) {
+  if (!(await chatSettings(res))) return;
+  try {
+    await tmuxChats.kill(id, created);
+    sendJson(res, 200, { ok: true });
+  } catch (e) {
+    sendChatError(res, e);
+  }
+}
+
+const copyingPrompt = new Set(); // ids
+
 // POST /api/terminals/prompt?id=<chat terminal> -> {text, lines, closed}
 // What the user has typed into the chat's prompt, see prompt-copy.mjs.
 async function apiPromptCopy(res, params) {
-  const s = sessions.get(params.get('id') ?? '');
-  if (!s || s.ns !== 'chat') return sendJson(res, 404, { error: 'no such chat' });
-  if (s.copyingPrompt) return sendJson(res, 409, { error: 'the prompt is already being copied' });
-  s.copyingPrompt = true;
+  if (!(await chatSettings(res))) return;
+  const id = params.get('id') ?? '';
+  if (copyingPrompt.has(id)) return sendJson(res, 409, { error: 'the prompt is already being copied' });
+  copyingPrompt.add(id);
   try {
+    const s = isTmuxId(id) ? await tmuxChats.promptSession(id) : directChats().find((x) => x.id === id);
+    if (!s) return sendJson(res, 404, { error: 'no such chat' });
     return sendJson(res, 200, await copyPrompt(s));
   } catch (e) {
     return sendJson(res, 502, { error: String(e?.message ?? e) });
   } finally {
-    s.copyingPrompt = false;
+    copyingPrompt.delete(id);
   }
 }
 
@@ -4345,6 +4457,41 @@ let termSeq = 0;
 // new terminal collide with the old tab of the same name.
 const termBoot = crypto.randomBytes(3).toString('hex');
 
+// What a program in a terminal of ours finds on top of its own environment.
+function terminalEnv(id) {
+  return {
+    TERM: 'xterm-256color',
+    // Prepended rather than appended so the shim wins, but a user who ships
+    // their own `code-gh` earlier in PATH still gets theirs.
+    PATH: `${BIN_DIR}${path.delimiter}${process.env.PATH ?? ''}`,
+    GMD_TERM_ID: id,
+    GMD_PORT: String(port),
+    // The shim curls the API back, so it needs a dialable address. A
+    // wildcard bind is not one and collapses to loopback; any other bind
+    // (a tailnet address, say) is exactly what has to be dialed, because
+    // loopback may not be listening at all.
+    GMD_HOST: host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host,
+    // A login shell inherits the parent's locale, and a daemon started
+    // outside any session often has none — which is what makes vim draw
+    // its box drawing as `~` and mangle multibyte input.
+    LANG: process.env.LANG || process.env.LC_ALL || 'en_US.UTF-8',
+    // Everything a shell can inherit is inherited right here. On macOS the
+    // security session is the exception: it is kernel state, not an env var,
+    // so a server started outside the graphical login hands every terminal a
+    // sessionless pty with no login keychain, and git silently starts asking
+    // for passwords. See
+    // docs/traps/GIT_ASKS_FOR_A_PASSWORD_IN_THE_TERMINAL_BUT_NOT_IN_TERMINAL_APP.md
+    COLORTERM: process.env.COLORTERM || 'truecolor',
+    // xterm.js renders OSC 8 hyperlinks, but nothing in a bare xterm-256color
+    // environment says so, and CLIs that ask (Claude Code among them) fall
+    // back to printing a markdown link as `label (url)`, the whole address
+    // spelled out over several rows. With this they print just the label as
+    // a link, which the terminal's linkHandler opens like any other link.
+    // A value the user set themselves, `0` included, is kept.
+    FORCE_HYPERLINK: process.env.FORCE_HYPERLINK ?? '1',
+  };
+}
+
 function createSession(cwd, opts = {}) {
   if (!pty) throw new Error(`terminal unavailable — node-pty is not installed (${ptyError})`);
   const shell = process.env.SHELL || '/bin/bash';
@@ -4362,35 +4509,7 @@ function createSession(cwd, opts = {}) {
     cwd: cwd ?? ROOT,
     env: {
       ...process.env,
-      TERM: 'xterm-256color',
-      // Prepended rather than appended so the shim wins, but a user who ships
-      // their own `code-gh` earlier in PATH still gets theirs.
-      PATH: `${BIN_DIR}${path.delimiter}${process.env.PATH ?? ''}`,
-      GMD_TERM_ID: id,
-      GMD_PORT: String(port),
-      // The shim curls the API back, so it needs a dialable address. A
-      // wildcard bind is not one and collapses to loopback; any other bind
-      // (a tailnet address, say) is exactly what has to be dialed, because
-      // loopback may not be listening at all.
-      GMD_HOST: host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host,
-      // A login shell inherits the parent's locale, and a daemon started
-      // outside any session often has none — which is what makes vim draw
-      // its box drawing as `~` and mangle multibyte input.
-      LANG: process.env.LANG || process.env.LC_ALL || 'en_US.UTF-8',
-      // Everything a shell can inherit is inherited right here. On macOS the
-      // security session is the exception: it is kernel state, not an env var,
-      // so a server started outside the graphical login hands every terminal a
-      // sessionless pty with no login keychain, and git silently starts asking
-      // for passwords. See
-      // docs/traps/GIT_ASKS_FOR_A_PASSWORD_IN_THE_TERMINAL_BUT_NOT_IN_TERMINAL_APP.md
-      COLORTERM: process.env.COLORTERM || 'truecolor',
-      // xterm.js renders OSC 8 hyperlinks, but nothing in a bare xterm-256color
-      // environment says so, and CLIs that ask (Claude Code among them) fall
-      // back to printing a markdown link as `label (url)`, the whole address
-      // spelled out over several rows. With this they print just the label as
-      // a link, which the terminal's linkHandler opens like any other link.
-      // A value the user set themselves, `0` included, is kept.
-      FORCE_HYPERLINK: process.env.FORCE_HYPERLINK ?? '1',
+      ...terminalEnv(id),
       ...(auth ? { GMD_TOKEN: auth } : {}),
       ...opts.env,
     },
@@ -4408,6 +4527,8 @@ function createSession(cwd, opts = {}) {
     sockets: new Set(),
     ns: opts.ns ?? '',
     resume: opts.resume || null,
+    created: Math.floor(Date.now() / 1000),
+    origin: opts.origin ?? null,
   };
   p.onData((d) => {
     const all = s.buf + d;
@@ -4437,6 +4558,7 @@ function createSession(cwd, opts = {}) {
       }
     }
     s.sockets.clear();
+    if (s.ns === 'chat') broadcastEvent({ t: 'chats' });
   });
   sessions.set(s.id, s);
   return s;
@@ -4497,6 +4619,7 @@ function killSession(id) {
 let shuttingDown = false;
 
 function killAllSessions() {
+  tmuxChats.closeViews();
   for (const s of [...sessions.values(), ...ending]) signalTree(s, 'KILL');
   sessions.clear();
 }
@@ -4504,6 +4627,7 @@ function killAllSessions() {
 const treeAlive = (s) => sessions.has(s.id) || spawnSync('pgrep', ['-s', String(s.pid)], { timeout: 2000 }).status === 0;
 
 async function hangUpAllSessions() {
+  tmuxChats.closeViews();
   const all = [...sessions.values(), ...ending];
   for (const s of all) signalTree(s, 'HUP');
   const deadline = Date.now() + HANGUP_GRACE_MS;
@@ -4538,7 +4662,9 @@ wss.on('connection', (ws, req) => {
   // would take the whole process down. 'close' follows and cleans up.
   ws.on('error', () => {});
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const s = sessions.get(url.searchParams.get('id') ?? '');
+  const id = url.searchParams.get('id') ?? '';
+  if (isTmuxId(id)) return tmuxChats.attach(ws, id);
+  const s = sessions.get(id);
   if (!s) {
     ws.send(JSON.stringify({ t: 'x', code: 0 }));
     ws.close();
@@ -4552,6 +4678,7 @@ wss.on('connection', (ws, req) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.t === 'd' && typeof msg.d === 'string') s.pty.write(msg.d);
+    else if (msg.t === 'scroll' && s.ns === 'chat' && Object.hasOwn(SCROLL_KEYS, msg.to)) s.pty.write(SCROLL_KEYS[msg.to]);
     else if (msg.t === 'r' && Number.isInteger(msg.cols) && Number.isInteger(msg.rows)) {
       try { s.pty.resize(Math.max(2, msg.cols), Math.max(1, msg.rows)); } catch {}
     }
@@ -4734,6 +4861,11 @@ function effectTarget() {
 
 const EFFECT_KINDS = { confetti: 'confetti', shake: 'shake', win: 'confetti', retry: 'shake' };
 
+// The effect a verdict from a chat just showed. The hook of that chat reports the
+// same answer when its turn ends, and one answer gets one burst.
+const CHAT_REPEAT_MS = 60_000;
+let chatEffect = null;
+
 async function apiEffect(req, res) {
   let body;
   try {
@@ -4743,13 +4875,66 @@ async function apiEffect(req, res) {
   }
   const kind = Object.hasOwn(EFFECT_KINDS, body?.kind) ? EFFECT_KINDS[body.kind] : null;
   if (!kind) return sendJson(res, 400, { error: "kind must be 'confetti' or 'shake'" });
-  return sendJson(res, 200, { ok: true, delivered: broadcastEvent({ t: 'effect', kind }) });
+  const shown = chatEffect?.kind === kind && Date.now() - chatEffect.at < CHAT_REPEAT_MS;
+  if (shown) chatEffect = null;
+  return sendJson(res, 200, { ok: true, delivered: shown ? eventSockets.size : broadcastEvent({ t: 'effect', kind }) });
 }
 
 // --- exercise folders ---------------------------------------------------------
 // <anywhere>/teaching-exercises/<topic>/<NN-slug>/ with ex.* and .grade/.
 
 // Listing, records, chats and deletion live in exercises.mjs; grading is below.
+
+// Chats run in tmux where there is one, so they outlive this server and other
+// tools on the host can open them. See tmux-chats.mjs.
+const chatTokenFile = () => path.join(LSP_CONFIG_HOME, `chat-token-${port}`);
+
+// A tmux session starts with a cleaned environment; this is what a chat needs
+// from this server. The token goes by file: tmux would show a value to anyone
+// who can run `ps` or `tmux show-environment`.
+function tmuxChatEnv(id) {
+  const kept = ['CC_WEB_URL', 'CLAUDE_CONFIG_DIR'].filter((key) => process.env[key]);
+  return {
+    ...terminalEnv(id),
+    ...Object.fromEntries(kept.map((key) => [key, process.env[key]])),
+    ...effectTarget(),
+    ...(auth ? { GMD_TOKEN_FILE: chatTokenFile() } : {}),
+  };
+}
+
+// Written once the port is bound and the token is final.
+function writeChatToken() {
+  const file = chatTokenFile();
+  try {
+    if (!auth) return rmSync(file, { force: true });
+    mkdirSync(path.dirname(file), { recursive: true });
+    const draft = `${file}.${process.pid}.tmp`;
+    rmSync(draft, { force: true });
+    writeFileSync(draft, auth, { mode: 0o600 });
+    renameSync(draft, file);
+  } catch (e) {
+    console.error(`could not write ${file}: ${e.message}`);
+  }
+}
+
+// The program names that mark a tmux pane as a chat: the first word of each
+// command that is not a variable assignment.
+async function chatPrograms() {
+  const settings = await effectiveSettings();
+  return ['chat.command', 'chat.resumeCommand']
+    .map((key) => String(settings[key]).trim().split(/\s+/).find((word) => !/^\w+=/.test(word)))
+    .filter(Boolean)
+    .map((word) => path.basename(word));
+}
+
+const tmuxChats = createTmuxChats({
+  pty,
+  chatEnv: tmuxChatEnv,
+  programs: chatPrograms,
+  serverPids: () => listServers().map((entry) => entry.pid),
+  broadcast: broadcastEvent,
+  graceMs: HANGUP_GRACE_MS,
+});
 
 const exercises = createExercises({
   root: ROOT,
@@ -4761,8 +4946,9 @@ const exercises = createExercises({
   settings: effectiveSettings,
   offReason,
   broadcast: broadcastEvent,
-  chatTerminals: () => [...sessions.values()].filter((s) => s.ns === 'chat'),
-  killTerminal: killSession,
+  chatTerminals: () => [...directChats(), ...tmuxChats.cachedChats()],
+  refreshChats: () => tmuxChats.refresh(),
+  killTerminal: async (s) => (isTmuxId(s.id) ? tmuxChats.kill(s.id, s.created) : killSession(s.id)),
 });
 
 // Secrets stay on this host: the page only learns whether each one is set.
@@ -4825,7 +5011,8 @@ async function readExerciseBody(req, res) {
     sendJson(res, 400, { error: 'invalid JSON body' });
     return null;
   }
-  const abs = typeof body.path === 'string' ? resolveSafe(body.path) : null;
+  req.json = body;
+  const abs = typeof body?.path === 'string' ? resolveSafe(body.path) : null;
   const exAbs = abs ? exerciseDirOf(abs) : null;
   if (exAbs && !IS_DEMO && inDemoSpace(exAbs)) {
     sendJson(res, 403, { error: 'this exercise belongs to the practice space: run `gh-md-editor demo`' });
@@ -4853,6 +5040,68 @@ async function apiExerciseReopen(req, res) {
   if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
   await exercises.append(exAbs, { event: 'reopened', session_id: null });
   return sendJson(res, 200, { ok: true });
+}
+
+// Rewritten before each use too: a server run from a folder that is gone now may
+// have pointed the launcher at it. A failure only costs the verdict command.
+async function verdictLauncher() {
+  const script = fileURLToPath(import.meta.url);
+  return ensureLauncher({ cacheHome: path.resolve(CACHE_HOME), home: process.env.GH_MD_EDITOR_HOME, script }).catch((e) => {
+    console.error(`exercises: could not write the verdict command: ${e.message}`);
+    return verdictFiles(path.resolve(CACHE_HOME));
+  });
+}
+
+// How a chat is started so that it can record a verdict: {command, env}. Only a
+// chat in an exercise folder is changed.
+async function chatVerdict(command, folder, resume) {
+  const settings = await effectiveSettings();
+  const exercise = settings['exercises.enabled'] ? await exercises.exerciseForChat(folder) : null;
+  if (!exercise) return { command, env: {} };
+  const files = await verdictLauncher();
+  const env = { GMD_CHAT_NOTE: files.noteFile };
+  if (!/^\s*claude(\s|$)/.test(command) || !existsSync(files.noteFile)) return { command, env };
+  const knowsVerdict = !!resume && await sessionKnowsVerdict(exercise.real, resume);
+  return { command: chatLaunchCommand(command, { ...files, resume, knowsVerdict, supported: await claudeFlags() }), env };
+}
+
+const MAX_VERDICT_MESSAGE = 2000;
+
+// The newest attempt, when it is this same verdict sent again a moment ago.
+async function isRepeat(exAbs, { verdict, message, session_id }) {
+  const text = await fs.readFile(path.join(exAbs, '.grade', 'attempts.jsonl'), 'utf8').catch(() => '');
+  let last = null;
+  try { last = JSON.parse(text.trimEnd().split('\n').at(-1)); } catch { /* none, or a torn line */ }
+  return last?.event === 'graded' && last.verdict === verdict && last.message === message && last.session_id === session_id
+    && Date.now() - Date.parse(last.ts) < CHAT_REPEAT_MS;
+}
+
+// A check done in a chat, sent by `gh-md-editor verdict`. The chat may run anywhere,
+// so chat.enabled does not matter here.
+async function apiExerciseVerdict(req, res) {
+  const exAbs = await readExerciseBody(req, res);
+  if (!exAbs) return;
+  const { verdict, message } = req.json;
+  if (verdict !== 'pass' && verdict !== 'retry') return sendJson(res, 400, { error: "verdict must be 'pass' or 'retry'" });
+  if (typeof message !== 'string' || !message.trim()) return sendJson(res, 400, { error: 'message is empty' });
+  if (message.length > MAX_VERDICT_MESSAGE) return sendJson(res, 400, { error: `message is over ${MAX_VERDICT_MESSAGE} characters` });
+  if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
+  const end = await exercises.beginGrade(exAbs);
+  if (!end) return sendJson(res, 409, { error: 'the exercise is gone or being deleted' });
+  try {
+    const id = req.json.session_id;
+    const row = { event: 'graded', verdict, message, session_id: /^[A-Za-z0-9_-]{1,128}$/.test(typeof id === 'string' ? id : '') ? id : null, via: 'chat', knowsVerdict: true };
+    if (await isRepeat(exAbs, row)) return sendJson(res, 200, { ok: true, verdict, repeated: true });
+    await exercises.append(exAbs, row);
+    const kind = verdict === 'pass' ? 'confetti' : 'shake';
+    chatEffect = { kind, at: Date.now() };
+    // The command sends a real path; the page knows the folder as it is served.
+    const served = (await exercises.exerciseForChat(exAbs))?.cwd ?? exAbs;
+    broadcastEvent({ t: 'effect', kind, exercise: toClientPath(served) });
+    return sendJson(res, 200, { ok: true, verdict, repeated: false });
+  } finally {
+    end();
+  }
 }
 
 // Turn one stdout line of the grader into something a person can watch.
@@ -4908,6 +5157,8 @@ async function apiExerciseGrade(req, res) {
   let prompt = '';
   try { prompt = await fs.readFile(path.join(exAbs, '.grade', 'prompt.md'), 'utf8'); } catch { /* fall through */ }
   if (!prompt.trim()) prompt = String(settings['exercises.graderPrompt'] || '') || DEFAULT_GRADER_PROMPT;
+  // For the chat this grading can become later; the grading itself ignores it.
+  prompt = `${prompt.trimEnd()}\n\n${graderNote((await verdictLauncher()).launcher)}`;
   const { file, args } = graderArgv(settings['exercises.graderCommand'], prompt, String(settings['exercises.model'] || 'claude-sonnet-5-5'));
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
@@ -4917,7 +5168,7 @@ async function apiExerciseGrade(req, res) {
   try {
     child = spawn(file, args, {
       cwd: exAbs,
-      env: { ...process.env, GMD_EXERCISE_DIR: exAbs, GMD_GRADER_PROMPT: prompt },
+      env: { ...process.env, GMD_GRADING: '1', GMD_EXERCISE_DIR: exAbs, GMD_GRADER_PROMPT: prompt },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (e) {
@@ -4965,7 +5216,7 @@ async function apiExerciseGrade(req, res) {
     const sid = typeof v.session_id === 'string' ? v.session_id : sessionId;
     const message = String(v.message ?? '');
     try {
-      await exercises.append(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid });
+      await exercises.append(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid, knowsVerdict: true });
     } catch { /* still report the verdict */ }
     broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake', exercise: toClientPath(exAbs) });
     emit({ t: 'done', verdict: v.verdict, message, session_id: sid });
@@ -8212,7 +8463,9 @@ server.on('upgrade', (req, socket, head) => {
     socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
     return socket.destroy();
   }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  const open = () => wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  if (!isTmuxId(url.searchParams.get('id'))) return open();
+  effectiveSettings().then((settings) => (settings['chat.enabled'] ? open() : socket.destroy()), () => socket.destroy());
 });
 
 // --- public tunnel (optional) ----------------------------------------------
@@ -8513,6 +8766,7 @@ server.listen(port, host, () => {
   // Register here and nowhere else: listen() succeeding is the first moment
   // the port is confirmed bound AND the token is final (a bare --tunnel mints
   // one above). This file is what `list-servers` reads and `down` signals.
+  writeChatToken();
   registerServer({
     pid: process.pid,
     host,
@@ -8529,6 +8783,7 @@ server.listen(port, host, () => {
     log: process.env.GH_MD_EDITOR_LOG ?? null,
     startedAt: Date.now(),
   });
+  void verdictLauncher();
   if (!pty) {
     console.warn('');
     console.warn('  !! terminal disabled — the prebuilt pty binary would not load:');

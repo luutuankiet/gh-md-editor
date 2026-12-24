@@ -31,6 +31,8 @@ export type Grader = { ok: boolean; command: string; reason: string | null };
 export type PreviewItem = {
   path: string; ok: boolean; reason: string | null; token: string | null;
   files: number; bytes: number; chats: number; chatsKept: number; chatBytes: number; state: string | null;
+  // Its chats that are running now; an older server does not send them.
+  running?: { id: string; name: string; origin: string }[];
 };
 export type DeleteTarget = { paths: string[] } | { topicPath: string };
 export type DeleteResult = { path: string; ok: boolean; reason: string | null; freed: number };
@@ -252,7 +254,8 @@ export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing
 export const exercisesOfNode = (id: string): HomeExercise[] =>
   home.items.filter((i) => !i.missing && (i.lesson as { nodes?: string[] } | null)?.nodes?.includes(id));
 // One title rule for the home, the search answers and the command.
-export { exerciseTitle as titleOf } from '../../server/exercise-prompt.mjs';
+import { exerciseTitle } from '../../server/exercise-prompt.mjs';
+export { exerciseTitle as titleOf };
 export const numberOf = (name: string) => /^(\d+)[-_. ]/.exec(name)?.[1].replace(/^0+(?=\d)/, '') ?? '';
 
 export type Topic = { path: string; name: string; projectName: string; inWorkspace: boolean; rows: HomeExercise[]; done: number; total: number; next: HomeExercise | null; lastActivity: string };
@@ -280,6 +283,12 @@ export function progress() {
 }
 
 // One line to show beside the confetti when an exercise was just finished.
+// A pass on an exercise that was already done.
+export function passedAgain(path: string): string | null {
+  const done = topicsOf(home.items).some((t) => t.rows.some((i) => i.path === path && i.doneAt));
+  return done ? `Passed again: ${exerciseTitle(path.split('/').pop() ?? path)}` : null;
+}
+
 export function winLine(path: string): string | null {
   const t = topicsOf(home.items).find((o) => o.rows.some((i) => i.path === path));
   const doneAt = t?.rows.find((i) => i.path === path)?.doneAt;

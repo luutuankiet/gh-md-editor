@@ -41,6 +41,7 @@
     takesFocus = true,
     copies = false,
     fontSize = null,
+    chat = false,
     onexit,
   }: {
     id: string;
@@ -50,6 +51,9 @@
     fontSize?: number | null;
     // Answers "Focus Terminal"; off for chat, which can be on screen beside it.
     takesFocus?: boolean;
+    // A chat scrolls on the server, which knows whether tmux or the program
+    // inside holds the history.
+    chat?: boolean;
     // Whether the program inside may put text on the clipboard; on for chat.
     copies?: boolean;
     // `byUser` is true when the user sent input just before the exit (typing
@@ -58,13 +62,17 @@
   } = $props();
 
   let root = $state<HTMLDivElement | null>(null);
+  // The live socket's send, set by the effect that owns the socket.
+  let sendMsg: ((msg: object) => void) | null = null;
+  // Raised to attach again after tmux detached this view.
+  let attempt = $state(0);
   let status = $state<'connecting' | 'live' | 'reconnecting' | 'gone'>('connecting');
   // Why the session ended. Kept on screen rather than letting the tab vanish:
   // a shell that died on an error printed the reason a line or two above, and
   // a panel that goes black without saying anything reads as a crash.
   // `lost` is a dropped socket (retrying); `orphan` is a reconnect that found
   // the server no longer knows this shell, usually because it was restarted.
-  let exit = $state<{ code: number | null; signal: number; lost: boolean; orphan?: boolean } | null>(null);
+  let exit = $state<{ code: number | null; signal: number; lost: boolean; orphan?: boolean; detached?: boolean } | null>(null);
   const exitNote = $derived(
     !exit
       ? ''
@@ -177,6 +185,7 @@
   // Scroll the conversation. A full-screen program scrolls itself, so it gets
   // the key; otherwise the conversation is this terminal's own scrollback.
   export function scrollChat(to: 'up' | 'down' | 'end') {
+    if (chat) return sendMsg?.({ t: 'scroll', to });
     if (!term) return;
     if (term.buffer.active.type === 'alternate') term.input({ up: '\x1b[5~', down: '\x1b[6~', end: '\x1b[1;5F' }[to], false);
     else if (to === 'end') term.scrollToBottom();
@@ -185,6 +194,7 @@
 
   $effect(() => {
     if (!root) return;
+    void attempt;
     const sessionId = id;
 
     const t = new Terminal({
@@ -428,6 +438,7 @@
     const send = (msg: object) => {
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
+    sendMsg = send;
     // Every refit that changes the grid tells the pty, whatever caused it: a
     // panel drag, or a font change (settings, the chat zoom) that keeps the
     // panel size but changes how many cells fit in it.
@@ -477,6 +488,11 @@
           // output instead of being closed as a code-0 exit.
           if (reattach && msg.signal === undefined) {
             exit = { code: null, signal: 0, lost: true, orphan: true };
+            return;
+          }
+          // Only this view was detached; the session behind it still runs.
+          if (msg.detached) {
+            exit = { code: null, signal: 0, lost: false, detached: true };
             return;
           }
           exit = { code: msg.code ?? null, signal: msg.signal ?? 0, lost: false };
@@ -636,12 +652,15 @@
   <!-- A strip along the bottom, not an overlay: whatever the shell printed on
        its way out is usually the reason it went, and covering that up is the
        whole problem being fixed. -->
-  {#if exit}
+  {#if exit?.detached}
+    <div class="term-exit">This view was detached. The chat keeps running. <button type="button" class="term-again" onclick={() => { exit = null; status = 'connecting'; attempt++; }}>Reconnect</button></div>
+  {:else if exit}
     <div class="term-exit" class:bad={exit.lost || exit.signal !== 0 || exit.code !== 0}>{exitNote}</div>
   {/if}
 </div>
 
 <style>
+  .term-again { margin-left: 6px; padding: 1px 8px; border: 1px solid #404040; border-radius: 4px; background: #272727; color: #c5c8c6; font: inherit; cursor: pointer; }
   .term-wrap {
     position: absolute;
     inset: 0;
@@ -657,6 +676,10 @@
   }
   .term :global(.xterm) {
     height: 100%;
+  }
+  /* The strip below the last whole row; xterm paints it black. */
+  .term :global(.xterm .xterm-viewport) {
+    background-color: transparent;
   }
   .term-find {
     position: absolute;

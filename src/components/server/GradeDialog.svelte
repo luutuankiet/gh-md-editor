@@ -160,7 +160,7 @@
   function startChat() {
     if (!target || !sessionId) return;
     window.dispatchEvent(new CustomEvent('gmd:new-chat', {
-      detail: { cwd: target.path, resume: sessionId, label: `chat: ${target.name}` },
+      detail: { cwd: target.path, resume: sessionId, label: `chat: ${target.name}`, origin: 'grading' },
     }));
     close(false);
   }

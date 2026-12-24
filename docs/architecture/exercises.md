@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
-verified: 2026-12-23
+verified: 2026-12-24
 ---
 
 # Exercises, grading and chat (server mode)
@@ -34,7 +34,9 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/exercises.mjs` | `createExercises`, `routes`, `listAll`, `describe`, `deleteOne` | joins the four files above and answers the routes; endpoint list at the top of the file |
 | `server/index.mjs` | `SETTINGS_DEFAULTS`, `effectiveSettings`, `offReason` | the settings and the reason a feature is off |
 | `server/index.mjs` | `apiExerciseGrade`, `apiExerciseComplete`, `graderArgv`, `parseVerdict` | grading and "mark complete" |
-| `server/index.mjs` | `/api/terminals` with `ns=chat`, `broadcastEvent` | chat terminals; the `/api/events` socket |
+| `server/tmux-chats.mjs` | `createTmuxChats`, `describe`, `create`, `attach`, `scroll` | chats as tmux sessions: listing, starting, viewing, stopping |
+| `server/index.mjs` | `apiChatCreate`, `apiChatList`, `apiChatStop`, `chatInfo`, `tmuxChatEnv` | the chat side of `/api/terminals` with `ns=chat` |
+| `server/index.mjs` | `broadcastEvent` | the `/api/events` socket |
 | `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
 | `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
 | `src/lib/exercises-home.svelte.ts` | `goPage`, `pageOfHash`, `HomePage`, `HomeGroup` | the home tab's pages: moving between them, and which page an address names |
@@ -550,8 +552,8 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
 - **Sessions list.** Built from session ids in the attempts files, open workspace
   first, then newest. So it shows conversations that began as a grading; a chat
   started with New Chat appears only among the running chats.
-- **Running chats.** Terminals in the namespace `chat`, which keeps them out of the
-  Terminal tab and the reverse. The server holds them; the page only attaches.
+- **Running chats.** Each is a tmux session on the user's default tmux socket, so it
+  outlives this server and other tools on the host can open it. See the next section.
 - **Opening one.** `gmd:new-chat` carries `terminalId`, `resume`, `cwd` and `label`.
   `src/components/server/TerminalPanel.svelte` asks the server what is running
   first and shows that terminal instead of resuming the conversation twice.
@@ -559,13 +561,67 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
   began in, so a resume runs in the exercise folder. With no `cwd` the server looks up
   the owner with `folderOfSession`.
 
+### Recording a verdict from a chat
+
+`gh-md-editor verdict pass|retry --message "..."` (`server/verdict-cli.mjs`) records a check done in a
+chat. It posts to `/api/exercises/verdict` on the nearest running server, which appends a `graded` row
+with `via: chat` and sends the same effect as Check solution. It never writes the file itself. The same
+verdict and message again from the same session within 60 seconds adds nothing.
+
+How a chat learns the command (`server/exercise-verdict-note.mjs`):
+
+- At start, and before each grading or exercise chat, the server writes `bin/gh-md-editor` and
+  `chat-note.md` in its cache folder. The first is one fixed path that runs the version started last.
+- A grading gets the text at the end of its prompt, so a chat that continues it already knows.
+- A chat started in an exercise folder gets the text through `--append-system-prompt-file`.
+  Claude reuses the system prompt a session began with, so an older session also needs
+  `--system-prompt-snapshot off`; without it the file is ignored and nothing says so.
+- Only a `chat.command` that starts with `claude` is changed, and only with flags that `claude --help`
+  lists, because an unknown flag stops it. Another program finds the text at `$GMD_CHAT_NOTE`.
+- `--allowedTools` lets this one command run unasked. Claude still asks when anything is chained to it,
+  even an `echo`, so the text says to run it alone. The check itself still asks: it runs code.
+
+Why a grading does not record twice: it runs with `GMD_GRADING=1`, and there the command only says that
+the final JSON line is what counts. The server removes that variable from its own environment, or a
+server started from inside a grading would hand it to every chat. A hook that posts `win` or `retry`
+after a chat verdict shows no second effect: `apiEffect` drops one matching post within 60 seconds.
+
+### Where a chat runs
+
+The server keeps no list of chats. `GET /api/terminals?ns=chat` reads tmux each time:
+the session options `@gmd_origin`, `@gmd_claude` and `@gmd_exercise` say what this
+editor started, and Claude Code's registry (`~/.claude/sessions/<pid>.json`, matched by
+terminal) says which conversation a pane runs. A session started elsewhere is listed
+too when a pane runs the chat program. The id is `tmux:<session name>`.
+
+| `state` | what it means |
+|---|---|
+| `running` | a pane runs the chat |
+| `idle` | the chat has exited, another pane of the session is still alive |
+| `ended` | the command failed; `ended` has its last lines and its exit status, `null` when tmux did not report one, and Stop removes the row |
+
+- **Closing a view ends nothing.** Each open view is one attached tmux client. Only
+  `DELETE /api/terminals?id=&created=` stops a chat; `created` guards a reused name.
+- **One conversation, one chat.** A resume of a conversation that already runs returns
+  that chat with `attached: true`. If it runs outside tmux, the answer is 409.
+- **Errors the form can place.** 400 with `field` for a missing folder or a bad name;
+  409 with `code: 'name_taken'` and `id` for a taken name. `hidden` counts the sessions
+  another tool marked as hidden, which are not listed.
+- **The environment is cleaned.** The first call may start the tmux server, whose
+  environment every later session inherits. With `--auth` the chat gets
+  `GMD_TOKEN_FILE`, never the token. `PATH` goes through `/usr/bin/env`, because tmux
+  replaces a `PATH` given with `-e` by the caller's.
+- **Without tmux 3.2 or newer** the chat has `mode: 'direct'`: a child of this server
+  that ends with it.
+- **Tests** set `GMD_TMUX_SOCKET`, so they never touch the user's own sessions.
+
 ### Working in a chat from the browser
 
 | button or event | what happens |
 |---|---|
 | text selected in Claude Code | it sends the text as an OSC 52 sequence; the page copies it, or shows a card to tap when the browser wants a click first. Only the visible chat, never replayed output |
 | Zoom in, the percentage, Zoom out (top of the same column) | write `gh-md-editor.chat.fontSize` (8 to 24 px) to the user settings file, so the chat alone gets a smaller or bigger font and refits to more or fewer columns at the same panel width; the pty is told the new size. Clicking the percentage removes the key, and the chat follows `terminal.integrated.fontSize` again. A hand edit of the key applies the same way |
-| Scroll up, Scroll down, Jump to newest (the column left of the prompt) | a full-screen program gets PageUp, PageDown and Ctrl+End; otherwise the terminal's own scrollback moves |
+| Scroll up, Scroll down, Jump to newest (the column left of the prompt) | the socket takes `{t:'scroll', to:'up'\|'down'\|'end'}`; in tmux the server sends a full-screen program PageUp, PageDown and Ctrl+End, and moves tmux's own history for any other |
 | Show screen text | `ScreenTextDialog.svelte` shows the screen as plain text to select by hand |
 | Copy my prompt | `copyPrompt` opens the prompt in Claude Code's external editor, reads the file, closes the editor and leaves the draft as it was |
 | `POST /api/effect` from a hook | the chat gets `CC_WEB_URL`, so a hook can send `win` (confetti) or `retry` (shake) to every open page |
@@ -599,7 +655,8 @@ path with the token from the preview. For each exercise `deleteOne`:
 1. runs `checkDeletable` again and compares the token;
 2. renames the folder to `.deleting-<uuid>` beside it, and checks it is still the
    folder that was previewed; a swapped one is put back;
-3. stops the chats running in it, and waits up to 2 seconds for them to end;
+3. stops the chats running in it, and waits up to 3 seconds for them to end; if one
+   survives, the folder is put back and the delete is refused with the chat's name;
 4. deletes the conversations it can prove are its own, then the folder and the record;
 5. removes the topic, `teaching-exercises` and dated folders, only if empty.
 

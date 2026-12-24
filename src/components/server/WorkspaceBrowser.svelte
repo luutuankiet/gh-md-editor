@@ -6,7 +6,10 @@
   // navigating (clicks, arrow keys, Enter on a row) and committing (Enter
   // while the input owns the caret, or the Open button). Only the commit
   // path ever closes the dialog with a result.
-  let { mode, title, start, onCancel, onPick }: {
+  let { mode, title, start, onCancel, onPick, embedded = false, value = $bindable('') }: {
+    // Only the path box and the list, to sit inside another form.
+    embedded?: boolean;
+    value?: string;
     mode: 'workspace' | 'file';
     title: string;
     start: string;
@@ -15,7 +18,7 @@
   } = $props();
 
   let sep = $state('/');
-  let value = $state(start.endsWith('/') ? start : start + '/');
+  if (!value) value = start.endsWith('/') ? start : start + '/';
   let input: HTMLInputElement | null = null;
   let listEl: HTMLDivElement | null = null;
   let entries = $state<{ name: string; type: string }[]>([]);
@@ -112,23 +115,19 @@
 
   let focusedOnce = false;
   $effect(() => {
-    if (focusedOnce || !input) return;
+    if (embedded || focusedOnce || !input) return;
     focusedOnce = true;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-<div class="overlay" role="presentation" onclick={onCancel}>
-  <div class="modal" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onclick={(e) => e.stopPropagation()}>
-    <div class="mtitle">{title}</div>
-    <div class="mbar">
-      <input bind:this={input} class="minput" bind:value onkeydown={onKeydown} oninput={() => { sel = -1; }} spellcheck="false" />
-      <button type="button" class="mbtn primary" onclick={commit}>Open</button>
-    </div>
+{#snippet pathBox()}
+  <input bind:this={input} class="minput" aria-label={title} bind:value onkeydown={onKeydown} oninput={() => { sel = -1; }} spellcheck="false" />
+{/snippet}
+{#snippet listing()}
     {#if listError}<div class="merror">{listError}</div>{/if}
-    <div class="mlist" bind:this={listEl}>
+    <div class="mlist" class:embedded bind:this={listEl}>
       <button type="button" class="wrow" class:selected={sel === 0} onclick={goUp} disabled={!parent}>
         <span class="mup"><i class="codicon codicon-arrow-up" aria-hidden="true"></i></span>
         <span class="mname">..</span>
@@ -141,12 +140,28 @@
         </button>
       {/each}
     </div>
+{/snippet}
+
+{#if embedded}
+  <div class="mbar embedded">{@render pathBox()}</div>
+  {@render listing()}
+{:else}
+<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+<div class="overlay" role="presentation" onclick={onCancel}>
+  <div class="modal" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <div class="mtitle">{title}</div>
+    <div class="mbar">
+      {@render pathBox()}
+      <button type="button" class="mbtn primary" onclick={commit}>Open</button>
+    </div>
+    {@render listing()}
     <div class="mactions">
       <span class="mhint">Enter in the path box opens · Enter on a row navigates</span>
       <button type="button" class="mbtn" onclick={onCancel}>Cancel</button>
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .overlay {
@@ -204,6 +219,8 @@
     overflow-y: auto;
     padding: 4px 6px;
   }
+  .mlist.embedded { max-height: min(30vh, 220px); padding: 4px 0; }
+  .mbar.embedded { margin: 4px 0; }
   .wrow {
     display: flex;
     align-items: center;

@@ -63,6 +63,10 @@ body="{\"path\":\"$esc\",\"reuse\":$reuse,\"term\":\"$GMD_TERM_ID\"}"
 # Built positionally so the auth header stays one argument — an unquoted
 # conditional expansion would split it on the space and confuse curl.
 set -- -fsS -X POST -H 'content-type: application/json' --data "$body"
+# A chat in tmux gets the token by file, so that no process list shows it.
+if [ -z "${GMD_TOKEN:-}" ] && [ -r "${GMD_TOKEN_FILE:-}" ]; then
+  GMD_TOKEN=$(cat "$GMD_TOKEN_FILE")
+fi
 if [ -n "${GMD_TOKEN:-}" ]; then
   set -- "$@" -H "x-auth-token: $GMD_TOKEN"
 fi

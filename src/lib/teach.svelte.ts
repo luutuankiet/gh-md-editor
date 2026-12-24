@@ -43,6 +43,7 @@ export function startEvents() {
       let msg: { t?: string; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
+      else if (msg.t === 'chats') window.dispatchEvent(new CustomEvent('gmd:chats'));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'focus') window.dispatchEvent(new CustomEvent('gmd:focus'));
       else if (msg.t === 'pomodoro') window.dispatchEvent(new CustomEvent('gmd:pomodoro', { detail: msg }));

@@ -81,9 +81,10 @@ npx -y @luutuankiet/gh-md-editor guesses links.json            # check it and in
 npx -y @luutuankiet/gh-md-editor focus                         # the active focus session: progress, notes, what is left
 npx -y @luutuankiet/gh-md-editor focus list                    # every focus session, with its link
 npx -y @luutuankiet/gh-md-editor focus '<id or link>'          # one session; quote a link, it holds a #
+npx -y @luutuankiet/gh-md-editor verdict pass --message "..."  # record a check done in a chat, from the exercise folder; or retry
 ```
 
-Only `guesses` without `--dry-run` changes anything. `focus --json` is for a script or an agent, and `brief` shows a short form of the same session. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
+Only `verdict`, and `guesses` without `--dry-run`, change anything. A chat started from an exercise knows `verdict` already: ask it to grade your solution, and a pass marks the exercise done. `focus --json` is for a script or an agent, and `brief` shows a short form of the same session. When some data does not load they say `INCOMPLETE`, or `"complete": false` in the JSON.
 
 ### A practice space
 

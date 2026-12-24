@@ -63,15 +63,15 @@ function parseArgs(argv) {
 // ---------- data sources ----------
 
 // The running servers to ask, in order, each with its `base` URL. Only servers
-// whose folder holds the working folder count, nearest first; when there is
+// whose folder holds `folder` count, nearest first; when there is
 // none, any server does and `elsewhere` is true.
-export function serversToAsk() {
+export function serversToAsk(folder = process.cwd()) {
   const real = (dir) => { try { return realpathSync(dir); } catch { return dir; } };
   const servers = listServers().map((e) => {
     const host = ['0.0.0.0', '::', '', undefined].includes(e.host) ? '127.0.0.1' : e.host.includes(':') ? `[${e.host}]` : e.host;
     return { ...e, real: real(e.root), base: `http://${host}:${e.port}` };
   });
-  const around = servers.filter((e) => path.relative(e.real, process.cwd()).split(path.sep)[0] !== '..').sort((a, b) => b.real.length - a.real.length);
+  const around = servers.filter((e) => path.relative(e.real, folder).split(path.sep)[0] !== '..').sort((a, b) => b.real.length - a.real.length);
   return { servers: around.length ? around : servers, elsewhere: !around.length };
 }
 

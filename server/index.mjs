@@ -4626,8 +4626,11 @@ function settingsFile() {
   return path.join(LSP_CONFIG_HOME, 'settings.json');
 }
 
+// The user's settings.json as it is, without the defaults.
+const readUserSettings = () => readSettingsFile(settingsFile(), toClientPath(settingsFile()));
+
 async function effectiveSettings() {
-  const settings = { ...SETTINGS_DEFAULTS, ...(await readSettingsFile(settingsFile(), toClientPath(settingsFile()))) };
+  const settings = { ...SETTINGS_DEFAULTS, ...(await readUserSettings()) };
   // A practice space never syncs or calls a search service, whatever its file says.
   if (IS_DEMO) for (const key of Object.keys(settings)) if (/^(sync|learnerSearch)\./.test(key)) settings[key] = SETTINGS_DEFAULTS[key];
   return settings;

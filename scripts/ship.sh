@@ -83,6 +83,8 @@ gates() {
   fi
   ok "no private directories staged"
 
+  bash scripts/check-server-names.sh || die "a server file would crash when it reaches the name above"
+
   local hits
   hits="$(printf '%s\n' "$staged" | xargs -r rg -l '\bLOG-[0-9]|\bTASK-[0-9]' 2>/dev/null || true)"
   if [ -n "$hits" ]; then

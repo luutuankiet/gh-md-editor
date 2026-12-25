@@ -5,6 +5,7 @@
 import { fleet, home } from './exercises-home.svelte';
 import { map } from './map-store.svelte';
 import type { LearningGraph } from './learning-graph';
+import { exercisesIn } from './select-index';
 import { bringIn, BY_HAND, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
 
 type Kept = { picked: PickedBy; left: readonly string[]; name: string | null };
@@ -18,6 +19,8 @@ function read() {
 const saved = read();
 let now = $state.raw<Kept>(saved ?? NONE);
 let on = $state(false);
+let turn = $state(0);
+const setMode = (to: boolean) => { if (to !== on) turn++; on = to; };
 let last = '';                                  // where a Shift range starts
 let undo = $state.raw<readonly Kept[]>([]);     // this tab only
 let told = $state.raw<{ text: string } | null>(null);
@@ -32,6 +35,8 @@ export const picks = {
   get name() { return now.name; },
   /** Select mode: a plain click picks. */
   get on() { return on; },
+  /** Goes up each time Select mode starts or ends. */
+  get turn() { return turn; },
   /** Every row shows its checkbox. */
   get showing() { return on || now.picked.size > 0 || now.left.length > 0; },
   get canUndo() { return undo.length > 0; },
@@ -70,7 +75,7 @@ if (typeof window !== 'undefined') {
 export const snapshot = () => now;
 export const restore = (to: Kept) => { undo = []; set(to); };
 /** Empty after a session was made of them: that has its own Undo. */
-export const finishPicks = () => { [on, last, told] = [false, '', null]; restore(NONE); };
+export const finishPicks = () => { setMode(false); [last, told] = ['', null]; restore(NONE); };
 export const clearPicks = () => { last = ''; change(NONE); };
 export function undoPicks() {
   const before = undo.at(-1);
@@ -80,10 +85,16 @@ export function undoPicks() {
   set(before);
 }
 export const namePicks = (name: string | null) => { if (name !== now.name) set({ ...now, name }); };
-export const selectMode = (to: boolean) => { on = to; };
+export const selectMode = setMode;
 /** For the panel: takes these out, wherever they were picked. */
 export const takeOutPicks = (ids: string[]) => takeOut(ids, '');
 export const includeLeft = () => add(now.left, last);
+/** For a box on the Map: these come in by hand and `leftOut` is noted as left out, as one step to undo. */
+export function addPicks(ids: readonly string[], leftOut: readonly string[] = []) {
+  const left = new Set([...now.left, ...leftOut.filter((id) => !now.picked.has(id))]);
+  if (left.size === now.left.length && ids.every((id) => now.picked.get(id)?.includes(BY_HAND))) return;
+  add(ids, last, BY_HAND, [...left]);
+}
 /** For the rule line: what a rule brought in goes, unless another rule or the reader brought it in too. */
 export const addByRule = (ids: string[], rule: string) => add(ids, last, rule);
 export const dropRule = (rule: string) => change({ picked: withoutRule(now.picked, rule) });
@@ -101,6 +112,8 @@ const over = $derived.by(() => {
   }
   return ids;
 });
+/** Done on any host, skipped or archived: what picking a parent leaves out. Read it once, then ask the set. */
+export const finishedIds = (): ReadonlySet<string> => over;
 
 /** 'all' ignores what a parent leaves out, unless there is nothing else under it. */
 export function pickedOf(leaves: string[]): 'all' | 'some' | 'none' {
@@ -133,14 +146,8 @@ function takeOut(ids: string[], from: string) {
 
 /** Every exercise under a node, archived ones too, in the order the outline lists them. */
 export function leavesUnder(graph: LearningGraph, id: string): string[] {
-  const out: string[] = [];
-  const walk = (at: string) => {
-    const n = graph.node(at);
-    if (n?.kind === 'exercise') { out.push(at); return; }
-    for (const kid of graph.children(at)) walk(kid);
-  };
-  walk(id);
-  return out;
+  const node = graph.node(id);
+  return node ? exercisesIn(graph, node, true).map((n) => n.id) : [];
 }
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);

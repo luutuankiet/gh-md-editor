@@ -1,10 +1,12 @@
 // `gh-md-editor focus`: the active focus session, or the one an id or a link
-// names, what is left in it, and the owner's notes; `focus list`: all of them. Read only. `brief` prints a short form of the same answer.
+// names, what is left in it, and the owner's notes; `focus list`: all of them; `focus select`: the exercises an expression names. Read only. `brief` prints a short form of the same answer.
 import path from 'node:path';
 import { addressOf } from './daemon.mjs';
 import { configHome, readSettings, serversToAsk } from './learner-cli.mjs';
 import { readFocusFile, SESSION_ID } from './learner-sync.mjs';
-import { askHere, askServer, fail, refused, warnings } from './map-cli.mjs';
+import { askHere, askServer, fail, loadMap, placement, refused, warnings } from './map-cli.mjs';
+import { defaultHost } from './progress-sync.mjs';
+import { parse, readback, select, SelectError } from './select-syntax.mjs';
 
 // ---------- the session
 
@@ -198,14 +200,123 @@ function idOf(given) {
   throw fail('not a focus session id or link: a link ends in #focus=<id>, and needs quotes in a shell', 2);
 }
 
+// ---------- gh-md-editor focus select
+
+const SELECT_USAGE = "usage: gh-md-editor focus select '<expression>' [--all] [--json]";
+const SELECT_HELP = `${SELECT_USAGE}
+  Lists the exercises an expression names, as the Map has them. Changes nothing.
+
+  git                     everything in Git: an area, a skill, a topic, a roadmap or one exercise
+  git sql                 a space means either
+  git,state:new           a comma means both, with no spaces around it
+  +git   git+   @git      with what to do before it, with what comes after it, or both
+  2+git   git+1           the same, only that many steps away
+  git --exclude merge     leave out what follows
+  'git*'                  * is any text, ? is one character, [ab] is one of these
+  '"Git basics"'          a name with spaces, + , @ or : needs double quotes inside the shell's quotes
+  tag:easy                filters: type, state, tag, roadmap, principle, set, host, session, ex
+                          states: new, progress, done, passed, marked, archived, skipped
+
+  Finished, archived and skipped exercises are left out, unless you name them or ask for that state.
+  --all                   list the left out ones too
+  --json                  the same as data`;
+
+const EXCLUDE = /^--exclude(\s|$)/;
+
+// The expression with a mark under the place that is wrong.
+const mistake = (e, text) => [e.message, ...(text.trim() ? [`  ${text}`, `  ${' '.repeat(e.at)}^`] : []), ...(e.fix ? [`fix: ${e.fix}`] : [])].join('\n');
+
+function selectState(node) {
+  if (node.archived) return 'archived';
+  if (node.state === 'done') return node.byHand === undefined ? 'done-unconfirmed' : node.byHand ? 'self-marked' : 'passed';
+  return node.state === 'attempted' ? 'in-progress' : 'not-started';
+}
+
+function selectRow(graph, index, id) {
+  const node = graph.node(id);
+  const copies = node.copies ?? [];
+  const live = copies.filter((c) => !c.archived);
+  const copy = live.find((c) => c.host === null) ?? live[0] ?? copies[0];
+  return { id, title: node.title, state: selectState(node), skipped: index.byId.get(id).skipped, host: copy?.host ?? null, path: copy?.path ?? null };
+}
+
+// Only an expression with session: needs these. Without them the rest still answers.
+async function sessionsFor(parsed, missing) {
+  if (![...parsed.include, ...parsed.exclude].flat().some((t) => t.method === 'session')) return [];
+  try {
+    const { focus } = await openFocus();
+    missing.push(...syncProblem(focus.sync));
+    return Object.values(focus.sessions);
+  } catch (e) {
+    missing.push({ source: 'sessions', what: 'focus sessions', why: e.message });
+    return [];
+  }
+}
+
+async function selectItems(expression, parsed) {
+  const data = await loadMap();
+  const { root, from, elsewhere } = data;
+  const missing = [...data.missing];
+  const sessions = await sessionsFor(parsed, missing);
+  const settings = await readSettings();
+  const { selectIndex } = await placement();
+  const graph = data.build(data.guesses);
+  const index = selectIndex(graph, sessions, String(settings['sync.host'] ?? '') || defaultHost());
+  const { picked, left, notes } = select(index, expression);
+  const rows = (ids) => ids.map((id) => selectRow(graph, index, id));
+  return {
+    root, from, elsewhere, missing, expression, readback: readback(parsed, index), notes,
+    counts: { picked: picked.length, left: left.length }, picked: rows(picked), left: rows(left),
+  };
+}
+
+function renderSelect(d, all) {
+  const label = (i) => LABEL[i.state](i) + (i.skipped ? ', skipped' : '');
+  const lines = (items) => items.map((i, n) => [n + 1, i.id, oneLine(i.title), label(i), i.path ?? ''].join('\t').trimEnd());
+  const { picked, left } = d.counts;
+  return [
+    ...warnings(d),
+    `selects: ${oneLine(d.readback)}`,
+    ...d.notes.flatMap((n) => [`note: ${oneLine(n.text)}`, ...(n.kind === 'same-name' ? n.items.map((i) => `  ${i.id}\t${oneLine(i.path)}`) : [])]),
+    `picked: ${picked}`,
+    ...lines(d.picked),
+    ...(left ? [`left out, finished, archived or skipped: ${left}${all ? '' : ' (--all lists them)'}`] : []),
+    ...(all ? lines(d.left) : []),
+  ].join('\n');
+}
+
+// Exit 0 also when nothing matches or `complete` is false; 1 when the data did
+// not load, 2 for bad usage or a mistake in the expression, 3 when exercises are off.
+async function runSelect(argv) {
+  if (argv.some((a) => a === '--help' || a === '-h')) { console.log(SELECT_HELP); return 0; }
+  const words = argv.filter((a) => a !== '--json' && a !== '--all');
+  const wrong = words.find((a) => a.startsWith('-') && !EXCLUDE.test(a));
+  if (wrong !== undefined) { console.error(`unknown argument ${/^-+[\w-]*=?/.exec(wrong)[0]}\n${SELECT_USAGE}`); return 2; }
+  const expression = words.join(' ').replace(/\s/g, ' ');
+  try {
+    const data = await selectItems(expression, parse(expression));
+    if (argv.includes('--json')) {
+      const { elsewhere: _, root, from, missing, ...rest } = data;
+      console.log(JSON.stringify({ root, from, complete: !missing.length, missing, ...rest }, null, 2));
+    } else console.log(renderSelect(data, argv.includes('--all')));
+    return 0;
+  } catch (e) {
+    if (e instanceof SelectError) { console.error(mistake(e, expression)); return 2; }
+    console.error(e.message);
+    return e.code === 3 ? 3 : 1;
+  }
+}
+
 // ---------- gh-md-editor focus
 
-const USAGE = "usage: gh-md-editor focus [list | '<id or link>'] [--json]";
+const USAGE = "usage: gh-md-editor focus [list | '<id or link>' | select '<expression>'] [--json]";
 const HELP = `${USAGE}
   focus                   the active focus session: its progress, its notes and what is left
   focus list              every focus session, with its state, the day it was made, its progress and its link
   focus '<id or link>'    one focus session, active or not. Quote a link: a shell drops what follows a #.
                           Only the id in a link is used; its address is never contacted.
+  focus select '<expression>'
+                          the exercises an expression names; focus select --help explains expressions
   --json                  the same as data
   Changes nothing.`;
 
@@ -247,6 +358,7 @@ async function showSession(opened, id) {
 // when the sessions did not load or none has the given id, 2 for bad usage or a
 // link to something else, 3 when exercises are off.
 export async function runFocus(argv) {
+  if (argv[0] === 'select') return runSelect(argv.slice(1));
   if (argv.some((a) => a === '--help' || a === '-h')) { console.log(HELP); return 0; }
   const json = argv.includes('--json');
   const words = argv.filter((a) => !a.startsWith('-'));

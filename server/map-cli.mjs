@@ -9,7 +9,7 @@ import { installGuesses, readGuesses } from './map-data.mjs';
 const SERVER_LIMIT = 20_000; // ms; other hosts' rows come from the sync service
 export const fail = (message, code) => Object.assign(new Error(message), { code });
 
-async function placement() {
+export async function placement() {
   try { return await import('./dist/map-placement.mjs'); } catch (e) {
     if (e?.code !== 'ERR_MODULE_NOT_FOUND') throw e;
     throw fail('dist/map-placement.mjs is missing: run `npm run build:server` first', 1);

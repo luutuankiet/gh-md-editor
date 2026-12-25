@@ -261,6 +261,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
     console.log('    gh-md-editor focus list [--json]         every focus session, with its progress and its link');
     console.log("    gh-md-editor focus '<id or link>'        show one focus session; quote a link, it holds a #");
+    console.log("    gh-md-editor focus select '<expression>' list the exercises an expression names, e.g. +git,state:new");
     console.log('');
     console.log('    gh-md-editor verdict pass|retry --message "..."');
     console.log('                                             record a check done in a chat, from the exercise folder');

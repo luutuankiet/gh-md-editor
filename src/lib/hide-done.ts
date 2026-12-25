@@ -41,6 +41,15 @@ export function picksInside(graph: LearningGraph, picked: Iterable<string>): Map
   return inside;
 }
 
+/** `5 left` for every parent, as the exercise list counts it. One with no exercise inside is not in the map. */
+export function leftTexts(graph: LearningGraph): Map<string, string> {
+  const holding = holdingExercises(graph), texts = new Map<string, string>();
+  for (const n of graph.nodes) {
+    if (n.kind !== 'exercise' && (holding.has(n.id) || linked(graph).get(n.id)?.ids.length)) texts.set(n.id, `${availableIn(graph, n.id)} left`);
+  }
+  return texts;
+}
+
 export type Hidden = {
   ids: Set<string>;     // a hidden parent's whole branch is in here too
   noExercises: number;  // topics to do that have no exercises yet; the same number with `showEmpty`
@@ -59,11 +68,16 @@ export function hiddenWhenDone(graph: LearningGraph, picked: Iterable<string>, {
   return { ids, noExercises: empty.length };
 }
 
+// Every parent with an exercise somewhere in its branch.
+function holdingExercises(graph: LearningGraph): Set<string> {
+  const holding = new Set<string>();
+  for (const n of [...graph.nodes].reverse()) if (n.kind === 'exercise' || holding.has(n.id)) { const up = graph.upward(n.id)[1]; if (up) holding.add(up); }
+  return holding;
+}
+
 // Topics with no exercise at all inside. One that is done or skipped would hide anyway, so it does not count.
 function emptyTopics(graph: LearningGraph): string[] {
-  const holding = new Set<string>(), skipped = new Set<string>();
-  const under = (n: GraphNode) => graph.upward(n.id)[1];
-  for (const n of graph.nodes) if (n.progress === 'skip' || skipped.has(under(n) ?? '')) skipped.add(n.id);  // parents come first
-  for (const n of [...graph.nodes].reverse()) if (n.kind === 'exercise' || holding.has(n.id)) { const up = under(n); if (up) holding.add(up); }
+  const holding = holdingExercises(graph), skipped = new Set<string>();
+  for (const n of graph.nodes) if (n.progress === 'skip' || skipped.has(graph.upward(n.id)[1] ?? '')) skipped.add(n.id);  // parents come first
   return graph.nodes.filter((n) => n.kind === 'topic' && !holding.has(n.id) && !skipped.has(n.id) && n.progress !== 'done' && n.progress !== 'claimed').map((n) => n.id);
 }

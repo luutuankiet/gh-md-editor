@@ -24,6 +24,8 @@
     pages?: Record<string, number>; revealed?: Iterable<string>;   // long branches: see `foldTo`
     light?: MapLight; filter?: MapFilter;
     hidden?: ReadonlySet<string> | null;    // `Hide done`: not drawn and out of reach, but they keep their room, so nothing moves
+    left?: ReadonlyMap<string, string> | null;       // with `Hide done`: `5 left` for every parent, in place of its usual count
+    held?: ReadonlyMap<string, number> | null;       // with `Hide done`: the picks inside a parent, told when it is pointed at
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     practice?: Map<string, Practice> | null;  // set: items with a step are filled by practice, the rest is neutral
     session?: SessionMarks | null;           // the active focus session: pennants, and a count on the branches above
@@ -42,7 +44,7 @@
   let {
     graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    hidden = null, settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
+    hidden = null, left: leftIn = null, held: picksIn = null, settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onmore, onframe, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -341,7 +343,7 @@
   const shape = traceShape;
   const stepOf = (id: string) => practice?.get(id)?.step ?? 0;
   const reachOf = (d: Drawn) => markReach(sizeOf(d), stepOf(d.t.id));
-  const countAt = (d: Drawn) => (d.g.kind === 'domain' || d.g.kind === 'area' ? countOf(graph.rollUp(d.t.id)) : '');
+  const countAt = (d: Drawn) => (leftIn ? leftIn.get(d.t.id) ?? '' : d.g.kind === 'domain' || d.g.kind === 'area' ? countOf(graph.rollUp(d.t.id)) : '');
 
   // Leaves along the parent's direction and arrives along the child's, so a branch fans out without crossing.
   // Adds the curve to the path. False when all of it is outside the view: a curve stays inside its four points.
@@ -558,7 +560,7 @@
       const steps = lit.numbers.get(id) ?? [];
       const number = steps.length > 3 ? `${steps[0]}+` : steps.join(', ');
       const inside = v.matchesInside ? ` (${v.matchesInside} inside)` : '';
-      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + (countAt(d) && ` ${countAt(d)}`) + inside;
+      const text = short(d.g.title, id === pointed || id === marked.selected || id === marked.here ? 90 : 44) + (countAt(d) && ` ${countAt(d)}`) + (id === pointed && picksIn?.get(id) ? `, ${picksIn.get(id)} picked` : '') + inside;
       const w = textWidth(c, text, font) + 10 + (number ? textWidth(c, number, `700 11px ${family}`) + 14 : 0), h = size + 8;
       const x = sx(d.x), y = sy(d.y), gap = reachOf(d) + (id === marked.here ? 13 : 8);
       const right = { x: x + gap, y: y - h / 2, w, h }, leftward = { x: x - gap - w, y: y - h / 2, w, h };

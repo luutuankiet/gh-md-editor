@@ -31,7 +31,7 @@
   import PlaceBar from './PlaceBar.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
-  import { hiddenWhenDone } from '../../../lib/hide-done';
+  import { hiddenWhenDone, leftTexts, picksInside } from '../../../lib/hide-done';
   import { hideDone, setHideDone } from '../../../lib/hide-setting.svelte';
   import { picks } from '../../../lib/pick.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
@@ -232,6 +232,9 @@
   // so a session that only ticks on works nothing out again.
   const sessionStays = $derived(focusOn ? sessionIds.join('\n') : '');
   const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])]) : null);
+  const lefts = $derived(graph && hideDone.on ? leftTexts(graph) : null);
+  const held = $derived(graph && hideDone.on ? picksInside(graph, picks.ids.keys()) : null);
+  const leftOf = (id: string) => { const text = lefts?.get(id), n = held?.get(id); return text && n ? `${text}, ${n} picked` : text ?? null; };
   function frameSession() {
     frameAfterSearch = false;
     if (card) closedCard = card;
@@ -545,12 +548,12 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} hidden={hiding?.ids ?? null} settings={map.settings} pins={map.pins} {practice} session={inSession}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} hidden={hiding?.ids ?? null} left={lefts} {held} settings={map.settings} pins={map.pins} {practice} session={inSession}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
+          <MapCard {graph} id={card} left={leftOf(card)} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
             onkeep={keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={removeGuess} onmore={(id, from) => menuFromCard(id, from)} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
             {#snippet main(node)}
               {@const scope = focusScope(graph, node)}

@@ -19,8 +19,9 @@
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, practised = null, own = null, said = null, onmark, ondelete, onkeep, onmove, onunguess, onmore, main, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, left = null, practised = null, own = null, said = null, onmark, ondelete, onkeep, onmove, onunguess, onmore, main, onselect, onopen, onclose, returnTo }: {
     graph: LearningGraph; id: string; anchor: Anchor | null;
+    left?: string | null;                      // with `Hide done`: what the Map writes beside this item
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
     own?: MarkEntry | null;                    // the mark stored on this item itself
     said?: CardNote | null;                    // what the last action did, or why it failed
@@ -217,11 +218,13 @@
         <span class="kind">{KIND[node.kind]}</span>
         {#if node.state}
           <span class="state s-{node.state}"><i class="codicon codicon-{STATE[node.state].icon}" aria-hidden="true"></i>{node.state === 'done' ? doneWord(node) : STATE[node.state].label}</span>
+        {:else if left}<!-- said below -->
         {:else if practice?.all}
           <span class="state">{practice.done} of {practice.all} {practice.all === 1 ? 'exercise' : 'exercises'} done</span>
         {:else if practice}
           <span class="state">No exercises yet</span>
         {/if}
+        {#if left}<span class="state">{left}</span>{/if}
         {#if node.archived}<span class="state">Archived</span>{/if}
         {#if time}<span class="state" title={loggedTip(time)}>{loggedText(time.ms)}</span>{/if}
         <button type="button" class="more all" aria-haspopup="menu" title="Everything you can do with this item, the same list as a right-click on the Map" onclick={(e) => onmore(id, e.currentTarget)}>More actions</button>

@@ -144,10 +144,18 @@ function takeOut(ids: string[], from: string) {
   if (gone.has(last) || last === from) last = '';
 }
 
-/** Every exercise under a node, archived ones too, in the order the outline lists them. */
+// Every parent on screen asks again after each pick, and a graph never changes once built.
+const leavesOfGraph = new WeakMap<LearningGraph, Map<string, string[]>>();
+/** Every exercise under a node, archived ones too, in the order the outline lists them. Do not change the array. */
 export function leavesUnder(graph: LearningGraph, id: string): string[] {
-  const node = graph.node(id);
-  return node ? exercisesIn(graph, node, true).map((n) => n.id) : [];
+  let known = leavesOfGraph.get(graph);
+  if (!known) leavesOfGraph.set(graph, known = new Map());
+  let ids = known.get(id);
+  if (!ids) {
+    const node = graph.node(id);
+    known.set(id, ids = node ? exercisesIn(graph, node, true).map((n) => n.id) : []);
+  }
+  return ids;
 }
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);

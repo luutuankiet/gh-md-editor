@@ -70,7 +70,7 @@
     if (e.key !== 'Escape') byMouse = false;
     if (!full || e.key !== 'Escape' || e.defaultPrevented) return;
     if (popover?.contains(document.activeElement)) {
-      const button = bar?.querySelector('button');
+      const button = chip ? bar?.querySelector('button') : null;
       if (button) button.focus(); else focusEditor();
     }
     full = false;
@@ -79,8 +79,8 @@
 
 <svelte:window onpointerdown={outside} onkeydown={escape} />
 
-<div class="bar" class:by-mouse={byMouse} bind:this={bar}>
-  {#if chip}<TimerCompact timer={p.view} now={p.now} wide={p.wide} expanded={full} ontoggle={toggle} onopenitem={timerButtons.onopenitem} />{/if}
+<div class="bar" class:by-mouse={byMouse} class:no-chip={!chip} bind:this={bar}>
+  <TimerCompact timer={p.view} now={p.now} wide={p.wide} expanded={full} ontoggle={toggle} onopenitem={timerButtons.onopenitem} />
 </div>
 {#if full}
   <div class="over" bind:this={popover} style:top={under()}>
@@ -95,6 +95,7 @@
 
 <style>
   .bar { flex: none; margin-left: auto; }
+  .no-chip { visibility: hidden; }              /* keeps its space: the title bar does not jump */
   .by-mouse :global(.main:focus-visible) { outline: none; }
   .bar + :global(.layout-toggles) { margin-left: 0; }
   /* Fixed, so the title bar does not clip it; under the dialogs. */

@@ -1074,6 +1074,12 @@
     const id = marked.selected;
     if (!spaceUsed && picks.on && id && shown.has(id)) pickItem(id, false);
   }
+  /** An arrow key pressed while the card has the keyboard: the same step as on the canvas. */
+  export function walk(key: string) {
+    const way = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[key];
+    if (way) void go(marked.selected && shown.has(marked.selected) ? marked.selected : null, way);
+    return !!way;
+  }
   async function go(id: string | null, way: 'up' | 'down' | 'left' | 'right') {
     const kids = (parent: MapNode) => parent.children.map((n) => n.id);
     let to: string | null | undefined;

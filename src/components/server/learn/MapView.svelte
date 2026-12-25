@@ -500,11 +500,15 @@
   }
   $effect(() => { void card; void canvas; untrack(follow); });
 
+  // In the card, but not in something that uses the arrow keys itself. Text fields and selects are out already.
+  const OWN_ARROWS = '[role="menu"], [role="listbox"], [role="combobox"], [role="radiogroup"], [role="tablist"], [role="slider"], [role="spinbutton"], [role="tree"]';
+  const fromCard = (at: EventTarget | null) => at instanceof Element && !!at.closest('.map-card') && !at.closest(OWN_ARROWS);
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else if (picks.on) selectMode(false); else select(null); }
     else if (e.key.toLowerCase() === 'x' && card && focus.available && e.target instanceof Element && e.target.closest('.map-card')) { if (!e.repeat) canvas?.pickItem(card, e.shiftKey); }
+    else if (e.key.startsWith('Arrow') && card && fromCard(e.target)) { if (!canvas?.walk(e.key)) return; }
     else if (e.key === 'z') canvas?.zoomOutAndBack();
     else if (e.key === 'h' && here) void show(here);
     else return;

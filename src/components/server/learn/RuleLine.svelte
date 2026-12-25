@@ -73,7 +73,7 @@
 
   // Still being typed: the last word does not work yet, and there is something to finish it with.
   const unfinished = $derived.by(() => {
-    if (checked || !index || !fails) return false;
+    if (checked || !index || !problem && !missing.length) return false;  // a rule that reads well and finds nothing says so
     if (problem && !/^("[^"]*|\S*)\s*$/.test(settled.slice(problem.at))) return false;
     return suggest(index, settled, settled.length).length > 0;
   });

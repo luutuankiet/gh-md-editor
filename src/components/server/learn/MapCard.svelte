@@ -122,12 +122,12 @@
     return spots.find((p) => !covers(p, a)) ?? spots[0];
   }
 
-  /** Left of the corner panel, or above it. With room for neither the card stays, on top of it. */
+  /** Left of the corner panel, above it, or left of the item. With room for neither the card stays, on top of it. */
   function offPanel(p: { left: number; top: number }, a: Anchor | null) {
     if (!keepOff) return p;
     const left = room.w - CORNER - keepOff.w - WIDTH, top = room.h - CORNER - keepOff.h - height;
     if (p.left <= left || p.top <= top) return p;
-    return [{ ...p, left: left - 8 }, { ...p, top: top - 8 }].find((q) => q.left >= MARGIN && q.top >= MARGIN && !(a && covers(q, a))) ?? p;
+    return [{ ...p, left: left - 8 }, { ...p, top: top - 8 }, ...(a ? [{ ...p, left: Math.min(left - 8, a.x - a.r - GAP - WIDTH) }] : [])].find((q) => q.left >= MARGIN && q.top >= MARGIN && !(a && covers(q, a))) ?? p;
   }
   // Another item keeps the card where it is, unless that would hide the item.
   // The same item moving (pan, zoom) takes the card along.

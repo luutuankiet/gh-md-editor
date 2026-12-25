@@ -525,7 +525,7 @@
     icons = [];
     const blocked: Box[] = held ? [{ x: held.x - 16, y: held.y - 8, w: 32, h: 16 }] : [];
     const current = light.kind === 'matches' ? standsFor(light.current) : null, next = light.kind === 'focus' ? standsFor(light.next) : null;   // once a frame: a lookup per icon shows in the frame time
-    const rings = boxing?.hit?.rings;
+    const boxed = boxing?.hit?.rings;
     for (const d of seen) {
       const id = d.t.id, r = sizeOf(d), x = sx(d.x), y = sy(d.y), v = shown.get(id);
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
@@ -540,7 +540,7 @@
       });
       const clear = (least: number) => (step ? Math.max(least, out + 2.5) : least);
       const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
-      if (rings?.has(id) && v) ring(clear(3), theme.fg, 1);
+      if (boxed?.has(id) && v) ring(clear(3), theme.fg, 1);
       if (id === pointed && v) ring(clear(4), theme.dim, 1.5);
       if (id === marked.selected && v) ring(clear(4.5), theme.fg, 2);
       if (id === marked.here && v) { ring(clear(4.5) + 4, theme.warm, 2); }

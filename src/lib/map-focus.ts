@@ -2,6 +2,7 @@
 // their undo. The preview card and the right-click menu both read this.
 import type { GraphNode, LearningGraph } from './learning-graph';
 import { focus, putBack, resumeFocus, sessionFor, setFocusItems, startFocus, undoStart, type FocusSession, type FocusSource } from './focus.svelte';
+import { exercisesIn } from './select-index';
 
 export type FocusScope = {
   left: string[];                 // not done, not skipped, not archived, in the Map's order
@@ -12,27 +13,6 @@ export type FocusScope = {
   own: boolean;                   // the active session was made from this item
   waiting: FocusSession | null;   // an unfinished session made from this item earlier, not the active one
 };
-
-/** The exercises under an item, each once. What is marked Skip, itself or by a branch inside the item, only counts with `skips`. */
-function exercisesIn(graph: LearningGraph, node: GraphNode, skips: boolean): GraphNode[] {
-  const found = new Map<string, GraphNode>();
-  const seen = new Set<string>([node.id]);
-  const visit = (id: string) => {
-    const at = graph.node(id);
-    if (!at || seen.has(id)) return;
-    seen.add(id);
-    if (at.progress === 'skip' && !skips) return;
-    if (at.kind === 'exercise') { found.set(id, at); return; }
-    graph.children(id).forEach(visit);
-  };
-  if (node.kind === 'exercise') return [node];
-  const route = graph.route(node.id);
-  if (route) { route.steps.forEach((s) => visit(s.id)); route.exercises.filter((id) => skips || !skippedAbove(graph, id)).forEach(visit); }
-  else if (node.kind === 'principle') graph.links(node.id).filter((e) => e.to === node.id).forEach((e) => visit(e.from));
-  else graph.children(node.id).forEach(visit);
-  return [...found.values()];
-}
-const skippedAbove = (graph: LearningGraph, id: string) => graph.pathUp(id).steps.some((s) => graph.node(s.id)?.progress === 'skip');
 
 const sourceOf = (node: GraphNode): FocusSource => (node.kind === 'roadmap'
   ? { kind: 'roadmap', id: node.id.replace(/^roadmap:/, '') } : { kind: 'node', id: node.id });

@@ -42,6 +42,8 @@
     "activity.mjs",
     "exercise-prompt.mjs",
     "exercise-prompt.d.mts",
+    "select-syntax.mjs",
+    "select-syntax.d.mts",
     "learner-cli.mjs",
     "map-cli.mjs",
     "focus-cli.mjs",

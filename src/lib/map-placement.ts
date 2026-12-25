@@ -5,6 +5,7 @@ import { asLesson, topicMetaOf } from './lesson';
 import { buildLearningGraph, type GraphExercise, type LearningGraphInput } from './learning-graph';
 
 export { buildLearningGraph, UNPLACED_ID } from './learning-graph';
+export { exercisesIn, selectIndex } from './select-index';
 
 type Row = Omit<GraphExercise, 'lesson'> & { topicPath: string; lesson?: unknown; topicMeta?: unknown };
 const withLesson = (row: Row) => ({ ...row, lesson: asLesson(row.lesson) }) as GraphExercise;

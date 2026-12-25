@@ -1288,7 +1288,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
-  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} picked={!!pickState} />{/key}{/if}
+  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} picked={!!pickState} left={!!leftIn} />{/key}{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

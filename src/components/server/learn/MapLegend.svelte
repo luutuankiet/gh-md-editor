@@ -4,7 +4,7 @@
   import { doneOf, drawFlag, drawMark, FLAG, HEAT_WORDS, type Mark, type MarkDrawing, type MarkLook } from '../../../lib/map-marks';
   import type { LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, look, ink, heat, any, session = false, picked = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; picked?: boolean; session?: boolean } = $props();
+  let { graph, look, ink, heat, any, session = false, picked = false, left = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; left?: boolean; picked?: boolean; session?: boolean } = $props();
 
   const KEY = 'gmd-map-legend';
   const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
@@ -17,12 +17,12 @@
   const title = $derived(`${add(doneOf)} of ${add((s) => s.total)} done`);
 
   const mark = (m: Partial<Mark> = {}): Mark => ({ proven: 0, charted: 0, doing: false, skipped: false, leaf: true, ...m });
-  const PROGRESS: [string, string, Mark][] = [
+  const PROGRESS: [string, string, Mark][] = $derived([
     ['Not started', 'topic', mark()], ['In progress', 'topic', mark({ doing: true })],
     ['Marked done by you', 'topic', mark({ charted: 1 })], ['Passed the grader', 'topic', mark({ proven: 1, charted: 1 })],
     ['Skipped', 'topic', mark({ skipped: true })],
-    ['Fills up as items inside are done. 6/9 means 6 of 9 done.', 'area', mark({ proven: 0.4, charted: 0.66, leaf: false })],
-  ];
+    [`Fills up as items inside are done. ${left ? '3 left means 3 exercises still to do.' : '6/9 means 6 of 9 done.'}`, 'area', mark({ proven: 0.4, charted: 0.66, leaf: false })],
+  ]);
   const SHAPES = [['Domain', 'domain'], ['Area', 'area'], ['Skill', 'skill'], ['Topic', 'topic'], ['Exercise', 'exercise'], ['Principle', 'principle']];
 
   function blank(node: HTMLCanvasElement) {

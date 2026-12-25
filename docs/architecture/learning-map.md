@@ -322,16 +322,20 @@ and the Map all draw it with `PlaceBar.svelte` (the switch and the path).
 
 ### Picking exercises in the list
 
-`src/lib/pick.svelte.ts` holds the picks: one set of `ex:` ids for every grouping, in memory
-only. `pickGestures` is one set of capturing listeners around the list. It reads
+`src/lib/pick.svelte.ts` holds the picks: one map of `ex:` ids for every grouping, each with who
+brought it in (`src/lib/pick-set.ts`: by hand, or a rule). They are saved in `localStorage` under
+`gmd.learn.picks`, 200 ms after a change and on `pagehide`; the `storage` event brings another
+tab's change in and drops this tab's undo steps. `pickGestures` is one set of capturing listeners around the list. It reads
 `data-pick` (an exercise) and `data-pick-parent` (a key that `leavesOf` in
 `ExercisesHome.svelte` turns into exercises, honouring the filter), and stops the row's own
 click only when it picked. A new row type needs only one of these attributes and a
 `learn/PickBox.svelte`. Picking a parent or a range leaves out finished, skipped and archived
-exercises; `picks.left` keeps them for `Include`. `learn/PickBar.svelte` makes the session
-in the order of the list as it is grouped, and shares `undoStart` (`focus.svelte.ts`) and
+exercises; `picks.left` keeps them for `Include`. `learn/PickPanel.svelte` groups
+the picks by topic, or by exercise set when there is no topic, so picking something loads the
+graph. It makes the session in the order of the list as it is grouped, leaves out exercises no
+host has any more, and shares `undoStart` (`focus.svelte.ts`) and
 `backTo` (`map-focus.ts`) with the Map card. On macOS the key is Cmd, because Ctrl click is
-the right click there.
+the right click there. `Esc` only turns `Select` off; it never clears the picks.
 
 ## Addresses
 

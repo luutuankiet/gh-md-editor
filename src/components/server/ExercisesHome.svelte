@@ -302,7 +302,7 @@
   // With the sync service down there is no skill to place anything under.
   const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
   // The tree also lists what only another host has.
-  const treeCount = $derived(group === 'tree' && map.graph ? map.graph.nodes.filter((n) => n.kind === 'exercise' && keepNode(n) && !hides?.(n.id)).length : null);
+  const treeCount = $derived(group === 'tree' && map.graph ? map.graph.nodes.filter((n) => n.kind === 'exercise' && (onlyPicks ? onlyPicked(n) : keepNode(n) && !hides?.(n.id))).length : null);
   const treeHasAny = $derived(group === 'tree' && (map.loading || !!map.graph?.nodes.some((n) => n.kind === 'exercise')));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
   $effect(() => { if (home.page === 'exercises' && (group === 'tree' || picks.showing || hideDone.on)) untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });

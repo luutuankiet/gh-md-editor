@@ -14,7 +14,8 @@
   import { accept, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
   import ActionIcon from './ActionIcon.svelte';
 
-  let { filterOn = false, hiddenByFilter, hideDone }: {
+  let { filterOn = false, hiddenByFilter, elsewhere, hideDone }: {
+    elsewhere?: (ids: readonly string[]) => number;                              // how many of these this list never shows: only another host has them
     filterOn?: boolean;
     hiddenByFilter?: (ids: readonly string[]) => number;                         // how many of these the filter hides
     hideDone?: { hidden: (ids: readonly string[]) => number; show: () => void };  // given while `Hide done` is on
@@ -78,6 +79,7 @@
   const isNewRule = $derived(takes.some((id) => !picks.ids.get(id)?.includes(settled.trim())));
   const canAdd = $derived(isNewRule && !tooMany);
   const hidden = $derived(hiddenByFilter ? hiddenByFilter(takes) : 0);
+  const away = $derived(elsewhere ? elsewhere(takes) : 0);
   // Left out ones count too: the rule matches them, and `Include` takes them.
   const doneHidden = $derived(hideDone && good ? hideDone.hidden([...good.selection.picked, ...good.selection.left]) : 0);
   $effect(() => showWouldAdd(canAdd ? fresh : []));
@@ -276,6 +278,7 @@
       {#each s.notes as note (note.kind + note.text)}<p class="dim clip" title={note.text}>{sentence(note.text)}</p>{/each}
       {#if hidden}<p class="note">Filter on: {n(hidden)} of these {hidden === 1 ? 'is' : 'are'} hidden.</p>
       {:else if filterOn && !hiddenByFilter && takes.length}<p class="note">A filter is on. A rule ignores it, so it can add exercises you do not see.</p>{/if}
+      {#if away}<p class="note">{n(away)} of these {away === 1 ? 'is' : 'are'} only on another host, so not in this list.</p>{/if}
       {#if doneHidden}<p class="note">{n(doneHidden)} of these {doneHidden === 1 ? 'is' : 'are'} hidden. <button type="button" class="link" onclick={hideDone!.show}>Show</button></p>{/if}
     {/if}
   </div>

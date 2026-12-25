@@ -14,7 +14,7 @@
   import ActionIcon from './ActionIcon.svelte';
   import RuleLine from './RuleLine.svelte';
 
-  let { order, filterOn, hiddenByFilter, hideDone, onMap = false, onrow, onbox, onshow }: Pick<ComponentProps<typeof RuleLine>, 'hiddenByFilter' | 'hideDone'> & {
+  let { order, filterOn, hiddenByFilter, elsewhere, hideDone, onMap = false, onrow, onbox, onshow }: Pick<ComponentProps<typeof RuleLine>, 'hiddenByFilter' | 'elsewhere' | 'hideDone'> & {
     onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
     onrow?: (id: string | null) => void;   // the row under the pointer or with the keyboard: an exercise or a topic
     onbox?: (box: { w: number; h: number } | null) => void;   // its size, null while it is not there
@@ -285,7 +285,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
-    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {hideDone} />{/if}
+    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
     {#if said}
       <p class="line">{said.text}</p>
       <div class="buttons">

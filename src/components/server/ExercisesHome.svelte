@@ -268,8 +268,12 @@
   };
   // For a typed rule: how many of these the list does not show, and which of the two hides them.
   const keepsId = (id: string) => { const n = map.graph?.node(id); return !n || keepNode(n); };
-  const hiddenByFilter = (ids: readonly string[]) => (filtered() || routeIds ? ids.filter((id) => !keepsId(id)).length : 0);
-  const ruleHideDone = $derived(hides ? { hidden: (ids: readonly string[]) => ids.filter((id) => hides(id) && keepsId(id)).length, show: () => setHideDone(false) } : undefined);
+  // By topic and by state draw this host's exercises only, whatever the filter.
+  const ownIds = $derived(group === 'topic' || group === 'state' ? new Set(home.items.map(pickId)) : null);
+  const isElsewhere = (id: string) => !!ownIds && !ownIds.has(id);
+  const elsewhere = (ids: readonly string[]) => ids.filter(isElsewhere).length;
+  const hiddenByFilter = (ids: readonly string[]) => (filtered() || routeIds ? ids.filter((id) => !isElsewhere(id) && !keepsId(id)).length : 0);
+  const ruleHideDone = $derived(hides ? { hidden: (ids: readonly string[]) => ids.filter((id) => hides(id) && !isElsewhere(id) && keepsId(id)).length, show: () => setHideDone(false) } : undefined);
   const routeCount = $derived(routeIds ? map.graph!.nodes.filter((n) => routeIds.has(n.id) && keepNode(n) && !hides?.(n.id)).length : 0);
   // The rows read the skill map on their own, so both are asked again.
   const retry = () => { void map.refresh(folder); refreshMaps(); };
@@ -826,7 +830,7 @@
     {/if}
       </div>
       {#if group !== 'host' && !hideDone.on}<ArchivedExercises />{/if}
-      {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} {hiddenByFilter} hideDone={ruleHideDone} />{/if}
+      {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} {hiddenByFilter} {elsewhere} hideDone={ruleHideDone} />{/if}
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->
       {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>

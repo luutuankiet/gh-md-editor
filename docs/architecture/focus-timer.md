@@ -1,7 +1,7 @@
 ---
 title: Focus timer
-covers: which file owns the timer's rules, storage, sync and pages; how often a host asks the sync service and why; how hosts tell each other to look; how recorded hours travel
-verified: 2026-12-23
+covers: which file owns the timer's rules, storage, sync and pages; how often a host asks the sync service and why; how hosts tell each other to look; how recorded hours travel; where logged time, the tab title and the end of a timer show
+verified: 2026-12-25
 ---
 
 # Focus timer
@@ -49,3 +49,15 @@ Any list the app fetches for another reason refreshes this one for free.
 A block moves from `pomodoro-timer` to `pomodoro-<year>` 10 minutes after its end and leaves a
 mark behind. A host that sees a new mark reads that year in the same pass. Marks are forgotten
 after 30 days; older hours are found by the full pass, at start and every 15 minutes.
+
+## Where the hours, the title and the end show
+
+`src/lib/logged-time.svelte.ts` holds the logged time for every page that lists exercises. It makes
+one `GET /api/pomodoro/hours` for all rows, to the page's own server, and again only after recorded
+time changed. That request never reaches the sync service. The Progress page adds the `days` of the
+same answer to its heatmap, except with a focus session picked, because hours are not split by session.
+
+The tab title and the end follow the reader, not the clock. `FinishNudge.svelte` keeps its frame, and
+the title keeps `Done:`, until `readerActed` in `src/lib/timer-ping.ts` sees a pointer or a key in that
+tab. A `pointermove` without movement does not count: browsers send one when the page moves under a
+resting mouse. The title shows whole minutes because browsers slow a hidden tab to about one update a minute.

@@ -261,8 +261,8 @@
       {#each shown ? offered : [] as s, i (i)}
         <!-- The keys are on the line itself: a listbox option is never focused. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li id="{uid}-{i}" role="option" aria-selected={i === at} class:tab={at < 0 && i === tabRow} title={s.insert} onmousedown={(e) => e.preventDefault()} onclick={() => take(s)}>
-          <span class="cut">{s.label}</span>{#if s.count !== null}<span class="num dim">{n(s.count)}<span class="vh"> {s.count === 1 ? 'exercise' : 'exercises'}</span></span>{/if}
+        <li id="{uid}-{i}" role="option" aria-selected={i === at} class:tab={at < 0 && i === tabRow} title={s.insert} onmousedown={(e) => e.preventDefault()} onclick={() => take(s)} aria-keyshortcuts={at < 0 && i === tabRow ? 'Tab' : undefined}>
+          <span class="cut">{s.label}</span>{#if s.count !== null}<span class="num dim">{n(s.count)}<span class="vh"> {s.count === 1 ? 'exercise' : 'exercises'}</span></span>{/if}{#if at < 0 && i === tabRow}<kbd aria-hidden="true">Tab</kbd>{/if}
           {#if s.note || s.path}<span class="cut dim about">{[s.note, s.path].filter(Boolean).join(' · ')}</span>{/if}
         </li>
       {/each}
@@ -325,10 +325,10 @@
   [role=listbox] { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; right: 0; box-sizing: border-box; padding: 4px; overflow-y: auto; background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
   [role=listbox].above { top: auto; bottom: calc(100% + 4px); }
   [role=listbox][hidden] { display: none; }
-  [role=option] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
+  [role=option] { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
   [role=option]:hover { background: rgb(255 255 255 / 6%); }
   [role=option][aria-selected=true] { background: rgb(88 166 255 / 22%); box-shadow: inset 2px 0 0 var(--accent, #58a6ff); }
-  .tab { box-shadow: inset 2px 0 0 var(--edge, #757a80); }
+  kbd { align-self: center; padding: 0 4px; font: 10px var(--mono, ui-monospace, monospace); color: var(--dim, #a0a0a0); border: 1px solid var(--edge, #757a80); border-radius: 3px; }
   .about { grid-column: 1 / -1; font-size: 11px; }
   .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dim { color: var(--dim, #a0a0a0); }

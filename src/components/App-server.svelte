@@ -2418,10 +2418,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     goMap({ item: exercise });
     openExercisesHome();
   }
+  const activeExerciseDir = $derived(
+    teach.settings['exercises.enabled'] && activeTab && !activeTab.path.includes(':') ? exerciseDirOf(activeTab.path) : null,
+  );
   // Working on and Looking at show in one place: the Exercises tab, else the left
-  // panel, else beside the breadcrumbs of the editor in use.
+  // panel, else beside the breadcrumbs of an exercise file. A project file shows neither.
   const homeShown = $derived(groups.some((g) => g.activePath === EXERCISES_TAB));
-  const placeInCrumbs = $derived(!!teach.settings['exercises.enabled'] && !homeShown && !(layout.showLeft && sideView === 'exercises'));
+  const placeInCrumbs = $derived(!!activeExerciseDir && !homeShown && !(layout.showLeft && sideView === 'exercises'));
   function openExercisesHome() {
     const found = groups.find((g) => g.tabs.some((t) => t.path === EXERCISES_TAB));
     const g = found ?? (groups.includes(activeGroup) ? activeGroup : groups[0]);
@@ -3334,9 +3337,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       window.removeEventListener('gmd:new-chat', onChat);
     };
   });
-  const activeExerciseDir = $derived(
-    teach.settings['exercises.enabled'] && activeTab && !activeTab.path.includes(':') ? exerciseDirOf(activeTab.path) : null,
-  );
 
   function newTerminalAt(cwd: string) {
     layout.showBottom = true;
@@ -3501,7 +3501,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <span class="cmd-center-label">{folder ? baseName(folder) : 'Search'}</span>
     </button>
     {#if teach.settings['exercises.enabled']}
-      <TimerBar {folder} exerciseDir={activeExerciseDir} body={bodyEl} />
+      <TimerBar {folder} exerciseDir={activeExerciseDir} inHome={activeTab?.kind === 'exercises'} body={bodyEl} />
     {/if}
     <div class="layout-toggles">
       <button type="button" class:on={layout.showLeft} title={`Toggle explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`} aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>
@@ -3863,7 +3863,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                 <Breadcrumbs path={at.path} {folder} onOpen={openFile} onMenu={crumbMenu} />
               {/if}
             {/if}
-            {#if placeInCrumbs && g.id === activeGroupId}<div class="crumb-place"><PlaceBar view="exercise" compact {folder} front={!!activeExerciseDir} /></div>{/if}
+            {#if placeInCrumbs && g.id === activeGroupId}<div class="crumb-place"><PlaceBar view="exercise" compact {folder} /></div>{/if}
             {#if at && !at.error && !at.path.includes(':') && setting<boolean>('breadcrumbs.enabled') && teach.settings['exercises.enabled']}
               {@const exDir = exerciseDirOf(at.path)}
               {#if exDir}<HoursLogged path={at.path} exerciseDir={exDir} {folder} />{/if}

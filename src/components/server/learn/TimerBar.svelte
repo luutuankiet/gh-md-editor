@@ -9,9 +9,10 @@
   import TimerCompact from './TimerCompact.svelte';
   import TimerFull from './TimerFull.svelte';
 
-  let { folder, exerciseDir, body }: {
+  let { folder, exerciseDir, inHome, body }: {
     folder: string;
     exerciseDir: string | null;                // the exercise of the open file
+    inHome: boolean;                           // the Exercises tab is in front
     body: HTMLElement | null;                  // what the finish nudge lifts
   } = $props();
 
@@ -19,6 +20,15 @@
   let byMouse = $state(false);                 // the chip was last pressed with a pointer
   let bar = $state<HTMLElement>();
   let popover = $state<HTMLElement>();
+
+  // On a project file the chip shows only while there is a timer to see. The rest of this
+  // component stays: it runs the clock, the pop-up and the nudge, and places the title bar.
+  const chip = $derived(!!exerciseDir || inHome || p.view.state !== 'ready');
+  let hadChip = false;
+  $effect(() => {
+    if (hadChip && !chip) full = false;        // opened without a chip, it stays
+    hadChip = chip;
+  });
 
   $effect.pre(() => {
     const [topic, name] = exerciseDir?.split('/').slice(-2) ?? [];
@@ -62,7 +72,7 @@
 <svelte:window onpointerdown={outside} onkeydown={escape} />
 
 <div class="bar" class:by-mouse={byMouse} bind:this={bar}>
-  <TimerCompact timer={p.view} now={p.now} wide={p.wide} expanded={full} ontoggle={toggle} onopenitem={timerButtons.onopenitem} />
+  {#if chip}<TimerCompact timer={p.view} now={p.now} wide={p.wide} expanded={full} ontoggle={toggle} onopenitem={timerButtons.onopenitem} />{/if}
 </div>
 {#if full}
   <div class="over" bind:this={popover} style:top={under()}>

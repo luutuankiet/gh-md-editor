@@ -314,4 +314,4 @@ export function readback({ include, exclude }, index) {
 }
 
 // For the suggestions (src/lib/select-suggest.ts), so they read names and states as the parser does.
-export { TYPES, STATES, METHODS, SAME_METHOD, FINISHED, plain, isPattern, withInside, isFinished, hasState };
+export { TYPES, STATES, DIFFICULTIES, METHODS, SAME_METHOD, FINISHED, plain, isPattern, withInside, isFinished, hasState };

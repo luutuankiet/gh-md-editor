@@ -30,6 +30,7 @@ export function select(index: SelectIndex, text: string): Selection;
 export function readback(parsed: Parsed, index: SelectIndex): string;
 export const TYPES: readonly string[];
 export const STATES: Readonly<Record<string, string>>;               // as typed: what it means
+export const DIFFICULTIES: readonly string[];
 export const METHODS: readonly string[];
 export const SAME_METHOD: Readonly<Record<string, string>>;
 export const FINISHED: readonly string[];

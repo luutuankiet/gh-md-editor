@@ -1,7 +1,7 @@
 // What to suggest while a selection rule is typed: `suggest(index, text, caret)`, then `accept(text, one)`.
 // The rule itself is read by server/select-syntax.mjs. No Svelte and no DOM here.
 import {
-  FINISHED, METHODS, SAME_METHOD, STATES, TYPES, hasState, isFinished, isPattern, parse, plain, select, withInside,
+  DIFFICULTIES, FINISHED, METHODS, SAME_METHOD, STATES, TYPES, hasState, isFinished, isPattern, parse, plain, select, withInside,
   type SelectIndex, type SelectNode, type Selection,
 } from '../../server/select-syntax.mjs';
 import { similarSpelling } from '../../server/learner-search-rank.mjs';
@@ -41,7 +41,7 @@ type Word = { text: string; count: number };
 type Book = { entries: Entry[]; byKey: Map<string, Entry[]>; key: (typed: string) => string; byCount: boolean };
 
 const FILTER_NOTES: Record<string, string> = {
-  type: 'topic, skill, exercise and other kinds', state: 'not started, in progress, done', tag: 'a tag', roadmap: 'a roadmap',
+  type: 'topic, skill, exercise and other kinds', state: 'not started, in progress, done', difficulty: 'intro, core or stretch', tag: 'a tag', roadmap: 'a roadmap',
   principle: 'a principle', set: 'an exercise set', host: 'the computer it is on', session: 'a focus session', ex: 'one exercise, by its id',
 };
 const KIND_ORDER = ['domain', 'area', 'skill', 'topic', 'roadmap', 'milestone', 'principle', 'exercise'];
@@ -100,6 +100,7 @@ const BOOKS: Record<string, (index: SelectIndex) => Book> = {
     const typed = Object.keys(STATES).filter((s) => STATES[s] === state);
     return { note: stateWord(state), keys: typed, find: [...typed, plain(stateWord(state))], asked: FINISHED.includes(state) };
   }), { key: lower }),
+  difficulty: (index) => bookOf(fixedValues(index, DIFFICULTIES, (n, level) => n.difficulty === level, () => ({})), { key: lower }),
   tag: (index) => bookOf(carried(index, (n) => n.tags), { byCount: true }),
   host: (index) => bookOf(carried(index, (n) => n.hosts), { byCount: true }),
   set: (index) => bookOf(setsOf(index), { byCount: true }),

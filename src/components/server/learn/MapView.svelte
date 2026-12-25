@@ -29,11 +29,12 @@
   import MapMenu from './MapMenu.svelte';
   import { nodeOf, nodeOfPath as nodeAt, nodeOfSet, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
+  import MapPicks from './MapPicks.svelte';
+  import { picks, selectMode } from '../../../lib/pick.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { hiddenWhenDone, leftTexts, picksInside } from '../../../lib/hide-done';
   import { hideDone, liftHideDone, setHideDone } from '../../../lib/hide-setting.svelte';
-  import { picks } from '../../../lib/pick.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
   import { sessionMarks } from '../../../lib/map-session';
   import { focusEntries, focusLine, focusScope, runFocus, type FocusAct, type FocusDone } from '../../../lib/map-focus';
@@ -500,7 +501,7 @@
   function onkeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-    if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else select(null); }
+    if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else if (picks.on) selectMode(false); else select(null); }
     else if (e.key === 'z') canvas?.zoomOutAndBack();
     else if (e.key === 'h' && here) void show(here);
     else return;
@@ -527,6 +528,7 @@
     {#if hiding?.noExercises}<span class="empties">{hiding.noExercises === 1 ? '1 topic has' : `${hiding.noExercises} topics have`} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
+    {#if focus.available}<MapPicks />{/if}
     {#if session}<button type="button" aria-pressed={focusOn} disabled={!sessionIds.length}
       title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
       onclick={() => (focusOn ? endFocus() : startFocus())}><ActionIcon name="focus" /> Focus</button>{/if}
@@ -566,7 +568,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} hidden={hiding?.ids ?? null} left={lefts} {held} settings={map.settings} pins={map.pins} {practice} session={inSession}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} hidden={hiding?.ids ?? null} left={lefts} {held} settings={map.settings} pins={map.pins} {practice} session={inSession} picking={focus.available}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

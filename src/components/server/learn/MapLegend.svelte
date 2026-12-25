@@ -4,7 +4,7 @@
   import { doneOf, drawFlag, drawMark, FLAG, HEAT_WORDS, type Mark, type MarkDrawing, type MarkLook } from '../../../lib/map-marks';
   import type { LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, look, ink, heat, any, session = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; session?: boolean } = $props();
+  let { graph, look, ink, heat, any, session = false, picked = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; picked?: boolean; session?: boolean } = $props();
 
   const KEY = 'gmd-map-legend';
   const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
@@ -50,6 +50,9 @@
       <p>{add((s) => s.passed)} passed · {add((s) => s.selfDone)} marked done · {add((s) => s.inProgress)} in progress</p>
       <h4>Progress</h4>
       <ul>{#each PROGRESS as [words, kind, m] (words)}{@render row(words, { kind, mark: m })}{/each}</ul>
+      {#if picked}
+        <p><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill={look.fg} /><path d="M2.6 5.8 4.7 7.9 8.5 3.4" fill="none" stroke={look.bg} stroke-width="1.8" /></svg> Picked. A dash: part of it.</p>
+      {/if}
       {#if session}
         <h4>Focus session</h4>
         <ul class="two">

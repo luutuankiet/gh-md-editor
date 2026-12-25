@@ -144,6 +144,23 @@ function takeOut(ids: string[], from: string) {
   if (gone.has(last) || last === from) last = '';
 }
 
+/** For the Map. `leaves`: what a parent brings, null for an exercise. `hidden`: how many of them its filter hides. */
+export function togglePick(id: string, leaves: string[] | null, hidden = 0) {
+  if (!leaves) { if (now.picked.has(id)) takeOut([id], id); else add([id], id); }
+  else if (leaves.length && pickedOf(leaves) === 'all') takeOut(leaves, id);
+  else pickUnder(id, leaves, hidden);
+}
+/** Only adds. `between`: the exercises from the last pick to this one, or null. */
+export function extendPick(id: string, leaves: string[] | null, between: (last: string) => string[] | null, hidden = 0) {
+  if (leaves) { pickUnder(id, leaves, hidden); return; }
+  const range = last ? between(last) : null;
+  if (range) addUnder(range, id); else add([id], id);
+}
+function pickUnder(id: string, leaves: string[], hidden: number) {
+  if (!leaves.length && hidden) told = { text: `Filter on: ${hidden === 1 ? '1 exercise here is' : `${hidden.toLocaleString('en')} exercises here are`} hidden.` };
+  else addUnder(leaves, id);
+}
+
 // Every parent on screen asks again after each pick, and a graph never changes once built.
 const leavesOfGraph = new WeakMap<LearningGraph, Map<string, string[]>>();
 /** Every exercise under a node, archived ones too, in the order the outline lists them. Do not change the array. */
@@ -158,10 +175,10 @@ export function leavesUnder(graph: LearningGraph, id: string): string[] {
   return ids;
 }
 
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const PICK_KEY = MAC ? 'Cmd' : 'Ctrl';
 // On macOS Ctrl click is a right click, and stays one.
-const isToggle = (e: MouseEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey);
+export const isToggle = (e: MouseEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey);
 
 /**
  * The gestures, as one set of listeners on the list. A row says what it is with

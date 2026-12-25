@@ -17,6 +17,8 @@
   import MapLegend from './MapLegend.svelte';
   import { HUES, countOf, drawFlag, drawMark, FLAG, markOf, markReach, traceShape } from '../../../lib/map-marks';
   import { partText, type SessionMarks } from '../../../lib/map-session';
+  import { drawnBetween, drawPickBox, PICK_BOX, pickMarks } from '../../../lib/map-picks';
+  import { extendPick, finishedIds, isToggle, leavesUnder, MAC, picks, togglePick } from '../../../lib/pick.svelte';
 
   type Props = {
     graph: LearningGraph;
@@ -29,6 +31,7 @@
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     practice?: Map<string, Practice> | null;  // set: items with a step are filled by practice, the rest is neutral
     session?: SessionMarks | null;           // the active focus session: pennants, and a count on the branches above
+    picking?: boolean;          // exercises can be picked for a focus session
     selected?: string | null; hovered?: string | null;
     onhere?: () => void;        // back to that place, from the pointer at the edge
     here?: string | null;       // the exercise the reader is on: stays marked whatever is selected
@@ -44,7 +47,7 @@
   let {
     graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    hidden = null, left: leftIn = null, held: picksIn = null, settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
+    hidden = null, left: leftIn = null, held: picksIn = null, settings = {}, pins = {}, practice = null, session = null, picking = false, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onmore, onframe, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -117,10 +120,8 @@
     const drawable = top === 'domain' || top === 'unplaced' || (top === 'principle' && set.showPrinciples);
     return drawable && !filter.hiddenKinds.includes(kind!) && path.every((up) => passes(up) && (evenDone || !hidden?.has(up)));
   };
-  const accept = $derived.by(() => {
-    const near = set.onlyMatches && light.kind === 'matches' ? new Set([...light.ids, ...(here ? [here] : [])].flatMap(graph.upward)) : null;
-    return near ? (id: string) => near.has(id) && passes(id) : passes;
-  });
+  const near = $derived(set.onlyMatches && light.kind === 'matches' ? new Set([...light.ids, ...(here ? [here] : [])].flatMap(graph.upward)) : null);
+  const accept = $derived(near ? (id: string) => near!.has(id) && passes(id) : passes);
   // The tree and the places come from this, so it must not read `hidden`: that is taken out in `shown`.
   const folded = $derived.by(() => {
     const matches = light.kind === 'matches' ? light.ids : [];
@@ -189,6 +190,28 @@
     }
     return { on: light.kind !== 'none', nodes, links, names, numbers, across };
   });
+  // ---------- picks: the same ones as in the exercise list
+
+  const pickState = $derived(picking ? pickMarks(graph, picks.ids, finishedIds(), (id) => leavesUnder(graph, id)) : null);
+  const canTake = (id: string) => canShow(id) && (!near || near.has(id));
+  /** One item, or everything the filter shows in a parent. `extend` is Shift: it only adds. */
+  function pickItem(id: string, extend: boolean) {
+    const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id), leaves = all && all.filter(canTake);
+    const hidden = all && leaves ? all.length - leaves.length : 0;
+    if (extend) extendPick(id, leaves, (last) => drawnBetween(shown, last, id), hidden); else togglePick(id, leaves, hidden);
+  }
+  const isPick = (e: MouseEvent) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
+  $effect(() => { void pickState; redraw(); });
+  /** Bottom left of the icon. Where two would touch, the one further down the tree gives way. */
+  function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
+    const placed: (Box & { d: Drawn })[] = [];
+    for (const d of seen.filter((s) => marks.has(s.t.id) && shown.has(s.t.id)).sort((a, b) => a.t.level - b.t.level)) {
+      const off = 0.71 * (reachOf(d) + 2), b = { d, x: sx(d.x) - off - PICK_BOX + 2, y: sy(d.y) + off - 2, w: PICK_BOX, h: PICK_BOX };
+      if (b.x > -20 && b.y > -20 && b.x < width && b.y < height && !placed.some((o) => hits(o, b))) placed.push(b);
+    }
+    return placed;
+  }
+
   const marked = $derived({ selected: standsFor(selected), here: standsFor(here), hovered: standsFor(hovered) });
   const spoken = $derived.by(() => {
     const at = selected && graph.node(selected);
@@ -452,10 +475,13 @@
       if (glow && v) blocked.push({ x: x - r - out - 1, y: y - r - out - 1, w: (r + out) * 2 + 2, h: (r + out) * 2 + 2 });
     }
 
+    const boxes = pickState && pickBoxes(seen, pickState);
+    if (boxes) blocked.push(...boxes);
     tags = [];
     // A name can reach into the view from an icon just outside it.
     const near = seen.filter((d) => { const x = sx(d.x), y = sy(d.y); return x > -NAME_REACH && x < width + NAME_REACH && y > -NAME_REACH && y < height + NAME_REACH; });
     writeLabels(c, near, pointed, hot, blocked);
+    for (const b of boxes ?? []) drawPickBox(c, b.x, b.y, pickState!.get(b.d.t.id)!, theme, Math.max(b.d.a, 0.9));
     c.globalAlpha = 1;
   }
 
@@ -845,7 +871,7 @@
   }
 
   function down(e: PointerEvent) {
-    if (e.button > 1 || (e.button === 0 && e.ctrlKey)) return;
+    if (e.button > 1 || (e.button === 0 && e.ctrlKey && (MAC || !picking))) return;
     const p = at(e);
     if (e.button === 0 && badgeAt(p)) return;
     if (e.button === 1) e.preventDefault();
@@ -896,7 +922,7 @@
       settling = new MapSimulation(tree!, set);
       onpins?.(was.pins);
       redraw();
-    } else if (!was.moved && e.button === 0) pick(was.id);
+    } else if (!was.moved && e.button === 0) { if (was.id && moreOf(was.id) === null && isPick(e)) pickItem(was.id, e.shiftKey); else if (!isPick(e) || (was.id && !e.shiftKey && !isToggle(e))) pick(was.id); }
     else redraw();
   }
   function pick(id: string | null) {
@@ -915,6 +941,7 @@
     }
   }
   function double(e: MouseEvent) {
+    if (isPick(e)) return;   // two picks, not a wish for the card
     const p = at(e), id = badgeAt(p) ? null : nodeAt(p);
     if (id && moreOf(id) === null) ondetails?.(id);
   }
@@ -1171,7 +1198,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
-  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} />{/key}{/if}
+  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} picked={!!pickState} />{/key}{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

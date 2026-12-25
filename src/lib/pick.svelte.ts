@@ -138,9 +138,20 @@ function addUnder(leaves: string[], from: string) {
   if (!leaves.length) { told = { text: `No exercises in "${map.graph?.node(from)?.title ?? 'this group'}".` }; return; }
   add(leaves.filter((id) => !finished.has(id)), from, BY_HAND, [...new Set([...now.left, ...leaves.filter((id) => finished.has(id))])]);
 }
+/** The group the pick panel lists an exercise in: its closest topic, else its set. */
+function groupOf(id: string): string {
+  const graph = map.graph, up = graph?.node(id) ? graph.upward(id) : [];
+  return up.find((at) => at !== UNPLACED_ID && graph!.node(at)?.kind === 'topic') ?? `set:${id.slice(3).split('/')[0]}`;
+}
+// A group taken out whole takes its left out ones along: `Include` would bring the group back.
 function takeOut(ids: string[], from: string) {
-  const gone = new Set(ids);
-  change({ picked: takeAway(now.picked, gone), left: now.left.filter((id) => !gone.has(id)) });
+  const gone = new Set(ids), picked = takeAway(now.picked, gone);
+  let left = picked.size ? now.left.filter((id) => !gone.has(id)) : [];
+  if (left.length) {
+    const had = new Set([...now.picked.keys()].map(groupOf)), has = new Set([...picked.keys()].map(groupOf));
+    left = left.filter((id) => { const group = groupOf(id); return has.has(group) || !had.has(group); });
+  }
+  change({ picked, left });
   if (gone.has(last) || last === from) last = '';
 }
 

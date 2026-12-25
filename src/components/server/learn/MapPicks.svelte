@@ -32,6 +32,9 @@
 <span class="vh" role="status">{picks.told?.text ?? spoken}</span>
 
 <style>
+  button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }   /* as the other buttons of the bar: its styles stop at the component */
+  button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
+  button[aria-pressed="true"] { border-color: var(--accent, #58a6ff); }
   .count { white-space: nowrap; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>

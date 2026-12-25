@@ -1190,7 +1190,9 @@
   export function framePath(id: string) { frameThem([id]); }
   /** Frames several items together, such as every step of a roadmap. */
   export function frameAll(ids: string[]) { frameThem(ids); }
+  let legend = $state<MapLegend>();
   function frameThem(ids: string[]) {
+    if (width < 800) legend?.fold();   // open, it would cover what the reader is taken to
     const view = width ? pathView(ids) : null;
     if (view) { before = null; glideTo(view); }
     framing = ids;
@@ -1288,7 +1290,7 @@
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
     </button>
   {/if}
-  {#if theme}{#key theme}<MapLegend {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} picked={!!pickState} left={!!leftIn} />{/key}{/if}
+  {#if theme}{#key theme}<MapLegend bind:this={legend} {graph} look={theme} ink={HUES[dark ? 'dark' : 'light'][0]} heat={!!practice} any={!!practice?.size} session={!!session} picked={!!pickState} left={!!leftIn} />{/key}{/if}
   <span class="spoken" aria-live="polite">{spoken}</span>
 </div>
 

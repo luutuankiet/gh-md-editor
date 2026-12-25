@@ -12,6 +12,9 @@
   let button = $state<HTMLButtonElement>();
   function set(to: boolean) { open = to; try { localStorage.setItem(KEY, to ? 'open' : 'closed'); } catch { /* private window */ } }
 
+  /** Out of the way for now; the saved choice stays. */
+  export function fold() { open = false; }
+
   const sums = $derived(graph.nodes.filter((n) => n.kind === 'domain' || n.kind === 'unplaced').map((n) => graph.rollUp(n.id)));
   const add = (of: (s: (typeof sums)[number]) => number) => sums.reduce((n, s) => n + of(s), 0);
   const title = $derived(`${add(doneOf)} of ${add((s) => s.total)} done`);

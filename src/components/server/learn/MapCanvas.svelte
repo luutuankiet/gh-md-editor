@@ -912,10 +912,10 @@
 
   function down(e: PointerEvent) {
     if (e.button > 1 || (e.button === 0 && e.ctrlKey && (MAC || !picking))) return;
+    dropped = false;   // before the fold marks: a touch the system cancels never comes up
     const p = at(e);
     if (e.button === 0 && badgeAt(p)) return;
     if (e.button === 1) e.preventDefault();
-    dropped = false;
     const pans = spaceHeld && picks.on;
     if (pans) spaceUsed = true;
     if (e.button === 0 && isPick(e) && !pans) boxing = { from: toMap(p, cam), to: p, hit: null };

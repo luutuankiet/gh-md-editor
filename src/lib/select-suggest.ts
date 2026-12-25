@@ -4,6 +4,7 @@ import {
   FINISHED, METHODS, SAME_METHOD, STATES, TYPES, hasState, isFinished, isPattern, parse, plain, select, withInside,
   type SelectIndex, type SelectNode, type Selection,
 } from '../../server/select-syntax.mjs';
+import { similarSpelling } from '../../server/learner-search-rank.mjs';
 import { STATE_WORDS } from './learn-words';
 
 export type Suggestion = {
@@ -375,6 +376,29 @@ function excludeAt(text: string, word: Typed): Suggestion[] {
 
 // Once, and only at the end: in the middle it would turn what follows into what is left out.
 const canExclude = (text: string, end: number) => !text.slice(end).trim() && !/(?:^|\s)--exclude(?:\s|$)/.test(withoutQuoted(text));
+
+// ---------- a typing slip
+
+/** The first name or value nothing is called, and the closest one there is: `gti` gives Git. */
+export function nearName(index: SelectIndex, text: string): Suggestion | null {
+  const { include, exclude } = parse(text);
+  for (const { method, value, pos, pattern } of [...include, ...exclude].flat()) {
+    if (pattern) continue;
+    const from = book(index, method ?? 'name');
+    const typed = from.key(value);
+    if (from.byKey.has(typed)) continue;
+    const close = [...from.byKey].flatMap(([key, entries]) => {
+      const weight = similarSpelling(typed, key)?.weight ?? 0;
+      return weight ? entries.map((entry) => ({ entry, weight })) : [];
+    });
+    if (!close.length) continue;
+    const [best] = close.sort((a, b) => b.weight - a.weight || kindRank(a.entry) - kindRank(b.entry));
+    const [, before, typedValue] = /^((?:@|\d*\+)?(?:[a-z_]+:)?)("[^"]*"|[^"+@\s,]*)/i.exec(text.slice(pos))!;
+    const start = pos + before.length;
+    return suggestionOf(index, from, best.entry, method ? 'value' : 'name', start, start + typedValue.length);
+  }
+  return null;
+}
 
 // ---------- from the search box
 

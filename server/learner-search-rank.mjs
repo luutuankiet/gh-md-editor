@@ -84,7 +84,7 @@ function closeness(typed, word) {
 
 // A likely typing slip: one edit, two in a long word. People rarely get the first letter
 // wrong, so a different one counts as a further edit, unless the first two are swapped.
-function similarSpelling(typed, word) {
+export function similarSpelling(typed, word) {
   const allowed = typed.length < 3 ? 0 : typed.length < 7 ? 1 : 2;
   if (!allowed || Math.abs(typed.length - word.length) > allowed) return null;
   const swapped = typed[0] === word[1] && typed[1] === word[0];

@@ -455,6 +455,8 @@
         {#if filterOn}<p class="line small dim">A filter is on. Picking a group adds only the exercises you see.</p>{/if}
         {#if picks.ordered}
           <div class="head small"><span class="grow dim">In your own order</span><button type="button" title="Go back to the order of the list" onclick={() => void followList()}><span class="codicon codicon-list-ordered" aria-hidden="true"></span>Reset order</button></div>
+        {:else if !waiting && (groups.length > 1 || groups.some((g) => g.rows.length > 1))}
+          <p class="line small dim">Drag a row to reorder, or press Alt+Up and Alt+Down.</p>
         {/if}
         <div class="list" class:dragging={!!drag} bind:this={list}>
           {#if drag}<div class="dropline" style:top="{drag.line}px"></div>{/if}
@@ -547,9 +549,9 @@
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .list { position: relative; flex: 0 1 auto; min-height: 60px; overflow-y: auto; margin: 0 -12px; padding: 4px 12px; border: solid var(--line, #3c3f42); border-width: 1px 0; }
   .row { position: relative; min-height: 26px; user-select: none; }
-  .grip { position: absolute; top: 0; bottom: 0; left: -13px; display: flex; align-items: center; width: 14px; color: var(--dim, #a0a0a0); cursor: grab; opacity: 0; }
+  .row .grip { position: absolute; top: 0; bottom: 0; left: -13px; display: flex; align-items: center; width: 14px; color: var(--dim, #a0a0a0); cursor: grab; opacity: 0; }
   .item .grip { left: 3px; }
-  .row:hover .grip, .row:focus-within .grip, .moving .grip { opacity: 1; }
+  .list:not(.dragging) .row:is(:hover, :focus-within) .grip, .list .moving .grip { opacity: 1; }
   .dragging, .dragging * { cursor: grabbing; }
   .moving > :global(*) { opacity: 0.5; }
   .dropline { position: absolute; left: 8px; right: 8px; z-index: 1; height: 2px; margin-top: -1px; background: var(--accent, #58a6ff); border-radius: 1px; pointer-events: none; }

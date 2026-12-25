@@ -12,6 +12,7 @@
   import { LEFT_OUT_WORDS, STATE_WORDS } from '../../../lib/learn-words';
   import { UNPLACED_ID } from '../../../lib/learning-graph';
   import ActionIcon from './ActionIcon.svelte';
+  import RuleLine from './RuleLine.svelte';
 
   let { order, filterOn, onMap = false, onrow, onbox, onshow }: {
     onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
@@ -284,6 +285,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
+    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} />{/if}
     {#if said}
       <p class="line">{said.text}</p>
       <div class="buttons">

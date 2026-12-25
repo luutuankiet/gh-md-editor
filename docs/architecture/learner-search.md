@@ -174,6 +174,8 @@ search uses that copy at once and starts a refresh when the last one began over
 
 - `missing: ["roadmaps"]`: no copy yet, normal for the first search on a new host.
 - `stale: ["roadmaps"]`: the copy is not refreshed yet, or the last refresh failed.
+- `loading: true`: the load behind either of these is still running. The page asks
+  the same words again until it is false, so nobody has to type twice.
 
 With sync off, roadmaps are read from the local folder and nothing is copied.
 

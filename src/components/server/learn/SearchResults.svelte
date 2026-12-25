@@ -154,7 +154,9 @@
     {:else if search.error}
       <p class="notice bad" role="alert">Search did not work: {search.error} <button type="button" onclick={retry}>Try again</button></p>
     {/if}
-    {#if search.found?.missing.length}
+    {#if search.found?.loading}
+      <p class="notice">Still loading roadmaps and skills. Their matches will be added here.</p>
+    {:else if search.found?.missing.length}
       <p class="notice">{names(search.found.missing)} could not be searched yet. <button type="button" onclick={retry}>Search again</button></p>
     {:else if search.found?.stale.length}
       <p class="notice">{names(search.found.stale)} come from the last saved copy.</p>
@@ -186,7 +188,7 @@
           {#if search.unfolded.weaker}<ul>{#each weaker as row (row.id)}{@render hit(row)}{/each}</ul>{/if}
         </section>
       {/if}
-    {:else if search.found && !search.lead}
+    {:else if search.found && !search.found.loading && !search.lead}
       <div class="nothing">
         <p>Nothing matches "{search.answered}".</p>
         {@render ask()}

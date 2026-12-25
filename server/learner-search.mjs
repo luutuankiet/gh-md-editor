@@ -224,12 +224,14 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     const stale = [];
     const exercises = await snapshotItems().catch(() => { missing.push('exercises'); return []; });
     let views = [];
+    let loading = false; // a load that will add to this answer is still running
     try {
       const source = await roadmapSource();
       const copy = source.remote ? await syncedRoadmaps(source) : { views: await source.load(), stale: false };
       if (!copy.views) missing.push('roadmaps');
       else if (copy.stale) stale.push('roadmaps');
       views = copy.views ?? [];
+      loading = !!copy.loading && (!copy.views || copy.stale);
     } catch { missing.push('roadmaps'); }
 
     const topicTitles = new Map(); // topic folder → its own title, read once per folder
@@ -245,7 +247,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       return exerciseItem(ex, unique, await topicTitleOf(path.dirname(ex.path)));
     }));
     items.push(...views.flatMap(roadmapItems));
-    return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale };
+    return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale, loading };
   }
 
   function data() {
@@ -258,14 +260,14 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function keyword(query, kinds = [], limit = KEYWORD_LIMIT) {
-    const { items, index, missing, stale } = await data();
+    const { items, index, missing, stale, loading } = await data();
     const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
     const exactMatch = hasFullMatch(ranked);
     const top = ranked.slice(0, limit);
     return {
       query,
       results: top.map((row) => ({ ...shown(row.item, whyKeyword(row)), weaker: exactMatch && !row.strong })),
-      exactMatch, missing, stale,
+      exactMatch, missing, stale, loading,
       total: ranked.length,
       groupOrder: groupOrder(top),
       next: top.length ? nextAfter(top[0], items) : null,

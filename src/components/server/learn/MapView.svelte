@@ -552,8 +552,10 @@
       {:else if found.length}{current ? `${found.indexOf(current) + 1} of ${found.length}` : `${found.length} ${found.length === 1 ? 'match' : 'matches'}`}
         <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => (inMap.steps -= 1)}>Previous</button>
         <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => (inMap.steps += 1)}>Next</button>
+      {:else if search.found?.loading}Still loading roadmaps and skills…
       {:else if !behind.length}Nothing on the Map matches "{search.words.trim()}".{/if}
       {#if answered && behind.length}<span>{behind.length} {behind.length === 1 ? 'match is' : 'matches are'} hidden by Hide done.</span> <button type="button" onclick={showBehind}>Show</button>{/if}
+      {#if answered && !search.found?.loading && search.found?.missing.length}<span>Not everything could be searched.</span> <button type="button" onclick={retry}>Search again</button>{/if}
       {#if answered && elsewhere}<span>{elsewhere} {elsewhere === 1 ? "match is" : "matches are"} not shown on the Map.</span>{/if}
       <button type="button" onclick={listFromMap}>Show as a list</button>
       <button type="button" title="Back to the view from before the search (Esc)" onclick={() => typeInMap('')}>Clear search</button>

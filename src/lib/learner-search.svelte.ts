@@ -19,8 +19,9 @@ type SearchItem = {
 };
 export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean };
 type GroupName = 'exercises' | 'topics' | 'skills';
+// `loading`: roadmaps and skills are still on their way, so a later answer may hold more.
 // `total` counts the matches before the server's cap. `next` is an exercise to go on with after the best match.
-type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; total: number; groupOrder: GroupName[]; next: SearchItem | null };
+type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; loading?: boolean; total: number; groupOrder: GroupName[]; next: SearchItem | null };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
 export const search = $state<{
@@ -70,6 +71,7 @@ export function itemOf({ open }: Pick<SearchRow, 'open'>): HomeExercise | undefi
 const KEYWORD_WAIT = 120;
 const MEANING_WAIT = 400;
 const BUILDING_WAIT = 3000;
+const LOADING_WAIT = 500; // doubles up to BUILDING_WAIT
 // Rows by meaning may lead only this soon after the keyword rows; later, a reader would see rows move.
 const LEAD_WITHIN = 1500;
 let rowsCame = 0;
@@ -77,6 +79,7 @@ let rowsCame = 0;
 // Every new question takes a number; an answer to an older one is dropped.
 let asked = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let loadingTimer: ReturnType<typeof setTimeout> | undefined;
 let stop: AbortController | undefined;
 let from: { page: HomePage; group: HomeGroup } = { page: 'today', group: 'topic' };
 
@@ -174,9 +177,43 @@ export function leaveSearch() {
   goPage(from.page, from.page === 'exercises' ? from.group : undefined);
 }
 
+const keywordUrl = (words: string) => `/api/learner-search?q=${encodeURIComponent(words)}${inMap.on ? '&all=1' : ''}`;
+
+// The first search after a server start is answered before roadmaps and skills have come
+// from the sync service. The same words are asked again until that load ends.
+function askWhileLoading(mine: number, words: string, signal: AbortSignal, wait: number) {
+  loadingTimer = setTimeout(async () => {
+    const now = await get<Keyword>(keywordUrl(words), signal).catch(() => null);
+    if (mine !== asked || !search.found) return;
+    if (!now) { search.found.loading = false; return; }
+    if (now.loading) return askWhileLoading(mine, words, signal, Math.min(wait * 2, BUILDING_WAIT));
+    if (!inMap.on && begun() && (search.found.results.length || search.meaning?.results.length)) {
+      search.found = addedBelow(search.found, now);
+      return;
+    }
+    rowsCame = performance.now();
+    Object.assign(search, { found: now, lead: false });
+    if (search.meaning?.state === 'off') return;
+    // Search by meaning missed the same items. The new number drops an answer still on its way.
+    clearTimeout(timer);
+    void askMeaning(++asked, words, signal);
+  }, wait);
+}
+
+// The reader has begun on the rows: they keep their places and the new ones go after them.
+function addedBelow(old: Keyword, now: Keyword): Keyword {
+  const there = new Set([...old.results, ...(search.meaning?.results ?? [])].map((r) => r.id));
+  return {
+    ...now, next: old.next,
+    results: [...old.results, ...now.results.filter((r) => !there.has(r.id))],
+    groupOrder: [...old.groupOrder, ...now.groupOrder.filter((g) => !old.groupOrder.includes(g))],
+  };
+}
+
 function ask(wait: number) {
   const mine = ++asked;
   clearTimeout(timer);
+  clearTimeout(loadingTimer);
   stop?.abort();
   stop = new AbortController();
   const { signal } = stop;
@@ -187,10 +224,11 @@ function ask(wait: number) {
   }
   timer = setTimeout(async () => {
     try {
-      const found = await get<Keyword>(`/api/learner-search?q=${encodeURIComponent(words)}${inMap.on ? '&all=1' : ''}`, signal);
+      const found = await get<Keyword>(keywordUrl(words), signal);
       if (mine !== asked) return;
       rowsCame = performance.now();
       Object.assign(search, { found, error: null, off: false, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
+      if (found.loading) askWhileLoading(mine, words, signal, LOADING_WAIT);
     } catch (e) {
       if (mine !== asked) return;
       Object.assign(search, { found: null, error: problem(e), off: e instanceof Refused, meaning: null, lead: false, ...keep(words) });

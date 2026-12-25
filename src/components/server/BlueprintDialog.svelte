@@ -43,7 +43,7 @@
     <p class="dim" role="status">Loading…</p>
   {:else}
     {#if bp.legacy}<p class="note">Only the README and task were saved for this one.</p>{/if}
-    {#if bp.partial}<p class="note">This copy is partial: some files did not fit.</p>{/if}
+    {#if bp.partial}<p class="note">This copy is partial: some files were left out.</p>{/if}
     <div class="body">
       <nav aria-label="Files">
         {@render list(mine)}

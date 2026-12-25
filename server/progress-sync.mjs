@@ -5,7 +5,7 @@
 //   POST /api/sync/settings  {enabled, endpoint, username, password?, host, openUrl}
 //   POST /api/sync/test      → {health, auth}: the service answers, and takes the login
 //   GET  /api/sync/fleet     → {enabled, host, hosts, exercises, local, error}
-//   GET  /api/sync/blueprint?host=&id= → {host, id, name, topic, path, files, skipped, legacy, partial}
+//   GET  /api/sync/blueprint?host=&id= → {host, id, name, topic, path, files, skipped, legacy, partial, canStartFresh}
 //   POST /api/sync/restore   {host, id} → {path}: the copy re-created under tmp/<today>/
 //   POST /api/sync/forget    {host, id} → {ok}: an archived exercise removed from the cloud
 //
@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collectBlueprint, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
+import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { createHostData } from './exercise-host-data.mjs';
 import { pool } from './exercise-scan.mjs';
 
@@ -470,27 +470,39 @@ export function createProgressSync(deps) {
     return {
       host, id,
       name: String(ex?.name ?? id), topic: String(ex?.topic ?? ''), path: String(ex?.path ?? ''),
-      files, skipped, legacy, partial: legacy || skipped.length > 0,
+      files, skipped, legacy, partial: isPartial(skipped, legacy),
     };
   }
 
   async function apiBlueprint(params) {
     const { host, id } = target((k) => params.get(k));
-    return blueprintOf(await ready(), host, id);
+    const bp = await blueprintOf(await ready(), host, id);
+    let canStartFresh = false;
+    try { canStartFresh = freshFiles(bp.files, bp.skipped) !== null; } catch { /* unsafe starting files: still readable */ }
+    return { ...bp, canStartFresh };
   }
 
   // Re-creates an archived exercise under the served folder's
   // tmp/<today>/teaching-exercises/<topic>/<name>/, never at its old path:
   // that project may be gone or on another host. It gets a new id there;
-  // `.grade/restored.json` links it back to the archived row.
+  // `.grade/restored.json` links it back to the archived row. `mode` is 'last'
+  // (the default, the folder as the learner left it) or 'fresh' (its starting
+  // files put back in place).
   async function apiRestore(body) {
     const { host, id } = target((k) => body[k]);
+    const mode = body.mode ?? 'last';
+    if (mode !== 'last' && mode !== 'fresh') throw new HttpError(400, "mode must be 'fresh' or 'last'");
     const bp = await blueprintOf(await ready(), host, id);
     if (bp.files.length === 0) throw new HttpError(404, 'nothing was saved for this exercise');
     const rel = path.join('tmp', today(), EX_ROOT, folderName(bp.topic, 'restored'), folderName(bp.name, id));
     const abs = path.join(root, rel);
     if (await fs.lstat(abs).catch(() => null)) throw new HttpError(409, `${rel} already exists; delete or rename it first`);
     try {
+      if (mode === 'fresh') {
+        const files = freshFiles(bp.files, bp.skipped);
+        if (!files) throw new HttpError(400, 'this copy has no complete set of starting files; restore it as you left it');
+        bp.files = files;
+      }
       await restoreBlueprint(abs, bp, { host, id, path: bp.path }, root);
     } catch (e) {
       if (e?.code === 'EEXIST') throw new HttpError(409, `${rel} already exists; delete or rename it first`);

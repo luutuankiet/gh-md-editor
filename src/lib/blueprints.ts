@@ -7,6 +7,7 @@ export type BlueprintFile = { path: string; text: string };
 export type Blueprint = {
   host: string; id: string; name: string; topic: string; path: string;
   files: BlueprintFile[]; skipped: { path: string; reason: string }[]; legacy: boolean; partial: boolean;
+  canStartFresh: boolean;   // its starting files were kept too
 };
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
@@ -22,9 +23,12 @@ export function readBlueprint(host: string, id: string): Promise<Blueprint> {
   return call<Blueprint>(`/api/sync/blueprint?${new URLSearchParams({ host, id })}`);
 }
 
+// `fresh` puts the starting files back in place, `last` keeps the learner's answer.
+export type RestoreMode = 'fresh' | 'last';
+
 // 409 with a plain reason when the target folder already exists.
-export function restoreBlueprint(host: string, id: string): Promise<{ path: string }> {
-  return call<{ path: string }>('/api/sync/restore', { host, id });
+export function restoreBlueprint(host: string, id: string, mode: RestoreMode): Promise<{ path: string }> {
+  return call<{ path: string }>('/api/sync/restore', { host, id, mode });
 }
 
 export async function forgetBlueprint(host: string, id: string): Promise<void> {

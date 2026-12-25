@@ -24,8 +24,11 @@ const MAX_SKIPPED = 200;
 const SNIFF = 8 * 1024;
 const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', 'dist', 'build']);
 // Files that usually hold secrets, by name only: every hidden file, .env and key
-// files, credentials and secrets files. They never leave the host.
-const SECRET_FILE = /^\.|\.(env|pem|key|p12|pfx|jks|keystore)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(credentials?|secrets?|service[-_]?account)([-_.].*)?\.(json|ya?ml|toml|ini|txt)$/i;
+// files, password stores, credentials and secrets files with a data extension or
+// none (so secrets_quiz.py is kept). They never leave the host.
+const SECRET_FILE = /^\.|\.(env|pem|key|ppk|p12|pfx|jks|keystore|kdbx)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(credentials?|secrets?)$|^(credentials?|secrets?|client[-_]?secrets?|service[-_]?account)([-_.].*)?\.(json|ya?ml|toml|ini|txt|csv)$/i;
+const ATTEMPTS = '.grade/attempts.jsonl';
+const STARTER = '.grade/starter/';
 const RESTORED = '.grade/restored.json';
 const RESTORED_RE = /^[a-z0-9-]{1,40}~[a-f0-9]{16}$/;
 
@@ -74,7 +77,7 @@ async function walk(exAbs) {
       }
       if (!e.isFile()) continue;
       if (SECRET_FILE.test(e.name)) { skipped.push({ path: p, reason: 'excluded' }); continue; }
-      if (p === '.grade/attempts.jsonl') { skipped.push({ path: p, reason: 'excluded' }); continue; }
+      if (p === ATTEMPTS) { skipped.push({ path: p, reason: 'excluded' }); continue; }
       if (pathProblem(p)) { skipped.push({ path: p.replace(/[\\\0]/g, '?').slice(0, MAX_PATH), reason: 'excluded' }); continue; }
       files.push({ path: p, abs: path.join(dirAbs, e.name) });
     }
@@ -122,6 +125,35 @@ export async function collectBlueprint(exAbs, entry) {
   return { hash: blueprintHash(files), files, skipped: skipped.slice(0, MAX_SKIPPED), bytes };
 }
 
+// Whether a copy lacks something useful. The attempts file is left out of every
+// copy on purpose, so on its own it does not count.
+export function isPartial(skipped, legacy) {
+  return legacy === true || (Array.isArray(skipped) && skipped.some((s) => s?.path !== ATTEMPTS));
+}
+
+const unsafe = (msg) => Object.assign(new Error(msg), { code: 'EUNSAFE' });
+
+// The copy's files with each `.grade/starter/<path>` put over `<path>`, or null
+// when a fresh start is not possible: no starting files, or one was left out of
+// the copy (too large, say) while the learner's version of it was kept, which
+// would hand back the old answer as if it were new. Files the learner added
+// under other names stay. Throws `EUNSAFE` for a starting file that would land
+// outside the exercise or inside its `.grade/`.
+export function freshFiles(files, skipped = []) {
+  const starters = files.filter((f) => f.path.startsWith(STARTER))
+    .map((f) => ({ path: f.path.slice(STARTER.length), text: f.text }));
+  if (starters.length === 0) return null;
+  for (const s of starters) {
+    const bad = pathProblem(s.path) ?? (/^\.grade(\/|$)/i.test(s.path) ? 'inside .grade' : null);
+    if (bad) throw unsafe(`refusing the starting file ${JSON.stringify(s.path.slice(0, 80))}: ${bad}`);
+  }
+  // One path is the other, or a folder the other needs.
+  const clash = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  const lost = skipped.filter((s) => s.path.startsWith(STARTER)).map((s) => s.path.slice(STARTER.length));
+  if (lost.some((p) => files.some((f) => clash(f.path, p)))) return null;
+  return [...files.filter((f) => !starters.some((s) => clash(f.path, s.path))), ...starters];
+}
+
 const inside = (child, parent) => child === parent || child.startsWith(parent + path.sep);
 
 // Writes blueprint.files into targetAbs, a folder that must not exist yet,
@@ -134,7 +166,6 @@ const inside = (child, parent) => child === parent || child.startsWith(parent + 
 // → {files, partial}. Throws an Error with `code` 'EEXIST' when the folder
 // exists, 'EUNSAFE' for a path that would escape.
 export async function restoreBlueprint(targetAbs, blueprint, from, within = path.dirname(targetAbs)) {
-  const unsafe = (msg) => Object.assign(new Error(msg), { code: 'EUNSAFE' });
   const list = (Array.isArray(blueprint?.files) ? blueprint.files : []).filter((f) => f?.path !== RESTORED);
   for (const f of list) {
     const bad = pathProblem(f?.path);
@@ -167,7 +198,7 @@ export async function restoreBlueprint(targetAbs, blueprint, from, within = path
       await fs.writeFile(abs, f.text, { flag: 'wx' });
       if (!inside(await fs.realpath(abs), targetReal)) throw unsafe(`${f.path} resolves outside the restored folder`);
     }
-    const partial = blueprint?.legacy === true || (Array.isArray(blueprint?.skipped) && blueprint.skipped.length > 0);
+    const partial = isPartial(blueprint?.skipped, blueprint?.legacy);
     await fs.mkdir(path.join(targetReal, '.grade'), { recursive: true });
     const marker = { from: { host: String(from?.host ?? ''), id: String(from?.id ?? ''), path: String(from?.path ?? '') }, restoredAt: new Date().toISOString(), partial };
     await fs.writeFile(path.join(targetReal, '.grade', 'restored.json'), JSON.stringify(marker, null, 2) + '\n', { flag: 'wx' });

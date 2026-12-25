@@ -517,7 +517,11 @@ export function buildLearningGraph(input: LearningGraphInput) {
     const now = nodes.get(id)!.progress;
     return { ...unit(now === 'skip' ? 'none' : now === 'done' ? 'proven' : now === 'claimed' ? 'self' : now === 'learning' || tried ? 'doing' : 'new'), leaf: true };
   };
-  for (const { id, kind, state, byHand, archived } of nodeList) {
+  const available = new Map<string, number>();  // exercises left inside, by the rule of the picks; an exercise counts under its main parent only
+  const skipped = new Set<string>();            // marked Skip, or under something that is
+  for (const { id, kind, state, byHand, archived, progress } of nodeList) {
+    if (progress === 'skip' || skipped.has(mainOf.get(id) ?? '')) skipped.add(id);
+    available.set(id, Number(kind === 'exercise' && state !== 'done' && !archived && !skipped.has(id)));
     const how = byHand === false ? 'proven' : byHand ? 'self' : 'unknown';
     rollUps.set(id, kind !== 'exercise' ? unit('none') : { ...unit(archived ? 'none' : state === 'done' ? how : state === 'attempted' ? 'doing' : 'new'), leaf: true });
   }
@@ -534,6 +538,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
     if (finished < now.total) holdsLeft.add(id);
     if (progress === 'skip') holdsLeft.delete(id);
     if (!link) continue;
+    available.set(link.to, available.get(link.to)! + available.get(id)!);
     if (holdsDone.has(id)) holdsDone.add(link.to);
     if (holdsLeft.has(id)) holdsLeft.add(link.to);
     if (kind === 'exercise' && kindOf(link.to) === 'topic') {   // the topic is what gets charted, not its exercises
@@ -569,6 +574,11 @@ export function buildLearningGraph(input: LearningGraphInput) {
     rollUp: (id: string): Readonly<RollUp> => rollUps.get(id) ?? rollUps.get(resolve(id) ?? '') ?? NOTHING,
     /** Whether the branch holds, or is, an item with no exercise in it. */
     holds: (id: string, what: 'done' | 'left'): boolean => (what === 'done' ? holdsDone : holdsLeft).has(id),
+    /** How many exercises picking the item adds: not done, skipped or archived. Null for a roadmap, milestone or principle: they hold links, so ask `availableIn`. */
+    available: (id: string): number | null => {
+      const own = nodes.get(id) ?? nodes.get(resolve(id) ?? '');
+      return !own ? 0 : levelOf(own.kind) < 0 && own.kind !== 'unplaced' ? null : available.get(own.id)!;
+    },
     /** The item itself and its main ancestors, nearest first. */
     upward: (id: string): string[] => { const own = resolve(id); return own ? [own, ...ancestors(own)] : []; },
     children: (id: string): string[] => [...(kids.get(resolve(id) ?? '') ?? [])],

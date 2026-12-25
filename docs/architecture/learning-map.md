@@ -351,6 +351,15 @@ host has any more, and shares `undoStart` (`focus.svelte.ts`) and
 `backTo` (`map-focus.ts`) with the Map card. On macOS the key is Cmd, because Ctrl click is
 the right click there. `Esc` only turns `Select` off; it never clears the picks.
 
+### Picking on the Map
+
+The Map uses the same picks and the same `learn/PickPanel.svelte` (`onMap`). In `learn/MapCanvas.svelte`,
+`pickItem` does every pick of one item: modifier click, `x`, and the entries of the card and the
+right-click menu, whose words come from `pickOffer`. A parent takes only what the filter shows.
+`mapBox` (`src/lib/map-box.ts`) says what a drawn box takes, and `pickMarks` (`src/lib/map-picks.ts`)
+which icons get a tick or a dash. An arrow key moves the keyboard into the card, so `learn/MapView.svelte`
+handles `x` there. The card reads the panel's size (`keepOff`) and moves out of its way.
+
 ## Addresses
 
 `pageOfHash` in `src/lib/exercises-home.svelte.ts` sends all of these to the Map;

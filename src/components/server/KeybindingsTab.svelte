@@ -153,6 +153,7 @@
     ['Left / Right', 'Go to the item beside it'],
     ['Enter', 'Show details'],
     ['Space', 'Fold or unfold'],
+    ['x', 'Pick the item for a focus session, or take it out'],
     ['+ / -', 'Zoom in / out'],
     ['0', 'Fit the Map in the window'],
     ['Shift+F10 or Menu', 'Open the menu of the selected item'],

@@ -242,7 +242,7 @@
   const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
   // `Hide done`. With the switch on, the session's own exercises stay, done or not. They are kept as text,
   // so a session that only ticks on works nothing out again.
-  let showEmpty = $state(false);   // `Show` was pressed: topics without exercises stay
+  let showEmpty = $state(false);   // `Show` was pressed: topics and skills without exercises stay
   const sessionStays = $derived(focusOn ? sessionIds.join('\n') : '');
   const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])], { showEmpty }) : null);
   const lefts = $derived(graph && hideDone.on ? leftTexts(graph) : null);
@@ -532,7 +532,7 @@
     <span class="grow"></span>
     {#if hideDone.lifted}<span role="status">Hide done turned off to show this item.</span>{/if}
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
-    {#if hiding?.noExercises}<span class="empties">{hiding.noExercises === 1 ? '1 topic has' : `${hiding.noExercises} topics have`} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
+    {#if hiding?.noExercises}<span class="empties">{hiding.noExercises} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics and skills without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     {#if focus.available}<MapPicks />{/if}

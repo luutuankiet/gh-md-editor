@@ -52,20 +52,28 @@ export function leftTexts(graph: LearningGraph): Map<string, string> {
 
 export type Hidden = {
   ids: Set<string>;     // a hidden parent's whole branch is in here too
-  noExercises: number;  // topics to do that have no exercises yet; the same number with `showEmpty`
+  noExercises: string;  // `2 topics and 5 skills have` no exercises yet, of those still to do; the same with `showEmpty`, '' for none
 };
 
 /**
  * What `Hide done` hides. A parent hides when nothing is left in it, so one marked done stays
  * while it has a new exercise. A pick never hides, nor does anything it sits in.
- * `showEmpty`: keep the topics without exercises, and what they sit in.
+ * `showEmpty`: keep the topics and skills without exercises, and what they sit in.
  */
 export function hiddenWhenDone(graph: LearningGraph, picked: Iterable<string>, { showEmpty = false, inside = picksInside(graph, picked) }: { showEmpty?: boolean; inside?: ReadonlyMap<string, number> } = {}): Hidden {
   const own = new Set([...picked].map(graph.resolve));
   const ids = new Set(graph.nodes.filter((n) => !availableIn(graph, n.id) && !inside.has(n.id) && !own.has(n.id)).map((n) => n.id));
-  const empty = emptyTopics(graph);
-  if (showEmpty) for (const id of empty) for (const up of graph.upward(id)) ids.delete(up);
-  return { ids, noExercises: empty.length };
+  const empty = withoutExercises(graph);
+  if (showEmpty) for (const { id } of empty) for (const up of graph.upward(id)) ids.delete(up);
+  return { ids, noExercises: emptyText(empty) };
+}
+
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+function emptyText(empty: GraphNode[]): string {
+  const topics = empty.filter((n) => n.kind === 'topic').length, skills = empty.length - topics;
+  const named = [topics && many(topics, 'topic'), skills && many(skills, 'skill')].filter(Boolean).join(' and ');
+  return named && `${named} ${empty.length === 1 ? 'has' : 'have'}`;
 }
 
 /** What an item's card says about the things inside with nothing left: `45 done, 2 skipped`. */
@@ -86,9 +94,9 @@ function holdingExercises(graph: LearningGraph): Set<string> {
   return holding;
 }
 
-// Topics with no exercise at all inside. One that is done or skipped would hide anyway, so it does not count.
-function emptyTopics(graph: LearningGraph): string[] {
+// Topics and skills with no exercise at all inside. One that is done or skipped would hide anyway, so it does not count.
+function withoutExercises(graph: LearningGraph): GraphNode[] {
   const holding = holdingExercises(graph), skipped = new Set<string>();
   for (const n of graph.nodes) if (n.progress === 'skip' || skipped.has(graph.upward(n.id)[1] ?? '')) skipped.add(n.id);  // parents come first
-  return graph.nodes.filter((n) => n.kind === 'topic' && !holding.has(n.id) && !skipped.has(n.id) && n.progress !== 'done' && n.progress !== 'claimed').map((n) => n.id);
+  return graph.nodes.filter((n) => (n.kind === 'topic' || n.kind === 'skill') && !holding.has(n.id) && !skipped.has(n.id) && n.progress !== 'done' && n.progress !== 'claimed');
 }

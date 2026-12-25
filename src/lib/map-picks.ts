@@ -37,13 +37,13 @@ export function drawnBetween(shown: ReadonlyMap<string, VisibleNode>, from: stri
 }
 
 /** The list's checkbox, small: a tick, or a dash for a part. With a ring when the typed rule would add it; then it can be empty. */
-export function drawPickBox(c: CanvasRenderingContext2D, x: number, y: number, state: PickState | undefined, look: { bg: string; fg: string }, alpha: number, ring = false) {
+export function drawPickBox(c: CanvasRenderingContext2D, x: number, y: number, state: PickState | undefined, look: { bg: string; fg: string; accent: string }, alpha: number, ring = false) {
   c.globalAlpha = alpha;
   c.setLineDash([]);
   c.beginPath(); c.roundRect(x, y, PICK_BOX, PICK_BOX, 2.5);
   c.fillStyle = state ? look.fg : look.bg; c.fill();
   c.strokeStyle = state ? look.bg : look.fg; c.lineWidth = 1; c.stroke();
-  if (ring) { c.strokeStyle = look.fg; c.beginPath(); c.roundRect(x - 2.5, y - 2.5, PICK_BOX + 5, PICK_BOX + 5, 4); c.stroke(); }
+  if (ring) { c.strokeStyle = look.accent; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x - 2.5, y - 2.5, PICK_BOX + 5, PICK_BOX + 5, 4); c.stroke(); }   // blue, as in the list
   if (!state) { c.globalAlpha = 1; return; }
   c.strokeStyle = look.bg;
   c.lineWidth = 1.8; c.lineJoin = c.lineCap = 'round';

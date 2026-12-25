@@ -4,7 +4,7 @@
   import { doneOf, drawFlag, drawMark, FLAG, HEAT_WORDS, type Mark, type MarkDrawing, type MarkLook } from '../../../lib/map-marks';
   import type { LearningGraph } from '../../../lib/learning-graph';
 
-  let { graph, look, ink, heat, any, session = false, picked = false, left = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; left?: boolean; picked?: boolean; session?: boolean } = $props();
+  let { graph, look, ink, heat, any, session = false, picked = false, would = false, left = false }: { graph: LearningGraph; look: MarkLook & { warm: string; accent: string; dim: string }; ink: string; heat: boolean; any: boolean; left?: boolean; picked?: boolean; would?: boolean; session?: boolean } = $props();
 
   const KEY = 'gmd-map-legend';
   const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
@@ -55,6 +55,9 @@
       <ul>{#each PROGRESS as [words, kind, m] (words)}{@render row(words, { kind, mark: m })}{/each}</ul>
       {#if picked}
         <p><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill={look.fg} /><path d="M2.6 5.8 4.7 7.9 8.5 3.4" fill="none" stroke={look.bg} stroke-width="1.8" /></svg> Picked. A dash: part of it.</p>
+      {/if}
+      {#if would}
+        <p><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke={look.fg} /><rect x="0.75" y="0.75" width="14.5" height="14.5" rx="4" fill="none" stroke={look.accent} stroke-width="1.5" /></svg> Not picked yet: Add would pick it.</p>
       {/if}
       {#if session}
         <h4>Focus session</h4>

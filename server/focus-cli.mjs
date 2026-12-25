@@ -6,7 +6,7 @@ import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-
 import { readFocusFile, SESSION_ID } from './learner-sync.mjs';
 import { askHere, askServer, fail, loadMap, placement, refused, warnings } from './map-cli.mjs';
 import { defaultHost } from './progress-sync.mjs';
-import { parse, readback, select, SelectError } from './select-syntax.mjs';
+import { directMatches, parse, readback, select, SelectError } from './select-syntax.mjs';
 
 // ---------- the session
 
@@ -211,7 +211,7 @@ const SELECT_HELP = `${SELECT_USAGE}
   git,state:new           a comma means both, with no spaces around it
   +git   git+   @git      with what to do before it, with what comes after it, or both
   2+git   git+1           the same, only that many steps away
-  git --exclude merge     leave out what follows
+  git --exclude merge     leave out what follows; a name nothing has is refused
   'git*'                  * is any text, ? is one character, [ab] is one of these
   '"Git basics"'          a name with spaces, + , @ or : needs double quotes inside the shell's quotes
   tag:easy                filters: type, state, difficulty, tag, roadmap, principle, set, host, session, ex
@@ -254,19 +254,38 @@ async function sessionsFor(parsed, missing) {
   }
 }
 
+// A state, type or difficulty is a known word, also when no item has it now.
+const FIXED_WORDS = ['state', 'type', 'difficulty'];
+
+// A misspelt name behind --exclude would leave nothing out, and so pick more than was asked for.
+function refuseUnknownExclude(index, expression, parsed, near) {
+  const term = parsed.exclude.flat().find((t) => !FIXED_WORDS.includes(t.method) && !directMatches(index, t).length);
+  if (!term) return;
+  const isNear = near && near.from >= term.pos;
+  const fix = isNear ? expression.slice(0, near.from) + near.insert + expression.slice(near.to) : 'finish or remove this name';
+  const name = `${term.method ? `${term.method}:` : ''}${term.value}`;
+  throw new SelectError(`Nothing matches ${name}, so --exclude would not leave it out.${isNear ? ` Did you mean ${near.label}?` : ''}`, term.pos, fix);
+}
+
 async function selectItems(expression, parsed) {
   const data = await loadMap();
   const { root, from, elsewhere } = data;
   const missing = [...data.missing];
   const sessions = await sessionsFor(parsed, missing);
   const settings = await readSettings();
-  const { selectIndex } = await placement();
+  const { nearName, selectIndex } = await placement();
   const graph = data.build(data.guesses);
   const index = selectIndex(graph, sessions, String(settings['sync.host'] ?? '') || defaultHost());
   const { picked, left, notes } = select(index, expression);
+  const near = notes.some((n) => n.kind === 'no-match') ? nearName(index, expression) : null;
+  try { refuseUnknownExclude(index, expression, parsed, near); } catch (e) {
+    for (const line of warnings(data)) console.error(line);  // the name may be in what did not load
+    throw e;
+  }
   const rows = (ids) => ids.map((id) => selectRow(graph, index, id));
   return {
     root, from, elsewhere, missing, expression, readback: readback(parsed, index), notes,
+    didYouMean: near && { title: near.label, write: near.insert },
     counts: { picked: picked.length, left: left.length }, picked: rows(picked), left: rows(left),
   };
 }
@@ -279,6 +298,7 @@ function renderSelect(d, all) {
     ...warnings(d),
     `selects: ${oneLine(d.readback)}`,
     ...d.notes.flatMap((n) => [`note: ${oneLine(n.text)}`, ...(n.kind === 'same-name' ? n.items.map((i) => `  ${i.id}\t${oneLine(i.path)}`) : [])]),
+    ...(d.didYouMean ? [`Did you mean ${oneLine(d.didYouMean.title)}?`] : []),
     `picked: ${picked}`,
     ...lines(d.picked),
     ...(left ? [`left out, finished, archived or skipped: ${left}${all ? '' : ' (--all lists them)'}`] : []),
@@ -295,7 +315,7 @@ function optionInside(words) {
   return `${option} goes outside the quotes\nfix: gh-md-editor focus select '${rest.replaceAll("'", "'\\''") || '<expression>'}' ${option}`;
 }
 
-// Exit 0 also when nothing matches or `complete` is false; 1 when the data did
+// Exit 0 also when nothing matches (but not behind --exclude) or `complete` is false; 1 when the data did
 // not load, 2 for bad usage or a mistake in the expression, 3 when exercises are off.
 async function runSelect(argv) {
   if (argv.some((a) => a === '--help' || a === '-h')) { console.log(SELECT_HELP); return 0; }

@@ -40,3 +40,4 @@ export function isPattern(value: string): boolean;
 export function withInside(index: SelectIndex, ids: Iterable<string>): Set<string>;
 export function isFinished(node: SelectNode): boolean;
 export function hasState(node: SelectNode, state: string): boolean;
+export function directMatches(index: SelectIndex, term: SelectTerm): string[];  // the ids it names, without what is inside them

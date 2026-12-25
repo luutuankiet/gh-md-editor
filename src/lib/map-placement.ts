@@ -24,3 +24,4 @@ export function buildFromAnswers({ home, otherHosts, ...rest }: {
     topicMeta: topicMetaOf(home.items, home.topicMeta),
   });
 }
+export { nearName } from './select-suggest';

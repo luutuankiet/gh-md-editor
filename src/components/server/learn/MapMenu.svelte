@@ -2,18 +2,21 @@
   import type { MapLight } from '../../../lib/map-types';
   import type { Mark } from '../../../lib/map-actions';
   import type { FocusAct } from '../../../lib/map-focus';
+  import type { PickEntry } from '../../../lib/pick.svelte';
 
   // What the canvas knows about the item and the graph does not.
   export type MapMenuView = {
     pinned: boolean; pins: number;           // this item; all items on the map
     canOpen: boolean; canFold: boolean;      // something below it is folded away; is drawn
     only: string | null; light: MapLight;
+    pick: PickEntry | null;                  // null: picking is not offered
   };
   export type MapMenuActions = {
     details: (id: string) => void;
     openExercise: (id: string) => void;
     mark: (id: string, mark: Mark | null) => void;   // null clears it
     focus: (id: string, act: FocusAct) => void;
+    pick: (id: string) => void;
     copy: (id: string, text: string, what: string) => void;
     link: (id: string) => void;
     deleteExercise: (id: string) => void;
@@ -85,6 +88,7 @@
     // The card's buttons, from the same shared list.
     const does: Entry[] = focusEntries(focusScope(graph, node), node).map((f) => ({
       label: f.label, svg: f.act === 'start' ? 'focus' : f.act, run: () => actions.focus(id, f.act) }));
+    if (view.pick) does.push({ label: view.pick.label, icon: view.pick.out ? 'close' : 'check', off: view.pick.off, run: () => actions.pick(id) });
     if (!passed(node)) for (const m of marksFor(markTarget(graph, node))) {
       const on = own?.state === m.mark;
       does.push({ label: on ? `Clear "${m.label}"` : `Mark: ${m.label}`, svg: on ? 'clear' : m.mark, run: () => actions.mark(id, on ? null : m.mark) });

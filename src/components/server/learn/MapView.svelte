@@ -30,7 +30,8 @@
   import { nodeOf, nodeOfPath as nodeAt, nodeOfSet, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
   import MapPicks from './MapPicks.svelte';
-  import { picks, selectMode } from '../../../lib/pick.svelte';
+  import PickPanel from './PickPanel.svelte';
+  import { leavesUnder, outlineOrder, pickedLine, picks, selectMode } from '../../../lib/pick.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { hiddenWhenDone, leftTexts, picksInside } from '../../../lib/hide-done';
@@ -52,6 +53,7 @@
   let filter = $state<MapFilter>(noFilter());
   let cleared = $state(false);   // said until the next item or filter
   let hovered = $state<string | null>(null);
+  let pickBox = $state.raw<{ w: number; h: number } | null>(null);
   let card = $state<string | null>(null);
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
   let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener?: HTMLElement } | null>(null);
@@ -502,6 +504,7 @@
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (e.key === 'Escape') { if (card) card = null; else if (side !== 'none') pickSide(side); else if (inMap.on) typeInMap(''); else if (picks.on) selectMode(false); else select(null); }
+    else if (e.key.toLowerCase() === 'x' && card && focus.available && e.target instanceof Element && e.target.closest('.map-card')) { if (!e.repeat) canvas?.pickItem(card, e.shiftKey); }
     else if (e.key === 'z') canvas?.zoomOutAndBack();
     else if (e.key === 'h' && here) void show(here);
     else return;
@@ -573,17 +576,23 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} left={leftOf(card)} {anchor} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
+          <MapCard {graph} id={card} left={leftOf(card)} {anchor} keepOff={pickBox} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
             onkeep={keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={removeGuess} onmore={(id, from) => menuFromCard(id, from)} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
             {#snippet main(node)}
               {@const scope = focusScope(graph, node)}
               {#each focusEntries(scope, node) as f (f.act)}
                 <button type="button" class="fact" class:lead={f.lead} title={f.title} onclick={() => void doFocus(node.id, f.act)}><ActionIcon name={f.act === 'start' ? 'focus' : f.act} />{f.label}</button>
               {/each}
+              {@const offer = focus.available ? canvas?.pickOffer(node.id) : null}
+              {#if offer && !offer.off}
+                <button type="button" class="fact" title={offer.title} onclick={() => canvas?.pickItem(node.id, false)}><i class="codicon codicon-{offer.out ? 'close' : 'check'}" aria-hidden="true"></i>{offer.label}</button>
+                {#if node.kind !== 'exercise' && picks.ids.size}<span class="fline">{pickedLine(leavesUnder(graph!, node.id))}</span>{/if}
+              {/if}
               {#if focusLine(scope, node)}<span class="fline">{focusLine(scope, node)}</span>{/if}
             {/snippet}
           </MapCard>
         {/if}
+        {#if focus.available}<PickPanel onMap order={() => outlineOrder(graph!)} filterOn={narrowed || filter.hiddenKinds.length > 0} onrow={(id) => (hovered = id)} onbox={(box) => (pickBox = box)} />{/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>
     {#if side !== 'none' && graph}
@@ -619,11 +628,11 @@
 {#if menu && graph}
   {@const id = menu.id}
   <MapMenu {graph} {id} own={menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener ?? stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
-    view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light }}
+    view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light, pick: focus.available ? canvas?.pickOffer(id) ?? null : null }}
     actions={{
       details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,
       link: (i) => void copyItemLink('map', i, graph!.node(i)?.title ?? i),
-      focus: (i, act) => void doFocus(i, act),
+      focus: (i, act) => void doFocus(i, act), pick: (i) => canvas?.pickItem(i, false),
       mark: (i, to) => { openCard(i); mark(i, to); }, light: (l) => { light = l; },
       only: (i) => { filter = { ...filter, only: i }; }, hide: (i) => { filter = { ...filter, hiddenIds: [...filter.hiddenIds, i] }; },
       openAll: (i) => foldInside(i, true), foldAll: (i) => foldInside(i, false),

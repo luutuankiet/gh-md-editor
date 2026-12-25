@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The picked exercises, grouped by topic, bottom right of the list. Makes a focus
+  // The picked exercises, grouped by topic, bottom right of the list and of the Map. Makes a focus
   // session of them, or adds them to an unfinished one. The reader stays on the list.
   import { onMount, tick } from 'svelte';
   import { focus, loadFocus, rowsOfAll, saveForLater, setFocusItems, startFocus, undoStart, unfinished, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
@@ -13,7 +13,10 @@
   import { UNPLACED_ID } from '../../../lib/learning-graph';
   import ActionIcon from './ActionIcon.svelte';
 
-  let { order, filterOn }: {
+  let { order, filterOn, onMap = false, onrow, onbox }: {
+    onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
+    onrow?: (id: string | null) => void;   // the row under the pointer or with the keyboard: an exercise or a topic
+    onbox?: (box: { w: number; h: number } | null) => void;   // its size, null while it is not there
     order: () => string[];  // the ids of the list as it is grouped now
     filterOn: boolean;      // the list hides some exercises, so picking a group adds only those shown
   } = $props();
@@ -116,7 +119,7 @@
   $effect(() => {
     const by = n - (before ?? n);
     before = n;
-    if (by) spoken = n ? `${Math.abs(by)} ${by > 0 ? 'added' : 'removed'}, ${n} picked` : '';
+    if (by && !onMap) spoken = n ? `${Math.abs(by)} ${by > 0 ? 'added' : 'removed'}, ${n} picked` : '';
   });
 
   // ---------- making a session
@@ -229,6 +232,10 @@
   function fold(to: boolean) { folded = to; look.folded = to; menu = false; keepLook(); }
 
   let panel = $state<HTMLElement>();
+  let [wide, high] = $state([0, 0]);
+  $effect(() => { onbox?.(panel && wide ? { w: wide, h: high } : null); });
+  $effect(() => { if (panel) return () => { onbox?.(null); onrow?.(null); }; });
+  const row = (e: Event) => onrow?.((e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? null);
   function resize(e: PointerEvent) {
     const corner = e.currentTarget as HTMLElement;
     const box = panel!.getBoundingClientRect();
@@ -253,7 +260,7 @@
   const typing = (e: Event) => !!(e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false]), .cm-editor, .monaco-editor');
   function keys(e: KeyboardEvent) {
     if (e.defaultPrevented || typing(e) || !panel?.offsetParent) return;
-    if (e.key === 'Escape') { if (!taken && picks.on) selectMode(false); return; }
+    if (e.key === 'Escape') { if (!onMap && !taken && picks.on) selectMode(false); return; }
     if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
     if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
     if (said) said.undo(); else if (picks.canUndo) undoPicks(); else return;
@@ -267,14 +274,14 @@
 
 <svelte:window onkeydowncapture={note} onkeydown={keys} onpointerdown={outside} />
 
-<span class="vh" role="status">{said?.text || told || spoken}</span>
+<span class="vh" role="status">{said?.text || (onMap ? '' : told) || spoken}</span>
 
 {#snippet startButton()}
   <button type="button" class="go" disabled={busy || !goes.length} title={none || (active ? `Make a session of these and start it. "${active.title}" is kept.` : 'Make a session of these and start it')} onclick={() => void start()}><ActionIcon name="focus" />Start focus</button>
 {/snippet}
 
 {#if picks.showing || said || told}
-  <div class="pickpanel" role="region" aria-label="Picked exercises" bind:this={panel} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60vh, ${look.height}px)` : undefined}>
+  <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
     {#if said}
       <p class="line">{said.text}</p>
@@ -320,7 +327,7 @@
               {@const open = isOpen(g.key)}
               {@const ids = g.rows.map((r) => r.id)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="row group" onkeydown={(e) => deleteKey(e, g.key, ids)}>
+              <div class="row group" data-id={g.key.startsWith('set:') ? undefined : g.key} onkeydown={(e) => deleteKey(e, g.key, ids)}>
                 <button type="button" class="bare name" aria-expanded={open} title={g.skill ? `${g.title}, in ${g.skill}` : g.title} onclick={() => (turned[g.key] = !open)}>
                   <span class="codicon codicon-chevron-{open ? 'down' : 'right'}" aria-hidden="true"></span><span class="cut">{g.title}</span>{#if g.skill}<span class="cut skill dim">{g.skill}</span>{/if}
                 </button>
@@ -380,6 +387,7 @@
 <style>
   .pickpanel { position: sticky; bottom: 12px; z-index: 15; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; max-width: 100%; max-height: 60vh; margin: 16px 0 0 auto; padding: 10px 12px; font-size: 13px;
     background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
+  .pickpanel.onmap { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); max-height: 60%; margin: 0; }
   .corner { position: absolute; top: -4px; left: -4px; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none; }
   .corner::after { content: ''; position: absolute; top: 6px; left: 6px; width: 6px; height: 6px; border: solid var(--edge, #757a80); border-width: 2px 0 0 2px; border-radius: 2px 0 0; }
   .corner:hover::after { border-color: var(--accent, #58a6ff); }

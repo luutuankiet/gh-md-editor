@@ -19,7 +19,8 @@
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
-  let { graph, id, anchor, left = null, practised = null, own = null, said = null, onmark, ondelete, onkeep, onmove, onunguess, onmore, main, onselect, onopen, onclose, returnTo }: {
+  let { graph, id, anchor, left = null, practised = null, own = null, said = null, onmark, ondelete, onkeep, onmove, onunguess, onmore, main, onselect, onopen, onclose, returnTo, keepOff = null }: {
+    keepOff?: { w: number; h: number } | null;   // a panel in the bottom right corner of the stage
     graph: LearningGraph; id: string; anchor: Anchor | null;
     left?: string | null;                      // with `Hide done`: what the Map writes beside this item
     practised?: Map<string, Practice> | null;  // set while the Map shows practice colours
@@ -44,7 +45,7 @@
   };
   const MARK_ICON: Record<Mark, string> = { learning: 'circle-large-outline mark-doing', done: 'pass', skip: 'circle-slash' };
   const FIRST = 6;  // rows of "Inside" shown before "Show all"
-  const WIDTH = 360, GAP = 14, MARGIN = 8;
+  const WIDTH = 360, GAP = 14, MARGIN = 8, CORNER = 12;
 
   type Item = { node: GraphNode; guess: boolean };
   const node = $derived(graph.node(id));
@@ -121,11 +122,19 @@
     return spots.find((p) => !covers(p, a)) ?? spots[0];
   }
 
+  /** Left of the corner panel, or above it. With room for neither the card stays, on top of it. */
+  function offPanel(p: { left: number; top: number }, a: Anchor | null) {
+    if (!keepOff) return p;
+    const left = room.w - CORNER - keepOff.w - WIDTH, top = room.h - CORNER - keepOff.h - height;
+    if (p.left <= left || p.top <= top) return p;
+    return [{ ...p, left: left - 8 }, { ...p, top: top - 8 }].find((q) => q.left >= MARGIN && q.top >= MARGIN && !(a && covers(q, a))) ?? p;
+  }
   // Another item keeps the card where it is, unless that would hide the item.
   // The same item moving (pan, zoom) takes the card along.
   let last: { id: string; anchor: Anchor | null } | null = null;
   $effect(() => {
     if (!room.w || !height) return;
+    void keepOff;
     const now = { id, anchor: anchor && { x: anchor.x, y: anchor.y, r: anchor.r } };
     untrack(() => {
       const a = now.anchor;
@@ -135,7 +144,7 @@
       else if (last.id === now.id) next = { left: next.left + a.x - last.anchor.x, top: next.top + a.y - last.anchor.y };
       next = inRoom(next);
       if (a && covers(next, a)) next = beside(a);
-      pos = next;
+      pos = offPanel(next, a);
       last = now;
     });
   });

@@ -19,7 +19,7 @@
   import { partText, type SessionMarks } from '../../../lib/map-session';
   import { drawnBetween, drawPickBox, PICK_BOX, pickMarks } from '../../../lib/map-picks';
   import { boxReason, boxText, mapBox, rectOf, toMap, type BoxTake } from '../../../lib/map-box';
-  import { addPicks, extendPick, finishedIds, isToggle, leavesUnder, MAC, PICK_KEY, picks, takeOutPicks, togglePick } from '../../../lib/pick.svelte';
+  import { addPicks, extendPick, finishedIds, isToggle, leavesUnder, MAC, pickedLine, pickEntry, PICK_KEY, picks, takeOutPicks, togglePick } from '../../../lib/pick.svelte';
 
   type Props = {
     graph: LearningGraph;
@@ -195,13 +195,19 @@
 
   const pickState = $derived(picking ? pickMarks(graph, picks.ids, finishedIds(), (id) => leavesUnder(graph, id)) : null);
   const canTake = (id: string) => canShow(id) && (!near || near.has(id));
-  /** One item, or everything the filter shows in a parent. `extend` is Shift: it only adds. */
-  function pickItem(id: string, extend: boolean) {
+  function takes(id: string) {
     const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id), leaves = all && all.filter(canTake);
-    const hidden = all && leaves ? all.length - leaves.length : 0;
+    return { leaves, hidden: all && leaves ? all.length - leaves.length : 0 };
+  }
+  /** What picking this item would do now, for a button. */
+  export function pickOffer(id: string) { const { leaves, hidden } = takes(id); return pickEntry(graph.node(id)?.title ?? '', id, leaves, hidden); }
+  /** One item, or everything the filter shows in a parent. `extend` is Shift: it only adds. */
+  export function pickItem(id: string, extend: boolean) {
+    const { leaves, hidden } = takes(id);
     if (extend) extendPick(id, leaves, (last) => drawnBetween(shown, last, id), hidden); else togglePick(id, leaves, hidden);
   }
-  const isPick = (e: MouseEvent) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
+  type Held = { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean };
+  const isPick = (e: Held) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
   $effect(() => { void pickState; redraw(); });
   // The box being drawn. It starts at a place on the Map, so it can grow past the screen.
   let boxing: { from: { x: number; y: number }; to: { x: number; y: number }; hit: BoxTake | null } | null = null;
@@ -237,7 +243,17 @@
     c.globalAlpha = 0.07; c.fillRect(x, y, b.to.x - x, b.to.y - y);
     c.globalAlpha = 0.7; c.strokeRect(x, y, b.to.x - x, b.to.y - y);
   }
-  const resting = (id: string | null, e: MouseEvent) => (isPick(e) && !spaceHeld ? (id ? 'pointer' : 'crosshair') : id ? 'pointer' : 'grab');
+  const resting = (id: string | null, e: Held) => (isPick(e) && !spaceHeld ? 'crosshair' : id ? 'pointer' : 'grab');
+  // Where the pointer rests, null off the canvas: a key can change the cursor without a move.
+  let over = $state.raw<{ id: string | null; x: number; y: number } | null>(null);
+  function modifier(e: Held) { if (over && !press) cursor = resting(over.id, e); }
+  const modifierKey = (e: KeyboardEvent) => { if (['Shift', 'Control', 'Meta'].includes(e.key)) modifier(e); };
+  const noKeys = { shiftKey: false, ctrlKey: false, metaKey: false };
+  $effect(() => { void picks.on; untrack(() => modifier(noKeys)); });
+  const tally = $derived.by(() => {
+    const node = over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
+    return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;
+  });
   /** Bottom left of the icon. Where two would touch, the one further down the tree gives way. */
   function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
     const placed: (Box & { d: Drawn })[] = [];
@@ -930,6 +946,7 @@
     if (!press) {
       const mark = badgeAt(p), id = mark?.id ?? nodeAt(p);
       cursor = resting(id, e);
+      over = { id, x: p.x, y: p.y };
       const was = held;
       held = !mark ? null : held?.id === mark.id ? held : { id: mark.id, x: mark.box.x + mark.box.w / 2, y: mark.box.y + 7 };
       if (held !== was) redraw();
@@ -1243,15 +1260,17 @@
   });
 </script>
 
+<svelte:window onkeydown={modifierKey} onkeyup={modifierKey} onblur={() => modifier(noKeys)} />
 <div class="map" bind:this={box}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
   <canvas
     bind:this={canvas} tabindex="0" role="application" style:cursor
     aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details, x picks, Shift+x adds everything in a branch."
     onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
-    onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
+    onpointerleave={() => { over = null; if (!press) { held = grip = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys} onkeyup={keyUp} onblur={() => (spaceHeld = false)}
   ></canvas>
+  {#if tally && over && !chip && cursor !== 'grabbing'}<span class="chip" style:left="{over.x + 14}px" style:top="{over.y + 18}px">{tally}</span>{/if}
   {#if chip}<span class="chip" style:left="{chip.x}px" style:top="{chip.y}px">{chip.text}</span>{/if}
   {#if away && onhere}
     <button type="button" class="away" style:left="{away.x}px" style:top="{away.y}px" title="Your current exercise is outside this view. Show it (h)" onclick={onhere}>

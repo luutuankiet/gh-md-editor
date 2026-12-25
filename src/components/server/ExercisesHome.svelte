@@ -39,11 +39,11 @@
   import ExerciseTree from './learn/ExerciseTree.svelte';
   import PickPanel from './learn/PickPanel.svelte';
   import PickBox from './learn/PickBox.svelte';
-  import { finishedIds, leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
+  import { finishedIds, leavesUnder, outlineOrder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { doneHides, hideDone, liftHideDone, setHideDone, unliftHideDone } from '../../lib/hide-setting.svelte';
   import { map } from '../../lib/map-store.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
-  import { UNPLACED_ID, type GraphNode } from '../../lib/learning-graph';
+  import type { GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
@@ -586,10 +586,7 @@
   const listOrder = (): string[] => {
     const graph = map.graph;
     if (group === 'host') return hostGroups.flatMap(([, rows]) => rows.map(pickId));
-    if (group === 'tree' && graph) {
-      const roots = graph.nodes.map((n) => n.id).filter((id) => id !== UNPLACED_ID && graph.upward(id).length === 1);
-      return [...roots, UNPLACED_ID].flatMap((id) => leavesUnder(graph, id));
-    }
+    if (group === 'tree' && graph) return outlineOrder(graph);
     if (group === 'state') return GROUPS.flatMap(([key]) => home.items.filter((i) => groupOf(i) === key).map(pickId));
     return topicsOf(home.items).flatMap((t) => sorted(t.rows).map(pickId));
   };

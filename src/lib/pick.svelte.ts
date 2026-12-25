@@ -4,7 +4,7 @@
 
 import { fleet, home } from './exercises-home.svelte';
 import { map } from './map-store.svelte';
-import type { LearningGraph } from './learning-graph';
+import { UNPLACED_ID, type LearningGraph } from './learning-graph';
 import { exercisesIn } from './select-index';
 import { bringIn, BY_HAND, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
 
@@ -175,10 +175,34 @@ export function leavesUnder(graph: LearningGraph, id: string): string[] {
   return ids;
 }
 
+/** Every exercise, in the order the outline lists them. */
+export function outlineOrder(graph: LearningGraph): string[] {
+  const roots = graph.nodes.map((n) => n.id).filter((id) => id !== UNPLACED_ID && graph.upward(id).length === 1);
+  return [...roots, UNPLACED_ID].flatMap((id) => leavesUnder(graph, id));
+}
+
+/** How much of a parent is picked, by the rule of its tick box. Null when it holds no exercise. */
+export function pickedLine(leaves: readonly string[]): string | null {
+  if (!leaves.length) return null;
+  const counted = leaves.filter((id) => !over.has(id) || now.picked.has(id));
+  return `${counted.filter((id) => now.picked.has(id)).length} of ${counted.length} picked`;
+}
+/** A button that does what `togglePick` does with the same `leaves` and `hidden`. */
+export type PickEntry = { label: string; title: string; out: boolean; off: string | null };
+export function pickEntry(title: string, id: string, leaves: string[] | null, hidden = 0): PickEntry {
+  const entry = (label: string, tip: string, out = false, off: string | null = null): PickEntry => ({ label, title: `${tip} (x)`, out, off });
+  if (!leaves) return now.picked.has(id) ? entry('Take out of picked', 'Takes it out of the picks', true) : entry('Pick', 'Picks it for a focus session');
+  if (!leaves.length) return entry('Pick', '', false, hidden ? 'Hidden by the filter' : `No exercises in "${title}"`);
+  const finished = over;
+  if (pickedOf(leaves) === 'all') return entry(`Take out of picked (${leaves.filter((one) => now.picked.has(one)).length})`, 'Takes everything in here out of the picks', true);
+  const adds = leaves.filter((one) => !finished.has(one) && !now.picked.has(one)).length;
+  return entry(`Pick (${adds})`, adds ? 'Picks what is left to do in here' : 'Everything in here is done, skipped or archived. The panel can include it');
+}
+
 export const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const PICK_KEY = MAC ? 'Cmd' : 'Ctrl';
 // On macOS Ctrl click is a right click, and stays one.
-export const isToggle = (e: MouseEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey);
+export const isToggle = (e: { ctrlKey: boolean; metaKey: boolean }) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey);
 
 /**
  * The gestures, as one set of listeners on the list. A row says what it is with

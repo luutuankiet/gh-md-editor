@@ -20,7 +20,7 @@
     hideDone?: { hidden: (ids: readonly string[]) => number; show: () => void };  // given while `Hide done` is on
   } = $props();
 
-  const PAUSE_MS = 150, IDLE_WAIT_MS = 2000, LIST_HEIGHT = 300, EDGE = 12;
+  const PAUSE_MS = 150, IDLE_WAIT_MS = 2000, LIST_HEIGHT = 300, FEW_ROWS = 80, EDGE = 12;
   const n = (count: number) => count.toLocaleString('en');
   const exercises = (count: number) => `${n(count)} ${count === 1 ? 'exercise' : 'exercises'}`;
 
@@ -131,13 +131,21 @@
   // Without the arrow keys a row is only marked when Enter could not add the rule.
   const at = $derived(!shown ? -1 : moved ?? (pickRule.text.trim() && fails ? 0 : -1));
 
+  /** Where the scrolled page starts: it cuts off what is higher. */
+  function ceiling(from: HTMLElement): number {
+    for (let el = from.parentElement; el; el = el.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return el.getBoundingClientRect().top;
+    return 0;
+  }
   function offer() {
     if (!index || !input) { offered = []; return; }
     offered = suggest(index, pickRule.text, input.selectionStart ?? pickRule.text.length);
     moved = null;
     const box = input.getBoundingClientRect();
-    const [above, below] = [box.top - EDGE, window.innerHeight - box.bottom - EDGE];
-    place = { above: above > below, height: Math.min(LIST_HEIGHT, Math.max(above, below)) };
+    const [above, below] = [box.top - ceiling(input) - EDGE, window.innerHeight - box.bottom - EDGE];
+    // Below, the list would lie on the chips and take the clicks meant for them.
+    const up = above > below || chips.length > 0 && above >= FEW_ROWS;
+    place = { above: up, height: Math.min(LIST_HEIGHT, up ? above : below) };
     open = true;
   }
   // The first focus can come before the map is loaded.
@@ -214,6 +222,7 @@
   let chipList = $state<HTMLElement>();
   async function drop(rule: string, i: number) {
     dropRule(rule);
+    open = false;
     await tick();
     const buttons = chipList?.querySelectorAll<HTMLElement>('button');
     (buttons?.[Math.min(i, buttons.length - 1)] ?? input)?.focus({ preventScroll: true });
@@ -271,7 +280,9 @@
   </div>
 
   {#if chips.length}
-    <ul class="chips" aria-label="Added rules" bind:this={chipList}>
+    <!-- The press does not leave the line: an error shown then would move the chip away before the click lands. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <ul class="chips" aria-label="Added rules" onmousedown={(e) => e.preventDefault()} bind:this={chipList}>
       {#each chips as chip, i (chip.rule)}
         <li><span class="cut" title={chip.rule}><code>{chip.rule}</code></span><span class="num"> · {n(chip.count)}</span><button type="button" aria-label="Remove the rule {chip.rule}" title={dropWords(chip)} onclick={() => void drop(chip.rule, i)}><span class="codicon codicon-close" aria-hidden="true"></span></button></li>
       {/each}

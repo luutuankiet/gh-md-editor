@@ -86,8 +86,13 @@
   const canAdd = $derived(isNewRule && !tooMany);
   const hidden = $derived(hiddenByFilter ? hiddenByFilter(takes) : 0);
   const away = $derived(elsewhere ? elsewhere(takes) : 0);
-  // Left out ones count too: the rule matches them, and `Include` takes them.
-  const doneHidden = $derived(hideDone && good && !missing.length ? hideDone.hidden([...good.selection.picked, ...good.selection.left]) : 0);
+  // Two groups, told apart: what the rule takes, and the finished ones it leaves out.
+  const doneHidden = $derived(hideDone ? hideDone.hidden(takes) : 0);
+  const leftHidden = $derived(hideDone && good && !missing.length && !withLeft ? hideDone.hidden(good.selection.left) : 0);
+  const hiddenWords = $derived([
+    doneHidden && `${n(doneHidden)} of the ${n(takes.length)} this rule takes`,
+    leftHidden && (leftHidden === good?.selection.left.length ? `the ${n(leftHidden)} left out` : `${n(leftHidden)} of the ${n(good?.selection.left.length ?? 0)} left out`),
+  ].filter(Boolean).join(' and '));
   $effect(() => showWouldAdd(canAdd ? fresh : []));
   $effect(() => () => showWouldAdd([]));
 
@@ -288,7 +293,7 @@
       {#if hidden}<p class="note">Filter on: {n(hidden)} of these {hidden === 1 ? 'is' : 'are'} hidden.</p>
       {:else if filterOn && !hiddenByFilter && takes.length}<p class="note">A filter is on. A rule ignores it, so it can add exercises you do not see.</p>{/if}
       {#if away}<p class="note">{n(away)} of these {away === 1 ? 'is' : 'are'} only on another host, so not in this list.</p>{/if}
-      {#if doneHidden}<p class="note">{n(doneHidden)} of these {doneHidden === 1 ? 'is' : 'are'} hidden. <button type="button" class="link" onclick={hideDone!.show}>Show</button></p>{/if}
+      {#if hiddenWords}<p class="note">Hide done hides {hiddenWords}. <button type="button" class="link" onclick={hideDone!.show}>Show</button></p>{/if}
     {/if}
   </div>
 

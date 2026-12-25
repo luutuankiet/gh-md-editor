@@ -247,9 +247,10 @@ lists the whole syntax:
   exercise's node. When copies on several hosts disagree, the hardest counts. An exercise whose lesson
   names none matches no `difficulty:`.
 - A mistake throws `SelectError` with `at`, the place in the text, and `fix`. The expression is parsed before
-  any data is loaded.
-- Exit 0 also when nothing matches, 1 when the data did not load, 2 for a bad argument or expression,
-  3 when exercises are off.
+  any data is loaded. An unknown name behind `--exclude` is also refused, after loading: it would leave nothing out.
+- `didYouMean` in the JSON is the nearest name (`title`, and `write` to type it) when a name matches nothing, else `null`.
+- Exit 0 also when nothing matches, 1 when the data did not load, 2 for a bad argument or expression or an
+  unknown name behind `--exclude`, 3 when exercises are off.
 
 - Both commands are in `server/map-cli.mjs` and place items with the Map's own code:
   `src/lib/map-placement.ts`, bundled to `server/dist/map-placement.mjs` by

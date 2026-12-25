@@ -219,10 +219,10 @@ const withLesson = <T extends { lesson?: Lesson | null }>(i: T): T => ({ ...i, l
 export const fetchExercise = (path: string, folder: string) =>
   call<{ item: HomeExercise }>(`/api/exercises/item?path=${encodeURIComponent(path)}&workspace=${encodeURIComponent(folder || '.')}`).then((r) => withLesson(r.item));
 export type LoggedTime = { ms: number; first: number; last: number };
-/** The time recorded on one exercise, by its id on the Map; null without any. */
 /** Every item with logged time, and the time of each day. */
 export const fetchLoggedRows = () =>
   call<{ rows: (LoggedTime & { kind: string | null; id: string | null })[]; days?: Record<string, number> }>('/api/pomodoro/hours');
+/** The time recorded on one exercise, by its id on the Map; null without any. */
 export const fetchLogged = (id: string) =>
   call<{ item: LoggedTime | null }>(`/api/pomodoro/hours?kind=exercise&id=${encodeURIComponent(id)}`).then((r) => r.item);
 export const reportOpened = (path: string, openFiles: string[]) => call('/api/exercises/opened', { path, openFiles });

@@ -403,6 +403,7 @@
     badges = [];
     icons = [];
     const blocked: Box[] = held ? [{ x: held.x - 16, y: held.y - 8, w: 32, h: 16 }] : [];
+    const current = light.kind === 'matches' ? standsFor(light.current) : null, next = light.kind === 'focus' ? standsFor(light.next) : null;   // once a frame: a lookup per icon shows in the frame time
     for (const d of seen) {
       const id = d.t.id, r = sizeOf(d), x = sx(d.x), y = sy(d.y), v = shown.get(id);
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
@@ -420,8 +421,8 @@
       if (id === pointed && v) ring(clear(4), theme.dim, 1.5);
       if (id === marked.selected && v) ring(clear(4.5), theme.fg, 2);
       if (id === marked.here && v) { ring(clear(4.5) + 4, theme.warm, 2); }
-      if (light.kind === 'matches' && id === standsFor(light.current) && v) ring(clear(4.5), theme.warm, 2.5);
-      if (light.kind === 'focus' && id === standsFor(light.next) && v) ring(clear(4.5) + (id !== marked.selected ? 0 : id === marked.here ? 8 : 4), theme.accent, 2.5);
+      if (id === current && v) ring(clear(4.5), theme.warm, 2.5);
+      if (id === next && v) ring(clear(4.5) + (id !== marked.selected ? 0 : id === marked.here ? 8 : 4), theme.accent, 2.5);
       if (glow && v) blocked.push({ x: x - r - out - 1, y: y - r - out - 1, w: (r + out) * 2 + 2, h: (r + out) * 2 + 2 });
     }
 
@@ -607,8 +608,7 @@
     const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
     for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) placeBadge(c, d, pointed, named);
     let flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
-    const moveOut = () => { for (const p of plates) {
-      const solid = flagged.filter((m) => m.d.a > 0.9);
+    const moveOut = () => { const solid = flagged.filter((m) => m.d.a > 0.9); for (const p of plates) {
       if (!p.others || !solid.some((m) => hits(m.box, p.box))) continue;
       const free = p.others.find((b) => ![...solid, ...badges].some((m) => hits(m.box, b)) && !plates.some((o) => o !== p && hits(o.box, b)) && !names.some((n) => tagsHit(n.tag, asTag(b))));
       if (free) { p.box = free; p.pull = false; }

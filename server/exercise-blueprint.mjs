@@ -24,9 +24,11 @@ const MAX_SKIPPED = 200;
 const SNIFF = 8 * 1024;
 const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', 'dist', 'build']);
 // Files that usually hold secrets, by name only: every hidden file, .env and key
-// files, password stores, credentials and secrets files with a data extension or
-// none (so secrets_quiz.py is kept). They never leave the host.
-const SECRET_FILE = /^\.|\.(env|pem|key|ppk|p12|pfx|jks|keystore|kdbx)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(credentials?|secrets?)$|^(credentials?|secrets?|client[-_]?secrets?|service[-_]?account)([-_.].*)?\.(json|ya?ml|toml|ini|txt|csv)$/i;
+// files, Terraform variables, password stores, and credentials, secrets and
+// service account files with a data extension or none, whatever comes before the
+// word (so gcp-credentials.json is left out and secrets_quiz.py is kept). They
+// never leave the host.
+const SECRET_FILE = /^\.|\.env\.|\.(env|pem|key|ppk|p12|pfx|jks|keystore|kdbx|tfvars)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(credentials?|secrets?)$|^(.*[-_.])?(credentials?|secrets?|service[-_]?account)([-_.].*)?\.(json|ya?ml|toml|ini|txt|csv)$/i;
 const ATTEMPTS = '.grade/attempts.jsonl';
 const STARTER = '.grade/starter/';
 const RESTORED = '.grade/restored.json';

@@ -506,7 +506,7 @@ After each snapshot the server uploads a full text copy (a *blueprint*) of every
 exercise whose copy changed. `collectBlueprint` in `server/exercise-blueprint.mjs`
 walks the folder, `.grade/` included, and leaves out `.grade/attempts.jsonl`,
 symlinks, hidden and build folders, hidden files, files named like secrets (`.env`, keys,
-`credentials.json`; by name only), binary files and files over 64 KB, within 256 KB,
+`gcp-credentials.json`; by name only, so a password typed into `ex.py` is uploaded), binary files and files over 64 KB, within 256 KB,
 200 files and 6 levels; each left-out path is listed in `skipped` with a reason.
 The hash is sha1 over the files sorted by path, each fed as `path + "\0" + text +
 "\0"`; the service computes the same and refuses a body whose hash does not match,
@@ -522,7 +522,8 @@ and the host view shows its Read and Restore buttons on each archived row. Read
 opens `BlueprintDialog.svelte`, through `GET /api/sync/blueprint`. The service's
 `GET /v1/exercises/<host>/<id>` always has `legacy`; `files` and `skipped` are
 absent when no copy was ever uploaded, and the server then rebuilds `README.md` and
-`.grade/task.md` from the old inline copy, marked partial.
+`.grade/task.md` from the old inline copy, marked partial. A copy is also partial when
+anything but the attempts file was left out (`isPartial`).
 
 Restore (`POST /api/sync/restore`) re-creates the copy under the served folder at
 `tmp/<today>/teaching-exercises/<topic>/<name>/`, never at its old path.
@@ -532,6 +533,18 @@ is overwritten, and writes `.grade/restored.json`. A row that some exercise was
 restored from is hidden from the archive and not counted twice in the skills list.
 Forget (`POST /api/sync/forget`) deletes an archived row and its copy from the
 service; the service answers 409 for a row still live on its host.
+
+Restore takes a `mode`. `last`, the default, writes the folder as the learner left
+it, answer included. `fresh` first puts each `.grade/starter/<path>` over `<path>`
+(`freshFiles`), so the exercise is unsolved again; files the learner added under
+other names stay. The starting files are written by whoever builds the exercise,
+never by the server, and travel in the ordinary copy, so the service knows nothing
+about them. `GET /api/sync/blueprint` answers `canStartFresh`: false when there are
+no starting files, or when one was left out of the copy while the learner's version
+was kept, because that would hand back the old answer as new. `fresh` is then
+refused with 400. The list does not say which copies can start fresh, so the Restore
+button reads the copy first and then offers `Start fresh` and `As I left it`, or only
+the second with "Your old answer is still in it".
 
 ## Grading
 

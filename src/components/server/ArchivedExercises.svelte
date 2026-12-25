@@ -97,6 +97,7 @@
 
 {#if row}
   <span class="inline">{@render readRestore(row)}</span>
+  {#if failed[keyOf(row)]}<small class="bad" role="alert">{failed[keyOf(row)]}</small>{/if}
   <span class="sr" aria-live="polite">{said}</span>
 {:else if archived.length}
   <details class="archived">
@@ -145,7 +146,8 @@
   .name small { display: block; font-size: 12px; }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px dashed var(--edge, #757a80); border-radius: 8px; font-size: 11px; }
   .acts, .inline { display: inline-flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
-  .ask { font-size: 12px; color: var(--warm, #e58520); } .left { font-size: 12px; color: var(--dim, #a0a0a0); }
+  .ask { font-size: 12px; color: var(--warm, #e58520); }
+  .left { font-size: 12px; color: var(--dim, #a0a0a0); }
   button { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--accent, #58a6ff); } button:disabled { opacity: 0.6; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }

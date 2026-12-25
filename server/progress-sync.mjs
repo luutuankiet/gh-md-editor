@@ -6,7 +6,7 @@
 //   POST /api/sync/test      → {health, auth}: the service answers, and takes the login
 //   GET  /api/sync/fleet     → {enabled, host, hosts, exercises, local, error}
 //   GET  /api/sync/blueprint?host=&id= → {host, id, name, topic, path, files, skipped, legacy, partial, canStartFresh}
-//   POST /api/sync/restore   {host, id} → {path}: the copy re-created under tmp/<today>/
+//   POST /api/sync/restore   {host, id, mode?: 'last' | 'fresh'} → {path}: the copy re-created under tmp/<today>/
 //   POST /api/sync/forget    {host, id} → {ok}: an archived exercise removed from the cloud
 //
 // The page never holds the login: this file pushes this host's snapshot

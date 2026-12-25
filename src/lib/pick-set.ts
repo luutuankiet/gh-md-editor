@@ -35,12 +35,28 @@ export function withoutRule(now: PickedBy, rule: string): PickedBy {
   return picked;
 }
 
+/** In the order of `ids`; what they do not name goes last. */
+export function inOrderOf(now: PickedBy, ids: readonly string[]): PickedBy {
+  const picked = new Map<string, readonly string[]>();
+  for (const id of [...ids, ...now.keys()]) if (now.has(id)) picked.set(id, now.get(id)!);
+  return picked;
+}
+/** Keeps each group together where its first one stands, so a new pick is the last of its group. */
+export function byGroup(now: PickedBy, groupOf: (id: string) => string): PickedBy {
+  const groups = new Map<string, string[]>();
+  for (const id of now.keys()) {
+    const key = groupOf(id), group = groups.get(key);
+    if (group) group.push(id); else groups.set(key, [id]);
+  }
+  return inOrderOf(now, [...groups.values()].flat());
+}
+
 // ---------- the copy in the browser
 
-export type Draft = { picked: PickedBy; left: readonly string[]; name: string | null; at: number };
+export type Draft = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean; at: number };
 const texts = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
 
-export const pack = (d: Draft): string => JSON.stringify({ v: 1, picked: [...d.picked], left: d.left, name: d.name, at: d.at });
+export const pack = (d: Draft): string => JSON.stringify({ v: 1, picked: [...d.picked], left: d.left, name: d.name, ordered: d.ordered, at: d.at });
 /** Null for nothing, damaged text, or a version this build does not know. */
 export function unpack(text: string | null): Draft | null {
   try {
@@ -49,7 +65,7 @@ export function unpack(text: string | null): Draft | null {
     const rows = d.picked.filter((r: unknown) => Array.isArray(r) && typeof r[0] === 'string').slice(0, PICK_LIMIT);
     return {
       picked: new Map(rows.map(([id, who]: [string, unknown]) => [id, texts(who).length ? texts(who) : [BY_HAND]])),
-      left: texts(d.left), name: typeof d.name === 'string' ? d.name : null, at: Number(d.at) || 0,
+      left: texts(d.left), name: typeof d.name === 'string' ? d.name : null, ordered: d.ordered === true, at: Number(d.at) || 0,
     };
   } catch { return null; }
 }

@@ -6,10 +6,11 @@ import { fleet, home } from './exercises-home.svelte';
 import { map } from './map-store.svelte';
 import { UNPLACED_ID, type LearningGraph } from './learning-graph';
 import { exercisesIn } from './select-index';
-import { bringIn, BY_HAND, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
+import { bringIn, BY_HAND, byGroup, inOrderOf, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
 
-type Kept = { picked: PickedBy; left: readonly string[]; name: string | null };
-const NONE: Kept = { picked: new Map(), left: [], name: null };
+/** `ordered`: the reader moved something, so `picked` itself is the order. Until then it follows the list. */
+type Kept = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean };
+const NONE: Kept = { picked: new Map(), left: [], name: null, ordered: false };
 const KEY = 'gmd.learn.picks';
 const DAY_MS = 86_400_000, SAVE_MS = 200, UNDO_STEPS = 50;
 
@@ -33,6 +34,8 @@ export const picks = {
   get left() { return now.left; },
   /** The name typed for the session, null while the suggested one stands. */
   get name() { return now.name; },
+  /** The reader moved something: `ids` is in their order, group by group. */
+  get ordered() { return now.ordered; },
   /** Select mode: a plain click picks. */
   get on() { return on; },
   /** Goes up each time Select mode starts or ends. */
@@ -60,7 +63,11 @@ function set(to: Kept) {
 function change(to: Partial<Kept>) {
   undo = [...undo.slice(1 - UNDO_STEPS), now];
   told = null;
-  set({ ...now, ...to });
+  const next = { ...now, ...to };
+  if (!next.picked.size) next.ordered = false;
+  // Before the topics are loaded every group is a set, which would mix up the topics.
+  else if (next.ordered && (map.loaded || map.graph)) next.picked = byGroup(next.picked, groupOf);
+  set(next);
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', save);
@@ -81,9 +88,18 @@ export function undoPicks() {
   const before = undo.at(-1);
   if (!before) return;
   undo = undo.slice(0, -1);
-  told = null;
+  // The count stays the same, so nothing else would say that this did something.
+  told = sameButMoved(before, now) ? { text: 'Order put back.' } : null;
   set(before);
 }
+function sameButMoved(a: Kept, b: Kept) {
+  if (a.picked.size !== b.picked.size || ![...a.picked.keys()].every((id) => b.picked.has(id))) return false;
+  return a.ordered !== b.ordered || a.ordered && [...a.picked.keys()].join('\n') !== [...b.picked.keys()].join('\n');
+}
+/** The reader's own order, as one step to undo. */
+export const orderPicks = (ids: readonly string[]) => change({ picked: inOrderOf(now.picked, ids), ordered: true });
+/** Back to the order of the list. */
+export const resetOrder = () => change({ ordered: false });
 export const namePicks = (name: string | null) => { if (name !== now.name) set({ ...now, name }); };
 export const selectMode = setMode;
 /** For the panel: takes these out, wherever they were picked. */

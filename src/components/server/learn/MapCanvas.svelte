@@ -259,11 +259,11 @@
     const node = !leftIn && over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
     return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;
   });
-  /** Below the icon, on the side of its parent: names and fold counts lie on the other side. Where two would touch, the one further down the tree gives way. */
+  /** Beside the icon, on the side of its parent: a name written outward and a fold count lie on the other side, a name below starts under it, a session mark ends above it. The side hangs on the branch alone, so zooming never moves it. A principle has its name on the left. Where two would touch, the one further down the tree gives way. */
   function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
     const placed: (Box & { d: Drawn })[] = [];
     for (const d of seen.filter((s) => marks.has(s.t.id) && shown.has(s.t.id)).sort((a, b) => a.t.level - b.t.level)) {
-      const off = 0.71 * (reachOf(d) + 2), b = { d, x: sx(d.x) + (Math.cos(d.t.angle) >= 0 ? -off - PICK_BOX + 2 : off - 2), y: sy(d.y) + off - 2, w: PICK_BOX, h: PICK_BOX };
+      const r = reachOf(d), left = Math.cos(d.t.angle) >= 0 && d.t.kind !== 'principle', b = { d, x: sx(d.x) + (left ? -r - 2 - PICK_BOX : r + 2), y: sy(d.y) + r + 3 - PICK_BOX, w: PICK_BOX, h: PICK_BOX };
       if (b.x > -20 && b.y > -20 && b.x < width && b.y < height && !placed.some((o) => hits(o, b))) placed.push(b);
     }
     return placed;
@@ -540,7 +540,7 @@
     tags = [];
     // A name can reach into the view from an icon just outside it.
     const near = seen.filter((d) => { const x = sx(d.x), y = sy(d.y); return x > -NAME_REACH && x < width + NAME_REACH && y > -NAME_REACH && y < height + NAME_REACH; });
-    writeLabels(c, near, pointed, hot, blocked);
+    writeLabels(c, near, pointed, hot, blocked, boxes || []);
     for (const b of boxes ?? []) drawPickBox(c, b.x, b.y, pickState!.get(b.d.t.id)!, theme, Math.max(b.d.a, 0.9));
     if (boxing) drawBox(c, boxing);
     c.globalAlpha = 1;
@@ -623,7 +623,7 @@
     return { x: keep(tag.cx, px, w, width), y: keep(tag.cy, py, h, height), w, h };
   }
 
-  function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[]) {
+  function writeLabels(c: CanvasRenderingContext2D, seen: Drawn[], pointed: string | null, hot: string, blocked: Box[], ticks: Box[]) {
     const family = theme.font;
     c.textBaseline = 'middle';
     const current = light.kind === 'matches' ? standsFor(light.current) : light.kind === 'focus' ? standsFor(light.next) : null;
@@ -704,7 +704,7 @@
       if (d.t.level === 2 && below && crowded()) {   // an area keeps its name: above or beside the icon when below is taken
         const { cx, cy } = tag, side = r + 6 + w / 2;
         const others = [[x, y - r - 5 - size / 2], [x + side, y], [x - side, y]];
-        const free = others.find(([ox, oy]) => { tag.cx = ox; tag.cy = oy; return !crowded(); });
+        const free = others.find(([ox, oy]) => { tag.cx = ox; tag.cy = oy; return !crowded() && !ticks.some((t) => tagsHit(asTag(t), tag)); });
         if (!free) { tag.cx = cx; tag.cy = cy; }
       }
       if (crowded()) {   // the name alone may still fit
@@ -719,7 +719,7 @@
     // Controls win over information: fold marks take the places they have without a session, session marks
     // keep clear of them, and names that touch a session mark move out, lose their count or go.
     const named = [...taken, ...placed.filter((p) => p.id && !p.angle).map((p) => ({ x: p.cx - p.hw, y: p.cy - p.hh, w: p.hw * 2, h: p.hh * 2 }))];
-    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) placeBadge(c, d, pointed, named);
+    for (const d of seen) if (shown.has(d.t.id) && onScreen(d)) placeBadge(c, d, pointed, named, ticks);
     let flagged = session ? sessionMarksOf(c, session, seen).filter((m) => onScreen(m.d)).sort((a, b) => a.d.a - b.d.a) : [];   // lit ones on top
     const moveOut = () => { const solid = flagged.filter((m) => m.d.a > 0.9); for (const p of plates) {
       if (!p.others || !solid.some((m) => hits(m.box, p.box))) continue;
@@ -827,7 +827,7 @@
     const text = v.folded ? `+${v.folded}` : '−';
     return { text, w: Math.max(15, textWidth(c, text, `600 10px ${theme.font}`) + 8), open: !v.folded };
   }
-  function placeBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[]) {
+  function placeBadge(c: CanvasRenderingContext2D, d: Drawn, pointed: string | null, taken: Box[], ticks: Box[]) {
     const mark = badgeOf(c, d, pointed);
     if (!mark) return;
     const x = sx(d.x), y = sy(d.y), r = reachOf(d) + (d.t.id === marked.here ? 6 : 0), out = r + 5 + mark.w / 2;
@@ -835,7 +835,7 @@
     if (d.t.level <= 2 || set.hold < 0.6) spots.shift();
     const boxes = spots.map(([ux, uy]) => ({ x: x + ux * out - mark.w / 2, y: y + uy * out - 7, w: mark.w, h: 14 }));
     const onIcon = (s: Box) => icons.some((i) => i.id !== d.t.id && hits(i, s));
-    const b = held?.id === d.t.id ? { x: held.x - mark.w / 2, y: held.y - 7, w: mark.w, h: 14 } : boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s)) && !onIcon(s)) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
+    const b = held?.id === d.t.id ? { x: held.x - mark.w / 2, y: held.y - 7, w: mark.w, h: 14 } : boxes.find((s) => !taken.some((t) => hits(t, s)) && !badges.some((o) => hits(o.box, s)) && !ticks.some((t) => hits(t, s)) && !onIcon(s)) ?? (d.t.id === pointed || d.t.id === marked.selected ? boxes[0] : null);
     if (b) badges.push({ id: d.t.id, open: mark.open, box: b, d, text: mark.text });
   }
   function drawBadge(c: CanvasRenderingContext2D, { d, box: b, text }: Badge) {

@@ -9,7 +9,7 @@
   import { map } from '../../../lib/map-store.svelte';
   import { addByRule, dropRule, picks, selectMode } from '../../../lib/pick.svelte';
   import { pickRule, showWouldAdd } from '../../../lib/pick-rule.svelte';
-  import { BY_HAND, PICK_LIMIT } from '../../../lib/pick-set';
+  import { PICK_LIMIT } from '../../../lib/pick-set';
   import { selectIndex } from '../../../lib/select-index';
   import { accept, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
   import ActionIcon from './ActionIcon.svelte';
@@ -218,13 +218,12 @@
 
   // ---------- added rules
   const chips = $derived.by(() => {
-    const all = new Map<string, { count: number; only: number }>();
+    const all = new Map(picks.rules.map((rule) => [rule, { count: 0, only: 0 }]));
     for (const who of picks.ids.values()) for (const rule of who) {
-      if (rule === BY_HAND) continue;
-      const chip = all.get(rule) ?? { count: 0, only: 0 };
+      const chip = all.get(rule);
+      if (!chip) continue;  // by hand
       chip.count++;
       if (who.length === 1) chip.only++;
-      all.set(rule, chip);
     }
     return [...all].map(([rule, c]) => ({ rule, ...c }));
   });

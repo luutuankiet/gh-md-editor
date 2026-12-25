@@ -51,12 +51,19 @@ export function byGroup(now: PickedBy, groupOf: (id: string) => string): PickedB
   return inOrderOf(now, [...groups.values()].flat());
 }
 
+/** The rules that brought something in, in the order they were added: `known` first, then new ones. */
+export function rulesOf(now: PickedBy, known: readonly string[]): string[] {
+  const has = new Set([...now.values()].flat());
+  has.delete(BY_HAND);
+  return [...new Set([...known.filter((rule) => has.has(rule)), ...has])];
+}
+
 // ---------- the copy in the browser
 
-export type Draft = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean; at: number };
+export type Draft = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean; rules: readonly string[]; at: number };
 const texts = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
 
-export const pack = (d: Draft): string => JSON.stringify({ v: 1, picked: [...d.picked], left: d.left, name: d.name, ordered: d.ordered, at: d.at });
+export const pack = (d: Draft): string => JSON.stringify({ v: 1, picked: [...d.picked], left: d.left, name: d.name, ordered: d.ordered, rules: d.rules, at: d.at });
 /** Null for nothing, damaged text, or a version this build does not know. */
 export function unpack(text: string | null): Draft | null {
   try {
@@ -65,7 +72,7 @@ export function unpack(text: string | null): Draft | null {
     const rows = d.picked.filter((r: unknown) => Array.isArray(r) && typeof r[0] === 'string').slice(0, PICK_LIMIT);
     return {
       picked: new Map(rows.map(([id, who]: [string, unknown]) => [id, texts(who).length ? texts(who) : [BY_HAND]])),
-      left: texts(d.left), name: typeof d.name === 'string' ? d.name : null, ordered: d.ordered === true, at: Number(d.at) || 0,
+      left: texts(d.left), name: typeof d.name === 'string' ? d.name : null, ordered: d.ordered === true, rules: texts(d.rules), at: Number(d.at) || 0,
     };
   } catch { return null; }
 }

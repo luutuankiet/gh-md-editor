@@ -6,11 +6,12 @@ import { fleet, home } from './exercises-home.svelte';
 import { map } from './map-store.svelte';
 import { UNPLACED_ID, type LearningGraph } from './learning-graph';
 import { exercisesIn } from './select-index';
-import { bringIn, BY_HAND, byGroup, inOrderOf, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
+import { bringIn, BY_HAND, byGroup, inOrderOf, pack, PICK_LIMIT, rulesOf, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
 
-/** `ordered`: the reader moved something, so `picked` itself is the order. Until then it follows the list. */
-type Kept = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean };
-const NONE: Kept = { picked: new Map(), left: [], name: null, ordered: false };
+/** `ordered`: the reader moved something, so `picked` itself is the order. Until then it follows the list.
+ *  `rules`: in the order they were added, which `picked` cannot tell once it is reordered. */
+type Kept = { picked: PickedBy; left: readonly string[]; name: string | null; ordered: boolean; rules: readonly string[] };
+const NONE: Kept = { picked: new Map(), left: [], name: null, ordered: false, rules: [] };
 const KEY = 'gmd.learn.picks';
 const DAY_MS = 86_400_000, SAVE_MS = 200, UNDO_STEPS = 50;
 
@@ -36,6 +37,8 @@ export const picks = {
   get name() { return now.name; },
   /** The reader moved something: `ids` is in their order, group by group. */
   get ordered() { return now.ordered; },
+  /** The rules that brought something in, in the order they were added. */
+  get rules() { return rulesOf(now.picked, now.rules); },
   /** Select mode: a plain click picks. */
   get on() { return on; },
   /** Goes up each time Select mode starts or ends. */
@@ -64,6 +67,7 @@ function change(to: Partial<Kept>) {
   undo = [...undo.slice(1 - UNDO_STEPS), now];
   told = null;
   const next = { ...now, ...to };
+  next.rules = rulesOf(next.picked, now.rules);
   if (!next.picked.size) next.ordered = false;
   // Before the topics are loaded every group is a set, which would mix up the topics.
   else if (next.ordered && (map.loaded || map.graph)) next.picked = byGroup(next.picked, groupOf);

@@ -4,7 +4,7 @@
   import { onMount, tick, type ComponentProps } from 'svelte';
   import { focus, loadFocus, rowsOfAll, saveForLater, setFocusItems, startFocus, undoStart, unfinished, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
   import { backTo, count, type FocusDone } from '../../../lib/map-focus';
-  import { clearPicks, finishPicks, includeLeft, namePicks, oldDraft, PICK_KEY, pickId, picks, restore, selectMode, snapshot, takeOutPicks, undoPicks } from '../../../lib/pick.svelte';
+  import { clearPicks, finishPicks, includeLeft, namePicks, oldDraft, orderPicks, PICK_KEY, pickId, picks, resetOrder, restore, selectMode, snapshot, takeOutPicks, undoPicks } from '../../../lib/pick.svelte';
   import { PICK_LIMIT } from '../../../lib/pick-set';
   import { map } from '../../../lib/map-store.svelte';
   import { fleet, home, titleOf } from '../../../lib/exercises-home.svelte';
@@ -34,12 +34,10 @@
   // ---------- what is picked
   const inOrder = $derived.by(() => {
     if (!n) return [];
+    if (picks.ordered) return [...picks.ids.keys()];
     return [...new Set([...order().filter((id) => picks.ids.has(id)), ...picks.ids.keys()])];
   });
   const rows = $derived(n ? rowsOfAll([{ id: 'picks', items: inOrder }]).get('picks')! : []);
-  // An exercise nobody has any more stays in the panel, and out of the session.
-  const goes = $derived(rows.filter((r) => r.state !== 'missing').map((r) => r.id));
-  const gone = $derived(n - goes.length);
 
   const minutes = $derived.by(() => {
     const of = new Map<string, number>();
@@ -49,11 +47,6 @@
       if (e.lesson?.minutes && picks.ids.has(id)) of.set(id, e.lesson.minutes);
     }
     return of;
-  });
-  const time = $derived.by(() => {
-    let [sum, unset] = [0, 0];
-    for (const id of goes) { const m = minutes.get(id); if (m) sum += m; else unset++; }
-    return sum ? { text: `about ${hours(sum * 60_000)}`, unset } : null;
   });
 
   type Group = { key: string; title: string; skill: string; rows: FocusRow[] };
@@ -74,6 +67,15 @@
       group.rows.push(r);
     }
     return [...all.values()];
+  });
+  // An exercise nobody has any more stays in the panel, and out of the session.
+  // In the reader's own order it gets what the panel shows, group by group.
+  const goes = $derived((picks.ordered && !waiting ? groups.flatMap((g) => g.rows) : rows).filter((r) => r.state !== 'missing').map((r) => r.id));
+  const gone = $derived(n - goes.length);
+  const time = $derived.by(() => {
+    let [sum, unset] = [0, 0];
+    for (const id of goes) { const m = minutes.get(id); if (m) sum += m; else unset++; }
+    return sum ? { text: `about ${hours(sum * 60_000)}`, unset } : null;
   });
   let turned = $state<Record<string, boolean>>({});  // groups the reader opened or closed
   let upTo = $state<Record<string, number>>({});
@@ -121,7 +123,8 @@
   $effect(() => {
     const by = n - (before ?? n);
     before = n;
-    if (by && !onMap) spoken = n ? `${Math.abs(by)} ${by > 0 ? 'added' : 'removed'}, ${n} picked` : '';
+    if (by && onMap) spoken = '';
+    else if (by) spoken = n ? `${Math.abs(by)} ${by > 0 ? 'added' : 'removed'}, ${n} picked` : '';
   });
 
   // ---------- making a session
@@ -218,6 +221,128 @@
     void takeOut(key, ids);
   }
 
+  // ---------- the reader's own order: a row moves inside its group, a group among the groups
+  let resetUndo = $state<HTMLButtonElement>();
+  const rowOf = (key: string) => outButtons().find((b) => b.dataset.out === key)?.closest<HTMLElement>('.row');
+  /** What a row or a group moves among, and where it is now. Null when it is gone. */
+  function placeOf(key: string) {
+    const at = groups.findIndex((g) => g.key === key);
+    if (at >= 0) return { group: null, at, size: groups.length };
+    for (const group of groups) {
+      const i = group.rows.findIndex((r) => r.id === key);
+      if (i >= 0) return { group, at: i, size: group.rows.length };
+    }
+    return null;
+  }
+  // Emptied first: the same words twice would not be spoken twice.
+  async function announce(text: string) {
+    [spoken, told] = ['', ''];
+    await tick();
+    spoken = text;
+  }
+  async function move(key: string, to: number) {
+    const place = placeOf(key);
+    if (!place || to === place.at) return;
+    if (to < 0 || to >= place.size) { void announce(to < 0 ? 'Already first' : 'Already last'); return; }
+    const { group, at, size } = place;
+    const moved = <T,>(all: readonly T[]) => { const rest = all.filter((_, i) => i !== at); rest.splice(to, 0, all[at]); return rest; };
+    const title = group ? group.rows[at].title : groups[at].title;
+    const next = group ? groups.map((g) => (g === group ? { ...g, rows: moved(g.rows) } : g)) : moved(groups);
+    const onOut = !!(document.activeElement as HTMLElement | null)?.dataset.out;
+    orderPicks(next.flatMap((g) => g.rows.map((r) => r.id)));
+    if (group && to >= (upTo[group.key] ?? ROWS)) upTo[group.key] = to + 1;
+    await tick();
+    // The browser drops the focus of an element that changes place.
+    const row = rowOf(key);
+    row?.querySelector<HTMLElement>(onOut ? '[data-out]' : 'button')?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest' });
+    void announce(group ? `${title}, ${to + 1} of ${size} in ${group.title}` : `${title}, ${to + 1} of ${size} groups`);
+  }
+  async function followList() {
+    resetOrder();
+    await tick();
+    resetUndo?.focus();
+    void announce('Order follows the list again');
+  }
+  function rowKeys(e: KeyboardEvent, key: string, ids: string[]) {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key !== 'ArrowUp' && e.key !== 'ArrowDown') { deleteKey(e, key, ids); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    const place = placeOf(key);
+    if (place) void move(key, place.at + (e.key === 'ArrowUp' ? -1 : 1));
+  }
+
+  // By mouse: a press that travels a little becomes a drag, so a plain click still does its own thing.
+  const MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown';
+  const DRAG_FROM = 4, EDGE = 24, SCROLL_STEP = 6;
+  let drag = $state<{ key: string; to: number; line: number } | null>(null);
+  let endDrag: (() => void) | undefined;
+  onMount(() => () => endDrag?.());
+  /** Where a drop at this height would put it, and where to draw the line. */
+  function dropAt(key: string, y: number) {
+    const place = placeOf(key);
+    if (!place || !list) return null;
+    const keys = place.group ? place.group.rows.map((r) => r.id) : groups.map((g) => g.key);
+    const byKey = new Map(outButtons().map((b) => [b.dataset.out!, b.closest('.row')!.getBoundingClientRect()]));
+    const boxes = keys.flatMap((k) => byKey.get(k) ?? []);
+    if (!boxes.length) return null;
+    // A group reaches down to the next one.
+    const end = place.group ? boxes.at(-1)!.bottom : [...list.querySelectorAll('.row, .more')].at(-1)!.getBoundingClientRect().bottom;
+    const bottoms = boxes.map((box, i) => (place.group ? box.bottom : boxes[i + 1]?.top ?? end));
+    const gap = boxes.filter((box, i) => (box.top + bottoms[i]) / 2 < y).length;
+    const line = (boxes[gap]?.top ?? end) - list.getBoundingClientRect().top - list.clientTop + list.scrollTop;
+    return { key, to: gap > place.at ? gap - 1 : gap, line };
+  }
+  function grab(e: PointerEvent, key: string) {
+    if (e.button || e.pointerType === 'touch' || (e.target as HTMLElement).closest('[data-out]') || (placeOf(key)?.size ?? 0) < 2) return;
+    endDrag?.();
+    const from = e.clientY;
+    let y = from, frame = 0;
+    const scroll = () => {
+      const box = list?.getBoundingClientRect();
+      const by = !box ? 0 : y < box.top + EDGE ? -SCROLL_STEP : y > box.bottom - EDGE ? SCROLL_STEP : 0;
+      if (by) { list!.scrollTop += by; drag = dropAt(key, y); }
+      frame = requestAnimationFrame(scroll);
+    };
+    const moves = (m: PointerEvent) => {
+      if (!m.buttons) { stop(); return; }
+      y = m.clientY;
+      if (!frame) {
+        if (Math.abs(y - from) < DRAG_FROM) return;
+        onrow?.(null);
+        frame = requestAnimationFrame(scroll);
+      }
+      drag = dropAt(key, y);
+    };
+    const drop = () => {
+      const to = drag?.to;
+      if (frame) swallowClick();
+      stop();
+      if (to !== undefined) void move(key, to);
+    };
+    const escape = (k: KeyboardEvent) => {
+      if (k.key !== 'Escape' || !frame) return;
+      k.preventDefault();
+      k.stopImmediatePropagation();
+      window.addEventListener('pointerup', swallowClick, { capture: true, once: true });
+      stop();
+    };
+    const listeners = new AbortController();
+    const how = { capture: true, signal: listeners.signal };
+    const stop = () => { listeners.abort(); cancelAnimationFrame(frame); drag = null; endDrag = undefined; };
+    endDrag = stop;
+    window.addEventListener('pointermove', moves, how);
+    window.addEventListener('pointerup', drop, how);
+    window.addEventListener('pointercancel', stop, how);
+    window.addEventListener('keydown', escape, how);
+  }
+  // The press ends in a click on the name, which would show the exercise or fold the group.
+  function swallowClick() {
+    const click = (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); };
+    window.addEventListener('click', click, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', click, true));
+  }
+
   // ---------- place and size, remembered in this browser
   const LOOK = 'gmd.learn.pickpanel';
   type Look = { folded: boolean; width: number; height: number | null };
@@ -237,7 +362,7 @@
   let [wide, high] = $state([0, 0]);
   $effect(() => { onbox?.(panel && wide ? { w: wide, h: high } : null); });
   $effect(() => { if (panel) return () => { onbox?.(null); onrow?.(null); }; });
-  const row = (e: Event) => onrow?.((e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? null);
+  const row = (e: Event) => drag || onrow?.((e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id ?? null);
   function resize(e: PointerEvent) {
     const corner = e.currentTarget as HTMLElement;
     const box = panel!.getBoundingClientRect();
@@ -284,6 +409,8 @@
   <button type="button" class="go" disabled={busy || !goes.length} title={none || (active ? `Make a session of these and start it. "${active.title}" is kept.` : 'Make a session of these and start it')} onclick={() => void start()}><ActionIcon name="focus" />Start focus</button>
 {/snippet}
 
+{#snippet grip()}<span class="grip codicon codicon-gripper" aria-hidden="true" title="Drag to reorder (Alt+Up, Alt+Down)"></span>{/snippet}
+
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
@@ -315,7 +442,7 @@
         {#if n && folded}
           {@render startButton()}
         {:else}
-          {#if n && picks.canUndo}<button type="button" class="bare" aria-label="Undo the last change" title="Undo the last change ({PICK_KEY}+Z)" onclick={undoPicks}><ActionIcon name="clear" /></button>{/if}
+          {#if n && picks.canUndo}<button type="button" class="bare" aria-label="Undo the last change" title="Undo the last change ({PICK_KEY}+Z)" bind:this={resetUndo} onclick={undoPicks}><ActionIcon name="clear" /></button>{/if}
           <button type="button" title="Take all of them out" onclick={clear}>Clear</button>
         {/if}
       </div>
@@ -326,7 +453,11 @@
         {/if}
         {#if gone}<p class="line small dim">{gone} not available, so not in the session.</p>{/if}
         {#if filterOn}<p class="line small dim">A filter is on. Picking a group adds only the exercises you see.</p>{/if}
-        <div class="list" bind:this={list}>
+        {#if picks.ordered}
+          <div class="head small"><span class="grow dim">In your own order</span><button type="button" title="Go back to the order of the list" onclick={() => void followList()}><span class="codicon codicon-list-ordered" aria-hidden="true"></span>Reset order</button></div>
+        {/if}
+        <div class="list" class:dragging={!!drag} bind:this={list}>
+          {#if drag}<div class="dropline" style:top="{drag.line}px"></div>{/if}
           {#if waiting}
             <p class="line small dim">Loading the topics…</p>
           {:else}
@@ -334,26 +465,28 @@
               {@const open = isOpen(g.key)}
               {@const ids = g.rows.map((r) => r.id)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="row group" data-id={g.key.startsWith('set:') ? undefined : g.key} onkeydown={(e) => deleteKey(e, g.key, ids)}>
-                <button type="button" class="bare name" aria-expanded={open} title={g.skill ? `${g.title}, in ${g.skill}` : g.title} onclick={() => (turned[g.key] = !open)}>
+              <div class="row group" class:moving={drag?.key === g.key} data-id={g.key.startsWith('set:') ? undefined : g.key} onkeydown={(e) => rowKeys(e, g.key, ids)} onpointerdown={(e) => grab(e, g.key)}>
+                {#if groups.length > 1}{@render grip()}{/if}
+                <button type="button" class="bare name" aria-expanded={open} aria-keyshortcuts={MOVE_KEYS} title={g.skill ? `${g.title}, in ${g.skill}` : g.title} onclick={() => (turned[g.key] = !open)}>
                   <span class="codicon codicon-chevron-{open ? 'down' : 'right'}" aria-hidden="true"></span><span class="cut">{g.title}</span>{#if g.skill}<span class="cut skill dim">{g.skill}</span>{/if}
                 </button>
                 <span class="dim num">{g.rows.length.toLocaleString('en')}</span>
-                <button type="button" class="bare out" data-out={g.key} aria-label="Take out all of {g.title}" title="Take out all {g.rows.length} (Delete)" onclick={() => void takeOut(g.key, ids)}><span class="codicon codicon-close" aria-hidden="true"></span></button>
+                <button type="button" class="bare out" data-out={g.key} aria-keyshortcuts={MOVE_KEYS} aria-label="Take out all of {g.title}" title="Take out all {g.rows.length} (Delete)" onclick={() => void takeOut(g.key, ids)}><span class="codicon codicon-close" aria-hidden="true"></span></button>
               </div>
               {#if open}
                 {#each g.rows.slice(0, upTo[g.key] ?? ROWS) as r (r.id)}
                   {@const m = minutes.get(r.id)}
                   <!-- svelte-ignore a11y_no_static_element_interactions -->
-                  <div class="row item" class:missing={r.state === 'missing'} data-id={r.id} onkeydown={(e) => deleteKey(e, r.id, [r.id])}>
-                    {#if onshow && r.state !== 'missing'}<button type="button" class="bare show" title="{r.title}. Show it on the Map" onclick={() => onshow(r.id)}><span class="cut">{r.title}</span></button>
+                  <div class="row item" class:missing={r.state === 'missing'} class:moving={drag?.key === r.id || drag?.key === g.key} data-id={r.id} onkeydown={(e) => rowKeys(e, r.id, [r.id])} onpointerdown={(e) => grab(e, r.id)}>
+                    {#if g.rows.length > 1}{@render grip()}{/if}
+                    {#if onshow && r.state !== 'missing'}<button type="button" class="bare show" aria-keyshortcuts={MOVE_KEYS} title="{r.title}. Show it on the Map" onclick={() => onshow(r.id)}><span class="cut">{r.title}</span></button>
                     {:else}<span class="cut grow" title={r.title}>{r.title}</span>{/if}
                     {#if r.state === 'missing'}<span class="dim num" title={STATE_WORDS.missing.means}>{STATE_WORDS.missing.word}</span>
                     {:else}
                       {#if !r.here && r.away[0]?.host}<span class="dim num host cut" title="This exercise is on {r.away[0].host}">on {r.away[0].host}</span>{/if}
                       {#if m}<span class="dim num">{hours(m * 60_000)}</span>{/if}
                     {/if}
-                    <button type="button" class="bare out" data-out={r.id} aria-label="Take out {r.title}" title="Take out (Delete)" onclick={() => void takeOut(r.id, [r.id])}><span class="codicon codicon-close" aria-hidden="true"></span></button>
+                    <button type="button" class="bare out" data-out={r.id} aria-keyshortcuts={MOVE_KEYS} aria-label="Take out {r.title}" title="Take out (Delete)" onclick={() => void takeOut(r.id, [r.id])}><span class="codicon codicon-close" aria-hidden="true"></span></button>
                   </div>
                 {/each}
                 {@const more = g.rows.length - (upTo[g.key] ?? ROWS)}
@@ -412,8 +545,14 @@
   .num { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
   .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .list { flex: 0 1 auto; min-height: 60px; overflow-y: auto; margin: 0 -12px; padding: 4px 12px; border: solid var(--line, #3c3f42); border-width: 1px 0; }
-  .row { min-height: 26px; }
+  .list { position: relative; flex: 0 1 auto; min-height: 60px; overflow-y: auto; margin: 0 -12px; padding: 4px 12px; border: solid var(--line, #3c3f42); border-width: 1px 0; }
+  .row { position: relative; min-height: 26px; user-select: none; }
+  .grip { position: absolute; top: 0; bottom: 0; left: -13px; display: flex; align-items: center; width: 14px; color: var(--dim, #a0a0a0); cursor: grab; opacity: 0; }
+  .item .grip { left: 3px; }
+  .row:hover .grip, .row:focus-within .grip, .moving .grip { opacity: 1; }
+  .dragging, .dragging * { cursor: grabbing; }
+  .moving > :global(*) { opacity: 0.5; }
+  .dropline { position: absolute; left: 8px; right: 8px; z-index: 1; height: 2px; margin-top: -1px; background: var(--accent, #58a6ff); border-radius: 1px; pointer-events: none; }
   .group .name { flex: 1 1 0; min-width: 0; justify-content: flex-start; font-weight: 600; }
   .group .name .cut:not(.skill) { flex: 0 1 auto; }
   .skill { flex: none; max-width: 40%; font-weight: 400; font-size: 12px; }

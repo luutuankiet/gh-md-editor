@@ -197,14 +197,19 @@
   const canTake = (id: string) => canShow(id) && (!near || near.has(id));
   function takes(id: string) {
     const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id), leaves = all && all.filter(canTake);
-    return { leaves, hidden: all && leaves ? all.length - leaves.length : 0 };
+    return { leaves, filtered: all && leaves ? all.length - leaves.length : 0 };
   }
   /** What picking this item would do now, for a button. */
-  export function pickOffer(id: string) { const { leaves, hidden } = takes(id); return pickEntry(graph.node(id)?.title ?? '', id, leaves, hidden); }
+  export function pickOffer(id: string) {
+    if (hidden?.has(id)) return { label: 'Pick', title: '', out: false, off: 'Hidden by Hide done' };
+    const { leaves, filtered } = takes(id);
+    return pickEntry(graph.node(id)?.title ?? '', id, leaves, filtered);
+  }
   /** One item, or everything the filter shows in a parent. `extend` is Shift: it only adds. */
   export function pickItem(id: string, extend: boolean) {
-    const { leaves, hidden } = takes(id);
-    if (extend) extendPick(id, leaves, (last) => drawnBetween(shown, last, id), hidden); else togglePick(id, leaves, hidden);
+    if (hidden?.has(id)) return;   // its card can still be open
+    const { leaves, filtered } = takes(id);
+    if (extend) extendPick(id, leaves, (last) => drawnBetween(shown, last, id), filtered); else togglePick(id, leaves, filtered);
   }
   type Held = { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean };
   const isPick = (e: Held) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
@@ -215,7 +220,7 @@
   let spaceHeld = false, spaceUsed = false, dropped = false;
   // Made again when the graph, the folding, the filter or the picks change under a box.
   const taker = $derived.by(() => {
-    void [passes, near, filter];
+    void [passes, near, filter, hidden];
     return mapBox({ graph, shown, shownAs: folded.shownAs, shows: canTake, finished: finishedIds(), picked: picks.ids });
   });
   const EDGE = 28;
@@ -251,7 +256,7 @@
   const noKeys = { shiftKey: false, ctrlKey: false, metaKey: false };
   $effect(() => { void picks.on; untrack(() => modifier(noKeys)); });
   const tally = $derived.by(() => {
-    const node = over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
+    const node = !leftIn && over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
     return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;
   });
   /** Bottom left of the icon. Where two would touch, the one further down the tree gives way. */
@@ -1085,7 +1090,7 @@
         const from = inIt();
         to = last && from.includes(last) ? last : from[0];
       } else {
-        const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle').map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k) && (way === 'right' || moreOf(k) === null));
+        const row = t.kind === 'principle' ? tree!.nodes.filter((n) => n.kind === 'principle' && shown.has(n.id)).map((n) => n.id) : kids(t.parent!).filter((k) => shown.has(k) && (way === 'right' || moreOf(k) === null));
         to = row[(row.indexOf(id) + (way === 'right' ? 1 : row.length - 1)) % row.length];
       }
     }

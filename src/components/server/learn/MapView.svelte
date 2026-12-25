@@ -586,7 +586,7 @@
               {@const offer = focus.available ? canvas?.pickOffer(node.id) : null}
               {#if offer && !offer.off}
                 <button type="button" class="fact" title={offer.title} onclick={() => canvas?.pickItem(node.id, false)}><i class="codicon codicon-{offer.out ? 'close' : 'check'}" aria-hidden="true"></i>{offer.label}</button>
-                {#if node.kind !== 'exercise' && picks.ids.size}<span class="fline">{pickedLine(leavesUnder(graph!, node.id))}</span>{/if}
+                {#if node.kind !== 'exercise' && picks.ids.size && !hideDone.on}<span class="fline">{pickedLine(leavesUnder(graph!, node.id))}</span>{/if}
               {/if}
               {#if focusLine(scope, node)}<span class="fline">{focusLine(scope, node)}</span>{/if}
             {/snippet}

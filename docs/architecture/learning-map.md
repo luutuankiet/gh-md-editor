@@ -243,6 +243,9 @@ lists the whole syntax:
   are read only when the expression has `session:`; if they do not load, `missing` says so and the rest answers.
 - `picked` is what the expression names. `left` holds the finished, archived and skipped exercises among
   them that nobody asked for by name or state. A `guessed` note names what only a guessed link brought in.
+- `difficulty:intro`, `core` or `stretch` reads `lesson.difficulty`, which `buildLearningGraph` copies to the
+  exercise's node. When copies on several hosts disagree, the hardest counts. An exercise whose lesson
+  names none matches no `difficulty:`.
 - A mistake throws `SelectError` with `at`, the place in the text, and `fix`. The expression is parsed before
   any data is loaded.
 - Exit 0 also when nothing matches, 1 when the data did not load, 2 for a bad argument or expression,

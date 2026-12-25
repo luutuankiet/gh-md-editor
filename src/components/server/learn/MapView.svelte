@@ -218,19 +218,20 @@
   // ---------- the Focus switch: only the active session, and back to the view from before
 
   let focusOn = $state(false);
-  let beforeFocus: (Kept & { filter: MapFilter }) | null = null;   // apart from the search's own: a search can start and end inside it
+  let beforeFocus: (Kept & { filter: MapFilter; card: string | null }) | null = null;   // apart from the search's own: a search can start and end inside it
   let frameAfterSearch = false;   // switched on during a search, which keeps the view until it is cleared
   let unfolded = new Set<string>(), focusedOn = '';
   const sessionIds = $derived(inSession ? [...inSession.flags.keys()] : []);
   const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
   function frameSession() {
     frameAfterSearch = false;
+    card = null;   // it could cover the next exercise
     sessionIds.forEach(unfoldTo);
     void tick().then(() => canvas?.frameAll(sessionIds));
   }
   function startFocus() {
     if (!canvas || focusOn || !sessionIds.length) return;
-    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
+    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter, card };
     filter = noFilter();
     unfolded = new Set(sessionIds);
     focusedOn = session!.id;
@@ -246,7 +247,9 @@
     filter = back.filter;
     if (kept) { kept = back; return; }   // a search is open: clearing it leads back there
     unfoldAsIn(back);
-    if (goBack) void tick().then(() => canvas?.returnTo(back.view));
+    if (!goBack) return;
+    if (!card && back.card === map.selected) card = back.card;
+    void tick().then(() => canvas?.returnTo(back.view));
   }
   // Follows the session: new exercises are unfolded where they are, and with nothing left to show it ends.
   $effect(() => {

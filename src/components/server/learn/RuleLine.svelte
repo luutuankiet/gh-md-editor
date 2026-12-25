@@ -39,7 +39,12 @@
   const sessionText = $derived(wanted ? JSON.stringify(Object.values(focus.sessions).map(({ id, title, items }) => ({ id, title, items }))) : '[]');
   const index = $derived(wanted && map.loaded && map.graph
     ? selectIndex(map.graph, JSON.parse(sessionText), fleet.host || fleet.settings?.defaultHost || '') : null);
-  $effect(() => { const made = index; if (made) return whenIdle(() => examples(made)); });
+  // The example in the empty line names something of the reader's own, so that it finds something.
+  let example = $state('');
+  $effect(() => {
+    const made = index;
+    if (made) return whenIdle(() => (example = examples(made).find((s) => !s.insert.startsWith('state:'))?.insert ?? ''));
+  });
 
   // ---------- what the rule takes
   let settled = $state(pickRule.text);  // the text the result is about
@@ -61,7 +66,10 @@
   const problem = $derived(result && 'problem' in result ? result.problem : null);
   const good = $derived(result && 'selection' in result ? result : null);
   const isEmpty = (s: Selection) => !s.picked.length && !s.left.length;
-  const fails = $derived(!!problem || !!good && isEmpty(good.selection));
+  // A name nothing is called may be half typed. Without it the rule would add what `--exclude` was to leave out.
+  const missing = $derived(good?.selection.notes.filter((note) => note.kind === 'no-match') ?? []);
+  const fails = $derived(!!problem || missing.length > 0 || !!good && isEmpty(good.selection));
+  const stale = $derived(pickRule.text !== settled);  // the result is still that of the text before
 
   // Still being typed: the last word does not work yet, and there is something to finish it with.
   const unfinished = $derived.by(() => {
@@ -69,15 +77,13 @@
     if (problem && !/^("[^"]*|\S*)\s*$/.test(settled.slice(problem.at))) return false;
     return suggest(index, settled, settled.length).length > 0;
   });
-  let lastGood = $state.raw<Selection | null>(null);
-  $effect(() => { if (!settled.trim()) lastGood = null; else if (good && !fails) lastGood = good.selection; });
 
   const takes = $derived(good ? [...good.selection.picked, ...(withLeft ? good.selection.left : [])] : []);
   const fresh = $derived(takes.filter((id) => !picks.ids.has(id)));
   const tooMany = $derived(picks.ids.size + fresh.length > PICK_LIMIT);
   // A rule that brings in nothing new is still recorded: then dropping another rule leaves what this one names too.
   const isNewRule = $derived(takes.some((id) => !picks.ids.get(id)?.includes(settled.trim())));
-  const canAdd = $derived(isNewRule && !tooMany);
+  const canAdd = $derived(isNewRule && !tooMany && !missing.length);
   const hidden = $derived(hiddenByFilter ? hiddenByFilter(takes) : 0);
   const away = $derived(elsewhere ? elsewhere(takes) : 0);
   // Left out ones count too: the rule matches them, and `Include` takes them.
@@ -120,7 +126,7 @@
     return suggest(index, settled, settled.length).find((s) => s.kind === 'name' && s.from === 0 && plain(s.label) === plain(settled.trim())) ?? null;
   });
 
-  const near = $derived(index && good?.selection.notes.some((note) => note.kind === 'no-match') ? nearName(index, settled) : null);
+  const near = $derived(index && missing.length ? nearName(index, settled) : null);
 
   // ---------- suggestions
   const uid = $props.id();
@@ -131,8 +137,8 @@
   let moved = $state<number | null>(null);  // the row the arrow keys are on
   let place = $state({ above: true, height: LIST_HEIGHT });
   const shown = $derived(open && offered.length > 0);
-  // Without the arrow keys a row is only marked when Enter could not add the rule.
-  const at = $derived(!shown ? -1 : moved ?? (pickRule.text.trim() && fails ? 0 : -1));
+  const at = $derived(shown ? moved ?? -1 : -1);  // the row Enter takes: only one the reader went to
+  const tabRow = $derived(at < 0 && shown && pickRule.text.trim() && fails ? 0 : at);  // Tab also finishes a rule that does not work yet
 
   /** Where the scrolled page starts: it cuts off what is higher. */
   function ceiling(from: HTMLElement): number {
@@ -185,7 +191,7 @@
   function add() {
     settle();
     checked = true;
-    if (!canAdd) return;
+    if (!canAdd) { open = false; return; }  // the list can lie on the reason
     addByRule(takes, settled.trim());
     pickRule.text = '';
     settle();
@@ -197,7 +203,7 @@
     if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') void move(e.key === 'ArrowDown' ? 1 : -1);
     else if (e.key === 'Enter') { settle(); if (at >= 0) take(offered[at]); else add(); }
-    else if (e.key === 'Tab' && !e.shiftKey && at >= 0) take(offered[at]);
+    else if (e.key === 'Tab' && !e.shiftKey && tabRow >= 0) take(offered[tabRow]);
     else if (e.key === 'Escape') {
       if (shown) open = false;
       else if (pickRule.text) { pickRule.text = ''; settle(); checked = false; }
@@ -239,17 +245,17 @@
 <div class="rule">
   <label for="{uid}-line">Pick by rule</label>
   <div class="line">
-    <input id="{uid}-line" type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Try: git,state:new"
+    <input id="{uid}-line" type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder={example ? `Try: ${example}` : undefined}
       aria-autocomplete="list" aria-expanded={shown} aria-controls="{uid}-list" aria-activedescendant={at >= 0 ? `${uid}-${at}` : undefined}
       aria-describedby="{uid}-result" aria-invalid={!!problem && !unfinished}
       bind:this={input} bind:value={pickRule.text} oninput={typed} onkeydown={keys} onkeyup={caretMoved}
       onfocus={() => { wanted = true; offer(); }} onclick={() => { if (!open) offer(); else caretMoved(); }} onblur={left} />
-    <button type="button" class="add" disabled={!canAdd} title={canAdd ? fresh.length ? 'Add what the rule takes (Enter)' : 'All are picked already. Added, the rule keeps them when you remove another rule (Enter)' : tooMany ? 'These would not all fit' : takes.length ? 'This rule is already added' : 'Nothing to add'} onmousedown={(e) => e.preventDefault()} onclick={add}><ActionIcon name="add" />Add{canAdd ? fresh.length ? ` ${n(fresh.length)}` : ' rule' : ''}</button>
+    <button type="button" class="add" disabled={!canAdd} title={canAdd ? fresh.length ? 'Add what the rule takes (Enter)' : 'All are picked already. Added, the rule keeps them when you remove another rule (Enter)' : tooMany ? 'These would not all fit' : takes.length ? 'This rule is already added' : 'Nothing to add'} onmousedown={(e) => e.preventDefault()} onclick={add}><ActionIcon name="add" />Add{canAdd && !stale ? fresh.length ? ` ${n(fresh.length)}` : ' rule' : ''}</button>
     <ul id="{uid}-list" role="listbox" aria-label="Suggestions" class:above={place.above} hidden={!shown} style:max-height="{place.height}px" bind:this={options}>
       {#each shown ? offered : [] as s, i (i)}
         <!-- The keys are on the line itself: a listbox option is never focused. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li id="{uid}-{i}" role="option" aria-selected={i === at} title={s.insert} onmousedown={(e) => e.preventDefault()} onclick={() => take(s)}>
+        <li id="{uid}-{i}" role="option" aria-selected={i === at} class:tab={at < 0 && i === tabRow} title={s.insert} onmousedown={(e) => e.preventDefault()} onclick={() => take(s)}>
           <span class="cut">{s.label}</span>{#if s.count !== null}<span class="num dim">{n(s.count)}<span class="vh"> {s.count === 1 ? 'exercise' : 'exercises'}</span></span>{/if}
           {#if s.note || s.path}<span class="cut dim about">{[s.note, s.path].filter(Boolean).join(' · ')}</span>{/if}
         </li>
@@ -257,25 +263,27 @@
     </ul>
   </div>
 
-  <div class="result" id="{uid}-result" role="status">
+  <div class="result" class:stale id="{uid}-result" role="status">
     {#if pickRule.text.trim() && !index}
       <p class="dim">Loading the map…</p>
     {:else if unfinished}
-      {#if lastGood}<p class="dim old">{counted(lastGood)}</p>{/if}
+      <!-- The list says how to go on. -->
     {:else if problem && spot}
       <p class="wrong"><code>{spot.before}<u>{spot.wrong}</u>{spot.after}</code></p>
       <p>{problem.message}. {advice}{#if fix} <button type="button" class="link" onclick={() => void setText(fix)}>Use <code>{fix}</code></button>{/if}</p>
     {:else if good}
       {@const s = good.selection}
-      <p>
+      {#if missing.length}
+        <p><b>{missing.map((note) => sentence(note.text)).join(' ')}</b> Finish or remove {missing.length === 1 ? 'this name' : 'these names'} to add the rule.</p>
+      {:else}<p>
         <b>{counted(s)}</b>{already ? already === takes.length ? ', 0 new: all already picked' : `, ${n(already)} already picked` : ''}.
         {#if s.left.length}{n(s.left.length)} {withLeft ? 'more' : s.picked.length ? 'left out' : s.left.length === 1 ? 'is' : 'are'}{withLeft || s.picked.length ? ': ' : ' '}{LEFT_OUT_WORDS}. {@render include(s.left.length)}{/if}
-      </p>
+      </p>{/if}
       {#if tooMany}<p class="note">A focus session holds {n(PICK_LIMIT)} exercises at most. {picks.ids.size ? `With the ${n(picks.ids.size)} already picked, these` : 'These'} do not fit.</p>{/if}
       <p class="dim clip" title={good.words}>Means: {good.words}</p>
       {#if near}<p>Did you mean <button type="button" class="link" title="Use {near.insert}" onclick={() => take(near)}>{near.label}</button>?</p>{/if}
       {#if oneName}<p>These are separate names. Did you mean one? <button type="button" class="link" onclick={() => take(oneName)}>Use <code>{oneName.insert}</code></button></p>{/if}
-      {#each s.notes as note (note.kind + note.text)}<p class="dim clip" title={note.text}>{sentence(note.text)}</p>{/each}
+      {#each s.notes.filter((note) => note.kind !== 'no-match') as note (note.kind + note.text)}<p class="dim clip" title={note.text}>{sentence(note.text)}</p>{/each}
       {#if hidden}<p class="note">Filter on: {n(hidden)} of these {hidden === 1 ? 'is' : 'are'} hidden.</p>
       {:else if filterOn && !hiddenByFilter && takes.length}<p class="note">A filter is on. A rule ignores it, so it can add exercises you do not see.</p>{/if}
       {#if away}<p class="note">{n(away)} of these {away === 1 ? 'is' : 'are'} only on another host, so not in this list.</p>{/if}
@@ -314,6 +322,7 @@
   [role=option] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
   [role=option]:hover { background: rgb(255 255 255 / 6%); }
   [role=option][aria-selected=true] { background: rgb(88 166 255 / 22%); box-shadow: inset 2px 0 0 var(--accent, #58a6ff); }
+  .tab { box-shadow: inset 2px 0 0 var(--edge, #757a80); }
   .about { grid-column: 1 / -1; font-size: 11px; }
   .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dim { color: var(--dim, #a0a0a0); }
@@ -321,7 +330,7 @@
   .result { font-size: 12px; }
   .result:empty { display: none; }
   p { margin: 0 0 2px; overflow-wrap: anywhere; }
-  .old { opacity: 0.7; }
+  .stale { visibility: hidden; }
   .note { padding-left: 8px; border-left: 2px solid var(--accent, #58a6ff); }
   .clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .wrong u { color: #ff9b94; text-decoration: underline wavy #f85149; text-underline-offset: 3px; }

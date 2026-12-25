@@ -133,11 +133,11 @@
     finishPicks();
     await say({ text: focus.saveError ? `${text} Not saved yet: ${focus.saveError}` : text, undo: () => { undo(); restore(kept); said = null; }, back });
   }
-  // The buttons go away with the picks, so the keyboard moves to Undo.
+  // The buttons go away with the picks, so the keyboard moves on: to the rule line while Select is on, else to Undo.
   async function say(next: Said) {
     said = next;
     await tick();
-    undoButton?.focus();
+    (picks.on && panel?.querySelector<HTMLElement>('[role=combobox]') || undoButton)?.focus();
   }
   async function start() {
     if (!goes.length || busy) return;
@@ -260,8 +260,10 @@
     if (e.key === 'Escape') taken = !!document.querySelector('dialog[open], [aria-modal="true"], [role=menu], .over:not([role=status])');
   }
   const typing = (e: Event) => !!(e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false]), .cm-editor, .monaco-editor');
+  // An empty line has no typing to undo, so there the keys undo what the message says.
+  const nothingTyped = (e: Event) => !!said && e.target instanceof HTMLInputElement && !e.target.value;
   function keys(e: KeyboardEvent) {
-    if (e.defaultPrevented || typing(e) || !panel?.offsetParent) return;
+    if (e.defaultPrevented || typing(e) && !nothingTyped(e) || !panel?.offsetParent) return;
     if (e.key === 'Escape') { if (!onMap && !taken && picks.on) selectMode(false); return; }
     if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
     if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
@@ -285,7 +287,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
-    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
+    {#if (picks.on || !said && (left || n)) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
     {#if said}
       <p class="line">{said.text}</p>
       <div class="buttons">

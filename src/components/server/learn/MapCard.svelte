@@ -16,6 +16,7 @@
   import PromptButtons from '../roadmaps/PromptButtons.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import InlineCode from './InlineCode.svelte';
+  import { availableIn, restText } from '../../../lib/hide-done';
 
   type Anchor = { x: number; y: number; r: number };  // the node on screen, in px from the parent's top left
 
@@ -80,6 +81,9 @@
       return n ? [{ node: n, guess: graph.links(kid).some((e) => e.from === kid && e.main && e.by === 'suggested') }] : [];
     });
   });
+  // With `Hide done` the list counts what is left, as the card's `n left` does. The rest waits behind one line.
+  const listed = $derived(left ? inside.filter((i) => availableIn(graph, i.node.id)) : inside);
+  const rest = $derived(left ? inside.filter((i) => !availableIn(graph, i.node.id)) : []);
   const insideName = $derived(node?.kind === 'principle' ? 'Shown by' : node?.kind === 'roadmap' || node?.kind === 'milestone' ? 'Steps' : 'Inside');
   const guesses = $derived(out.filter((e) => e.by === 'suggested').sort((a, b) => Number(!!b.main) - Number(!!a.main)));
   const practice = $derived.by(() => {
@@ -110,7 +114,7 @@
   let height = $state(0);
   let room = $state({ w: 0, h: 0 });
   let pos = $state<{ left: number; top: number } | null>(null);
-  let expanded = $state(false);
+  let expanded = $state(false), restOpen = $state(false);
 
   const clamp = (v: number, max: number) => Math.max(MARGIN, Math.min(v, max));
   const inRoom = (p: { left: number; top: number }) => ({ left: clamp(p.left, room.w - WIDTH - MARGIN), top: clamp(p.top, room.h - height - MARGIN) });
@@ -153,7 +157,7 @@
   $effect(() => {
     const now = id;
     if (shownId && shownId !== now) {
-      expanded = false;
+      expanded = restOpen = false;
       card?.querySelector('.body')?.scrollTo(0, 0);
       // The step that was clicked is gone from the new path; keep the keyboard in the card.
       if (!document.activeElement || document.activeElement === document.body) card?.focus({ preventScroll: true });
@@ -290,10 +294,15 @@
       {/if}
       {#if inside.length}
         <section aria-label={insideName}>
-          <h4>{insideName} <span class="n">{inside.length}</span></h4>
-          <div class="items rows">{#each expanded ? inside : inside.slice(0, FIRST) as i (i.node.id)}{@render item(i)}{/each}</div>
-          {#if inside.length > FIRST}
-            <button type="button" class="more" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>{expanded ? 'Show fewer' : `Show all ${inside.length}`}</button>
+          <h4>{insideName} <span class="n">{listed.length}</span></h4>
+          <div class="items rows">{#each expanded ? listed : listed.slice(0, FIRST) as i (i.node.id)}{@render item(i)}{/each}</div>
+          {#if listed.length > FIRST}
+            <button type="button" class="more" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>{expanded ? 'Show fewer' : `Show all ${listed.length}`}</button>
+          {/if}
+          {#if rest.length}
+            {@const words = restText(graph, rest.map((i) => i.node))}
+            <p class="dim rest">{words}. <button type="button" class="more" aria-expanded={restOpen} aria-label="{restOpen ? 'Hide' : 'Show'} {words}" onclick={() => (restOpen = !restOpen)}>{restOpen ? 'Hide' : 'Show'}</button></p>
+            {#if restOpen}<div class="items rows">{#each rest as i (i.node.id)}{@render item(i)}{/each}</div>{/if}
           {/if}
         </section>
       {/if}
@@ -380,6 +389,7 @@
   .rows .item:hover { background: var(--hover, #272a2c); }
   .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   em { flex: none; font-size: 11px; }
+  .rest { margin: 4px 0 0; font-size: 12px; }
   .more { margin-top: 4px; padding: 0; font: inherit; font-size: 12px; color: var(--accent, #58a6ff); background: none; border: 0; cursor: pointer; }
   footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; font-size: 12px; border-top: 1px solid var(--line, #383838); }
   footer:not(:has(.acts > *, .prompts, .said:not(:empty))) { display: none; }

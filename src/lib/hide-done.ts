@@ -68,6 +68,17 @@ export function hiddenWhenDone(graph: LearningGraph, picked: Iterable<string>, {
   return { ids, noExercises: empty.length };
 }
 
+/** What an item's card says about the things inside with nothing left: `45 done, 2 skipped`. */
+export function restText(graph: LearningGraph, rest: GraphNode[]): string {
+  const holding = holdingExercises(graph), counts = new Map<string, number>();
+  for (const n of rest) {
+    const word = n.kind !== 'exercise' ? (holding.has(n.id) || linked(graph).get(n.id)?.ids.length ? 'with nothing left' : 'without exercises')
+      : n.state === 'done' ? 'done' : n.archived ? 'archived' : 'skipped';
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return [...counts].map(([word, n]) => `${n} ${word}`).join(', ');
+}
+
 // Every parent with an exercise somewhere in its branch.
 function holdingExercises(graph: LearningGraph): Set<string> {
   const holding = new Set<string>();

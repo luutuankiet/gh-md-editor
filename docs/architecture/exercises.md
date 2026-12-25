@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
-verified: 2026-12-24
+verified: 2026-12-25
 ---
 
 # Exercises, grading and chat (server mode)
@@ -705,6 +705,15 @@ stay open, except in the window where the user confirmed.
 | The scan stays bounded, on demand, and without a watcher or timer | the served folder can be a whole home directory |
 | `.grade/` stays hidden in the exercise's file list, through `arrangeExercise` | it can hold the reference solution |
 | The client's `exerciseDirOf` and the server's must agree | one decides what the page offers, the other what the server accepts |
+
+## Exercise context hides on project files
+
+`activeExerciseDir` in `App-server.svelte` decides: it is null for a project file, a diff, and no open tab.
+The line beside the breadcrumbs (`placeInCrumbs`) needs it. The idle `Start timer` chip needs it or the
+Exercises tab; a running, paused or just finished timer always shows. `TimerBar.svelte` stays mounted and
+hides the idle chip with `visibility`, because it also runs the clock, the pop-up and the finish nudge, and
+removing the chip moves the command box. With no chip to take the focus, closing the popover from inside it
+calls `focusEditor`.
 
 ## Known limits
 

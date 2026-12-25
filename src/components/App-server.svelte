@@ -857,10 +857,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       if (qoOpen) return;
       const a = document.activeElement;
       if (a && a !== document.body) return;
-      const gi = groups.findIndex((g) => g.id === activeGroupId);
-      const sec = document.querySelectorAll<HTMLElement>('.groups > section.group')[gi];
-      sec?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true });
+      focusEditor();
     });
+  }
+
+  function focusEditor() {
+    const gi = groups.findIndex((g) => g.id === activeGroupId);
+    const sec = document.querySelectorAll<HTMLElement>('.groups > section.group')[gi];
+    sec?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true });
   }
 
   function qoClose() {
@@ -3501,7 +3505,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       <span class="cmd-center-label">{folder ? baseName(folder) : 'Search'}</span>
     </button>
     {#if teach.settings['exercises.enabled']}
-      <TimerBar {folder} exerciseDir={activeExerciseDir} inHome={activeTab?.kind === 'exercises'} body={bodyEl} />
+      <TimerBar {folder} exerciseDir={activeExerciseDir} inHome={activeTab?.kind === 'exercises'} body={bodyEl} {focusEditor} />
     {/if}
     <div class="layout-toggles">
       <button type="button" class:on={layout.showLeft} title={`Toggle explorer${kbSuffix('workbench.action.toggleSidebarVisibility')}`} aria-pressed={layout.showLeft} onclick={() => { layout.showLeft = !layout.showLeft; }}>

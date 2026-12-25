@@ -9,11 +9,12 @@
   import TimerCompact from './TimerCompact.svelte';
   import TimerFull from './TimerFull.svelte';
 
-  let { folder, exerciseDir, inHome, body }: {
+  let { folder, exerciseDir, inHome, body, focusEditor }: {
     folder: string;
     exerciseDir: string | null;                // the exercise of the open file
     inHome: boolean;                           // the Exercises tab is in front
     body: HTMLElement | null;                  // what the finish nudge lifts
+    focusEditor: () => void;                   // where the keyboard goes when there is no chip
   } = $props();
 
   let full = $state(false);
@@ -26,7 +27,11 @@
   const chip = $derived(!!exerciseDir || inHome || p.view.state !== 'ready');
   let hadChip = false;
   $effect(() => {
-    if (hadChip && !chip) full = false;        // opened without a chip, it stays
+    if (hadChip && !chip && full) {            // opened without a chip, it stays
+      const at = document.activeElement;       // body: the pressed button is already gone
+      if (!at || at === document.body || popover?.contains(at)) focusEditor();
+      full = false;
+    }
     hadChip = chip;
   });
 
@@ -64,7 +69,10 @@
     // Esc after a click is not a reader moving by keyboard; any other key is.
     if (e.key !== 'Escape') byMouse = false;
     if (!full || e.key !== 'Escape' || e.defaultPrevented) return;
-    if (popover?.contains(document.activeElement)) bar?.querySelector('button')?.focus();
+    if (popover?.contains(document.activeElement)) {
+      const button = bar?.querySelector('button');
+      if (button) button.focus(); else focusEditor();
+    }
     full = false;
   }
 </script>

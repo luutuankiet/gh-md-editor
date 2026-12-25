@@ -1,7 +1,7 @@
 ---
 title: The Map (server mode)
 covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
-verified: 2026-12-23
+verified: 2026-12-25
 ---
 
 # The Map (server mode)
@@ -216,6 +216,22 @@ a word follows `focus`. The code is `server/focus-cli.mjs`, and it writes nothin
   other hosts are not looked at, so an exercise that exists only there is `not-found`.
 - Exit 0 with or without an active session, 1 when the sessions did not load or none has the given id,
   2 for a bad argument or a link to something else, 3 when exercises are off.
+
+`gh-md-editor focus select '<expression>' [--all] [--json]` lists the exercises an expression names,
+for example `+git,state:new --exclude merge`. It creates no session and writes nothing. `focus select --help`
+lists the whole syntax:
+
+- `server/select-syntax.mjs` parses and evaluates. It has no imports and uses no browser or node APIs, so
+  the page can share it. `selectIndex` in `src/lib/select-index.ts` turns the Map's graph into what it
+  reads, and reaches the command through `server/dist/map-placement.mjs`.
+- The graph comes from `loadMap` in `server/map-cli.mjs`, with the installed guesses. Focus sessions
+  are read only when the expression has `session:`; if they do not load, `missing` says so and the rest answers.
+- `picked` is what the expression names. `left` holds the finished, archived and skipped exercises among
+  them that nobody asked for by name or state. A `guessed` note names what only a guessed link brought in.
+- A mistake throws `SelectError` with `at`, the place in the text, and `fix`. The expression is parsed before
+  any data is loaded.
+- Exit 0 also when nothing matches, 1 when the data did not load, 2 for a bad argument or expression,
+  3 when exercises are off.
 
 - Both commands are in `server/map-cli.mjs` and place items with the Map's own code:
   `src/lib/map-placement.ts`, bundled to `server/dist/map-placement.mjs` by

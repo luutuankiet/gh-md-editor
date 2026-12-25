@@ -13,10 +13,11 @@
   import { UNPLACED_ID } from '../../../lib/learning-graph';
   import ActionIcon from './ActionIcon.svelte';
 
-  let { order, filterOn, onMap = false, onrow, onbox }: {
+  let { order, filterOn, onMap = false, onrow, onbox, onshow }: {
     onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
     onrow?: (id: string | null) => void;   // the row under the pointer or with the keyboard: an exercise or a topic
     onbox?: (box: { w: number; h: number } | null) => void;   // its size, null while it is not there
+    onshow?: (id: string) => void;   // a press on an exercise's name; without it the name is plain text
     order: () => string[];  // the ids of the list as it is grouped now
     filterOn: boolean;      // the list hides some exercises, so picking a group adds only those shown
   } = $props();
@@ -339,7 +340,8 @@
                   {@const m = minutes.get(r.id)}
                   <!-- svelte-ignore a11y_no_static_element_interactions -->
                   <div class="row item" class:missing={r.state === 'missing'} data-id={r.id} onkeydown={(e) => deleteKey(e, r.id, [r.id])}>
-                    <span class="cut grow" title={r.title}>{r.title}</span>
+                    {#if onshow && r.state !== 'missing'}<button type="button" class="bare show" title="{r.title}. Show it on the Map" onclick={() => onshow(r.id)}><span class="cut">{r.title}</span></button>
+                    {:else}<span class="cut grow" title={r.title}>{r.title}</span>{/if}
                     {#if r.state === 'missing'}<span class="dim num" title={STATE_WORDS.missing.means}>{STATE_WORDS.missing.word}</span>
                     {:else}
                       {#if !r.here && r.away[0]?.host}<span class="dim num host cut" title="This exercise is on {r.away[0].host}">on {r.away[0].host}</span>{/if}
@@ -410,6 +412,8 @@
   .group .name .cut:not(.skill) { flex: 0 1 auto; }
   .skill { flex: none; max-width: 40%; font-weight: 400; font-size: 12px; }
   .item { padding-left: 20px; }
+  .show { flex: 1 1 0; min-width: 0; padding-left: 0; }
+  .show:hover { text-decoration: underline; }
   .item:hover, .group:hover { background: rgb(255 255 255 / 5%); }
   .host { flex: 0 1 auto; max-width: 110px; }
   .missing > .grow { color: var(--dim, #a0a0a0); }

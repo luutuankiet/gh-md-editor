@@ -54,10 +54,10 @@
       <h4>Progress</h4>
       <ul>{#each PROGRESS as [words, kind, m] (words)}{@render row(words, { kind, mark: m })}{/each}</ul>
       {#if picked}
-        <p><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill={look.fg} /><path d="M2.6 5.8 4.7 7.9 8.5 3.4" fill="none" stroke={look.bg} stroke-width="1.8" /></svg> Picked. A dash: part of it.</p>
+        <ul><li><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill={look.fg} /><path d="M2.6 5.8 4.7 7.9 8.5 3.4" fill="none" stroke={look.bg} stroke-width="1.8" /></svg><span>Picked. A dash: part of it.</span></li></ul>
       {/if}
       {#if would}
-        <p><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke={look.fg} /><rect x="0.75" y="0.75" width="14.5" height="14.5" rx="4" fill="none" stroke={look.accent} stroke-width="1.5" /></svg> Not picked yet: Add would pick it.</p>
+        <ul><li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke={look.fg} /><rect x="0.75" y="0.75" width="14.5" height="14.5" rx="4" fill="none" stroke={look.accent} stroke-width="1.5" /></svg><span>Not picked yet: Add would pick it.</span></li></ul>
       {/if}
       {#if session}
         <h4>Focus session</h4>
@@ -105,5 +105,6 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; }
   li { display: flex; align-items: center; gap: 4px; min-height: 21px; }
   .line { flex: none; width: 20px; margin: 0 4px; border-top: 1.5px solid var(--dim, #a0a0a0); }
+  li svg { flex: none; box-sizing: content-box; width: 16px; padding: 0 6px; }
   canvas { flex: none; width: 28px; height: 28px; margin: -2px 0; }
 </style>

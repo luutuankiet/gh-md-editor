@@ -138,6 +138,18 @@ selected, lit or route name with no free place stays: the count under it shrinks
 which is drawn over the name, and a flag on a route number is left out. Such names keep inside
 the screen, so near its edge a pan can move one and change the count beside it.
 
+### Focus switch
+
+The `Focus` button in `MapView.svelte` shows only the active session. It is the light
+`{ kind: 'focus', ids, next }` of `src/lib/map-types.ts`: `MapCanvas.svelte` fades what is not in
+`ids` or above it, and draws the ring on `next`, which `sessionMarks` takes from `wayBack`. A search's
+light wins over it, and it wins over a lit path. `startFocus` keeps the view, folds and filter in
+`beforeFocus`, and `endFocus` gives them back. The search keeps its own copy in `kept`, because a
+search can start and end while the switch is on. Pressed during a search, the switch leaves the
+search's view alone: clearing the search then frames the session, or gives back the first view.
+A filter changed while the switch is on is replaced by the earlier one. `showRoute` ends the
+switch without moving the canvas, because the route frames itself.
+
 ## Saved data
 
 Everything is in `<config home>/map/` on the host and shared by all servers there. With

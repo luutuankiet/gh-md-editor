@@ -279,6 +279,9 @@
   const retry = () => { void map.refresh(folder); refreshMaps(); };
   // With the sync service down there is no skill to place anything under.
   const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
+  // The tree also lists what only another host has.
+  const treeCount = $derived(group === 'tree' && map.graph ? map.graph.nodes.filter((n) => n.kind === 'exercise' && keepNode(n) && !hides?.(n.id)).length : null);
+  const treeHasAny = $derived(group === 'tree' && (map.loading || !!map.graph?.nodes.some((n) => n.kind === 'exercise')));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
   $effect(() => { if (home.page === 'exercises' && (group === 'tree' || picks.showing || hideDone.on)) untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
   // Exercises have no due review: progress maps to `learning`.
@@ -717,7 +720,7 @@
     <!-- The prompt names the suggested roadmap step; with none, the agent picks a weak topic itself. -->
     <AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />
     {:else if home.page === 'exercises'}
-      {#if home.loaded && !home.error && !home.items.length && group !== 'host'}
+      {#if home.loaded && !home.error && !home.items.length && group !== 'host' && !treeHasAny}
       <p class="empty"><strong>No exercises yet</strong><br />This page lists small tasks that your coding agent makes for you. Copy a prompt below and paste it to your agent.</p>
       <AskAgent />
     {/if}
@@ -739,7 +742,7 @@
             {#if group !== 'tree'}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
-          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
+          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}

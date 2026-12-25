@@ -108,7 +108,8 @@
     if (graph.node(id)?.kind === 'roadmap') return;   // a route has no row, and nothing hides it
     if (kept && !kept.has(id)) onclear('route');
     if (kept && !kept.has(id)) onclear('filter');
-    if (graph.upward(id).some((up) => hides?.(graph.node(up)!))) liftHideDone();
+    // Only for an item asked for: a plain load lands on the last place with `landing.n` still 0.
+    if (landing.n && graph.upward(id).some((up) => hides?.(graph.node(up)!))) liftHideDone();
     for (const up of graph.upward(id).slice(1)) { branches[up] = true; shut[up] = false; }
     focused = id;
     // Opened before the list was read, the address still names a folder.

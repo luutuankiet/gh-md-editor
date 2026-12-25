@@ -252,8 +252,8 @@
   const spoken = $derived.by(() => {
     const at = selected && graph.node(selected);
     if (!at) return '';
-    const v = shown.get(at.id);
-    return `${at.title}, ${at.kind}${v?.folded ? `, ${v.folded} folded inside` : ''}`;
+    const v = shown.get(at.id), inPicks = pickState?.get(at.id);
+    return `${at.title}, ${at.kind}${v?.folded ? `, ${v.folded} folded inside` : ''}${inPicks ? `, ${inPicks === 'all' ? 'picked' : 'partly picked'}` : ''}`;
   });
 
   // ---------- where it sits
@@ -1038,9 +1038,19 @@
       '+': () => zoomAt(width / 2, height / 2, 1.25), '=': () => zoomAt(width / 2, height / 2, 1.25), '-': () => zoomAt(width / 2, height / 2, 0.8),
       '0': fit, z: zoomOutAndBack,
     };
+    if (picking && e.key.toLowerCase() === 'x' && id) { e.preventDefault(); pickItem(id, e.shiftKey); return; }
+    // In Select mode a short Space picks when it is let go; held, it lets a drag pan.
+    if (picks.on && picking && e.key === ' ') { e.preventDefault(); if (!e.repeat) { spaceHeld = true; spaceUsed = false; } return; }
     if (!act[e.key]) return;
     e.preventDefault();
     act[e.key]();
+  }
+  function keyUp(e: KeyboardEvent) {
+    if (e.key !== ' ' || !spaceHeld) return;
+    e.preventDefault();
+    spaceHeld = false;
+    const id = marked.selected;
+    if (!spaceUsed && picks.on && id && shown.has(id)) pickItem(id, false);
   }
   async function go(id: string | null, way: 'up' | 'down' | 'left' | 'right') {
     const kids = (parent: MapNode) => parent.children.map((n) => n.id);
@@ -1237,10 +1247,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
   <canvas
     bind:this={canvas} tabindex="0" role="application" style:cursor
-    aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details."
+    aria-label="Map of everything to learn. Arrow up goes to the parent, down into a branch, left and right to its neighbours. Space folds, Enter shows details, x picks, Shift+x adds everything in a branch."
     onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={cancelDrag}
     onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
-    ondblclick={double} oncontextmenu={menu} onkeydown={keys}
+    ondblclick={double} oncontextmenu={menu} onkeydown={keys} onkeyup={keyUp} onblur={() => (spaceHeld = false)}
   ></canvas>
   {#if chip}<span class="chip" style:left="{chip.x}px" style:top="{chip.y}px">{chip.text}</span>{/if}
   {#if away && onhere}

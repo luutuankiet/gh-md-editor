@@ -63,7 +63,7 @@
       let group = all.get(key);
       if (!group) {
         const skill = at < 0 ? undefined : up.slice(at + 1).find((id) => graph!.node(id)?.kind === 'skill');
-        group = { key, title: at < 0 ? r.setTitle : graph!.node(key)!.title, skill: skill ? graph!.node(skill)!.title : '', rows: [] };
+        group = { key, title: at < 0 ? r.setTitle : graph!.node(key)!.title, skill: skill && graph!.node(skill)!.title !== graph!.node(key)!.title ? graph!.node(skill)!.title : '', rows: [] };
         all.set(key, group);
       }
       group.rows.push(r);
@@ -77,7 +77,7 @@
 
   // The closest parent all picks share, else their set, else a plain name.
   const suggested = $derived.by(() => {
-    const ids = [...picks.ids.keys()];
+    const ids = goes.length ? goes : inOrder;
     if (!ids.length) return '';
     const graph = map.graph;
     if (graph && ids.every((id) => graph.node(id))) {
@@ -273,7 +273,7 @@
 {/snippet}
 
 {#if picks.showing || said || told}
-  <div class="pickpanel" role="region" aria-label="Picked exercises" bind:this={panel} style:width="{look.width}px" style:max-height={n && !folded && look.height ? `min(60vh, ${look.height}px)` : undefined}>
+  <div class="pickpanel" role="region" aria-label="Picked exercises" bind:this={panel} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60vh, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
     {#if said}
       <p class="line">{said.text}</p>
@@ -293,7 +293,7 @@
           <button type="button" class="bare fold" aria-expanded={!folded} title={folded ? 'Show the picked exercises' : 'Fold to one line'} onclick={() => fold(!folded)}>
             <span class="codicon codicon-chevron-{folded ? 'up' : 'down'}" aria-hidden="true"></span><span class="n">{n.toLocaleString('en')} picked</span>
           </button>
-          <span class="grow dim" title={time?.unset ? `${time.unset} ${time.unset === 1 ? 'has' : 'have'} no time set` : undefined}>{#if time}· {time.text}{/if}</span>
+          <span class="time dim" title={time?.unset ? `${time.unset} ${time.unset === 1 ? 'has' : 'have'} no time set` : undefined}>{#if time}· {time.text}{/if}</span>
         {:else}
           <span class="grow">{left === 1 ? 'It is' : `All ${left} are`} {LEFT_OUT_WORDS}.</span>
           <button type="button" title="Pick them anyway" onclick={includeLeft}><ActionIcon name="add" />Include</button>
@@ -349,7 +349,7 @@
         <div class="foot">
           <label><span class="dim">Name</span><input type="text" aria-label="Name of the new session" title="Name it so you recognise it in Focus sessions." maxlength="300" value={title} disabled={busy}
             oninput={(e) => namePicks(e.currentTarget.value)} onkeydown={(e) => { if (e.key === 'Escape') { namePicks(null); e.currentTarget.blur(); e.preventDefault(); e.stopPropagation(); } else if (e.key === 'Enter' && !e.isComposing) void start(); }} /></label>
-          <div class="buttons">
+          <div class="buttons under">
             {@render startButton()}
             <button type="button" disabled={busy || !goes.length} title={none || 'Make a session of these without starting it'} onclick={save}><span class="codicon codicon-bookmark" aria-hidden="true"></span>Save for later</button>
             {#if sessions.length === 1}
@@ -385,6 +385,7 @@
   .head, .buttons, .row, label { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .buttons { flex-wrap: wrap; }
   .grow { flex: 1 1 0; min-width: 0; }
+  .time { flex: 1 1 auto; white-space: nowrap; }
   .end { margin-left: auto; }
   .line { margin: 0; overflow-wrap: anywhere; }
   .told { padding-left: 8px; border-left: 2px solid var(--accent, #58a6ff); }
@@ -398,7 +399,7 @@
   .row { min-height: 26px; }
   .group .name { flex: 1 1 0; min-width: 0; justify-content: flex-start; font-weight: 600; }
   .group .name .cut:not(.skill) { flex: 0 1 auto; }
-  .skill { flex: 0 2 auto; font-weight: 400; font-size: 12px; }
+  .skill { flex: none; max-width: 40%; font-weight: 400; font-size: 12px; }
   .item { padding-left: 20px; }
   .item:hover, .group:hover { background: rgb(255 255 255 / 5%); }
   .host { flex: 0 1 auto; max-width: 110px; }
@@ -413,8 +414,8 @@
   .shrink { flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .bare { padding: 3px 4px; border-color: transparent; }
   .go { color: #fff; background: #a85500; border-color: #a85500; }
-  .addto { position: relative; }
-  .menu { position: absolute; right: 0; bottom: calc(100% + 4px); display: flex; flex-direction: column; box-sizing: border-box; width: 280px; max-height: 240px; padding: 4px; overflow-y: auto; background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
+  .under { position: relative; }  /* the menu spans the panel, above the buttons */
+  .menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); display: flex; flex-direction: column; box-sizing: border-box; max-height: 240px; padding: 4px; overflow-y: auto; background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }
   .menu button { width: 100%; text-align: left; }
   .codicon { font-size: 14px; }
 </style>

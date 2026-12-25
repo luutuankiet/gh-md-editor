@@ -17,7 +17,7 @@
 
   const sums = $derived(graph.nodes.filter((n) => n.kind === 'domain' || n.kind === 'unplaced').map((n) => graph.rollUp(n.id)));
   const add = (of: (s: (typeof sums)[number]) => number) => sums.reduce((n, s) => n + of(s), 0);
-  const title = $derived(`${add(doneOf)} of ${add((s) => s.total)} done`);
+  const title = $derived(`${add(doneOf)} of ${add((s) => s.total)} items done`);
 
   const mark = (m: Partial<Mark> = {}): Mark => ({ proven: 0, charted: 0, doing: false, skipped: false, leaf: true, ...m });
   const PROGRESS: [string, string, Mark][] = $derived([

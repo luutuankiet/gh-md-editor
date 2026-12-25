@@ -60,6 +60,15 @@ function parseArgs(argv) {
   return cleanArgs(out);
 }
 
+// With --json, stdout holds the JSON and nothing else. The modules a command loads
+// log with console.log, which is right in a server; here that goes to stderr.
+// Returns what prints the JSON. Only for a command, never in a server's process.
+export function jsonOnStdout() {
+  const print = console.log;
+  console.log = console.error;
+  return print;
+}
+
 // ---------- data sources ----------
 
 // The running servers to ask, in order, each with its `base` URL. Only servers
@@ -448,6 +457,8 @@ async function checkTopic(dir) {
 export async function runBrief(argv) {
   let args;
   try { args = parseArgs(argv); } catch (e) { console.error(String(e.message)); return 2; }
+  // --check, --skills and --prompt print text, also with --json.
+  const print = args.json && !args.check && !args.skills && !args.prompt ? jsonOnStdout() : console.log;
   const root = process.cwd();
   const cards = args.check || args.skills ? [] : await scanCards(root);
   const data = await loadData(cards, args.days);
@@ -477,7 +488,7 @@ export async function runBrief(argv) {
   if (!args.prompt) await (await import('./focus-cli.mjs')).addSession(data);
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
-  console.log(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);
+  print(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);
   return 0;
 }
 
@@ -542,10 +553,11 @@ export async function runSearch(argv) {
     args = { ...cleanSearchArgs(raw), kind: raw.kind };
   } catch (e) { console.error(e.message); return 2; }
   const query = words.join(' ').trim().slice(0, 300);
+  const print = raw.json ? jsonOnStdout() : console.log;
   try {
     const answer = await searchServer(query, args) ?? await searchHere(query, args);
     const cut = ({ results, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
-    console.log(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
+    print(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
     return 0;
   } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
 }

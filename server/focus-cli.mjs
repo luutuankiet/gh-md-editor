@@ -2,7 +2,7 @@
 // names, what is left in it, and the owner's notes; `focus list`: all of them; `focus select`: the exercises an expression names. Read only. `brief` prints a short form of the same answer.
 import path from 'node:path';
 import { addressOf } from './daemon.mjs';
-import { configHome, readSettings, serversToAsk } from './learner-cli.mjs';
+import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-cli.mjs';
 import { readFocusFile, SESSION_ID } from './learner-sync.mjs';
 import { askHere, askServer, fail, loadMap, placement, refused, warnings } from './map-cli.mjs';
 import { defaultHost } from './progress-sync.mjs';
@@ -294,11 +294,12 @@ async function runSelect(argv) {
   const wrong = words.find((a) => a.startsWith('-') && !EXCLUDE.test(a));
   if (wrong !== undefined) { console.error(`unknown argument ${/^-+[\w-]*=?/.exec(wrong)[0]}\n${SELECT_USAGE}`); return 2; }
   const expression = words.join(' ').replace(/\s/g, ' ');
+  const print = argv.includes('--json') ? jsonOnStdout() : console.log;
   try {
     const data = await selectItems(expression, parse(expression));
     if (argv.includes('--json')) {
       const { elsewhere: _, root, from, missing, ...rest } = data;
-      console.log(JSON.stringify({ root, from, complete: !missing.length, missing, ...rest }, null, 2));
+      print(JSON.stringify({ root, from, complete: !missing.length, missing, ...rest }, null, 2));
     } else console.log(renderSelect(data, argv.includes('--all')));
     return 0;
   } catch (e) {
@@ -367,6 +368,7 @@ export async function runFocus(argv) {
   // Only the name of an option is repeated: its value may be a secret.
   if (wrong !== undefined) { console.error(`unknown argument ${/^-+[\w-]*/.exec(wrong)[0]}\n${USAGE}`); return 2; }
   if (words.length > 1) { console.error(`give one session id or link\n${USAGE}`); return 2; }
+  const print = json ? jsonOnStdout() : console.log;
   try {
     const isList = words[0] === 'list';
     const id = words.length && !isList ? idOf(words[0].trim()) : null;
@@ -375,7 +377,7 @@ export async function runFocus(argv) {
     const data = { root, from, elsewhere, ...(isList ? await listSessions(opened) : await showSession(opened, id)) };
     if (json) {
       const { elsewhere: _, missing, ...rest } = data;
-      console.log(JSON.stringify({ root, from, complete: !missing.length, missing, ...rest }, null, 2));
+      print(JSON.stringify({ root, from, complete: !missing.length, missing, ...rest }, null, 2));
     } else console.log(isList ? renderList(data) : renderFocus(data));
     return 0;
   } catch (e) { console.error(e.message); return [2, 3].includes(e.code) ? e.code : 1; }

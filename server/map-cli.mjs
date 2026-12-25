@@ -2,7 +2,7 @@
 // `guesses` checks, tries out or installs a file of guessed links.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { configHome, readSettings, serversToAsk } from './learner-cli.mjs';
+import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-cli.mjs';
 import { cleanTopic } from './exercise-lesson.mjs';
 import { installGuesses, readGuesses } from './map-data.mjs';
 
@@ -147,6 +147,7 @@ export async function runUnplaced(argv) {
   }
   const wrong = argv.find((a) => a !== '--json');
   if (wrong !== undefined) { console.error(`unknown argument ${wrong}\n${UNPLACED_USAGE}`); return 2; }
+  const print = argv.includes('--json') ? jsonOnStdout() : console.log;
   try {
     const data = await loadMap();
     const graph = data.build(data.guesses);
@@ -160,7 +161,7 @@ export async function runUnplaced(argv) {
       counts[kind] = { unplaced: items.filter((i) => i.kind === kind).length, total: graph.ofKind(kind).length };
     }
     if (argv.includes('--json')) {
-      console.log(JSON.stringify({ root: data.root, from: data.from, complete: !data.missing.length, missing: data.missing, counts, items }, null, 2));
+      print(JSON.stringify({ root: data.root, from: data.from, complete: !data.missing.length, missing: data.missing, counts, items }, null, 2));
       return 0;
     }
     const totals = Object.entries(counts).map(([kind, n]) => `${kind} ${n.unplaced} of ${n.total}`).join(', ');

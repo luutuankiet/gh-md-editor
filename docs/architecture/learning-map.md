@@ -145,7 +145,9 @@ The `Focus` button in `MapView.svelte` shows only the active session. It is the 
 `ids` or above it, and draws the ring on `next`, which `sessionMarks` takes from `wayBack`. A search's
 light wins over it, and it wins over a lit path. `startFocus` keeps the view, folds and filter in
 `beforeFocus`, and `endFocus` gives them back. The search keeps its own copy in `kept`, because a
-search can start and end while the switch is on. Pressed during a search, the switch leaves the
+search can start and end while the switch is on. `frameSession` closes an open card, which could
+cover the next exercise; `endFocus` reopens it only if its item is still the selected one and no
+other card is open. Pressed during a search, the switch leaves the
 search's view alone: clearing the search then frames the session, or gives back the first view.
 A filter changed while the switch is on is replaced by the earlier one. `showRoute` ends the
 switch without moving the canvas, because the route frames itself.

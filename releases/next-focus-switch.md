@@ -6,6 +6,10 @@ blue ring marks the next exercise, the same one `Back to` names.
 Press it again and you get back what you saw before: the same place and zoom,
 the same open branches and the same filter.
 
+An open card closes when the Map moves to the session, so it cannot cover the
+next exercise. It comes back when you switch off, unless you picked something
+else meanwhile.
+
 While it is on:
 
 - It follows the session. Clear, add or take out an exercise and the marks and

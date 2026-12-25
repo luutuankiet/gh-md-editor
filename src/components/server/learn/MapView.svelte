@@ -31,6 +31,9 @@
   import PlaceBar from './PlaceBar.svelte';
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
+  import { hiddenWhenDone } from '../../../lib/hide-done';
+  import { hideDone } from '../../../lib/hide-setting.svelte';
+  import { picks } from '../../../lib/pick.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
   import { sessionMarks } from '../../../lib/map-session';
   import { focusEntries, focusLine, focusScope, runFocus, type FocusAct, type FocusDone } from '../../../lib/map-focus';
@@ -225,6 +228,10 @@
   let unfolded = new Set<string>(), focusedOn = '';
   const sessionIds = $derived(inSession ? [...inSession.flags.keys()] : []);
   const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
+  // `Hide done`. With the switch on, the session's own exercises stay, done or not. They are kept as text,
+  // so a session that only ticks on works nothing out again.
+  const sessionStays = $derived(focusOn ? sessionIds.join('\n') : '');
+  const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])]) : null);
   function frameSession() {
     frameAfterSearch = false;
     if (card) closedCard = card;
@@ -537,7 +544,7 @@
   <div class="body">
     <div class="stage" bind:this={stage}>
       {#if graph}
-        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} settings={map.settings} pins={map.pins} {practice} session={inSession}
+        <MapCanvas bind:this={canvas} {graph} opened={map.opened} closed={map.closed} pages={map.pages} revealed={map.revealed} onmore={(id) => map.showMore(id)} onframe={follow} light={searchLight ?? focusLight ?? light} {filter} hidden={hiding?.ids ?? null} settings={map.settings} pins={map.pins} {practice} session={inSession}
           selected={map.selected} {hovered} {here} onhere={() => here && void show(here)} onselect={select} ondetails={(id) => { select(id); card = id; }}
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />

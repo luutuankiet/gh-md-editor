@@ -23,6 +23,7 @@
     opened?: Iterable<string>; closed?: Iterable<string>;
     pages?: Record<string, number>; revealed?: Iterable<string>;   // long branches: see `foldTo`
     light?: MapLight; filter?: MapFilter;
+    hidden?: ReadonlySet<string> | null;    // `Hide done`: not drawn and out of reach, but they keep their room, so nothing moves
     settings?: Partial<MapSettings>; pins?: Record<string, Pin>;
     practice?: Map<string, Practice> | null;  // set: items with a step are filled by practice, the rest is neutral
     session?: SessionMarks | null;           // the active focus session: pennants, and a count on the branches above
@@ -41,7 +42,7 @@
   let {
     graph, opened = [], closed = [], pages = {}, revealed = [], light = { kind: 'none' },
     filter = { only: null, hiddenKinds: [], hiddenIds: [], status: 'all' },
-    settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
+    hidden = null, settings = {}, pins = {}, practice = null, session = null, selected = null, hovered = null, here = null,
     onselect, ondetails, onmenu, onfold, onmore, onframe, onpins, onhover, onhere,
   }: Props = $props();
 
@@ -112,18 +113,40 @@
   export const canShow = (id: string) => {
     const path = graph.upward(id), kind = graph.node(id)?.kind, top = graph.node(path[path.length - 1] ?? '')?.kind;
     const drawable = top === 'domain' || top === 'unplaced' || (top === 'principle' && set.showPrinciples);
-    return drawable && !filter.hiddenKinds.includes(kind!) && path.every(passes);
+    return drawable && !filter.hiddenKinds.includes(kind!) && path.every((up) => passes(up) && !hidden?.has(up));
   };
+  const accept = $derived.by(() => {
+    const near = set.onlyMatches && light.kind === 'matches' ? new Set([...light.ids, ...(here ? [here] : [])].flatMap(graph.upward)) : null;
+    return near ? (id: string) => near.has(id) && passes(id) : passes;
+  });
+  // The tree and the places come from this, so it must not read `hidden`: that is taken out in `shown`.
   const folded = $derived.by(() => {
     const matches = light.kind === 'matches' ? light.ids : [];
-    const near = set.onlyMatches && light.kind === 'matches' ? new Set([...matches, ...(here ? [here] : [])].flatMap(graph.upward)) : null;
     return graph.foldTo('area', opened, {
-      closedIds: closed, limit: LIMIT, pages, revealed, matches, principles: set.showPrinciples, accept: near ? (id) => near.has(id) && passes(id) : passes,
+      closedIds: closed, limit: LIMIT, pages, revealed, matches, principles: set.showPrinciples, accept,
     });
   });
-  const standsFor = (id: string | null | undefined) => (id ? folded.shownAs(id) : null);
+  const standsFor = (id: string | null | undefined) => {
+    const at = id ? folded.shownAs(id) : null;
+    return at && hidden?.has(at) ? null : at;
+  };
+  // Its counts without what is hidden: `+3` and `3 more` promise only items the reader can get to see.
+  function withoutHidden(v: VisibleNode, inTree: Set<string>): VisibleNode {
+    if (!v.canOpen) return v;
+    const kids = graph.children(v.node.id).filter((id) => accept(id) && !hidden!.has(id)), away = kids.filter((id) => !inTree.has(id)).length;
+    const left = v.folded ? Math.min(v.left, away) : away;
+    return { ...v, canOpen: kids.length > 0, open: kids.length > 0 && away === left, folded: away - left, left };
+  }
+  // Hidden items use up a branch's pages too: ask for as many as it takes to bring in one the reader can see.
+  function showMore(branch: string) {
+    const kids = graph.children(branch).filter(accept), inTree = new Set(folded.nodes.map((v) => v.node.id));
+    const next = hidden ? kids.findIndex((id) => !hidden!.has(id) && !inTree.has(id)) : -1;
+    const times = next < 0 ? 1 : Math.max(1, Math.floor(next / LIMIT) - (pages[branch] ?? 0));
+    for (let n = 0; n < times; n++) onmore?.(branch);
+  }
   const shown = $derived.by(() => {
-    const items = new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind)).map((v) => [v.node.id, v]));
+    const inTree = new Set(hidden ? folded.nodes.map((v) => v.node.id) : []);
+    const items = new Map(folded.nodes.filter((v) => !filter.hiddenKinds.includes(v.node.kind) && !hidden?.has(v.node.id)).map((v) => [v.node.id, hidden ? withoutHidden(v, inTree) : v]));
     for (const v of [...items.values()]) if (v.left) items.set(moreId(v.node.id), moreItem(v));
     return items;
   });
@@ -254,6 +277,7 @@
 
   function aimFades() {
     for (const [id, d] of drawn) {
+      if (d.t.kind === 'more') d.g = shown.get(id)?.node ?? d.g;   // its number changes without a new tree
       d.from = d.a;
       d.to = !shown.has(id) ? 0 : !lit.on || lit.nodes.has(id) ? 1 : FADED;
     }
@@ -875,7 +899,7 @@
   }
   function pick(id: string | null) {
     const branch = id && moreOf(id);
-    if (branch) onmore?.(branch); else if (id && ondetails) ondetails(id); else onselect?.(id);
+    if (branch) showMore(branch); else if (id && ondetails) ondetails(id); else onselect?.(id);
   }
   function cancelDrag() {
     if (!press) return;

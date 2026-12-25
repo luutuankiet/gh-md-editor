@@ -530,8 +530,8 @@
     <button type="button" aria-pressed={side === 'roadmaps' || side === 'route'} onclick={() => pickSide(side === 'route' ? 'route' : 'roadmaps')}><i class="codicon codicon-milestone" aria-hidden="true"></i> Roadmaps</button>
     <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
     <span class="tally">
-      {#if focus.available && picks.ids.size}<span>{picks.ids.size.toLocaleString('en')} picked</span>{/if}
-      {#if focus.available && picks.canUndo}<button type="button" title="Undo the last change to the picks ({PICK_KEY}+Z)" onclick={undoPicks}><ActionIcon name="clear" /> Undo</button>{/if}
+      {#if focus.available && picks.ids.size}<span class="count">{picks.ids.size.toLocaleString('en')} picked</span>{/if}
+      {#if focus.available && picks.canUndo}<button type="button" aria-label="Undo" title="Undo the last change to the picks ({PICK_KEY}+Z)" onclick={undoPicks}><ActionIcon name="clear" /><span class="word">Undo</span></button>{/if}
     </span>
     {#if hideDone.lifted}<span role="status">Hide done turned off to show this item.</span>{/if}
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
@@ -658,7 +658,11 @@
   .fline { color: var(--dim, #a0a0a0); }
   .map { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
   .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .tally { flex: 1 1 150px; display: flex; gap: 6px; align-items: center; justify-content: flex-end; white-space: nowrap; }   /* its room is always kept, so a first pick moves no button */
+  /* Only the room the bar has to spare, whatever is in it: a pick moves no button and adds no row. The pick panel has both too. */
+  .tally { flex: 1 1 0; min-width: 0; container-type: inline-size; height: 26px; display: flex; gap: 6px; align-items: center; justify-content: flex-end; white-space: nowrap; }
+  @container (max-width: 160px) { .tally .word { display: none; } }
+  @container (max-width: 110px) { .tally .count { display: none; } }
+  @container (max-width: 34px) { .tally button { display: none; } }
   .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
   .bar button:hover:not(:disabled), .note button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
   .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }

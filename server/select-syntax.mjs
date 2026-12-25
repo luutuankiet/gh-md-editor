@@ -312,3 +312,6 @@ export function readback({ include, exclude }, index) {
   const side = (groups) => groups.map((group) => group.map((t) => termInWords(index, t)).join(', only what is also in ')).join('; or ');
   return `${side(include)}${exclude.length ? `; leaving out ${side(exclude)}` : ''}`;
 }
+
+// For the suggestions (src/lib/select-suggest.ts), so they read names and states as the parser does.
+export { TYPES, STATES, METHODS, SAME_METHOD, FINISHED, plain, isPattern, withInside, isFinished, hasState };

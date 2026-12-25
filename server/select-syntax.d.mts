@@ -28,3 +28,13 @@ export class SelectError extends Error { at: number; fix: string; constructor(me
 export function parse(text: string): Parsed;
 export function select(index: SelectIndex, text: string): Selection;
 export function readback(parsed: Parsed, index: SelectIndex): string;
+export const TYPES: readonly string[];
+export const STATES: Readonly<Record<string, string>>;               // as typed: what it means
+export const METHODS: readonly string[];
+export const SAME_METHOD: Readonly<Record<string, string>>;
+export const FINISHED: readonly string[];
+export function plain(name: string): string;                         // two names are the same when these are
+export function isPattern(value: string): boolean;
+export function withInside(index: SelectIndex, ids: Iterable<string>): Set<string>;
+export function isFinished(node: SelectNode): boolean;
+export function hasState(node: SelectNode, state: string): boolean;

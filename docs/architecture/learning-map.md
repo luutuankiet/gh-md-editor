@@ -153,6 +153,19 @@ search's view alone: clearing the search then frames the session, or gives back 
 A filter changed while the switch is on is replaced by the earlier one. `showRoute` ends the
 switch without moving the canvas, because the route frames itself.
 
+### Show only picked
+
+The eye button in `learn/PickPanel.svelte` (`only`, `ononly`). It is not saved, and it ends when nothing
+is picked or the page is left.
+
+- Map: the Focus switch with other ids. `focusOn` is `session`, `picked` or null, and `focusIds` follows it.
+  Going from one to the other keeps the first `beforeFocus`, so off leads back to the view from before both.
+  `showRoute` ends it.
+- List: `startOnlyPicks` in `ExercisesHome.svelte` puts the filter, the day, the session and the linked
+  roadmap aside in `parked`, and `endOnlyPicks` gives them back. A pick on Progress or a new link ends it
+  without giving them back. `onlyPicked` narrows the outline and stays apart from `treeKeep`, which decides
+  what a tick on a parent takes.
+
 ## Saved data
 
 Everything is in `<config home>/map/` on the host and shared by all servers there. With

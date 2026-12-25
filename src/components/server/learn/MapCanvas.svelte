@@ -112,10 +112,10 @@
       return graph.holds(id, status === 'done' ? 'done' : 'left');
     };
   });
-  export const canShow = (id: string) => {
+  export const canShow = (id: string, evenDone = false) => {
     const path = graph.upward(id), kind = graph.node(id)?.kind, top = graph.node(path[path.length - 1] ?? '')?.kind;
     const drawable = top === 'domain' || top === 'unplaced' || (top === 'principle' && set.showPrinciples);
-    return drawable && !filter.hiddenKinds.includes(kind!) && path.every((up) => passes(up) && !hidden?.has(up));
+    return drawable && !filter.hiddenKinds.includes(kind!) && path.every((up) => passes(up) && (evenDone || !hidden?.has(up)));
   };
   const accept = $derived.by(() => {
     const near = set.onlyMatches && light.kind === 'matches' ? new Set([...light.ids, ...(here ? [here] : [])].flatMap(graph.upward)) : null;

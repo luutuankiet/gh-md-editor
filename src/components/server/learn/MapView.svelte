@@ -32,7 +32,7 @@
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { hiddenWhenDone, leftTexts, picksInside } from '../../../lib/hide-done';
-  import { hideDone, setHideDone } from '../../../lib/hide-setting.svelte';
+  import { hideDone, liftHideDone, setHideDone } from '../../../lib/hide-setting.svelte';
   import { picks } from '../../../lib/pick.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
   import { sessionMarks } from '../../../lib/map-session';
@@ -198,7 +198,16 @@
   const places = $derived(new Map(rows.map((r) => [r.id, nodeOfRow(r)])));
   // Only what the Map can draw now: a roadmap is a route, not a place, and a filter may hide an item.
   const found = $derived([...new Set(places.values())].filter((id): id is string => !!id && (canvas?.canShow(id) ?? true)));
-  const elsewhere = $derived([...places.values()].filter((id) => !id || !found.includes(id)).length);
+  const elsewhere = $derived([...places.values()].filter((id) => !id || !(found.includes(id) || behind.includes(id))).length);
+  // Matches only `Hide done` keeps away. Showing them starts at the first.
+  const behind = $derived.by(() => (hiding ? [...new Set(places.values())].filter((id): id is string => !!id && !found.includes(id) && !!canvas?.canShow(id, true)) : []));
+  function showBehind() {
+    const [id] = behind;
+    liftHideDone();
+    current = id;
+    unfoldTo(id);
+    void tick().then(() => canvas?.framePath(id));
+  }
   let current = $state<string | null>(null);
   const searchLight = $derived<MapLight | null>(asking && search.answered !== null ? { kind: 'matches', ids: found, current } : null);
   // What the reader saw before the search, given back when it ends.
@@ -324,12 +333,14 @@
   }
   // Opens the branches above an item and frames its whole path. The reader's own
   // exercise is unfolded with it, so every framed view shows it by name.
-  async function show(id: string) {
+  // Asked for by the reader, a hidden item comes back; a plain load leaves `Hide done` as it is.
+  async function show(id: string, asked = true) {
     if (!graph?.node(id)) return;
     unfoldTo(id);
     if (here) unfoldTo(here);
     const had = narrowed || filter.hiddenKinds.length > 0;
     filter = noFilter();
+    if (asked && hiding?.ids.has(graph.node(id)!.id) && canvas?.canShow(id, true)) liftHideDone();
     select(id);
     cleared = had;
     await tick();
@@ -344,15 +355,18 @@
     const step = !!roadmap && !!rm.open.data?.roadmap.nodes.some((n) => n.id === id);
     const at = id && kindOf(id) !== 'roadmap' ? id : undefined;
     const hash = itemHash('map', at && !step ? { at } : { roadmap, at });
-    if (hash !== location.hash) history.replaceState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}${hash}`);
+    if (hash !== location.hash) history.replaceState({ gmdHome: 'map', gmdLanded: true }, '', `${location.pathname}${location.search}${hash}`);
   }
 
   // An address, new or from before the Map, lands on its item. What an earlier
   // address put on screen goes first, so Back shows what it showed then.
-  async function readHash() {
+  async function readHash(first = false) {
     if (history.state?.gmdExercise) return true;   // Back is opening that exercise, not a Map item
     const h = new URLSearchParams(location.hash.slice(1));
     const { roadmap, at, set } = itemOfHash(location.hash) ?? {};
+    // The mark is kept over a reload, so the first read tells a link just opened from the same page loaded again.
+    const asked = !first || !history.state?.gmdLanded;
+    if (at || set) history.replaceState({ ...history.state, gmdLanded: true }, '');
     card = null; menu = null; problem = ''; lost = false;
     const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no ${what}. It may have been renamed or removed.`; };
     if (roadmap && roadmap !== SKILLS_ROADMAP_ID && !graph?.node(`roadmap:${roadmap}`)) { side = 'none'; missing(`roadmap "${roadmap}"`); }
@@ -361,14 +375,14 @@
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
       if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
-      else if (node) { await openNode(node); await show(node); }
+      else if (node) { await openNode(node); await show(node, asked); }
       // A roadmap has no spot on the canvas, so its card and the path say which one is open.
       else if (graph?.node(roadmapNodeId(roadmap))) { map.select(null); card = roadmapNodeId(roadmap); setPlace(card); }
     } else if (at || set) {
       side = 'none';   // the panel of the address before does not belong to this item
       const id = at ? graph?.resolve(at) ?? nodeOfPath(at) : nodeOfSet(graph, set!);
       const node = id ? graph?.node(id) : null;
-      if (node) { await show(node.id); if (node.kind !== 'exercise') card = node.id;
+      if (node) { await show(node.id, asked); if (node.kind !== 'exercise') card = node.id;
         // The set stays in the address, so the list opens the set and not only its topic.
         if (!at && set) history.replaceState(history.state, '', `${location.pathname}${location.search}${itemHash('map', { set })}`); }
       else missing(at ? `item "${at.replace(/^skills\./, '')}"` : `exercise set "${set}"`);
@@ -383,7 +397,7 @@
     if (!graph || !canvas || started || !home.loaded) return;
     started = true;
     // An address that names no item leaves the Map at domains and areas; "Where am I" opens the reader's own exercise.
-    void readHash().then(async () => {
+    void readHash(true).then(async () => {
       // Back from "Show as a list": the same search is lit again, over the view it would give back.
       while (canvas && !canvas.measured()) await new Promise(requestAnimationFrame);
       const words = canvas ? wordsForMap() : '';
@@ -508,6 +522,7 @@
     <button type="button" aria-pressed={side === 'roadmaps' || side === 'route'} onclick={() => pickSide(side === 'route' ? 'route' : 'roadmaps')}><i class="codicon codicon-milestone" aria-hidden="true"></i> Roadmaps</button>
     <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
     <span class="grow"></span>
+    {#if hideDone.lifted}<span role="status">Hide done turned off to show this item.</span>{/if}
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
     {#if hiding?.noExercises}<span class="empties">{hiding.noExercises === 1 ? '1 topic has' : `${hiding.noExercises} topics have`} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
@@ -528,7 +543,8 @@
       {:else if found.length}{current ? `${found.indexOf(current) + 1} of ${found.length}` : `${found.length} ${found.length === 1 ? 'match' : 'matches'}`}
         <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onclick={() => (inMap.steps -= 1)}>Previous</button>
         <button type="button" aria-label="Next match" title="Next match (Enter)" onclick={() => (inMap.steps += 1)}>Next</button>
-      {:else}Nothing on the Map matches "{search.words.trim()}".{/if}
+      {:else if !behind.length}Nothing on the Map matches "{search.words.trim()}".{/if}
+      {#if answered && behind.length}<span>{behind.length} {behind.length === 1 ? 'match is' : 'matches are'} hidden by Hide done.</span> <button type="button" onclick={showBehind}>Show</button>{/if}
       {#if answered && elsewhere}<span>{elsewhere} {elsewhere === 1 ? "match is" : "matches are"} not shown on the Map.</span>{/if}
       <button type="button" onclick={listFromMap}>Show as a list</button>
       <button type="button" title="Back to the view from before the search (Esc)" onclick={() => typeInMap('')}>Clear search</button>

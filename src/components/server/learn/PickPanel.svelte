@@ -14,8 +14,10 @@
   import ActionIcon from './ActionIcon.svelte';
   import RuleLine from './RuleLine.svelte';
 
-  let { order, filterOn, hiddenByFilter, elsewhere, hideDone, onMap = false, onrow, onbox, onshow }: Pick<ComponentProps<typeof RuleLine>, 'hiddenByFilter' | 'elsewhere' | 'hideDone'> & {
+  let { order, filterOn, hiddenByFilter, elsewhere, hideDone, onMap = false, only = false, ononly, onrow, onbox, onshow }: Pick<ComponentProps<typeof RuleLine>, 'hiddenByFilter' | 'elsewhere' | 'hideDone'> & {
     onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
+    only?: boolean;         // `Show only picked` is on: the view shows nothing but the picks
+    ononly?: () => void;    // turns it on or off; missing when none of the picks is in the view
     onrow?: (id: string | null) => void;   // the row under the pointer or with the keyboard: an exercise or a topic
     onbox?: (box: { w: number; h: number } | null) => void;   // its size, null while it is not there
     onshow?: (id: string) => void;   // a press on an exercise's name; without it the name is plain text
@@ -438,6 +440,7 @@
             <span class="codicon codicon-chevron-{folded ? 'up' : 'down'}" aria-hidden="true"></span><span class="n">{n.toLocaleString('en')} picked</span>
           </button>
           <span class="time dim" title={time?.unset ? `${time.unset} ${time.unset === 1 ? 'has' : 'have'} no time set` : undefined}>{#if time}· {time.text}{/if}</span>
+          <button type="button" class="bare" aria-label="Show only picked" aria-pressed={only} disabled={!ononly} title={!ononly ? 'None of your picks is on the Map' : only ? 'Show everything again' : 'Show only picked'} onclick={ononly}><span class="codicon codicon-eye" aria-hidden="true"></span></button>
         {:else}
           <span class="grow">Nothing picked. {left.toLocaleString('en')} left out: {LEFT_OUT_WORDS}.</span>
           <button type="button" title="Pick them anyway" onclick={includeLeft}><ActionIcon name="add" />Include</button>
@@ -576,6 +579,7 @@
   button:disabled { opacity: 0.6; cursor: default; }
   .shrink { flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .bare { padding: 3px 4px; border-color: transparent; }
+  .bare[aria-pressed="true"] { border-color: var(--accent, #58a6ff); }
   .go { color: #fff; background: #a85500; border-color: #a85500; }
   .under { position: relative; }  /* the menu spans the panel, above the buttons */
   .menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); display: flex; flex-direction: column; box-sizing: border-box; max-height: 240px; padding: 4px; overflow-y: auto; background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 45%); }

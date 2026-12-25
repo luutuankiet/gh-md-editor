@@ -225,53 +225,62 @@
       const back = kept;
       kept = current = null;
       unfoldAsIn(back);
-      if (focusOn && frameAfterSearch) return frameSession();
+      if (focusOn && frameAfterSearch) return frameFocus();
       if (!focusOn) reopenCard();   // the switch was turned off during the search
       void tick().then(() => canvas?.returnTo(back.view));
     });
   });
 
-  // ---------- the Focus switch: only the active session, and back to the view from before
+  // ---------- the Focus switch: only the active session, or only the picks, and back to the view from before
 
-  let focusOn = $state(false);
+  let focusOn = $state<'session' | 'picked' | null>(null);
   let beforeFocus: (Kept & { filter: MapFilter }) | null = null;   // apart from the search's own: a search can start and end inside it
   let frameAfterSearch = false;   // switched on during a search, which keeps the view until it is cleared
   let closedCard: string | null = null;   // the card the switch closed
   let unfolded = new Set<string>(), focusedOn = '';
   const sessionIds = $derived(inSession ? [...inSession.flags.keys()] : []);
-  const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
+  const pickedIds = $derived([...picks.ids.keys()].filter((id) => graph?.node(id)));   // a deleted exercise can still be picked
+  const focusIds = $derived(focusOn === 'picked' ? pickedIds : sessionIds);
+  const focusLight = $derived<MapLight | null>(focusOn === 'picked' ? { kind: 'focus', ids: pickedIds, next: null }
+    : focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
   // `Hide done`. With the switch on, the session's own exercises stay, done or not. They are kept as text,
   // so a session that only ticks on works nothing out again.
   let showEmpty = $state(false);   // `Show` was pressed: topics and skills without exercises stay
-  const sessionStays = $derived(focusOn ? sessionIds.join('\n') : '');
+  const sessionStays = $derived(focusOn === 'session' ? sessionIds.join('\n') : '');
   const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])], { showEmpty }) : null);
   const lefts = $derived(graph && hideDone.on ? leftTexts(graph) : null);
   const held = $derived(graph && hideDone.on ? picksInside(graph, picks.ids.keys()) : null);
   const leftOf = (id: string) => { const text = lefts?.get(id), n = held?.get(id); return text && n ? `${text}, ${n} picked` : text ?? null; };
-  function frameSession() {
+  function frameFocus() {
     frameAfterSearch = false;
     if (card) closedCard = card;
     card = null;   // it could cover the next exercise
-    sessionIds.forEach(unfoldTo);
-    void tick().then(() => canvas?.frameAll(sessionIds));
+    focusIds.forEach(unfoldTo);
+    void tick().then(() => canvas?.frameAll(focusIds));
   }
   function reopenCard() {
     if (!card && closedCard === map.selected) card = closedCard;
     closedCard = null;
   }
-  function startFocus() {
-    if (!canvas || focusOn || !sessionIds.length) return;
-    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
+  function startFocus(which: 'session' | 'picked') {
+    const ids = which === 'picked' ? pickedIds : sessionIds;
+    if (!canvas || focusOn === which || !ids.length) return;
+    if (beforeFocus) {
+      // From the other one: the way back stays the view from before both, and its branches fold again.
+      if (kept) kept = beforeFocus;
+      else unfoldAsIn(beforeFocus);
+    } else beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
     filter = noFilter();
-    unfolded = new Set(sessionIds);
-    focusedOn = session!.id;
-    focusOn = true;
+    unfolded = new Set(ids);
+    focusedOn = session?.id ?? '';
+    focusOn = which;
     if (kept) frameAfterSearch = true;
-    else frameSession();
+    else frameFocus();
   }
   function endFocus(goBack = true) {
     const back = beforeFocus;
-    focusOn = frameAfterSearch = false;
+    focusOn = null;
+    frameAfterSearch = false;
     beforeFocus = null;
     if (!back) return;
     filter = back.filter;
@@ -281,16 +290,16 @@
     reopenCard();
     void tick().then(() => canvas?.returnTo(back.view));
   }
-  // Follows the session: new exercises are unfolded where they are, and with nothing left to show it ends.
+  // Follows the session or the picks: new exercises are unfolded where they are, and with nothing left to show it ends.
   $effect(() => {
-    const ids = sessionIds, searching = asking, ended = !session || (!!graph && !ids.length);
+    const ids = focusIds, searching = asking, ended = !(focusOn === 'picked' ? picks.ids.size : session) || (!!graph && !ids.length);
     untrack(() => {
       if (!focusOn) return;
       if (ended) return endFocus();
-      if (graph && session && session.id !== focusedOn) {
+      if (focusOn === 'session' && graph && session && session.id !== focusedOn) {
         focusedOn = session.id;
         if (searching) frameAfterSearch = true;
-        else frameSession();
+        else frameFocus();
       } else if (searching) return;
       else ids.filter((id) => !unfolded.has(id)).forEach(unfoldTo);
       unfolded = new Set(ids);
@@ -539,9 +548,9 @@
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     {#if focus.available}<MapPicks />{/if}
-    {#if session}<button type="button" aria-pressed={focusOn} disabled={!sessionIds.length}
-      title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
-      onclick={() => (focusOn ? endFocus() : startFocus())}><ActionIcon name="focus" /> Focus</button>{/if}
+    {#if session}<button type="button" aria-pressed={focusOn === 'session'} disabled={!sessionIds.length}
+      title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn === 'session' ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
+      onclick={() => (focusOn === 'session' ? endFocus() : startFocus('session'))}><ActionIcon name="focus" /> Focus</button>{/if}
     <button type="button" class:picking={hideDone.on} aria-pressed={hideDone.on} title="Hides what is done, skipped or archived. What you picked stays. Select mode remembers its own choice." onclick={() => setHideDone(!hideDone.on)}><i class="codicon codicon-eye-closed" aria-hidden="true"></i> Hide done</button>
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
@@ -601,7 +610,7 @@
             {/snippet}
           </MapCard>
         {/if}
-        {#if focus.available}<PickPanel onMap order={() => outlineOrder(graph!)} filterOn={narrowed || filter.hiddenKinds.length > 0} hiddenByFilter={(ids) => ids.filter((id) => canvas?.filterHides(id)).length}
+        {#if focus.available}<PickPanel onMap only={focusOn === 'picked'} ononly={pickedIds.length ? () => (focusOn === 'picked' ? endFocus() : startFocus('picked')) : undefined} order={() => outlineOrder(graph!)} filterOn={narrowed || filter.hiddenKinds.length > 0} hiddenByFilter={(ids) => ids.filter((id) => canvas?.filterHides(id)).length}
           hideDone={hiding ? { hidden: (ids) => ids.filter((id) => hiding.ids.has(id) && !canvas?.filterHides(id)).length, show: () => setHideDone(false) } : undefined} onrow={(id) => (hovered = id)} onshow={(id) => void show(id)} onbox={(box) => (pickBox = box)} />{/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>

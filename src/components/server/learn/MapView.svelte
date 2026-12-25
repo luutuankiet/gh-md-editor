@@ -230,8 +230,9 @@
   const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
   // `Hide done`. With the switch on, the session's own exercises stay, done or not. They are kept as text,
   // so a session that only ticks on works nothing out again.
+  let showEmpty = $state(false);   // `Show` was pressed: topics without exercises stay
   const sessionStays = $derived(focusOn ? sessionIds.join('\n') : '');
-  const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])]) : null);
+  const hiding = $derived(graph && hideDone.on ? hiddenWhenDone(graph, [...picks.ids.keys(), ...(sessionStays ? sessionStays.split('\n') : [])], { showEmpty }) : null);
   const lefts = $derived(graph && hideDone.on ? leftTexts(graph) : null);
   const held = $derived(graph && hideDone.on ? picksInside(graph, picks.ids.keys()) : null);
   const leftOf = (id: string) => { const text = lefts?.get(id), n = held?.get(id); return text && n ? `${text}, ${n} picked` : text ?? null; };
@@ -508,6 +509,7 @@
     <button type="button" aria-pressed={side === 'skills'} onclick={() => pickSide('skills')}><i class="codicon codicon-list-tree" aria-hidden="true"></i> Skills list</button>
     <span class="grow"></span>
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
+    {#if hiding?.noExercises}<span class="empties">{hiding.noExercises === 1 ? '1 topic has' : `${hiding.noExercises} topics have`} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     {#if session}<button type="button" aria-pressed={focusOn} disabled={!sessionIds.length}

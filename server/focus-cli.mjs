@@ -286,11 +286,22 @@ function renderSelect(d, all) {
   ].join('\n');
 }
 
+// `'git --all'`: an option inside the quotes would be read as a name.
+function optionInside(words) {
+  const inside = words.filter((w) => /\s/.test(w)).join(' ').replace(/"[^"]*"/g, (name) => '_'.repeat(name.length));
+  const option = /(?:^|\s)(--all|--json|--help)(?=\s|$)/.exec(inside)?.[1];
+  if (!option) return '';
+  const rest = words.join(' ').replace(new RegExp(`(^|\\s)${option}(?=\\s|$)`), '').trim();
+  return `${option} goes outside the quotes\nfix: gh-md-editor focus select '${rest.replaceAll("'", "'\\''") || '<expression>'}' ${option}`;
+}
+
 // Exit 0 also when nothing matches or `complete` is false; 1 when the data did
 // not load, 2 for bad usage or a mistake in the expression, 3 when exercises are off.
 async function runSelect(argv) {
   if (argv.some((a) => a === '--help' || a === '-h')) { console.log(SELECT_HELP); return 0; }
   const words = argv.filter((a) => a !== '--json' && a !== '--all');
+  const misplaced = optionInside(words);
+  if (misplaced) { console.error(misplaced); return 2; }
   const wrong = words.find((a) => a.startsWith('-') && !EXCLUDE.test(a));
   if (wrong !== undefined) { console.error(`unknown argument ${/^-+[\w-]*=?/.exec(wrong)[0]}\n${SELECT_USAGE}`); return 2; }
   const expression = words.join(' ').replace(/\s/g, ' ');

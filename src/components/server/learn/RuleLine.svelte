@@ -78,16 +78,16 @@
     return suggest(index, settled, settled.length).length > 0;
   });
 
-  const takes = $derived(good ? [...good.selection.picked, ...(withLeft ? good.selection.left : [])] : []);
+  const takes = $derived(good && !missing.length ? [...good.selection.picked, ...(withLeft ? good.selection.left : [])] : []);
   const fresh = $derived(takes.filter((id) => !picks.ids.has(id)));
   const tooMany = $derived(picks.ids.size + fresh.length > PICK_LIMIT);
   // A rule that brings in nothing new is still recorded: then dropping another rule leaves what this one names too.
   const isNewRule = $derived(takes.some((id) => !picks.ids.get(id)?.includes(settled.trim())));
-  const canAdd = $derived(isNewRule && !tooMany && !missing.length);
+  const canAdd = $derived(isNewRule && !tooMany);
   const hidden = $derived(hiddenByFilter ? hiddenByFilter(takes) : 0);
   const away = $derived(elsewhere ? elsewhere(takes) : 0);
   // Left out ones count too: the rule matches them, and `Include` takes them.
-  const doneHidden = $derived(hideDone && good ? hideDone.hidden([...good.selection.picked, ...good.selection.left]) : 0);
+  const doneHidden = $derived(hideDone && good && !missing.length ? hideDone.hidden([...good.selection.picked, ...good.selection.left]) : 0);
   $effect(() => showWouldAdd(canAdd ? fresh : []));
   $effect(() => () => showWouldAdd([]));
 
@@ -146,8 +146,10 @@
       if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return el.getBoundingClientRect().top;
     return 0;
   }
+  let caret = -1;  // where the list was last made for: a key released later must not make it again and lose the row
   function offer() {
     if (!index || !input) { offered = []; return; }
+    caret = input.selectionStart ?? -1;
     offered = suggest(index, pickRule.text, input.selectionStart ?? pickRule.text.length);
     moved = null;
     const box = input.getBoundingClientRect();
@@ -161,11 +163,8 @@
   $effect(() => { if (index && document.activeElement === input) offer(); });
 
   function typed() { [checked, withLeft] = [false, false]; offer(); }
-  let caret = -1;
   function caretMoved() {
-    if (!open || input!.selectionStart === caret) return;
-    caret = input!.selectionStart ?? -1;
-    offer();
+    if (open && input!.selectionStart !== caret) offer();
   }
   async function setText(to: string, caretTo = to.length) {
     pickRule.text = to;
@@ -173,7 +172,6 @@
     await tick();
     input?.focus();
     input?.setSelectionRange(caretTo, caretTo);
-    caret = caretTo;
     typed();
   }
   function settle() { clearTimeout(timer); settled = pickRule.text; }

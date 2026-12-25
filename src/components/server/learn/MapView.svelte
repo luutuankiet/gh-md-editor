@@ -210,28 +210,35 @@
       const back = kept;
       kept = current = null;
       unfoldAsIn(back);
-      if (focusOn && frameAfterSearch) frameSession();
-      else void tick().then(() => canvas?.returnTo(back.view));
+      if (focusOn && frameAfterSearch) return frameSession();
+      if (!focusOn) reopenCard();   // the switch was turned off during the search
+      void tick().then(() => canvas?.returnTo(back.view));
     });
   });
 
   // ---------- the Focus switch: only the active session, and back to the view from before
 
   let focusOn = $state(false);
-  let beforeFocus: (Kept & { filter: MapFilter; card: string | null }) | null = null;   // apart from the search's own: a search can start and end inside it
+  let beforeFocus: (Kept & { filter: MapFilter }) | null = null;   // apart from the search's own: a search can start and end inside it
   let frameAfterSearch = false;   // switched on during a search, which keeps the view until it is cleared
+  let closedCard: string | null = null;   // the card the switch closed
   let unfolded = new Set<string>(), focusedOn = '';
   const sessionIds = $derived(inSession ? [...inSession.flags.keys()] : []);
   const focusLight = $derived<MapLight | null>(focusOn && inSession ? { kind: 'focus', ids: sessionIds, next: inSession.next } : null);
   function frameSession() {
     frameAfterSearch = false;
+    if (card) closedCard = card;
     card = null;   // it could cover the next exercise
     sessionIds.forEach(unfoldTo);
     void tick().then(() => canvas?.frameAll(sessionIds));
   }
+  function reopenCard() {
+    if (!card && closedCard === map.selected) card = closedCard;
+    closedCard = null;
+  }
   function startFocus() {
     if (!canvas || focusOn || !sessionIds.length) return;
-    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter, card };
+    beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
     filter = noFilter();
     unfolded = new Set(sessionIds);
     focusedOn = session!.id;
@@ -247,8 +254,8 @@
     filter = back.filter;
     if (kept) { kept = back; return; }   // a search is open: clearing it leads back there
     unfoldAsIn(back);
-    if (!goBack) return;
-    if (!card && back.card === map.selected) card = back.card;
+    if (!goBack) { closedCard = null; return; }
+    reopenCard();
     void tick().then(() => canvas?.returnTo(back.view));
   }
   // Follows the session: new exercises are unfolded where they are, and with nothing left to show it ends.

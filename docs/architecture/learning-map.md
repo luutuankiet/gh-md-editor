@@ -355,6 +355,13 @@ host has any more, and shares `undoStart` (`focus.svelte.ts`) and
 `backTo` (`map-focus.ts`) with the Map card. On macOS the key is Cmd, because Ctrl click is
 the right click there. `Esc` only turns `Select` off; it never clears the picks.
 
+The reader can put the picks in an order of their own. `move` in `PickPanel.svelte` does every move,
+by drag or by `Alt+Up` and `Alt+Down`: a row inside its group, a group among the groups. The first move
+stores the order shown (`orderPicks`), as the order of the map of ids plus `ordered`; from then on the
+panel and the session follow it instead of the list, and a new pick goes last in its group. `resetOrder`
+drops it. `rules`, saved beside it, holds the rules in the order they were added, so a move never
+reorders the chips.
+
 ### Picking on the Map
 
 The Map uses the same picks and the same `learn/PickPanel.svelte` (`onMap`). In `learn/MapCanvas.svelte`,

@@ -137,7 +137,10 @@
     await say({ text: focus.saveError ? `${text} Not saved yet: ${focus.saveError}` : text, undo: () => { undo(); restore(kept); said = null; }, back });
   }
   // The buttons go away with the picks, so the keyboard moves on: to the rule line while Select is on, else to Undo.
+  // The panel stands on its bottom edge, so it keeps its height: else the rule line would drop from under the pointer.
+  let held = $state(0);
   async function say(next: Said) {
+    held = panel?.offsetHeight ?? 0;  // the picks are gone, but still on the screen
     said = next;
     await tick();
     (picks.on && panel?.querySelector<HTMLElement>('[role=combobox]') || undoButton)?.focus();
@@ -412,7 +415,7 @@
 {#snippet grip()}<span class="grip codicon codicon-gripper" aria-hidden="true" title="Drag to reorder (Alt+Up, Alt+Down)"></span>{/snippet}
 
 {#if picks.showing || said || told}
-  <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
+  <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined} style:min-height={said && picks.on && held ? `min(60${onMap ? '%' : 'vh'}, ${held}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
     {#if (picks.on || !said && (left || n)) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
     {#if said}

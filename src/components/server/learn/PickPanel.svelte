@@ -104,8 +104,9 @@
 
   let told = $state('');
   $effect(() => {
-    told = picks.told?.text ?? '';
-    if (!told) return;
+    const text = picks.told?.text ?? '';
+    told = text;
+    if (!text) return;  // not `told`: reading it here would run this again when the timer empties it
     const timer = setTimeout(() => (told = ''), TOLD_MS);
     return () => clearTimeout(timer);
   });
@@ -295,7 +296,7 @@
           </button>
           <span class="time dim" title={time?.unset ? `${time.unset} ${time.unset === 1 ? 'has' : 'have'} no time set` : undefined}>{#if time}· {time.text}{/if}</span>
         {:else}
-          <span class="grow">{left === 1 ? 'It is' : `All ${left} are`} {LEFT_OUT_WORDS}.</span>
+          <span class="grow">Nothing picked. {left.toLocaleString('en')} left out: {LEFT_OUT_WORDS}.</span>
           <button type="button" title="Pick them anyway" onclick={includeLeft}><ActionIcon name="add" />Include</button>
         {/if}
         {#if n && folded}
@@ -307,7 +308,7 @@
       </div>
       {#if n && !folded}
         {#if left}
-          <div class="head small"><span class="grow dim">{left} left out: {LEFT_OUT_WORDS}</span><button type="button" title="Pick them too" onclick={includeLeft}><ActionIcon name="add" />Include</button></div>
+          <div class="head small"><span class="grow dim">{left.toLocaleString('en')} left out: {LEFT_OUT_WORDS}</span><button type="button" title="Pick them too" onclick={includeLeft}><ActionIcon name="add" />Include</button></div>
         {/if}
         {#if gone}<p class="line small dim">{gone} not available, so not in the session.</p>{/if}
         {#if filterOn}<p class="line small dim">A filter is on. Picking a group adds only the exercises you see.</p>{/if}
@@ -323,7 +324,7 @@
                 <button type="button" class="bare name" aria-expanded={open} title={g.skill ? `${g.title}, in ${g.skill}` : g.title} onclick={() => (turned[g.key] = !open)}>
                   <span class="codicon codicon-chevron-{open ? 'down' : 'right'}" aria-hidden="true"></span><span class="cut">{g.title}</span>{#if g.skill}<span class="cut skill dim">{g.skill}</span>{/if}
                 </button>
-                <span class="dim num">{g.rows.length}</span>
+                <span class="dim num">{g.rows.length.toLocaleString('en')}</span>
                 <button type="button" class="bare out" data-out={g.key} aria-label="Take out all of {g.title}" title="Take out all {g.rows.length} (Delete)" onclick={() => void takeOut(g.key, ids)}><span class="codicon codicon-close" aria-hidden="true"></span></button>
               </div>
               {#if open}

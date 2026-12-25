@@ -1,7 +1,7 @@
 // What to suggest while a selection rule is typed: `suggest(index, text, caret)`, then `accept(text, one)`.
 // The rule itself is read by server/select-syntax.mjs. No Svelte and no DOM here.
 import {
-  DIFFICULTIES, FINISHED, METHODS, SAME_METHOD, STATES, TYPES, hasState, isFinished, isPattern, parse, plain, select, withInside,
+  DIFFICULTIES, FINISHED, METHODS, SAME_METHOD, STATES, TYPES, countPicked, hasState, isFinished, isPattern, parse, plain, select, withInside,
   type SelectIndex, type SelectNode, type Selection,
 } from '../../server/select-syntax.mjs';
 import { similarSpelling } from '../../server/learner-search-rank.mjs';
@@ -354,6 +354,16 @@ export function suggest(index: SelectIndex, text: string, caret: number, limit =
     ...found.map((entry) => ({ entry, start })),
   ].slice(0, Math.max(0, limit - head.length));
   return [...head, ...names.map((n) => suggestionOf(index, from, n.entry, kind, n.start, end))].slice(0, limit);
+}
+
+/** The same offers, each number now what the whole rule would take with that offer in it. */
+export function countInRule(index: SelectIndex, text: string, offers: Suggestion[]): Suggestion[] {
+  return offers.map((s) => {
+    const alone = !text.slice(0, s.from).trim() && !text.slice(s.to).trim();
+    if (s.count === null || alone) return s;
+    try { return { ...s, count: countPicked(index, accept(text, s).text) }; }
+    catch { return { ...s, count: null }; }  // the rest of the rule cannot be read yet
+  });
 }
 
 // What can follow a name that is complete.

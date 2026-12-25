@@ -11,7 +11,7 @@
   import { pickRule, showWouldAdd } from '../../../lib/pick-rule.svelte';
   import { PICK_LIMIT } from '../../../lib/pick-set';
   import { selectIndex } from '../../../lib/select-index';
-  import { accept, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
+  import { accept, countInRule, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
   import ActionIcon from './ActionIcon.svelte';
 
   let { filterOn = false, hiddenByFilter, elsewhere, hideDone }: {
@@ -159,7 +159,7 @@
   function offer() {
     if (!index || !input) { offered = []; return; }
     caret = input.selectionStart ?? -1;
-    offered = suggest(index, pickRule.text, input.selectionStart ?? pickRule.text.length);
+    offered = countInRule(index, pickRule.text, suggest(index, pickRule.text, input.selectionStart ?? pickRule.text.length));
     moved = null;
     const box = input.getBoundingClientRect(), { top, bottom } = seen(input);
     const [above, below] = [box.top - top - EDGE, bottom - box.bottom - EDGE];

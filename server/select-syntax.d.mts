@@ -27,6 +27,7 @@ export type Selection = { ids: Set<string>; picked: string[]; left: string[]; no
 export class SelectError extends Error { at: number; fix: string; constructor(message: string, at: number, fix?: string); }
 export function parse(text: string): Parsed;
 export function select(index: SelectIndex, text: string): Selection;
+export function countPicked(index: SelectIndex, text: string): number;
 export function readback(parsed: Parsed, index: SelectIndex): string;
 export const TYPES: readonly string[];
 export const STATES: Readonly<Record<string, string>>;               // as typed: what it means

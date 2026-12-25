@@ -287,6 +287,17 @@ export function select(index, text) {
   return { ids: all.ids, picked: picked.map((n) => n.id), left: exercises.filter(isLeft).map((n) => n.id), notes: notesOf(index, parsed, all, picked) };
 }
 
+/** How many exercises `select` would pick, without its notes. Throws a SelectError. */
+export function countPicked(index, text) {
+  const { ids, asked } = evaluate(index, parse(text), true);
+  let picked = 0;
+  for (const id of ids) {
+    const n = index.byId.get(id);
+    if (n.kind === 'exercise' && (!isFinished(n) || asked.has(id))) picked++;
+  }
+  return picked;
+}
+
 // ---------- the expression in words
 
 const STATE_WORDS = {

@@ -46,6 +46,7 @@ export async function askHere() {
     readBody: async () => Buffer.alloc(0),
     broadcast: () => {},
     chatTerminals: () => [], // no server, so no chat is open
+    refreshChats: async () => {},
   };
   const exercises = createExercises(deps);
   const sync = createProgressSync({ ...deps, exercises });

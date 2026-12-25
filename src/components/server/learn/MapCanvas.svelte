@@ -259,11 +259,11 @@
     const node = !leftIn && over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
     return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;
   });
-  /** Bottom left of the icon. Where two would touch, the one further down the tree gives way. */
+  /** Below the icon, on the side of its parent: names and fold counts lie on the other side. Where two would touch, the one further down the tree gives way. */
   function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
     const placed: (Box & { d: Drawn })[] = [];
     for (const d of seen.filter((s) => marks.has(s.t.id) && shown.has(s.t.id)).sort((a, b) => a.t.level - b.t.level)) {
-      const off = 0.71 * (reachOf(d) + 2), b = { d, x: sx(d.x) - off - PICK_BOX + 2, y: sy(d.y) + off - 2, w: PICK_BOX, h: PICK_BOX };
+      const off = 0.71 * (reachOf(d) + 2), b = { d, x: sx(d.x) + (Math.cos(d.t.angle) >= 0 ? -off - PICK_BOX + 2 : off - 2), y: sy(d.y) + off - 2, w: PICK_BOX, h: PICK_BOX };
       if (b.x > -20 && b.y > -20 && b.x < width && b.y < height && !placed.some((o) => hits(o, b))) placed.push(b);
     }
     return placed;

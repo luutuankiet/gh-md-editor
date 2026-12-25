@@ -25,7 +25,7 @@
 
 <svelte:window onkeydown={keys} />
 <button type="button" bind:this={button} aria-pressed={picks.on} onclick={() => selectMode(!picks.on)}
-  title={picks.on ? 'Stop picking with a plain click (Esc)' : `Pick by click or by dragging a box (s). Or hold Shift and drag. ${PICK_KEY} click picks one.`}><i class="codicon codicon-checklist" aria-hidden="true"></i> Select</button>
+  title={picks.on ? 'Stop picking with a plain click (Esc). Hold Space and drag to move the Map.' : `Pick by click or by dragging a box (s). Or hold Shift and drag. ${PICK_KEY} click picks one.`}><i class="codicon codicon-checklist" aria-hidden="true"></i> Select</button>
 {#if picks.ids.size}<span class="count">{picks.ids.size.toLocaleString('en')} picked</span>{/if}
 {#if picks.canUndo}<button type="button" title="Undo the last change to the picks ({PICK_KEY}+Z)" onclick={undoPicks}><ActionIcon name="clear" /> Undo</button>{/if}
 <span class="vh" role="status">{picks.told?.text ?? spoken}</span>

@@ -257,6 +257,11 @@
   const modifierKey = (e: KeyboardEvent) => { if (['Shift', 'Control', 'Meta'].includes(e.key)) modifier(e); };
   const noKeys = { shiftKey: false, ctrlKey: false, metaKey: false };
   $effect(() => { void picks.on; untrack(() => modifier(noKeys)); });
+  // Only the focused canvas hears Space, which moves the Map while a plain drag draws a box.
+  $effect(() => {
+    if (!picks.on || !picking || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if (!document.activeElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')) canvas.focus({ preventScroll: true });
+  });
   const tally = $derived.by(() => {
     const node = !leftIn && over?.id && (pickState || (picking && picks.on)) ? graph.node(over.id) : null;
     return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;

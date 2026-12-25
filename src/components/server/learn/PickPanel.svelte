@@ -294,6 +294,7 @@
     {:else if !n && !left}
       {#if picks.on}
         <div class="head"><span class="grow">Click exercises to pick them.</span><button type="button" title="Stop picking (Esc)" onclick={() => selectMode(false)}>Stop</button></div>
+        {#if onMap && picks.on}<p class="line small dim">Hold Space and drag to move the Map.</p>{/if}
       {/if}
     {:else}
       {#if n && !folded}<div class="corner" aria-hidden="true" title="Drag to resize" onpointerdown={resize}></div>{/if}
@@ -314,6 +315,7 @@
           <button type="button" title="Take all of them out" onclick={clear}>Clear</button>
         {/if}
       </div>
+      {#if onMap && picks.on}<p class="line small dim">Hold Space and drag to move the Map.</p>{/if}
       {#if n && !folded}
         {#if left}
           <div class="head small"><span class="grow dim">{left.toLocaleString('en')} left out: {LEFT_OUT_WORDS}</span><button type="button" title="Pick them too" onclick={includeLeft}><ActionIcon name="add" />Include</button></div>

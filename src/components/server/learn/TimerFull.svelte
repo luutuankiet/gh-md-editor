@@ -51,6 +51,16 @@
     onlength(ms - timer.planned);
     void tick().then(() => { at.value = countdown(leftOf(timer, now)); });
   }
+  // Enter keeps what was typed. Esc puts the length back; with nothing typed it closes the form as elsewhere.
+  function fieldKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    const at = e.currentTarget, kept = countdown(leftOf(timer, now));
+    if (e.key === 'Enter') at.blur();
+    if (e.key !== 'Escape' || (at.value === kept && !refused)) return;
+    e.preventDefault();
+    at.value = kept;
+    refused = false;
+    at.select();
+  }
   function step(by: number) {
     refused = false;
     onlength(by);
@@ -192,7 +202,7 @@
         <input bind:this={field} class="time" type="text" aria-invalid={refused} inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Length in minutes"
           title="Type a length, {STEP_MS / 60_000} to {LONGEST_MS / 60_000} minutes" value={countdown(left)} disabled={!timer.connected}
           onfocus={(e) => e.currentTarget.select()} onchange={(e) => typed(e.currentTarget)}
-          onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          onkeydown={fieldKey} />
       {:else}<span class="time" aria-hidden="true">{countdown(left)}</span>{/if}
       <button type="button" class="icon" title="Add 5 minutes" aria-label="Add 5 minutes"
         disabled={!timer.connected || timer.planned + STEP_MS > LONGEST_MS} onclick={() => step(STEP_MS)}><TimerIcon name="plus" /></button>

@@ -303,7 +303,7 @@ export function rowsOf(s: FocusSession): FocusRow[] {
   return rowsOfAll([s]).get(s.id)!;
 }
 /** The rows of many sessions, reading the exercise lists once. */
-export function rowsOfAll(all: FocusSession[]): Map<string, FocusRow[]> {
+export function rowsOfAll(all: Pick<FocusSession, 'id' | 'items'>[]): Map<string, FocusRow[]> {
   const wanted = new Set(all.flatMap((s) => s.items));
   const local = grouped(home.items.filter((i) => !i.missing && wanted.has(idOf(i))));
   const remote = grouped((fleet.enabled ? [...fleet.exercises, ...fleet.local.filter((e) => e.localDeleted)] : []).filter((e) => wanted.has(idOf(e))));

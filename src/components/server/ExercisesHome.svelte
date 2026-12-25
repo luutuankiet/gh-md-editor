@@ -37,7 +37,7 @@
   import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
   import PlaceBar from './learn/PlaceBar.svelte';
   import ExerciseTree from './learn/ExerciseTree.svelte';
-  import PickBar from './learn/PickBar.svelte';
+  import PickPanel from './learn/PickPanel.svelte';
   import PickBox from './learn/PickBox.svelte';
   import { leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { map } from '../../lib/map-store.svelte';
@@ -267,7 +267,7 @@
   // With the sync service down there is no skill to place anything under.
   const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
-  $effect(() => { if (home.page === 'exercises' && group === 'tree') untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
+  $effect(() => { if (home.page === 'exercises' && (group === 'tree' || picks.showing)) untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
   // Exercises have no due review: progress maps to `learning`.
   const LEARN_STATE = { progress: 'learning', new: 'new', done: 'done', missing: 'missing' } as const;
   const learnItem = (i: HomeExercise) => ({
@@ -780,7 +780,7 @@
     {/if}
       </div>
       {#if group !== 'host'}<ArchivedExercises />{/if}
-      {#if focus.available}<PickBar order={listOrder} />{/if}
+      {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} />{/if}
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->
       {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>

@@ -1,28 +1,92 @@
 // Exercises picked in the list, to make a focus session from. One set for every
 // grouping, by `ex:` id, so an exercise shown in two places counts once.
-// Kept while the window lives; a reload starts empty.
+// Kept in this browser: a reload keeps the picks, and tabs of one address share them.
 
 import { fleet, home } from './exercises-home.svelte';
 import { map } from './map-store.svelte';
 import type { LearningGraph } from './learning-graph';
+import { bringIn, BY_HAND, pack, PICK_LIMIT, takeAway, unpack, withoutRule, type PickedBy } from './pick-set';
 
-type Kept = { ids: ReadonlySet<string>; left: readonly string[]; on: boolean; last: string };
-let now = $state.raw<Kept>({ ids: new Set(), left: [], on: false, last: '' });
+type Kept = { picked: PickedBy; left: readonly string[]; name: string | null };
+const NONE: Kept = { picked: new Map(), left: [], name: null };
+const KEY = 'gmd.learn.picks';
+const DAY_MS = 86_400_000, SAVE_MS = 200, UNDO_STEPS = 50;
+
+function read() {
+  try { return unpack(localStorage.getItem(KEY)); } catch { return null; }  // storage refused
+}
+const saved = read();
+let now = $state.raw<Kept>(saved ?? NONE);
+let on = $state(false);
+let last = '';                                  // where a Shift range starts
+let undo = $state.raw<readonly Kept[]>([]);     // this tab only
+let told = $state.raw<{ text: string } | null>(null);
+/** The draft found at load was more than a day old: the panel opens folded. */
+export const oldDraft = !!saved && Date.now() - saved.at > DAY_MS;
 
 export const picks = {
-  get ids() { return now.ids; },
+  get ids() { return now.picked; },
   /** Left out when a parent or a range was picked: done, skipped or archived. */
   get left() { return now.left; },
+  /** The name typed for the session, null while the suggested one stands. */
+  get name() { return now.name; },
   /** Select mode: a plain click picks. */
-  get on() { return now.on; },
+  get on() { return on; },
   /** Every row shows its checkbox. */
-  get showing() { return now.on || now.ids.size > 0 || now.left.length > 0; },
+  get showing() { return on || now.picked.size > 0 || now.left.length > 0; },
+  get canUndo() { return undo.length > 0; },
+  /** Why the last gesture did not do all it was asked. */
+  get told() { return told; },
 };
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+function save() {
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  timer = undefined;
+  try { localStorage.setItem(KEY, pack({ ...now, at: Date.now() })); } catch { /* works from memory */ }
+}
+function set(to: Kept) {
+  now = to;
+  clearTimeout(timer);
+  timer = setTimeout(save, SAVE_MS);
+}
+/** A change the reader can undo. */
+function change(to: Partial<Kept>) {
+  undo = [...undo.slice(1 - UNDO_STEPS), now];
+  told = null;
+  set({ ...now, ...to });
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', save);
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY && e.key !== null) return;
+    clearTimeout(timer);
+    timer = undefined;
+    [now, undo, last, told] = [read() ?? NONE, [], '', null];
+  });
+}
+
 export const snapshot = () => now;
-export const restore = (to: Kept) => { now = to; };
-export const clearPicks = () => { now = { ids: new Set(), left: [], on: false, last: '' }; };
-export const selectMode = (on: boolean) => { now = { ...now, on }; };
-export const includeLeft = () => { now = { ...now, ids: new Set([...now.ids, ...now.left]), left: [] }; };
+export const restore = (to: Kept) => { undo = []; set(to); };
+/** Empty after a session was made of them: that has its own Undo. */
+export const finishPicks = () => { [on, last, told] = [false, '', null]; restore(NONE); };
+export const clearPicks = () => { last = ''; change(NONE); };
+export function undoPicks() {
+  const before = undo.at(-1);
+  if (!before) return;
+  undo = undo.slice(0, -1);
+  told = null;
+  set(before);
+}
+export const namePicks = (name: string | null) => { if (name !== now.name) set({ ...now, name }); };
+export const selectMode = (to: boolean) => { on = to; };
+/** For the panel: takes these out, wherever they were picked. */
+export const takeOutPicks = (ids: string[]) => takeOut(ids, '');
+export const includeLeft = () => add(now.left, last);
+/** For the rule line: what a rule brought in goes, unless another rule or the reader brought it in too. */
+export const addByRule = (ids: string[], rule: string) => add(ids, last, rule);
+export const dropRule = (rule: string) => change({ picked: withoutRule(now.picked, rule) });
 
 export const pickId = (e: { topic: string; name: string }) => `ex:${e.topic}/${e.name}`;
 
@@ -43,26 +107,28 @@ export function pickedOf(leaves: string[]): 'all' | 'some' | 'none' {
   const finished = over;
   let [picked, todo, todoPicked] = [0, 0, 0];
   for (const id of leaves) {
-    const has = now.ids.has(id);
+    const has = now.picked.has(id);
     if (has) picked++;
     if (!finished.has(id)) { todo++; if (has) todoPicked++; }
   }
   if (!picked) return 'none';
   return (todo ? todoPicked === todo : picked === leaves.length) ? 'all' : 'some';
 }
-function add(ids: string[], last: string) {
-  const all = new Set([...now.ids, ...ids]);
-  now = { ...now, ids: all, left: now.left.filter((id) => !all.has(id)), last };
+function add(ids: readonly string[], from: string, by = BY_HAND, left = now.left) {
+  const { picked, full } = bringIn(now.picked, ids, by);
+  change({ picked, left: left.filter((id) => !picked.has(id)) });
+  last = from;
+  if (full) told = { text: `A focus session holds ${PICK_LIMIT.toLocaleString('en')} exercises. ${full.toLocaleString('en')} did not fit.` };
 }
-function addUnder(leaves: string[], last: string) {
+function addUnder(leaves: string[], from: string) {
   const finished = over;  // read once: in a click handler every read checks all its sources again
-  const left = new Set([...now.left, ...leaves.filter((id) => finished.has(id))]);
-  now = { ...now, left: [...left] };
-  add(leaves.filter((id) => !finished.has(id)), last);
+  if (!leaves.length) { told = { text: `No exercises in "${map.graph?.node(from)?.title ?? 'this group'}".` }; return; }
+  add(leaves.filter((id) => !finished.has(id)), from, BY_HAND, [...new Set([...now.left, ...leaves.filter((id) => finished.has(id))])]);
 }
-function takeOut(ids: string[], last: string) {
+function takeOut(ids: string[], from: string) {
   const gone = new Set(ids);
-  now = { ...now, ids: new Set([...now.ids].filter((id) => !gone.has(id))), left: now.left.filter((id) => !gone.has(id)), last: gone.has(now.last) || now.last === last ? '' : now.last };
+  change({ picked: takeAway(now.picked, gone), left: now.left.filter((id) => !gone.has(id)) });
+  if (gone.has(last) || last === from) last = '';
 }
 
 /** Every exercise under a node, archived ones too, in the order the outline lists them. */
@@ -92,7 +158,7 @@ export function pickGestures(list: HTMLElement, leavesOf: (key: string) => strin
   const keyOf = (row: HTMLElement) => row.dataset.pick ?? row.dataset.pickParent!;
   function toggle(row: HTMLElement) {
     const key = keyOf(row);
-    if (row.dataset.pick) { if (now.ids.has(key)) takeOut([key], key); else add([key], key); return; }
+    if (row.dataset.pick) { if (now.picked.has(key)) takeOut([key], key); else add([key], key); return; }
     const leaves = leavesOf(key);
     if (pickedOf(leaves) === 'all') takeOut(leaves, key); else addUnder(leaves, key);
   }
@@ -101,7 +167,7 @@ export function pickGestures(list: HTMLElement, leavesOf: (key: string) => strin
     if (!row.dataset.pick) { addUnder(leavesOf(key), key); return; }
     const rows = [...list.querySelectorAll<HTMLElement>('[data-pick], [data-pick-parent]')];
     const to = rows.indexOf(row);
-    const from = rows.findIndex((r) => keyOf(r) === now.last);
+    const from = rows.findIndex((r) => keyOf(r) === last);
     if (from < 0 || from === to) { add([key], key); return; }
     // A folded parent inside the range stands for everything under it.
     const folded = (r: HTMLElement) => (r.matches('[aria-expanded]') ? r : r.querySelector('[aria-expanded]'))?.getAttribute('aria-expanded') === 'false';
@@ -119,7 +185,7 @@ export function pickGestures(list: HTMLElement, leavesOf: (key: string) => strin
     const t = e.target as HTMLElement;
     const onBox = !!t.closest('.pickbox');
     if (e.shiftKey) extend(row);
-    else if (isToggle(e) || onBox || (now.on && !(row.dataset.pickParent && t.closest('i.fold, .chev')))) toggle(row);
+    else if (isToggle(e) || onBox || (on && !(row.dataset.pickParent && t.closest('i.fold, .chev')))) toggle(row);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -130,7 +196,7 @@ export function pickGestures(list: HTMLElement, leavesOf: (key: string) => strin
     const row = rowOf(e);
     if (!row || e.ctrlKey || e.metaKey || e.altKey || !isRowClick(e) || (e.target as HTMLElement).closest('input, textarea, select')) return;
     if (e.key.toLowerCase() === 'x') { if (e.shiftKey) extend(row); else toggle(row); }
-    else if (e.key === ' ' && now.on && e.target === row) toggle(row);
+    else if (e.key === ' ' && on && e.target === row) toggle(row);
     else return;
     e.preventDefault();
     e.stopPropagation();

@@ -14,3 +14,5 @@ export type StateWord = keyof typeof STATE_WORDS;
 export const doneKind = (byHand?: boolean | null): 'passed' | 'marked' | 'done' =>
   byHand === true ? 'marked' : byHand === false ? 'passed' : 'done';
 export const SET_MEANS = 'An exercise set is a folder of exercises made together.';
+/** Why picking a group did not take everything under it. */
+export const LEFT_OUT_WORDS = 'done, skipped or archived';

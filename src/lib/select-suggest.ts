@@ -363,7 +363,9 @@ function nextFor(index: SelectIndex, text: string, word: Typed): Suggestion[] {
     const insert = `+${text.slice(word.from, word.to)}`;
     next.push(plainSuggestion('next', '+', 'what to do first', word.from, word.to, insert, false));
   }
-  if (text[word.to] !== ',') next.push(plainSuggestion('next', ',', 'and also', word.to, word.to, ',', true));
+  // The same words as readback() uses.
+  if (text[word.to] !== ',') next.push(plainSuggestion('next', ',', 'only what is also in', word.to, word.to, ',', true));
+  if (!text.slice(word.to).trim()) next.push(plainSuggestion('next', 'space', 'or', word.to, text.length, ' ', true));
   if (canExclude(text, word.to)) next.push(plainSuggestion('next', '--exclude', 'leave out', word.to, text.length, ' --exclude ', true));
   return next;
 }

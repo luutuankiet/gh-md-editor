@@ -199,7 +199,7 @@
   // What the typed rule would add. A hidden one gets no ring anywhere: the rule line counts those.
   const rings = $derived(picking ? ringMarks(pickRule.wouldAdd, (id) => (canTake(id) && !hidden?.has(id) ? standsFor(id) : null)) : null);
   /** Not on the Map because of its filter, whatever `Hide done` does. */
-  export const filterHides = (id: string) => !canTake(id);
+  export const filterHides = (id: string) => !canShow(id, true) || (!!near && !near.has(id));
   function takes(id: string) {
     const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id);
     // What `Hide done` hides stays in, so the picks can say how many finished ones they left out.

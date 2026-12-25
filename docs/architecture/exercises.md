@@ -127,6 +127,18 @@ Every "Copy link" (home tab row, sidebar row, explorer, and the palette command
 `src/lib/exercise-link.ts`, which the sidebar opens on load. An exercise under a
 dated `tmp/` folder is named by its full path, since another day may reuse the name.
 
+### Hide done in the list
+
+`Hide done` is one setting for the list and the Map ([how it decides](learning-map.md#hide-done)).
+In the list `doneHides` tests each exercise row, and `By map` (`learn/ExerciseTree.svelte`) also
+drops parents with nothing left and writes `5 left` on the others. A picked exercise always
+stays. The archived copies at the bottom go too. When everything is hidden the list says so and
+offers `Show them`; when a link asks for a hidden row the button goes off for now, with a line
+that says it.
+
+`Show empty`, in `By map`, lists areas, skills and topics without exercises. With `Hide done` on
+it brings back empty topics and skills with what they sit in, but not an area that holds neither.
+
 ### Ignored folders
 
 `exercises.ignoredFolders` is a list of folders whose exercises this host leaves

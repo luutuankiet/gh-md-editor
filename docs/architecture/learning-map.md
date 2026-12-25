@@ -115,7 +115,8 @@ one of not started, in progress, marked done, passed or skipped. Outside the out
 band for recent practice, wider and brighter with more of it. `countOf()` writes the `6/9`
 after a branch's name. Both read `rollUp`, and `map-store.svelte.ts` hands the graph the
 state of each roadmap item. The legend opens by default on windows 700 px and wider, and the
-browser remembers the choice under `gmd-map-legend`.
+browser remembers the choice under `gmd-map-legend`. When the Map takes the reader to an item
+and the canvas is under 800 px wide, `fold()` closes the legend and leaves the saved choice alone.
 
 The state words in the side panels, the topic drawer and the lineage view come from `LOOKS`
 in `src/lib/roadmaps.svelte.ts`: `Passed` is the grader's word, `Marked done` the learner's
@@ -359,6 +360,29 @@ right-click menu, whose words come from `pickOffer`. A parent takes only what th
 `mapBox` (`src/lib/map-box.ts`) says what a drawn box takes, and `pickMarks` (`src/lib/map-picks.ts`)
 which icons get a tick or a dash. An arrow key moves the keyboard into the card, so `learn/MapView.svelte`
 handles `x` there. The card reads the panel's size (`keepOff`) and moves out of its way.
+With `Select` on, a drag draws a box and Space makes it pan; without it, Shift, Ctrl or Cmd
+starts the box. Alt at the end takes out instead. Escape turns `Select` off after the card, the
+side panel and the search are closed, and never clears the picks.
+
+### Hide done
+
+One setting for the Map and the exercise list, in `src/lib/hide-setting.svelte.ts`. It keeps two
+choices under `gmd.learn.hideDone`: one for `Select` mode, where it starts on, and one for
+outside it, where it starts off. `liftHideDone` puts it off for now when a link, a search or
+`next` asks for a hidden item. That is not saved, and it ends when `Select` or the button is pressed.
+
+- `hiddenWhenDone` (`src/lib/hide-done.ts`) says what hides: what is done, skipped or archived,
+  and every parent with nothing left. A pick never hides, nor does anything it sits in, and with
+  the Focus switch on neither do the session's exercises.
+- On the Map hidden items keep their room in the layout, so nothing moves. They cannot be
+  clicked, picked or reached with the arrow keys.
+- `leftTexts` writes `5 left` in place of a parent's usual count. It is the number that picking
+  the parent takes.
+- The bar says `2 topics and 5 skills have no exercises yet.` with `Show` and `Hide` for both
+  kinds. A skill that holds only empty topics counts too. What is marked done or skipped does
+  not count, and an empty area is not named.
+- `MapCard.svelte` lists what is left inside an item. `restText` words the line below it
+  (`45 done, 2 skipped`), and its `Show` adds those after the rest.
 
 ## Addresses
 

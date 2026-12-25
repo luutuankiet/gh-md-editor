@@ -266,6 +266,10 @@
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
     return !!row && matches(home.filter, fleetItem(row));
   };
+  // For a typed rule: how many of these the list does not show, and which of the two hides them.
+  const keepsId = (id: string) => { const n = map.graph?.node(id); return !n || keepNode(n); };
+  const hiddenByFilter = (ids: readonly string[]) => (filtered() || routeIds ? ids.filter((id) => !keepsId(id)).length : 0);
+  const ruleHideDone = $derived(hides ? { hidden: (ids: readonly string[]) => ids.filter((id) => hides(id) && keepsId(id)).length, show: () => setHideDone(false) } : undefined);
   const routeCount = $derived(routeIds ? map.graph!.nodes.filter((n) => routeIds.has(n.id) && keepNode(n) && !hides?.(n.id)).length : 0);
   // The rows read the skill map on their own, so both are asked again.
   const retry = () => { void map.refresh(folder); refreshMaps(); };
@@ -762,7 +766,7 @@
         {@const meta = metaOf(t)}
         <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path) || linkedSet === t.name} data-topic={t.path}>
           <div class="thead" data-pick-parent={t.path}>
-            {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} name={meta.title ?? titleOf(t.name)} />{/if}
+            {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} folded={!open_} name={meta.title ?? titleOf(t.name)} />{/if}
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
               <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span class="muted"> 🏆 Set done</span>{/if}
@@ -822,7 +826,7 @@
     {/if}
       </div>
       {#if group !== 'host' && !hideDone.on}<ArchivedExercises />{/if}
-      {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} />{/if}
+      {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} {hiddenByFilter} hideDone={ruleHideDone} />{/if}
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->
       {#await import('./learn/MapView.svelte')}<p class="empty">Loading the Map…</p>

@@ -77,8 +77,9 @@
   // A rule that brings in nothing new is still recorded: then dropping another rule leaves what this one names too.
   const isNewRule = $derived(takes.some((id) => !picks.ids.get(id)?.includes(settled.trim())));
   const canAdd = $derived(isNewRule && !tooMany);
-  const hidden = $derived(filterOn && hiddenByFilter ? hiddenByFilter(takes) : 0);
-  const doneHidden = $derived(hideDone && takes.length ? hideDone.hidden(takes) : 0);
+  const hidden = $derived(hiddenByFilter ? hiddenByFilter(takes) : 0);
+  // Left out ones count too: the rule matches them, and `Include` takes them.
+  const doneHidden = $derived(hideDone && good ? hideDone.hidden([...good.selection.picked, ...good.selection.left]) : 0);
   $effect(() => showWouldAdd(canAdd ? fresh : []));
   $effect(() => () => showWouldAdd([]));
 

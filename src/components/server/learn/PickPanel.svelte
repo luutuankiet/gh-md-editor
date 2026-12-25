@@ -1,7 +1,7 @@
 <script lang="ts">
   // The picked exercises, grouped by topic, bottom right of the list and of the Map. Makes a focus
   // session of them, or adds them to an unfinished one. The reader stays on the list.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, type ComponentProps } from 'svelte';
   import { focus, loadFocus, rowsOfAll, saveForLater, setFocusItems, startFocus, undoStart, unfinished, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
   import { backTo, count, type FocusDone } from '../../../lib/map-focus';
   import { clearPicks, finishPicks, includeLeft, namePicks, oldDraft, PICK_KEY, pickId, picks, restore, selectMode, snapshot, takeOutPicks, undoPicks } from '../../../lib/pick.svelte';
@@ -14,7 +14,7 @@
   import ActionIcon from './ActionIcon.svelte';
   import RuleLine from './RuleLine.svelte';
 
-  let { order, filterOn, onMap = false, onrow, onbox, onshow }: {
+  let { order, filterOn, hiddenByFilter, hideDone, onMap = false, onrow, onbox, onshow }: Pick<ComponentProps<typeof RuleLine>, 'hiddenByFilter' | 'hideDone'> & {
     onMap?: boolean;        // floats over the Map, which has its own Escape and says the counts itself
     onrow?: (id: string | null) => void;   // the row under the pointer or with the keyboard: an exercise or a topic
     onbox?: (box: { w: number; h: number } | null) => void;   // its size, null while it is not there
@@ -285,7 +285,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
-    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} />{/if}
+    {#if !said && (picks.on || left || n) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {hideDone} />{/if}
     {#if said}
       <p class="line">{said.text}</p>
       <div class="buttons">

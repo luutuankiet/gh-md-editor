@@ -17,7 +17,8 @@
   import MapLegend from './MapLegend.svelte';
   import { HUES, countOf, drawFlag, drawMark, FLAG, markOf, markReach, traceShape } from '../../../lib/map-marks';
   import { partText, type SessionMarks } from '../../../lib/map-session';
-  import { drawnBetween, drawPickBox, PICK_BOX, pickMarks } from '../../../lib/map-picks';
+  import { drawnBetween, drawPickBox, PICK_BOX, pickMarks, ringMarks } from '../../../lib/map-picks';
+  import { pickRule } from '../../../lib/pick-rule.svelte';
   import { boxReason, boxText, mapBox, rectOf, toMap, type BoxTake } from '../../../lib/map-box';
   import { addPicks, extendPick, finishedIds, isToggle, leavesUnder, MAC, pickedLine, pickEntry, PICK_KEY, picks, takeOutPicks, togglePick } from '../../../lib/pick.svelte';
 
@@ -195,6 +196,10 @@
 
   const pickState = $derived(picking ? pickMarks(graph, picks.ids, finishedIds(), (id) => leavesUnder(graph, id)) : null);
   const canTake = (id: string) => canShow(id) && (!near || near.has(id));
+  // What the typed rule would add. A hidden one gets no ring anywhere: the rule line counts those.
+  const rings = $derived(picking ? ringMarks(pickRule.wouldAdd, (id) => (canTake(id) && !hidden?.has(id) ? standsFor(id) : null)) : null);
+  /** Not on the Map because of its filter, whatever `Hide done` does. */
+  export const filterHides = (id: string) => !canTake(id);
   function takes(id: string) {
     const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id);
     // What `Hide done` hides stays in, so the picks can say how many finished ones they left out.
@@ -215,7 +220,7 @@
   }
   type Held = { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean };
   const isPick = (e: Held) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
-  $effect(() => { void pickState; redraw(); });
+  $effect(() => { void [pickState, rings]; redraw(); });
   // The box being drawn. It starts at a place on the Map, so it can grow past the screen.
   let boxing: { from: { x: number; y: number }; to: { x: number; y: number }; hit: BoxTake | null } | null = null;
   let chip = $state<{ text: string; x: number; y: number } | null>(null);
@@ -268,9 +273,9 @@
     return node && node.kind !== 'exercise' ? pickedLine(leavesUnder(graph, node.id)) : null;
   });
   /** Beside the icon, on the side of its parent: a name written outward and a fold count lie on the other side, a name below starts under it, a session mark ends above it. The side hangs on the branch alone, so zooming never moves it. A principle has its name on the left. Where two would touch, the one further down the tree gives way. */
-  function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
+  function pickBoxes(seen: Drawn[]) {
     const placed: (Box & { d: Drawn })[] = [];
-    for (const d of seen.filter((s) => marks.has(s.t.id) && shown.has(s.t.id)).sort((a, b) => a.t.level - b.t.level)) {
+    for (const d of seen.filter((s) => (pickState?.has(s.t.id) || rings?.has(s.t.id)) && shown.has(s.t.id)).sort((a, b) => a.t.level - b.t.level)) {
       const r = reachOf(d), left = Math.cos(d.t.angle) >= 0 && d.t.kind !== 'principle', b = { d, x: sx(d.x) + (left ? -r - 2 - PICK_BOX : r + 2), y: sy(d.y) + r + 3 - PICK_BOX, w: PICK_BOX, h: PICK_BOX };
       if (b.x > -20 && b.y > -20 && b.x < width && b.y < height && !placed.some((o) => hits(o, b))) placed.push(b);
     }
@@ -544,13 +549,13 @@
       if (glow && v) blocked.push({ x: x - r - out - 1, y: y - r - out - 1, w: (r + out) * 2 + 2, h: (r + out) * 2 + 2 });
     }
 
-    const boxes = pickState && pickBoxes(seen, pickState);
+    const boxes = (pickState || rings) && pickBoxes(seen);
     if (boxes) blocked.push(...boxes);
     tags = [];
     // A name can reach into the view from an icon just outside it.
     const near = seen.filter((d) => { const x = sx(d.x), y = sy(d.y); return x > -NAME_REACH && x < width + NAME_REACH && y > -NAME_REACH && y < height + NAME_REACH; });
     writeLabels(c, near, pointed, hot, blocked, boxes || []);
-    for (const b of boxes ?? []) drawPickBox(c, b.x, b.y, pickState!.get(b.d.t.id)!, theme, Math.max(b.d.a, 0.9));
+    for (const b of boxes ?? []) drawPickBox(c, b.x, b.y, pickState?.get(b.d.t.id), theme, Math.max(b.d.a, 0.9), rings?.has(b.d.t.id));
     if (boxing) drawBox(c, boxing);
     c.globalAlpha = 1;
   }

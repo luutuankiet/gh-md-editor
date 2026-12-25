@@ -19,6 +19,14 @@ export function pickMarks(graph: LearningGraph, picked: ReadonlyMap<string, unkn
   return marks;
 }
 
+/** What the typed rule would add: the item itself, or the folded branch drawn in its place. */
+export function ringMarks(wouldAdd: ReadonlySet<string>, drawnFor: (id: string) => string | null): Set<string> | null {
+  if (!wouldAdd.size) return null;
+  const rings = new Set<string>();
+  for (const id of wouldAdd) { const at = drawnFor(id); if (at) rings.add(at); }
+  return rings;
+}
+
 /** The exercises drawn from one to the other under one parent, both included. Null when they are not neighbours. */
 export function drawnBetween(shown: ReadonlyMap<string, VisibleNode>, from: string, to: string): string[] | null {
   const a = shown.get(from), b = shown.get(to);
@@ -28,13 +36,16 @@ export function drawnBetween(shown: ReadonlyMap<string, VisibleNode>, from: stri
   return i < 0 || j < 0 ? null : row.slice(Math.min(i, j), Math.max(i, j) + 1);
 }
 
-/** The list's checkbox, small: a tick, or a dash for a part. */
-export function drawPickBox(c: CanvasRenderingContext2D, x: number, y: number, state: PickState, look: { bg: string; fg: string }, alpha: number) {
+/** The list's checkbox, small: a tick, or a dash for a part. With a ring when the typed rule would add it; then it can be empty. */
+export function drawPickBox(c: CanvasRenderingContext2D, x: number, y: number, state: PickState | undefined, look: { bg: string; fg: string }, alpha: number, ring = false) {
   c.globalAlpha = alpha;
   c.setLineDash([]);
   c.beginPath(); c.roundRect(x, y, PICK_BOX, PICK_BOX, 2.5);
-  c.fillStyle = look.fg; c.fill();
-  c.strokeStyle = look.bg; c.lineWidth = 1; c.stroke();
+  c.fillStyle = state ? look.fg : look.bg; c.fill();
+  c.strokeStyle = state ? look.bg : look.fg; c.lineWidth = 1; c.stroke();
+  if (ring) { c.strokeStyle = look.fg; c.beginPath(); c.roundRect(x - 2.5, y - 2.5, PICK_BOX + 5, PICK_BOX + 5, 4); c.stroke(); }
+  if (!state) { c.globalAlpha = 1; return; }
+  c.strokeStyle = look.bg;
   c.lineWidth = 1.8; c.lineJoin = c.lineCap = 'round';
   c.beginPath();
   if (state === 'all') { c.moveTo(x + 2.6, y + 5.8); c.lineTo(x + 4.7, y + 7.9); c.lineTo(x + 8.5, y + 3.4); }

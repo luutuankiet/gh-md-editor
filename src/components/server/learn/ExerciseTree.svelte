@@ -185,7 +185,7 @@
         aria-level={r.depth + 1} aria-expanded={r.open ?? undefined} aria-selected={n.id === current} aria-current={n.id === current ? 'location' : undefined} tabindex={n.id === stop ? 0 : -1}
         style:padding-left="{r.depth * 18 + 4}px" onclick={() => act(r)} onkeydown={(e) => keys(e, i)} onfocus={() => (focused = n.id)}>
         <i class="codicon {leaf ? '' : r.open ? 'codicon-chevron-down' : 'codicon-chevron-right'} fold" aria-hidden="true"></i>
-        {#if picks.showing}<PickBox id={n.id} leaves={leaf ? undefined : () => leaves(n.id)} name={title} />{/if}
+        {#if picks.showing}<PickBox id={n.id} leaves={leaf ? undefined : () => leaves(n.id)} folded={!r.open} name={title} />{/if}
         {#if leaf}
           {@const st = stateOf(n)}
           <i class="codicon codicon-{st.icon} st" class:done={n.state === 'done'} role="img" aria-label={st.word} use:tip={`${st.word}. ${st.means}`}></i>

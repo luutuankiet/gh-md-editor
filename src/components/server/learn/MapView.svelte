@@ -601,7 +601,8 @@
             {/snippet}
           </MapCard>
         {/if}
-        {#if focus.available}<PickPanel onMap order={() => outlineOrder(graph!)} filterOn={narrowed || filter.hiddenKinds.length > 0} onrow={(id) => (hovered = id)} onshow={(id) => void show(id)} onbox={(box) => (pickBox = box)} />{/if}
+        {#if focus.available}<PickPanel onMap order={() => outlineOrder(graph!)} filterOn={narrowed || filter.hiddenKinds.length > 0} hiddenByFilter={(ids) => ids.filter((id) => canvas?.filterHides(id)).length}
+          hideDone={hiding ? { hidden: (ids) => ids.filter((id) => hiding.ids.has(id) && !canvas?.filterHides(id)).length, show: () => setHideDone(false) } : undefined} onrow={(id) => (hovered = id)} onshow={(id) => void show(id)} onbox={(box) => (pickBox = box)} />{/if}
       {:else}<p class="note">Loading the Map…{map.waitingFor ? ` Waiting for: ${map.waitingFor}.` : ''}</p>{/if}
     </div>
     {#if side !== 'none' && graph}

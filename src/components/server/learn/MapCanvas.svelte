@@ -18,7 +18,8 @@
   import { HUES, countOf, drawFlag, drawMark, FLAG, markOf, markReach, traceShape } from '../../../lib/map-marks';
   import { partText, type SessionMarks } from '../../../lib/map-session';
   import { drawnBetween, drawPickBox, PICK_BOX, pickMarks } from '../../../lib/map-picks';
-  import { extendPick, finishedIds, isToggle, leavesUnder, MAC, picks, togglePick } from '../../../lib/pick.svelte';
+  import { boxReason, boxText, mapBox, rectOf, toMap, type BoxTake } from '../../../lib/map-box';
+  import { addPicks, extendPick, finishedIds, isToggle, leavesUnder, MAC, PICK_KEY, picks, takeOutPicks, togglePick } from '../../../lib/pick.svelte';
 
   type Props = {
     graph: LearningGraph;
@@ -202,6 +203,41 @@
   }
   const isPick = (e: MouseEvent) => picking && !(MAC && e.ctrlKey) && (picks.on || e.shiftKey || isToggle(e));
   $effect(() => { void pickState; redraw(); });
+  // The box being drawn. It starts at a place on the Map, so it can grow past the screen.
+  let boxing: { from: { x: number; y: number }; to: { x: number; y: number }; hit: BoxTake | null } | null = null;
+  let chip = $state<{ text: string; x: number; y: number } | null>(null);
+  let spaceHeld = false, spaceUsed = false, dropped = false;
+  // Made again when the graph, the folding, the filter or the picks change under a box.
+  const taker = $derived.by(() => {
+    void [passes, near, filter];
+    return mapBox({ graph, shown, shownAs: folded.shownAs, shows: canTake, finished: finishedIds(), picked: picks.ids });
+  });
+  const EDGE = 28;
+  /** Once per frame. True while the view moves along at an edge. */
+  function growBox(b: NonNullable<typeof boxing>) {
+    const push = (at: number, size: number) => (at < EDGE ? Math.min(14, (EDGE - at) / 2) : at > size - EDGE ? -Math.min(14, (at - size + EDGE) / 2) : 0);
+    const dx = push(b.to.x, width), dy = push(b.to.y, height);
+    if (dx || dy) cam = { ...cam, x: cam.x + dx, y: cam.y + dy };
+    b.hit = taker(rectOf(b.from, toMap(b.to, cam)), drawn.values());
+    const text = boxText(b.hit) || boxReason(b.hit, PICK_KEY);
+    chip = text ? { text, x: Math.max(4, Math.min(b.to.x + 14, width - 250)), y: Math.max(4, Math.min(b.to.y + 16, height - 50)) } : null;
+    return !!(dx || dy);
+  }
+  function endBox(takeOut: boolean) {
+    const b = boxing!;
+    boxing = chip = null;
+    const hit = taker(rectOf(b.from, toMap(b.to, cam)), drawn.values(), takeOut);
+    if (takeOut) { if (hit.ids.length) takeOutPicks([...hit.ids]); } else if (hit.ids.length || hit.left.length) addPicks(hit.ids, hit.left);
+    redraw();
+  }
+  function drawBox(c: CanvasRenderingContext2D, b: NonNullable<typeof boxing>) {
+    const x = sx(b.from.x), y = sy(b.from.y);
+    c.setLineDash([]);
+    c.fillStyle = c.strokeStyle = theme.fg; c.lineWidth = 1;
+    c.globalAlpha = 0.07; c.fillRect(x, y, b.to.x - x, b.to.y - y);
+    c.globalAlpha = 0.7; c.strokeRect(x, y, b.to.x - x, b.to.y - y);
+  }
+  const resting = (id: string | null, e: MouseEvent) => (isPick(e) && !spaceHeld ? (id ? 'pointer' : 'crosshair') : id ? 'pointer' : 'grab');
   /** Bottom left of the icon. Where two would touch, the one further down the tree gives way. */
   function pickBoxes(seen: Drawn[], marks: NonNullable<typeof pickState>) {
     const placed: (Box & { d: Drawn })[] = [];
@@ -345,6 +381,7 @@
       cam = { k, x: width / 2 - (ax + (bx - ax) * e) * k, y: height / 2 - (ay + (by - ay) * e) * k };
       if (t < 1) again = true; else { cam = glide.to; glide = null; }
     }
+    if (boxing && growBox(boxing)) again = true;
     const f = Math.max(0, Math.min(1, (now - fadeAt) / 170));
     for (const d of drawn.values()) d.a = d.from + (d.to - d.from) * f;
     if (f < 1) again = true;
@@ -453,6 +490,7 @@
     icons = [];
     const blocked: Box[] = held ? [{ x: held.x - 16, y: held.y - 8, w: 32, h: 16 }] : [];
     const current = light.kind === 'matches' ? standsFor(light.current) : null, next = light.kind === 'focus' ? standsFor(light.next) : null;   // once a frame: a lookup per icon shows in the frame time
+    const rings = boxing?.hit?.rings;
     for (const d of seen) {
       const id = d.t.id, r = sizeOf(d), x = sx(d.x), y = sy(d.y), v = shown.get(id);
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
@@ -467,6 +505,7 @@
       });
       const clear = (least: number) => (step ? Math.max(least, out + 2.5) : least);
       const ring = (grow: number, color: string, w: number) => { c.globalAlpha = Math.max(d.a, 0.9); c.strokeStyle = color; c.lineWidth = w; c.beginPath(); c.arc(x, y, r + grow, 0, 7); c.stroke(); };
+      if (rings?.has(id) && v) ring(clear(3), theme.fg, 1);
       if (id === pointed && v) ring(clear(4), theme.dim, 1.5);
       if (id === marked.selected && v) ring(clear(4.5), theme.fg, 2);
       if (id === marked.here && v) { ring(clear(4.5) + 4, theme.warm, 2); }
@@ -482,6 +521,7 @@
     const near = seen.filter((d) => { const x = sx(d.x), y = sy(d.y); return x > -NAME_REACH && x < width + NAME_REACH && y > -NAME_REACH && y < height + NAME_REACH; });
     writeLabels(c, near, pointed, hot, blocked);
     for (const b of boxes ?? []) drawPickBox(c, b.x, b.y, pickState!.get(b.d.t.id)!, theme, Math.max(b.d.a, 0.9));
+    if (boxing) drawBox(c, boxing);
     c.globalAlpha = 1;
   }
 
@@ -875,7 +915,11 @@
     const p = at(e);
     if (e.button === 0 && badgeAt(p)) return;
     if (e.button === 1) e.preventDefault();
-    const id = e.button === 0 ? nodeAt(p) : null, d = id ? drawn.get(id)! : null;
+    dropped = false;
+    const pans = spaceHeld && picks.on;
+    if (pans) spaceUsed = true;
+    if (e.button === 0 && isPick(e) && !pans) boxing = { from: toMap(p, cam), to: p, hit: null };
+    const id = e.button === 0 && !pans ? nodeAt(p) : null, d = id ? drawn.get(id)! : null;
     glide = null;
     held = null;
     press = { id, pointer: e.pointerId, ...p, camX: cam.x, camY: cam.y, dx: d ? sx(d.x) - p.x : 0, dy: d ? sy(d.y) - p.y : 0, moved: false, pins: $state.snapshot(pins) as Record<string, Pin>, sim: null };
@@ -885,7 +929,7 @@
     const p = at(e);
     if (!press) {
       const mark = badgeAt(p), id = mark?.id ?? nodeAt(p);
-      cursor = id ? 'pointer' : 'grab';
+      cursor = resting(id, e);
       const was = held;
       held = !mark ? null : held?.id === mark.id ? held : { id: mark.id, x: mark.box.x + mark.box.w / 2, y: mark.box.y + 7 };
       if (held !== was) redraw();
@@ -893,6 +937,7 @@
     }
     if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
     press.moved = true;
+    if (boxing) { cursor = 'crosshair'; boxing.to = p; redraw(); return; }
     grip = null;   // a dragged item takes its name along
     cursor = 'grabbing';
     before = null;
@@ -915,8 +960,10 @@
   function up(e: PointerEvent) {
     const was = press;
     press = null;
-    if (!was) { const mark = badgeAt(at(e)); if (mark && e.button === 0) onfold?.(mark.id, !mark.open); return; }
-    cursor = was.id ? 'pointer' : 'grab';
+    if (!was) { if (dropped) { dropped = false; return; } const mark = badgeAt(at(e)); if (mark && e.button === 0) onfold?.(mark.id, !mark.open); return; }
+    cursor = resting(was.id, e);
+    if (boxing && was.moved) { boxing.to = at(e); endBox(e.altKey); return; }
+    boxing = chip = null;
     if (was.sim) {
       laidOut = JSON.stringify([was.pins, set.hold, set.center, set.repel, set.link, set.linkDistance]);
       settling = new MapSimulation(tree!, set);
@@ -933,6 +980,8 @@
     if (!press) return;
     const dragged = press.sim;
     press = null;
+    dropped = true;
+    if (boxing) { boxing = chip = null; redraw(); }
     cursor = 'grab';
     if (dragged) {
       applyPins(tree!, $state.snapshot(pins) as Record<string, Pin>);
@@ -978,6 +1027,7 @@
       onmenu?.(d ? d.t.id : null, r.left + (d ? sx(d.x) : width / 2), r.top + (d ? sy(d.y) + 12 : height / 2));
       return;
     }
+    if (e.key === 'Escape' && press) { e.preventDefault(); cancelDrag(); return; }   // also with the box's modifier held
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const id = marked.selected && shown.has(marked.selected) ? marked.selected : null;
     const act: Record<string, () => void> = {
@@ -985,7 +1035,6 @@
       Enter: () => id && ondetails?.(id),
       ' ': () => { const v = id && shown.get(id); if (v && v.canOpen) onfold?.(v.node.id, v.folded > 0); },
       // Without a drag, Escape belongs to the page: it closes the card, then the panel, then the selection.
-      ...(press ? { Escape: cancelDrag } : {}),
       '+': () => zoomAt(width / 2, height / 2, 1.25), '=': () => zoomAt(width / 2, height / 2, 1.25), '-': () => zoomAt(width / 2, height / 2, 0.8),
       '0': fit, z: zoomOutAndBack,
     };
@@ -1193,6 +1242,7 @@
     onpointerleave={() => { if (!press) { held = grip = null; hover(null); } }}
     ondblclick={double} oncontextmenu={menu} onkeydown={keys}
   ></canvas>
+  {#if chip}<span class="chip" style:left="{chip.x}px" style:top="{chip.y}px">{chip.text}</span>{/if}
   {#if away && onhere}
     <button type="button" class="away" style:left="{away.x}px" style:top="{away.y}px" title="Your current exercise is outside this view. Show it (h)" onclick={onhere}>
       <i class="codicon codicon-arrow-right" style:transform="rotate({away.angle}rad)" aria-hidden="true"></i>You are here
@@ -1207,6 +1257,7 @@
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
   canvas:focus { outline: none; }
   canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent, #58a6ff); }
+  .chip { position: absolute; max-width: 240px; padding: 3px 8px; border: 1px solid var(--line, #444); border-radius: 4px; background: var(--bg, #1e1e1e); color: var(--fg, #ddd); font-size: 12px; pointer-events: none; }
   .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .away { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--accent, #58a6ff); border-radius: 12px; background: var(--bg, #1e1e1e); color: var(--fg, #d0d0d0); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 </style>

@@ -39,7 +39,7 @@
   import ExerciseTree from './learn/ExerciseTree.svelte';
   import PickPanel from './learn/PickPanel.svelte';
   import PickBox from './learn/PickBox.svelte';
-  import { leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
+  import { finishedIds, leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { doneHides, hideDone, liftHideDone, setHideDone, unliftHideDone } from '../../lib/hide-setting.svelte';
   import { map } from '../../lib/map-store.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
@@ -774,7 +774,11 @@
             <span class="meter" role="progressbar" aria-label="{meta.title ?? titleOf(t.name)} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
               {#each t.rows as i (i.path)}<i class={groupOf(i)} title="{titleOf(i.name)}: {stateWord(i)}"></i>{/each}
             </span>
-            <span class="count" use:tip={`${t.done} of ${t.total} exercises in this set are done.`}>{t.done}/{t.total}</span>
+            {#if hides}
+              {@const left = t.rows.filter((i) => !finishedIds().has(pickId(i))).length}
+              {@const held = t.rows.filter((i) => picks.ids.has(pickId(i))).length}
+              <span class="count" use:tip={held ? `${left} left, ${held} picked` : `${left} left to do`}>{left} left</span>
+            {:else}<span class="count" use:tip={`${t.done} of ${t.total} exercises in this set are done.`}>{t.done}/{t.total}</span>{/if}
             {#if t.next}{@render open(t.next, groupOf(t.next) === 'progress' ? 'Continue' : t.done ? 'Next' : 'Start', '')}{/if}
           </div>
           {#if meta.about || meta.tags?.length || meta.origin}
@@ -904,7 +908,7 @@
   .thead h2 { display: flex; flex: 1; min-width: 0; margin: 0; font: inherit; color: inherit; text-transform: none; letter-spacing: 0; } .thead { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 4px; } .fold { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; border: 0; background: none; text-align: left; white-space: normal; padding: 2px 6px; }
   .tname { min-width: 0; overflow-wrap: anywhere; } .tname b { font-size: 14px; } .tname small { display: block; color: var(--dim); font-size: 12px; } .chev { color: var(--dim); width: 10px; }
   .meter { display: flex; flex-wrap: wrap; gap: 3px; width: 150px; justify-content: flex-end; } .meter i { width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px #7d848b; } .meter :is(.done, .progress) { box-shadow: none; } .meter .done { background: #3fb950; } .meter .progress { background: var(--warm); }
-  .count { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .count { min-width: 34px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); } .upnext { padding: 0 12px 8px 28px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tmeta { padding: 0 12px 8px 28px; } .about { margin: 0 0 4px; font-size: 12px; color: var(--dim); }
   .tchips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; } .tchip { font-size: 11px; padding: 0 7px; border-radius: 9px; } .tchip[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .topicbox.revealed { outline: 2px solid var(--accent); outline-offset: 1px; }

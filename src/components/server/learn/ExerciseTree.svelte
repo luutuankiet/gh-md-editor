@@ -19,8 +19,8 @@
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { pickedOf, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
-  import { hiddenWhenDone } from '../../../lib/hide-done';
-  import { doneHides, liftHideDone } from '../../../lib/hide-setting.svelte';
+  import { availableIn, hiddenWhenDone, picksInside } from '../../../lib/hide-done';
+  import { doneHides, hideDone, liftHideDone } from '../../../lib/hide-setting.svelte';
 
   let { graph, keep = null, leaves, onclear }: {
     graph: LearningGraph;
@@ -55,11 +55,12 @@
   let showEmpty = $state(false);
   const isOpen = (n: GraphNode) => (kept ? !shut[n.id] : branches[n.id] ?? n.kind === 'domain');
 
-  // `Hide done`: a parent goes when nothing is left in it.
+  // `Hide done`: a parent goes when nothing is left in it, and says how many are left instead of 6/9.
+  const inside = $derived(hideDone.on ? picksInside(graph, picks.ids.keys()) : undefined);
   const hides = $derived.by(() => {
     const done = doneHides();
     if (!done) return null;
-    const { ids } = hiddenWhenDone(graph, picks.ids.keys(), { showEmpty });
+    const { ids } = hiddenWhenDone(graph, picks.ids.keys(), { showEmpty, inside });
     return (n: GraphNode) => (n.kind === 'exercise' ? done(n.id) : ids.has(n.id));
   });
 
@@ -195,7 +196,7 @@
         {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em use:tip={'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.'}>Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
         {#if at?.host}<span class="dim" title={at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url ? 'on' : 'Only on'} {at.host}</span>{/if}
-        {#if sum}{#if filled.has(n.id)}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet: ask your coding agent for one</span>{/if}{/if}
+        {#if sum}{#if hides && (filled.has(n.id) || inside?.has(n.id))}{@const left = availableIn(graph, n.id)}{@const held = inside?.get(n.id)}<span class="dim count" title={held ? `${left} left, ${held} picked` : `${left} left to do`}>{left} left</span>{:else if filled.has(n.id)}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet: ask your coding agent for one</span>{/if}{/if}
         <button type="button" class="tomap" tabindex="-1" aria-label="Copy link to {title}" use:tip={'Copy link'} onclick={(e) => { e.stopPropagation(); void copyItemLink('tree', n.id, title); }}><i class="codicon codicon-link" aria-hidden="true"></i></button><button type="button" class="tomap next" tabindex="-1" aria-label="Show {title} on Map" use:tip={'Go to this item on the Map, to see what is around it.'} onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
       </div>
     {/if}

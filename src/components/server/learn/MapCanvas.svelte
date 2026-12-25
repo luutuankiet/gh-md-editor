@@ -196,7 +196,9 @@
   const pickState = $derived(picking ? pickMarks(graph, picks.ids, finishedIds(), (id) => leavesUnder(graph, id)) : null);
   const canTake = (id: string) => canShow(id) && (!near || near.has(id));
   function takes(id: string) {
-    const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id), leaves = all && all.filter(canTake);
+    const all = graph.node(id)?.kind === 'exercise' ? null : leavesUnder(graph, id);
+    // What `Hide done` hides stays in, so the picks can say how many finished ones they left out.
+    const leaves = all && all.filter((one) => canShow(one, true) && (!near || near.has(one)));
     return { leaves, filtered: all && leaves ? all.length - leaves.length : 0 };
   }
   /** What picking this item would do now, for a button. */

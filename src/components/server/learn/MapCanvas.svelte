@@ -219,6 +219,7 @@
   // The box being drawn. It starts at a place on the Map, so it can grow past the screen.
   let boxing: { from: { x: number; y: number }; to: { x: number; y: number }; hit: BoxTake | null } | null = null;
   let chip = $state<{ text: string; x: number; y: number } | null>(null);
+  let opening: string | null = null;   // just unfolded by the reader: its children come into view once placed
   let spaceHeld = false, spaceUsed = false, dropped = false;
   // Made again when the graph, the folding, the filter or the picks change under a box.
   const taker = $derived.by(() => {
@@ -382,6 +383,7 @@
     frame = 0;
     if (!width) return;
     let again = false;
+    if (opening && !settling && !press) { bringKids(opening); opening = null; }
     if (press?.sim) {
       press.sim.tickWarm();
       for (const b of press.sim.bodies) { const d = drawn.get(b.node.id)!; d.x = b.x; d.y = b.y; }
@@ -940,6 +942,7 @@
 
   function down(e: PointerEvent) {
     if (e.button > 1 || (e.button === 0 && e.ctrlKey && (MAC || !picking))) return;
+    opening = null;
     dropped = false;   // before the fold marks: a touch the system cancels never comes up
     const p = at(e);
     if (e.button === 0 && badgeAt(p)) return;
@@ -989,7 +992,7 @@
   function up(e: PointerEvent) {
     const was = press;
     press = null;
-    if (!was) { if (dropped) { dropped = false; return; } const mark = badgeAt(at(e)); if (mark && e.button === 0) onfold?.(mark.id, !mark.open); return; }
+    if (!was) { if (dropped) { dropped = false; return; } const mark = badgeAt(at(e)); if (mark && e.button === 0) { opening = mark.open ? null : mark.id; onfold?.(mark.id, !mark.open); } return; }
     cursor = resting(was.id, e);
     if (boxing && was.moved) { boxing.to = at(e); endBox(e.altKey); return; }
     boxing = chip = null;
@@ -1033,7 +1036,7 @@
   }
   function zoomAt(x: number, y: number, by: number) {
     const k = Math.min(4, Math.max(0.15, cam.k * by)), f = k / cam.k;
-    glide = null;
+    glide = opening = null;
     held = framing = null;
     before = null;
     cam = { k, x: x - (x - cam.x) * f, y: y - (y - cam.y) * f };
@@ -1062,7 +1065,7 @@
     const act: Record<string, () => void> = {
       ArrowUp: () => go(id, 'up'), ArrowDown: () => go(id, 'down'), ArrowLeft: () => go(id, 'left'), ArrowRight: () => go(id, 'right'),
       Enter: () => id && ondetails?.(id),
-      ' ': () => { const v = id && shown.get(id); if (v && v.canOpen) onfold?.(v.node.id, v.folded > 0); },
+      ' ': () => { const v = id && shown.get(id); if (v && v.canOpen) { opening = v.folded > 0 ? v.node.id : null; onfold?.(v.node.id, v.folded > 0); } },
       // Without a drag, Escape belongs to the page: it closes the card, then the panel, then the selection.
       '+': () => zoomAt(width / 2, height / 2, 1.25), '=': () => zoomAt(width / 2, height / 2, 1.25), '-': () => zoomAt(width / 2, height / 2, 0.8),
       '0': fit, z: zoomOutAndBack,
@@ -1119,6 +1122,24 @@
     const mx = Math.min(140, width / 4), my = Math.min(80, height / 4);
     const dx = Math.max(mx - x, 0) + Math.min(width - mx - x, 0), dy = Math.max(my - y, 0) + Math.min(height - my - y, 0);
     if (dx || dy) glideTo({ ...target, x: target.x + dx, y: target.y + dy });
+  }
+
+  /** Pans, never zooms, until the children just unfolded are in view, or as many as fit beside their parent. */
+  function bringKids(id: string) {
+    const d = drawn.get(id), to = goal.get(id);
+    const kids = (tree?.byId.get(id)?.children ?? []).flatMap((kid) => (shown.has(kid.id) ? goal.get(kid.id) ?? [] : []));
+    if (!d || !to || !kids.length) return;
+    // Where the view ends up when the parent keeps its place on screen while the items move.
+    const k = cam.k, held = move?.hold ? drawn.get(move.hold) : null, heldTo = held && goal.get(held.t.id);
+    const end = glide?.to ?? { k, x: cam.x + (held && heldTo ? (held.x - heldTo.x) * k : 0), y: cam.y + (held && heldTo ? (held.y - heldTo.y) * k : 0) };
+    const between = (n: number, a: number, b: number) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), n));
+    const shift = (at: number[], parent: number, size: number, margin: number) =>
+      between(between(0, margin - Math.min(...at), size - margin - Math.max(...at)), margin - parent, size - margin - parent);
+    const dx = shift(kids.map((p) => p.x * end.k + end.x), to.x * end.k + end.x, width, Math.min(140, width / 4));
+    const dy = shift(kids.map((p) => p.y * end.k + end.y), to.y * end.k + end.y, height, Math.min(80, height / 4));
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    if (move) move.hold = null;   // counted in `end` already
+    glideTo({ k: end.k, x: end.x + dx, y: end.y + dy });
   }
 
   // ---------- the view

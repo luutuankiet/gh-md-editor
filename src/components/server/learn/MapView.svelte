@@ -32,7 +32,7 @@
   import WorkingOn from './WorkingOn.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import { hiddenWhenDone } from '../../../lib/hide-done';
-  import { hideDone } from '../../../lib/hide-setting.svelte';
+  import { hideDone, setHideDone } from '../../../lib/hide-setting.svelte';
   import { picks } from '../../../lib/pick.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
   import { sessionMarks } from '../../../lib/map-session';
@@ -510,6 +510,7 @@
     {#if session}<button type="button" aria-pressed={focusOn} disabled={!sessionIds.length}
       title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
       onclick={() => (focusOn ? endFocus() : startFocus())}><ActionIcon name="focus" /> Focus</button>{/if}
+    <button type="button" class:picking={hideDone.on} aria-pressed={hideDone.on} title="Hides what is done, skipped or archived. What you picked stays. Select mode remembers its own choice." onclick={() => setHideDone(!hideDone.on)}><i class="codicon codicon-eye-closed" aria-hidden="true"></i> Hide done</button>
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
   </div>
@@ -619,6 +620,7 @@
   .bar button, .note button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
   .bar button:hover:not(:disabled), .note button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
   .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }
+  .bar button.picking { background: var(--sel, #37414d); }   /* as in the exercise list */
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .grow { flex: 1; }
   /* Its height comes from the room left on the page, never from a long side panel. */

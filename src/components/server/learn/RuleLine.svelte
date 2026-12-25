@@ -11,7 +11,7 @@
   import { pickRule, showWouldAdd } from '../../../lib/pick-rule.svelte';
   import { BY_HAND, PICK_LIMIT } from '../../../lib/pick-set';
   import { selectIndex } from '../../../lib/select-index';
-  import { accept, examples, suggest, type Suggestion } from '../../../lib/select-suggest';
+  import { accept, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
   import ActionIcon from './ActionIcon.svelte';
 
   let { filterOn = false, hiddenByFilter, hideDone }: {
@@ -74,7 +74,9 @@
   const takes = $derived(good ? [...good.selection.picked, ...(withLeft ? good.selection.left : [])] : []);
   const fresh = $derived(takes.filter((id) => !picks.ids.has(id)));
   const tooMany = $derived(picks.ids.size + fresh.length > PICK_LIMIT);
-  const canAdd = $derived(fresh.length > 0 && !tooMany);
+  // A rule that brings in nothing new is still recorded: then dropping another rule leaves what this one names too.
+  const isNewRule = $derived(takes.some((id) => !picks.ids.get(id)?.includes(settled.trim())));
+  const canAdd = $derived(isNewRule && !tooMany);
   const hidden = $derived(filterOn && hiddenByFilter ? hiddenByFilter(takes) : 0);
   const doneHidden = $derived(hideDone && takes.length ? hideDone.hidden(takes) : 0);
   $effect(() => showWouldAdd(canAdd ? fresh : []));
@@ -114,6 +116,8 @@
     if (!index || !good || !/\S\s+\S/.test(settled)) return null;
     return suggest(index, settled, settled.length).find((s) => s.kind === 'name' && s.from === 0 && plain(s.label) === plain(settled.trim())) ?? null;
   });
+
+  const near = $derived(index && good?.selection.notes.some((note) => note.kind === 'no-match') ? nearName(index, settled) : null);
 
   // ---------- suggestions
   const uid = $props.id();
@@ -228,7 +232,7 @@
       aria-describedby="{uid}-result" aria-invalid={!!problem && !unfinished}
       bind:this={input} bind:value={pickRule.text} oninput={typed} onkeydown={keys} onkeyup={caretMoved}
       onfocus={() => { wanted = true; offer(); }} onclick={() => { if (!open) offer(); else caretMoved(); }} onblur={left} />
-    <button type="button" class="add" disabled={!canAdd} title={canAdd ? 'Add what the rule takes (Enter)' : tooMany ? 'These would not all fit' : 'Nothing to add'} onmousedown={(e) => e.preventDefault()} onclick={add}><ActionIcon name="add" />Add{canAdd ? ` ${n(fresh.length)}` : ''}</button>
+    <button type="button" class="add" disabled={!canAdd} title={canAdd ? fresh.length ? 'Add what the rule takes (Enter)' : 'All are picked already. Added, the rule keeps them when you remove another rule (Enter)' : tooMany ? 'These would not all fit' : takes.length ? 'This rule is already added' : 'Nothing to add'} onmousedown={(e) => e.preventDefault()} onclick={add}><ActionIcon name="add" />Add{canAdd ? fresh.length ? ` ${n(fresh.length)}` : ' rule' : ''}</button>
     <ul id="{uid}-list" role="listbox" aria-label="Suggestions" class:above={place.above} hidden={!shown} style:max-height="{place.height}px" bind:this={options}>
       {#each shown ? offered : [] as s, i (i)}
         <!-- The keys are on the line itself: a listbox option is never focused. -->
@@ -252,11 +256,12 @@
     {:else if good}
       {@const s = good.selection}
       <p>
-        <b>{counted(s)}</b>{already ? `, ${already === takes.length ? 'all' : n(already)} already picked` : ''}.
+        <b>{counted(s)}</b>{already ? already === takes.length ? ', 0 new: all already picked' : `, ${n(already)} already picked` : ''}.
         {#if s.left.length}{n(s.left.length)} {withLeft ? 'more' : s.picked.length ? 'left out' : s.left.length === 1 ? 'is' : 'are'}{withLeft || s.picked.length ? ': ' : ' '}{LEFT_OUT_WORDS}. {@render include(s.left.length)}{/if}
       </p>
       {#if tooMany}<p class="note">A focus session holds {n(PICK_LIMIT)} exercises at most. {picks.ids.size ? `With the ${n(picks.ids.size)} already picked, these` : 'These'} do not fit.</p>{/if}
       <p class="dim clip" title={good.words}>Means: {good.words}</p>
+      {#if near}<p>Did you mean <button type="button" class="link" title="Use {near.insert}" onclick={() => take(near)}>{near.label}</button>?</p>{/if}
       {#if oneName}<p>These are separate names. Did you mean one? <button type="button" class="link" onclick={() => take(oneName)}>Use <code>{oneName.insert}</code></button></p>{/if}
       {#each s.notes as note (note.kind + note.text)}<p class="dim clip" title={note.text}>{sentence(note.text)}</p>{/each}
       {#if hidden}<p class="note">Filter on: {n(hidden)} of these {hidden === 1 ? 'is' : 'are'} hidden.</p>

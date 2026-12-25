@@ -664,7 +664,6 @@
   .bar button[aria-pressed='true'] { border-color: var(--accent, #58a6ff); }
   .bar button.picking { background: var(--sel, #37414d); }   /* as in the exercise list */
   .bar button:disabled { opacity: 0.5; cursor: default; }
-  .grow { flex: 1; }
   /* Its height comes from the room left on the page, never from a long side panel. */
   .body { flex: 1 0 280px; min-height: 280px; contain: size; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .stage { flex: 1; min-width: 0; position: relative; }

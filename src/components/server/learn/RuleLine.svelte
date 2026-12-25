@@ -140,11 +140,15 @@
   const at = $derived(shown ? moved ?? -1 : -1);  // the row Enter takes: only one the reader went to
   const tabRow = $derived(at < 0 && shown && pickRule.text.trim() && fails ? 0 : at);  // Tab also finishes a rule that does not work yet
 
-  /** Where the scrolled page starts: it cuts off what is higher. */
-  function ceiling(from: HTMLElement): number {
-    for (let el = from.parentElement; el; el = el.parentElement)
-      if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return el.getBoundingClientRect().top;
-    return 0;
+  /** The part of the window where the list can be seen: the scrolled page and the Map's frame cut off the rest. */
+  function seen(from: HTMLElement): { top: number; bottom: number } {
+    let top = 0, bottom = window.innerHeight;
+    for (let el = from.parentElement; el; el = el.parentElement) {
+      if (getComputedStyle(el).overflowY === 'visible') continue;
+      const edge = el.getBoundingClientRect();
+      top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom);
+    }
+    return { top, bottom };
   }
   let caret = -1;  // where the list was last made for: a key released later must not make it again and lose the row
   function offer() {
@@ -152,8 +156,8 @@
     caret = input.selectionStart ?? -1;
     offered = suggest(index, pickRule.text, input.selectionStart ?? pickRule.text.length);
     moved = null;
-    const box = input.getBoundingClientRect();
-    const [above, below] = [box.top - ceiling(input) - EDGE, window.innerHeight - box.bottom - EDGE];
+    const box = input.getBoundingClientRect(), { top, bottom } = seen(input);
+    const [above, below] = [box.top - top - EDGE, bottom - box.bottom - EDGE];
     // Below, the list would lie on the chips and take the clicks meant for them.
     const up = above > below || chips.length > 0 && above >= FEW_ROWS;
     place = { above: up, height: Math.min(LIST_HEIGHT, up ? above : below) };

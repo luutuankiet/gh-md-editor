@@ -19,6 +19,8 @@
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { pickedOf, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
+  import { hiddenWhenDone } from '../../../lib/hide-done';
+  import { doneHides, liftHideDone } from '../../../lib/hide-setting.svelte';
 
   let { graph, keep = null, leaves, onclear }: {
     graph: LearningGraph;
@@ -53,12 +55,21 @@
   let showEmpty = $state(false);
   const isOpen = (n: GraphNode) => (kept ? !shut[n.id] : branches[n.id] ?? n.kind === 'domain');
 
+  // `Hide done`: a parent goes when nothing is left in it.
+  const hides = $derived.by(() => {
+    const done = doneHides();
+    if (!done) return null;
+    const { ids } = hiddenWhenDone(graph, picks.ids.keys(), { showEmpty });
+    return (n: GraphNode) => (n.kind === 'exercise' ? done(n.id) : ids.has(n.id));
+  });
+
   type Row = { node: GraphNode; depth: number; open: boolean | null; more: number };
   const rows = $derived.by(() => {
     const out: Row[] = [];
     const listed = (id: string) => {
       const n = graph.node(id);
       if (!n || !(n.kind in KIND)) return false;
+      if (hides?.(n)) return false;
       if (kept) return kept.has(id);
       if (path.has(id)) return true;
       return n.kind === 'exercise' ? !n.archived : showEmpty || filled.has(id);
@@ -96,6 +107,7 @@
     if (graph.node(id)?.kind === 'roadmap') return;   // a route has no row, and nothing hides it
     if (kept && !kept.has(id)) onclear('route');
     if (kept && !kept.has(id)) onclear('filter');
+    if (graph.upward(id).some((up) => hides?.(graph.node(up)!))) liftHideDone();
     for (const up of graph.upward(id).slice(1)) { branches[up] = true; shut[up] = false; }
     focused = id;
     // Opened before the list was read, the address still names a folder.

@@ -40,6 +40,7 @@
   import PickPanel from './learn/PickPanel.svelte';
   import PickBox from './learn/PickBox.svelte';
   import { leavesUnder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
+  import { doneHides, hideDone, liftHideDone, setHideDone, unliftHideDone } from '../../lib/hide-setting.svelte';
   import { map } from '../../lib/map-store.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
   import { UNPLACED_ID, type GraphNode } from '../../lib/learning-graph';
@@ -230,18 +231,21 @@
   $effect(() => { if (home.page !== 'exercises') keepTools = false; else if (needTools) keepTools = true; });
   const tools = $derived(needTools || keepTools);
   const mixed = $derived(home.items.some((i) => i.inWorkspace) && home.items.some((i) => !i.inWorkspace));
-  const shown = $derived.by(() => {
+  // What the filters let through; `shown` is that without what `Hide done` hides.
+  const passing = $derived.by(() => {
     const own = listedIds ? home.items.filter((i) => listedIds.has(`ex:${i.topic}/${i.name}`)) : home.items;
     const onDay = dayPaths ? own.filter((i) => dayPaths.has(i.dir ?? i.path)) : own;
     if (!tools) return onDay;
     const rows = onDay.filter((i) => (!home.hereOnly || !mixed || i.inWorkspace) && matches(home.filter, learnItem(i)));
     return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
   });
+  const hides = $derived(doneHides());
+  const shown = $derived(hides ? passing.filter((i) => !hides(pickId(i))) : passing);
   let cleared = $state(false);   // a filter was dropped to bring an item on screen
   const filtered = () => !!day || !!listed || home.hereOnly || JSON.stringify(home.filter) !== JSON.stringify(emptyFilter());
   const clear = () => { home.filter = emptyFilter(); home.hereOnly = false; day = null; listSession = ''; };
   // By map: the filter as a test on the graph's exercises.
-  const shownPaths = $derived(new Set(shown.map((i) => i.path)));
+  const shownPaths = $derived(new Set(passing.map((i) => i.path)));
   // A link to a roadmap keeps the list to the exercises of its steps; a link to a set opens and marks it.
   let linked = $state<{ roadmap?: string; set?: string } | null>(null);
   const route = $derived(linked?.roadmap && home.page === 'exercises' && group === 'tree' ? map.graph?.node(`roadmap:${linked.roadmap}`) ?? null : null);
@@ -262,13 +266,13 @@
     const row = !here && away && !day && !home.hereOnly ? fleetRowOf(away) : undefined;
     return !!row && matches(home.filter, fleetItem(row));
   };
-  const routeCount = $derived(routeIds ? map.graph!.nodes.filter((n) => routeIds.has(n.id) && keepNode(n)).length : 0);
+  const routeCount = $derived(routeIds ? map.graph!.nodes.filter((n) => routeIds.has(n.id) && keepNode(n) && !hides?.(n.id)).length : 0);
   // The rows read the skill map on their own, so both are asked again.
   const retry = () => { void map.refresh(folder); refreshMaps(); };
   // With the sync service down there is no skill to place anything under.
   const noSkillMap = $derived(!!map.graph && map.missing.length > 0 && !map.graph.nodes.some((n) => n.kind === 'skill'));
   const treeEmpty = $derived(group === 'tree' && !!map.graph && filtered() && !map.graph.nodes.some((n) => n.kind === 'exercise' && keepNode(n)));
-  $effect(() => { if (home.page === 'exercises' && (group === 'tree' || picks.showing)) untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
+  $effect(() => { if (home.page === 'exercises' && (group === 'tree' || picks.showing || hideDone.on)) untrack(() => { if (!map.loaded && !map.loading) void map.refresh(folder); }); });
   // Exercises have no due review: progress maps to `learning`.
   const LEARN_STATE = { progress: 'learning', new: 'new', done: 'done', missing: 'missing' } as const;
   const learnItem = (i: HomeExercise) => ({
@@ -296,6 +300,7 @@
     day = onDay;
     places.exercises = 0;
     goPage('exercises', 'topic');
+    if (shown.length < passing.length) liftHideDone();
     said = `${shown.length} ${shown.length === 1 ? 'exercise' : 'exercises'}${onDay ? ` practised on ${onDay}` : ' listed'}`;
     void focusPage();
   }
@@ -399,7 +404,14 @@
     reveal.waiting = null;
     await tick();
     const q = CSS.escape(id);
-    const el = root?.querySelector<HTMLElement>(want.kind === 'exercise' ? `.row[data-id="${q}"]` : `[data-topic="${q}"]`);
+    const onScreen = () => root?.querySelector<HTMLElement>(want.kind === 'exercise' ? `.row[data-id="${q}"]` : `[data-topic="${q}"]`);
+    let el = onScreen();
+    if (!el && hideDone.on) {
+      liftHideDone();
+      await tick();
+      el = onScreen();
+      if (!el) unliftHideDone();
+    }
     if (!el) {
       reveal.at = null;
       toastError(`This ${want.kind} is not in the list.`, [], { key: 'reveal' });
@@ -419,6 +431,16 @@
       const t = listed.get(path);
       return t ? [{ ...t, done, total }] : [];
     });
+  });
+  const passingSets = $derived(new Map(topicsOf(passing).map((t) => [t.path, t])));
+  // A link to a set that `Hide done` hides. Once per link, so the button still works after it.
+  let liftedFor: typeof linked = null;
+  $effect(() => {
+    if (!linkedSet || !home.loaded || liftedFor === linked) return;
+    if (topics.some((t) => t.name === linkedSet)) { if (map.loaded) liftedFor = linked; return; }
+    if (![...passingSets.values()].some((t) => t.name === linkedSet)) return;
+    liftedFor = linked;
+    untrack(liftHideDone);
   });
   const filtering = $derived(isFiltering(home.filter) || !!dayPaths || !!listed);
   // Topics start collapsed, so the list reads as an overview; a search opens
@@ -531,7 +553,7 @@
   const hostRows = $derived.by(() => {
     const key = fleet.hostSort === 'created' ? 'createdAt' : 'updatedAt';
     return hostAll
-      .filter((e) => matches(home.filter, fleetItem(e, e.hostName)))
+      .filter((e) => matches(home.filter, fleetItem(e, e.hostName)) && !hides?.(pickId(e)))
       .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
   });
   const hostGroups = $derived.by(() => {
@@ -541,11 +563,20 @@
     return [...m].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
   });
 
+  // Nothing is on screen, and only because of `Hide done`.
+  const allHidden = $derived.by(() => {
+    if (!hides) return false;
+    if (group === 'host') return !hostRows.length && hostAll.some((e) => matches(home.filter, fleetItem(e, e.hostName)));
+    if (group !== 'tree' || !map.graph) return passing.length > 0 && !shown.length;
+    const inTree = map.graph.nodes.filter((n) => n.kind === 'exercise' && !n.archived && keepNode(n));
+    return inTree.length > 0 && inTree.every((n) => hides(n.id));
+  });
+
   // Picking: what a parent takes (only what the filter lets through), and the list's order.
   const treeKeep = $derived(filtered() || routeIds ? keepNode : null);
   const leavesOf = (key: string): string[] => {
     if (group === 'topic' || !map.graph) {
-      const t = topics.find((x) => x.path === key);
+      const t = passingSets.get(key);
       const gone = filtered() ? [] : (map.graph?.nodes ?? []).filter((n) => n.archived && t && n.id.startsWith(`ex:${t.name}/`)).map((n) => n.id);
       return [...(t?.rows ?? []).filter((i) => !i.missing).map(pickId), ...gone];
     }
@@ -693,6 +724,7 @@
           {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} use:tip={'Shows the exercises on all your computers, this one and the others.'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
         {#if focus.available}<button type="button" class:picking={picks.on} aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
+        <button type="button" class:picking={hideDone.on} aria-pressed={hideDone.on} use:tip={'Hides what is done, skipped or archived. What you picked stays. Select mode remembers its own choice.'} onclick={() => setHideDone(!hideDone.on)}><span class="codicon codicon-eye-closed" aria-hidden="true"></span> Hide done</button>
         {#if tools}
           {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
             <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} use:tip={'Shows the main idea and tags of each exercise.'} onclick={() => setCardDetail('compact')}>Compact</button>
@@ -706,12 +738,14 @@
         {/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
+      {#if hideDone.lifted}<p class="daypill said" role="status">Hide done turned off to show this item.</p>{/if}
       {#if listed && group !== 'host'}<p class="daypill">Only exercises in the focus session {listed.title} <button type="button" class="small" onclick={() => (listSession = '')}>Clear</button></p>{/if}
       {#if dayPaths && group !== 'host'}<p class="daypill">Showing {shown.length} {shown.length === 1 ? 'exercise' : 'exercises'} practised on {day} <button type="button" class="small" onclick={() => (day = null)}>Clear</button></p>{/if}
-      {#if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
+      {#if allHidden}<p class="empty">Nothing left to do here: every exercise is done, skipped or archived. <button type="button" onclick={() => setHideDone(false)}>Show them</button></p>
+      {:else if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
       {#if route}<p class="daypill" role="status">Showing roadmap {route.title}{routeIds?.size ? '' : '. Its steps have no exercises yet'} <button type="button" class="small" onclick={clearRoute}>Clear</button></p>
-      {:else if linkedSet && home.loaded && !topics.some((t) => t.name === linkedSet)}<p class="daypill" role="status">The exercise set "{linkedSet}" is no longer here. It may have been renamed or removed.</p>{/if}
+      {:else if linkedSet && home.loaded && !topicsOf(home.items).some((t) => t.name === linkedSet)}<p class="daypill" role="status">The exercise set "{linkedSet}" is no longer here. It may have been renamed or removed.</p>{/if}
       <div use:pickGestures={leavesOf}>
       {#if group === 'host'}
         {@render hostView()}
@@ -786,7 +820,7 @@
     {/each}
     {/if}
       </div>
-      {#if group !== 'host'}<ArchivedExercises />{/if}
+      {#if group !== 'host' && !hideDone.on}<ArchivedExercises />{/if}
       {#if focus.available}<PickPanel order={listOrder} filterOn={filtered()} />{/if}
     {:else if home.page === 'map'}
       <!-- Its own chunk, so the other pages do not wait for the canvas. -->

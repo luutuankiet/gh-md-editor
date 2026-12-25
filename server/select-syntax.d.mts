@@ -4,6 +4,7 @@ export type SelectNode = {
   tags: readonly string[]; sets: readonly string[]; hosts: readonly string[];
   state: 'new' | 'attempted' | 'done' | null;   // exercises only
   byHand?: boolean; archived: boolean; skipped: boolean;
+  difficulty?: 'intro' | 'core' | 'stretch';      // missing: not known, or not an exercise
 };
 export type SelectLink = { id: string; guess: boolean };
 export type SelectIndex = {

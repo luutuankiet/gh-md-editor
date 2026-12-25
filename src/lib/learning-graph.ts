@@ -27,6 +27,7 @@ import { exerciseTitle } from '../../server/exercise-prompt.mjs';
 import type { NodeState } from './roadmap-fill';
 import { treeOrder } from './roadmap-fill';
 import { SKILLS_ROADMAP_ID, type Roadmap } from './roadmap';
+import type { Difficulty } from './lesson';
 
 export const LEVELS = ['domain', 'area', 'skill', 'topic', 'exercise'] as const;
 export type Level = (typeof LEVELS)[number];
@@ -47,6 +48,7 @@ export type GraphNode = {
   set?: string; setTitle?: string;   // the folder it lives in
   state?: ExerciseState; copies?: GraphCopy[]; archived?: boolean;
   byHand?: boolean;                  // of a done item. false: a copy has a grader pass; true: only marked by the owner; missing: no copy says
+  difficulty?: Difficulty;           // the hardest that any copy's lesson names; missing: no lesson says
   progress?: NodeState;              // topics and skills: what the server says of the item itself
   principleText?: string;
   unknown?: string[];                // ids the lesson names that no loaded map has
@@ -64,7 +66,7 @@ export type GraphExercise = {
   path?: string; dir?: string; clientPath?: string; topicPath?: string;
   host?: string; id?: string;
   missing?: boolean; localDeleted?: boolean; summary?: string | null;
-  lesson?: { nodes?: string[]; skills?: string[]; buildsOn?: string[]; principles?: string[]; principle?: string; tags?: string[] } | null;
+  lesson?: { nodes?: string[]; skills?: string[]; buildsOn?: string[]; principles?: string[]; principle?: string; tags?: string[]; difficulty?: Difficulty } | null;
 };
 // Opened counts as in progress, as in every list (groupOf) and focus session.
 export const stateOfRow = (row: GraphExercise): ExerciseState | null =>
@@ -172,6 +174,7 @@ const SKILL_PREFIX = `${SKILLS_ROADMAP_ID}.`;
 export const skillNodeId = (id: string) => (id.startsWith(SKILL_PREFIX) ? id : SKILL_PREFIX + id);
 
 const STATE_RANK: Record<ExerciseState, number> = { new: 0, attempted: 1, done: 2 };
+const DIFFICULTIES: readonly Difficulty[] = ['stretch', 'core', 'intro'];  // hardest first
 const BY_RANK: Record<By, number> = { author: 0, derived: 1, suggested: 2 };
 const EDGE_KINDS: readonly string[] = ['in', 'trains', 'shows', 'needs'] satisfies EdgeKind[];
 const collator = new Intl.Collator('en', { numeric: true });
@@ -285,6 +288,7 @@ export function buildLearningGraph(input: LearningGraphInput) {
       tags: union(rows, (l) => l.tags),
       state: states.reduce((a, b) => (STATE_RANK[b] > STATE_RANK[a] ? b : a)),
       byHand: howDone(rows.filter((r) => r.state === 'done')),
+      difficulty: DIFFICULTIES.find((d) => rows.some((r) => r.lesson?.difficulty === d)),
       copies: rows.map((r) => ({ host: r.host ?? null, id: r.id ?? null, path: r.path ?? r.clientPath ?? null, archived: !!r.localDeleted })),
       archived: rows.every((r) => r.localDeleted),
       principleText: rows.find((r) => r.lesson?.principle)?.lesson?.principle,

@@ -42,7 +42,7 @@ export function selectIndex(graph: LearningGraph, sessions: Iterable<SessionInpu
   const nodes = graph.nodes.map((n): SelectNode => ({
     id: n.id, kind: n.kind, title: n.title, tags: n.tags ?? [], sets: [n.set, n.setTitle].filter((s) => s !== undefined),
     hosts: [...new Set((n.copies ?? []).map((c) => c.host ?? host))],
-    state: n.kind === 'exercise' ? n.state ?? 'new' : null, byHand: n.byHand, archived: !!n.archived, skipped: isSkipped(n.id),
+    state: n.kind === 'exercise' ? n.state ?? 'new' : null, byHand: n.byHand, difficulty: n.difficulty, archived: !!n.archived, skipped: isSkipped(n.id),
   }));
 
   const needs = new Map<string, SelectLink[]>(), neededBy = new Map<string, SelectLink[]>();

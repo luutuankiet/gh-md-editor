@@ -9,7 +9,8 @@ const STATES = {
   passed: 'passed', marked: 'marked', archived: 'archived', skipped: 'skipped',
 };
 const FINISHED = ['done', 'passed', 'marked', 'archived', 'skipped'];
-const METHODS = ['type', 'state', 'tag', 'roadmap', 'principle', 'set', 'host', 'session', 'ex'];
+const DIFFICULTIES = ['intro', 'core', 'stretch'];
+const METHODS = ['type', 'state', 'difficulty', 'tag', 'roadmap', 'principle', 'set', 'host', 'session', 'ex'];
 const SAME_METHOD = { resource_type: 'type' };
 
 /** `at`: where in the text; `fix`: what to type instead. */
@@ -102,6 +103,7 @@ function parseTerm({ text, at }) {
   if (atSign && after) throw new SelectError('Use @ or a + after the name, not both', at, `@${rawValue}`);
   if (method === 'type' && !TYPES.includes(value.toLowerCase())) throw new SelectError(`Unknown type ${value}`, at, `use one of ${TYPES.join(', ')}`);
   if (method === 'state' && !Object.hasOwn(STATES, value.toLowerCase())) throw new SelectError(`Unknown state ${value}`, at, `use one of ${[...new Set(Object.values(STATES))].join(', ')}`);
+  if (method === 'difficulty' && !DIFFICULTIES.includes(value.toLowerCase())) throw new SelectError(`Unknown difficulty ${value}`, at, `use one of ${DIFFICULTIES.join(', ')}`);
   return {
     method, value, at: !!atSign, before: stepsOf(before, beforeN), after: stepsOf(after, afterN), pos: at,
     like: matcher(method === 'ex' ? `ex:${value}` : value, at), pattern: isPattern(value),
@@ -179,6 +181,7 @@ function directMatches(g, { method, value, like }) {
   const test = {
     type: (n) => n.kind === asTyped,
     state: (n) => hasState(n, STATES[asTyped]),
+    difficulty: (n) => n.difficulty === asTyped,
     tag: (n) => n.tags.some((t) => like(plain(t))),
     roadmap: (n) => n.kind === 'roadmap' && named(n),
     principle: (n) => n.kind === 'principle' && named(n),
@@ -295,7 +298,7 @@ function termInWords(g, term) {
   const direct = !method || ['roadmap', 'principle', 'ex'].includes(method) ? directMatches(g, term) : [];
   const name = direct.length === 1 ? g.byId.get(direct[0]).title : value;
   const what = {
-    type: `every ${value.toLowerCase()}`, state: `exercises ${STATE_WORDS[STATES[value.toLowerCase()]]}`, tag: `items tagged ${value}`,
+    type: `every ${value.toLowerCase()}`, difficulty: `${value.toLowerCase()} exercises`, state: `exercises ${STATE_WORDS[STATES[value.toLowerCase()]]}`, tag: `items tagged ${value}`,
     roadmap: `roadmap ${name}`, principle: `principle ${name}`, set: `set ${value}`, host: `exercises on ${value}`, session: `session ${value}`,
   }[method] ?? name;
   if (term.at) return `${what} with everything after it, and everything to do before those`;

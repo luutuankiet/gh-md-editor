@@ -214,8 +214,9 @@ const SELECT_HELP = `${SELECT_USAGE}
   git --exclude merge     leave out what follows
   'git*'                  * is any text, ? is one character, [ab] is one of these
   '"Git basics"'          a name with spaces, + , @ or : needs double quotes inside the shell's quotes
-  tag:easy                filters: type, state, tag, roadmap, principle, set, host, session, ex
+  tag:easy                filters: type, state, difficulty, tag, roadmap, principle, set, host, session, ex
                           states: new, progress, done, passed, marked, archived, skipped
+                          difficulties: intro, core, stretch
 
   Finished, archived and skipped exercises are left out, unless you name them or ask for that state.
   --all                   list the left out ones too

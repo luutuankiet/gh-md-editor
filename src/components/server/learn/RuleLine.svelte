@@ -14,7 +14,8 @@
   import { accept, countInRule, examples, nearName, suggest, type Suggestion } from '../../../lib/select-suggest';
   import ActionIcon from './ActionIcon.svelte';
 
-  let { filterOn = false, hiddenByFilter, elsewhere, hideDone }: {
+  let { filterOn = false, messageBelow = false, hiddenByFilter, elsewhere, hideDone }: {
+    messageBelow?: boolean;                                                      // buttons stand right under the line, so the list must not cover them
     elsewhere?: (ids: readonly string[]) => number;                              // how many of these this list never shows: only another host has them
     filterOn?: boolean;
     hiddenByFilter?: (ids: readonly string[]) => number;                         // how many of these the filter hides
@@ -163,8 +164,8 @@
     moved = null;
     const box = input.getBoundingClientRect(), { top, bottom } = seen(input);
     const [above, below] = [box.top - top - EDGE, bottom - box.bottom - EDGE];
-    // Below, the list would lie on the chips and take the clicks meant for them.
-    const up = above > below || chips.length > 0 && above >= FEW_ROWS;
+    // Below, the list would lie on the chips or on Undo and take the clicks meant for them.
+    const up = above > below || (chips.length > 0 || messageBelow) && above >= FEW_ROWS;
     place = { above: up, height: Math.min(LIST_HEIGHT, up ? above : below) };
     open = true;
   }

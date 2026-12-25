@@ -417,7 +417,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined} style:min-height={said && picks.on && held ? `min(60${onMap ? '%' : 'vh'}, ${held}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
-    {#if (picks.on || !said && (left || n)) && !(n && folded)}<RuleLine {filterOn} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
+    {#if (picks.on || !said && (left || n)) && !(n && folded)}<RuleLine {filterOn} messageBelow={!!said} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
     {#if said}
       <p class="line">{said.text}</p>
       <div class="buttons">

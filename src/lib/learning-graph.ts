@@ -66,6 +66,9 @@ export type GraphExercise = {
   missing?: boolean; localDeleted?: boolean; summary?: string | null;
   lesson?: { nodes?: string[]; skills?: string[]; buildsOn?: string[]; principles?: string[]; principle?: string; tags?: string[] } | null;
 };
+// Opened counts as in progress, as in every list (groupOf) and focus session.
+export const stateOfRow = (row: GraphExercise): ExerciseState | null =>
+  ((row.state ?? 'new') === 'new' && (row as { opened?: boolean }).opened ? 'attempted' : row.state);
 export type GraphPrinciple = { id: string; title: string; blurb?: string };
 export type ProposedSkill = { id: string; title: string; role?: 'area' | 'skill'; parent?: string; blurb?: string; why?: string };
 export type GuessedLink = { from: string; to: string; kind: EdgeKind; main?: boolean; confidence?: Confidence; reason?: string };

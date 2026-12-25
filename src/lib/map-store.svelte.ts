@@ -8,7 +8,7 @@
 import { untrack } from 'svelte';
 import { currentLoad, fleet, home, joinHome, loadFleet, loadHome } from './exercises-home.svelte';
 import type { NodeState } from './roadmap-fill';
-import { buildLearningGraph, type EdgeKind, type GraphExercise, type Guesses, type LearningGraphInput } from './learning-graph';
+import { buildLearningGraph, stateOfRow, type EdgeKind, type GraphExercise, type Guesses, type LearningGraphInput } from './learning-graph';
 import type { MapOverrides, MapSettings, MapState, Pin } from './map-types';
 import type { Roadmap } from './roadmap';
 
@@ -99,9 +99,7 @@ const samePin = (a: Pin | undefined, b: Pin | undefined) => a?.parent === b?.par
 // Only what the graph reads, so a new chat or a second look at a file does not rebuild it.
 function graphRow(e: GraphExercise): GraphExercise {
   const { topic, name, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson } = e;
-  // Opened counts as in progress, as in every list (groupOf) and focus session.
-  const state = (e.state ?? 'new') === 'new' && (e as { opened?: boolean }).opened ? 'attempted' : e.state;
-  return $state.snapshot({ topic, name, state, byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson }) as GraphExercise;
+  return $state.snapshot({ topic, name, state: stateOfRow(e), byHand, path, dir, clientPath, topicPath, host, id, missing, localDeleted, summary, lesson }) as GraphExercise;
 }
 const asOverrides = (o: MapOverrides) => o as LearningGraphInput['overrides'];
 

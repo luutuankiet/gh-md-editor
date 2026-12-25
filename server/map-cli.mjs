@@ -98,7 +98,7 @@ async function brokenTopics(home) {
 
 // Everything the Map draws from, plus `missing`: what did not load. The Map
 // shows the same failures as a notice, because the rest looks complete.
-async function loadMap() {
+export async function loadMap() {
   const { get, map, root, from, elsewhere } = await openMap();
   const missing = [];
   const lost = (source, what, why) => missing.push({ source, what, why: String(why) });
@@ -113,16 +113,18 @@ async function loadMap() {
   else for (const topic of await brokenTopics(home)) lost('topics', `topic details of ${topic}`, 'topic.json cannot be read');
   if (fleet.error) lost('hosts', "other hosts' exercises", fleet.error);
 
-  const roadmaps = await Promise.all(list.roadmaps.map(({ id, title }) => get(`/api/roadmaps/${encodeURIComponent(id)}`)
-    .then((r) => r.roadmap, (e) => { lost('roadmaps', `roadmap "${title}"`, e.message); return null; })));
+  const loaded = await Promise.all(list.roadmaps.map(({ id, title }) => get(`/api/roadmaps/${encodeURIComponent(id)}`)
+    .then((r) => ({ roadmap: r.roadmap, progress: Object.fromEntries((r.nodes ?? []).map((n) => [n.id, n.state])) }), (e) => { lost('roadmaps', `roadmap "${title}"`, e.message); return null; })));
+  const roadmaps = loaded.filter(Boolean);
   if (map.guessesProblem) lost('guesses', 'installed guesses', map.guessesProblem);
   if (map.stateProblem) lost('state', 'your corrections', map.stateProblem);
 
   const { buildFromAnswers, UNPLACED_ID } = await placement();
   const build = (guesses) => buildFromAnswers({
-    home, otherHosts: fleet.exercises ?? [], roadmaps: roadmaps.filter(Boolean), guesses, overrides: map.state?.overrides ?? null,
+    home, otherHosts: fleet.exercises ?? [], roadmaps: roadmaps.map((r) => r.roadmap),
+    progress: Object.assign({}, ...roadmaps.map((r) => r.progress)), guesses, overrides: map.state?.overrides ?? null,
   });
-  return { root, from, elsewhere, missing, guesses: map.guesses ?? null, build, UNPLACED_ID };
+  return { get, root, from, elsewhere, missing, guesses: map.guesses ?? null, build, UNPLACED_ID };
 }
 
 export function warnings({ missing, elsewhere, root }) {

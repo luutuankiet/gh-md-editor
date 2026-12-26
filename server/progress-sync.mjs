@@ -503,7 +503,9 @@ export function createProgressSync(deps) {
     // when that is a git repo, and none otherwise.
     if (body.workspace !== undefined && typeof body.workspace !== 'string') throw new HttpError(400, 'workspace must be a path');
     const conf = await settings();
-    const project = await fs.realpath(path.resolve(root, body.workspace || '.')).catch(() => root);
+    // A wrong one is refused: the served folder would record the wrong project.
+    const project = await fs.realpath(path.resolve(root, body.workspace || '.')).catch(() => null);
+    if (!project || !(await fs.stat(project)).isDirectory()) throw new HttpError(400, `workspace is not a folder on this host: ${body.workspace || root}`);
     const repo = await repoOf(project);
     const inRepo = !!(await fs.lstat(path.join(repo.root, '.git')).catch(() => null));
     let folder;

@@ -130,7 +130,7 @@ class Pomodoro {
 
   #placeOf(id: string, startedOn: string | null): TimerPlace {
     const same = sameAs(id), here = this.#here(id);
-    const href = here && exerciseHref(here.path);
+    const href = here && exerciseHref(here.path, { item: here });
     if (href) return { at: 'here', href };
     if (!home.loaded || !fleet.loaded) return { at: 'looking' };
     const copies = fleet.exercises.filter(same);

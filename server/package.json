@@ -12,6 +12,7 @@
     "lsp-lifecycle.mjs",
     "exercises.mjs",
     "exercise-scan.mjs",
+    "exercise-place.mjs",
     "exercise-move.mjs",
     "exercise-move-paths.mjs",
     "exercise-move-cli.mjs",

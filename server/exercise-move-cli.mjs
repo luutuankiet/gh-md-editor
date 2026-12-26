@@ -1,5 +1,6 @@
 // `gh-md-editor exercises ...`: the owner's commands for the exercise home.
 // The work is in exercise-move.mjs; this file reads arguments and prints.
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { folderForNew } from './exercise-place.mjs';
 import { applyMove, moveContext, moveRepoRoot, planMove, planUndo, resumeRun, setExerciseRoot, undoRun } from './exercise-move.mjs';
@@ -126,7 +127,10 @@ async function move(argv, ctx) {
 async function where(argv, ctx) {
   const args = parse(argv, { values: ['project'], switches: ['json'] });
   if (!args.project) throw usage('--project is missing');
-  const folder = await folderForNew({ project: path.resolve(args.project), settings: ctx.settings });
+  const project = path.resolve(args.project);
+  // A mistyped project would get a folder of its own in the home.
+  if (!statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${args.project} is not a folder`);
+  const folder = await folderForNew({ project, settings: ctx.settings });
   console.log(args.json ? JSON.stringify({ folder }) : folder);
   return 0;
 }

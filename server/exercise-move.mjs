@@ -21,7 +21,7 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { exerciseEntrypoint } from './exercises.mjs';
 import { climbingPaths } from './exercise-move-paths.mjs';
 import {
-  checkHome, idsOf, journalDir, linkPackages, loadMoves, lockFile, mirrorOf, movedFile, movesDir, placeOf,
+  checkHome, idsOf, journalDir, linkPackages, loadMoves, lockFile, mirrorOf, movedFile, movesDir, placeOf, repointPackages,
   projectFromPath, readLock, readRoot, repoOf, rootFileOf, updateMoved, writeRoot,
 } from './exercise-place.mjs';
 
@@ -1027,6 +1027,8 @@ export async function moveRepoRoot(ctx, oldRoot, newRoot, { apply = false } = {}
   }
   if (apply && rows.length > 0) await lockedIdle(ctx, ctx.home, async () => {
     for (const r of rows) {
+      // Links first: a run stopped here still finds this exercise by its old repo.
+      await repointPackages(r.exercise, ctx.home, old, next);
       await writeRoot(r.exercise, r.data);
       await linkPackages(await placeOf(r.exercise, ctx.settings), ctx.settings);
     }

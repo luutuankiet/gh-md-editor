@@ -5162,19 +5162,21 @@ async function chatVerdict(command, folder, resume) {
   const env = { GMD_CHAT_NOTE: files.noteFile };
   if (!/^\s*claude(\s|$)/.test(command) || !existsSync(files.noteFile)) return { command, env };
   const supported = await claudeFlags();
-  const context = await repoContext(exercise.real, settings, { chat: true });
+  const knowsVerdict = !!resume && await sessionKnowsVerdict(exercise.real, resume);
+  const context = await repoContext(exercise.real, settings, { chat: true, command });
   if (context) {
     const cacheHome = path.resolve(CACHE_HOME);
     const start = await withContext(command, context, { cacheHome, cwd: exercise.cwd, supported });
-    const noteFile = contextFile(cacheHome, context, 'context.md');
-    await replaceFile(noteFile, `${chatNote(files.launcher)}\n${start.text}\n`, 0o600);
+    // Two files, as both kinds of chat can start at once in one exercise.
+    const noteFile = contextFile(cacheHome, context, knowsVerdict ? 'graded-context.md' : 'context.md');
+    await replaceFile(noteFile, knowsVerdict ? `${start.text}\n` : `${chatNote(files.launcher)}\n${start.text}\n`, 0o600);
     // Every resume needs the file again: the flags of the last start are gone.
+    // The note is left out for a session that has it, so only the file is passed.
     const full = chatLaunchCommand(start.command, { ...files, noteFile, resume, knowsVerdict: false, supported, flags: start.flags });
     // The owner's own --append-system-prompt wins: folders, memory and the variable, but not our text.
     const ownPrompt = command.includes('--append-system-prompt');
     return { command: full, env: ownPrompt || full.includes(noteFile) ? { ...env, GMD_EXERCISE_CONTEXT: '1' } : env };
   }
-  const knowsVerdict = !!resume && await sessionKnowsVerdict(exercise.real, resume);
   return { command: chatLaunchCommand(command, { ...files, resume, knowsVerdict, supported }), env };
 }
 
@@ -5274,7 +5276,7 @@ async function apiExerciseGrade(req, res) {
   prompt = `${prompt.trimEnd()}\n\n${graderNote((await verdictLauncher()).launcher)}`;
   const exReal = await realOf(exAbs);
   let graderCommand = settings['exercises.graderCommand'];
-  const context = startsClaude(graderCommand) ? await repoContext(exReal, settings, { chat: false }) : null;
+  const context = startsClaude(graderCommand) ? await repoContext(exReal, settings, { chat: false, command: graderCommand }) : null;
   if (context) {
     const start = await graderWithContext(graderCommand, context, { cacheHome: path.resolve(CACHE_HOME), cwd: exAbs, supported: await claudeFlags() });
     graderCommand = start.command;

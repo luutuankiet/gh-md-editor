@@ -32,12 +32,27 @@ function foldersBetween(repo, project) {
   return folders;
 }
 
+// The folders above the repo that Claude walked through from inside it and does
+// not reach from the exercise, top first. The filesystem root is never read.
+function foldersAbove(repo, exercise) {
+  const folders = [];
+  for (let dir = path.dirname(repo); dir !== path.dirname(dir) && !under(exercise, dir); dir = path.dirname(dir)) folders.unshift(dir);
+  return folders;
+}
+
+// The checkout a git worktree belongs to, when the worktree lies inside it.
+async function checkoutAround(repo) {
+  const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(await readText(path.join(repo, '.git')) ?? '')?.[1];
+  return main && main !== repo && under(repo, main) ? main : null;
+}
+
 async function ruleFiles(folder) {
   const entries = await fs.readdir(folder, { withFileTypes: true, recursive: true }).catch(() => []);
   return entries.filter((e) => !e.isDirectory() && e.name.endsWith('.md')).map((e) => path.join(e.parentPath ?? e.path, e.name)).sort();
 }
 
 // A rule for certain paths only is not loaded at the start inside the repo either.
+const FRONTMATTER = /^---\r?\n(?:[^]*?\n)?---[ \t]*(?:\r?\n|$)/;
 const hasPaths = (text) => /^---\r?\n(?:[^]*?\n)?paths\s*:[^]*?\n---/.test(text);
 
 // `@file` as Claude reads it: not inside code.
@@ -46,30 +61,58 @@ function importsIn(text) {
   return [...plain.matchAll(/(?:^|\s)@((?:[^\s\\]|\\ )+)/g)].map((m) => m[1].replaceAll('\\ ', ' ').replace(/#.*$/, '')).filter(Boolean);
 }
 
-async function instructionFiles(repo, folders, withLocal) {
+// `sources` are the setting sources Claude starts with: CLAUDE.md and rules
+// belong to `project`, CLAUDE.local.md to `local`. null means all of them.
+async function instructionFiles(repo, folders, exercise, sources) {
+  const reads = (source) => !sources || sources.includes(source);
   const found = [];
   const seen = new Set();
-  const add = async (file, depth, isRule = false) => {
+  const add = async (file, top, depth = 0, isRule = false) => {
     const real = await fs.realpath(file).catch(() => null);
     // A link or an import out of the repo would need the owner's approval in Claude.
-    if (!real || seen.has(real) || !under(real, repo)) return;
+    if (!real || seen.has(real) || !under(real, top)) return;
     const text = await readText(real);
     if (text === null || text.includes('\0') || (isRule && hasPaths(text))) return;
     seen.add(real);
-    found.push({ file, text: text.trim() });
+    found.push({ file, text: (isRule ? text.replace(FRONTMATTER, '') : text).trim() });
     if (depth >= MAX_IMPORT_DEPTH) return;
     for (const name of importsIn(text)) {
       const target = name.startsWith('~/') ? path.join(os.homedir(), name.slice(2)) : path.resolve(path.dirname(real), name);
-      await add(target, depth + 1);
+      await add(target, top, depth + 1);
     }
   };
-  for (const folder of folders) {
-    await add(path.join(folder, 'CLAUDE.md'), 0);
-    await add(path.join(folder, '.claude', 'CLAUDE.md'), 0);
-    for (const rule of await ruleFiles(path.join(folder, '.claude', 'rules'))) await add(rule, 0, true);
-    if (withLocal) await add(path.join(folder, 'CLAUDE.local.md'), 0);
+  const above = foldersAbove(repo, exercise);
+  const checkout = await checkoutAround(repo);
+  // ~/.claude holds the user's own files, which Claude loads wherever it starts.
+  const claudeFolder = (folder) => (path.join(folder, '.claude') === claudeHome() ? null : path.join(folder, '.claude'));
+  for (const folder of [...above, ...folders]) {
+    const top = under(folder, repo) ? repo : folder;
+    // A worktree has its own copy of what its checkout has in git.
+    const isCopied = checkout && top !== repo && under(folder, checkout);
+    if (reads('project') && !isCopied) {
+      await add(path.join(folder, 'CLAUDE.md'), top);
+      const own = claudeFolder(folder);
+      if (own) {
+        await add(path.join(own, 'CLAUDE.md'), top);
+        for (const rule of await ruleFiles(path.join(own, 'rules'))) await add(rule, top, 0, true);
+      }
+    }
+    if (reads('local')) await add(path.join(folder, 'CLAUDE.local.md'), top);
+  }
+  // Claude reads AGENTS.md only when no folder on its way up has a CLAUDE file.
+  if (reads('project') && !(await hasClaudeFile(folders.at(-1), claudeFolder))) {
+    for (const folder of [...above, ...folders]) await add(path.join(folder, 'AGENTS.md'), under(folder, repo) ? repo : folder);
   }
   return found;
+}
+
+async function hasClaudeFile(start, claudeFolder) {
+  for (let dir = start; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const own = claudeFolder(dir);
+    const names = [path.join(dir, 'CLAUDE.md'), path.join(dir, 'CLAUDE.local.md'), ...(own ? [path.join(own, 'CLAUDE.md')] : [])];
+    for (const name of names) if (await isThere(name)) return true;
+  }
+  return false;
 }
 
 function contextText(repo, project, files) {
@@ -121,9 +164,9 @@ async function repoFolder(root, served) {
 
 // The repo context of an exercise, or null when there is nothing to add: no
 // repo, one that may not be used, or an exercise that still lives inside it.
-// `chat` is false for the grader, which does not read CLAUDE.local.md.
-// `served` is the folder this server serves.
-export async function agentContext(place, { chat, served }) {
+// `chat` is false for the grader. `command` starts Claude: its --setting-sources
+// decides which files count. `served` is the folder this server serves.
+export async function agentContext(place, { chat, command = '', served }) {
   if (!place) return null;
   // The reasons never quote the root file: its text could be anything.
   const without = (why) => { console.error(`exercises: no repo context for ${place.real}: ${why}`); return null; };
@@ -140,7 +183,7 @@ export async function agentContext(place, { chat, served }) {
   for (const folder of folders.slice(1)) {
     if (await isThere(path.join(folder, 'CLAUDE.md')) || await isThere(path.join(folder, '.claude'))) dirs.push(folder);
   }
-  return { id: place.id, chat, repo, dirs, memory: await memoryFolder(repo), text: contextText(repo, project, await instructionFiles(repo, folders, chat)) };
+  return { id: place.id, chat, repo, dirs, memory: await memoryFolder(repo), text: contextText(repo, project, await instructionFiles(repo, folders, place.real, settingSources(command))) };
 }
 
 // ---- The command -----------------------------------------------------------
@@ -173,6 +216,12 @@ function flagIn(values, flag) {
   return hit;
 }
 
+const wordsOf = (command) => (Array.isArray(command) ? command.map(String) : shellWords(command).map((w) => w.value));
+
+// What --setting-sources names, or null for all: no flag, or a value only the shell knows.
+const sourcesIn = (values) => flagIn(values, '--setting-sources')?.value?.split(',').map((s) => s.trim()) ?? null;
+const settingSources = (command) => sourcesIn(wordsOf(command));
+
 async function readSettings(value, cwd) {
   if (value === null) return null;
   return parseObject(value) ?? parseObject(await readText(path.resolve(cwd, value)) ?? '');
@@ -185,7 +234,7 @@ async function memorySettings(context, values, own, cwd) {
   const given = own ? await readSettings(own.value, cwd) : {};
   if (!given) return false;
   if (given.autoMemoryDirectory) return null;
-  const sources = flagIn(values, '--setting-sources')?.value?.split(',').map((s) => s.trim());
+  const sources = sourcesIn(values);
   const reads = (source) => !sources || sources.includes(source);
   const user = reads('user') ? parseObject(await readText(path.join(claudeHome(), 'settings.json')) ?? '') : null;
   // Settings of the repo that Claude no longer finds from the exercise's folder.

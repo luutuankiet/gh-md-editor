@@ -7,7 +7,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
-  import { itemHash, itemOfHash } from '../../../lib/learn-link';
+  import { itemHash, itemOfHash, mapFocusOfHash } from '../../../lib/learn-link';
   import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
   import { toClipboard } from '../../../lib/clipboard';
   import { activity } from '../../../lib/activity.svelte';
@@ -174,7 +174,10 @@
   const itemAt = $derived(nodeOf(graph, place.at));
   // The way back to the reader's own exercise, so a selection does not move it: the one opened
   // last in this window. With none yet: the one opened last on this host, finished or not.
-  const session = $derived(focus.active ? focus.sessions[focus.active] ?? null : null);
+  // An address can ask for another session than the active one: that one is shown, and nothing in it changes.
+  let viewed = $state<string | null>(null);
+  let focusSwitch = $state<HTMLButtonElement>();   // takes the keyboard when the button beside it goes away
+  const session = $derived(focus.sessions[viewed ?? focus.active ?? ''] ?? null);
   const inSession = $derived(graph && session ? sessionMarks(graph, session, rowsOf(session)) : null);
   const here = $derived.by(() => {
     if (!graph) return null;
@@ -256,7 +259,7 @@
     if (card) closedCard = card;
     card = null;   // it could cover the next exercise
     focusIds.forEach(unfoldTo);
-    void tick().then(() => canvas?.frameAll(focusIds));
+    void tick().then(() => canvas?.frameAll(focusIds, !!viewed));
   }
   function reopenCard() {
     if (!card && closedCard === map.selected) card = closedCard;
@@ -270,6 +273,7 @@
       if (kept) kept = beforeFocus;
       else unfoldAsIn(beforeFocus);
     } else beforeFocus = { ...(kept ?? seenNow(canvas.view())), filter };
+    if (which === 'picked') leaveViewed();
     filter = noFilter();
     unfolded = new Set(ids);
     focusedOn = session?.id ?? '';
@@ -280,6 +284,7 @@
   function endFocus(goBack = true) {
     const back = beforeFocus;
     focusOn = null;
+    leaveViewed();
     frameAfterSearch = false;
     beforeFocus = null;
     if (!back) return;
@@ -289,6 +294,36 @@
     if (!goBack) { closedCard = null; return; }
     reopenCard();
     void tick().then(() => canvas?.returnTo(back.view));
+  }
+  function leaveViewed() {
+    if (!viewed) return;
+    viewed = null;
+    if (mapFocusOfHash(location.hash)) remember(map.selected);   // a newer address is not written over
+  }
+  // The address can be read before the sessions are, so it waits here for them.
+  let wanted = $state<string | null>(null);
+  $effect(() => {
+    const id = wanted;
+    if (!id || !graph || !canvas || !(focus.loaded || focus.error || !focus.available)) return;
+    untrack(() => void viewSession(id));
+  });
+  async function viewSession(id: string) {
+    while (canvas && !canvas.measured()) await new Promise(requestAnimationFrame);
+    if (wanted !== id || !canvas) return;
+    wanted = null;
+    const before = viewed;
+    viewed = id;
+    if (!sessionIds.length) {
+      problem = session ? `None of the exercises of "${session.title}" are on the Map.` : 'This focus session is not on this host. It may have been deleted, or sync has not brought it yet.';
+      viewed = before;
+      if (before) endFocus();
+      return;
+    }
+    if (focusOn !== 'session') return startFocus('session');
+    focusedOn = id;
+    unfolded = new Set(sessionIds);
+    if (kept) frameAfterSearch = true;
+    else frameFocus();
   }
   // Follows the session or the picks: new exercises are unfolded where they are, and with nothing left to show it ends.
   $effect(() => {
@@ -362,6 +397,7 @@
   const kindOf = (id: string | null) => (id ? graph?.node(id)?.kind : undefined);
   function remember(id: string | null) {
     if (id) setPlace(id);
+    if (viewed) return;   // the address names the session shown
     // A step of the open roadmap keeps the roadmap, so a reload shows both again.
     const roadmap = side === 'route' && rm.openId ? rm.openId : undefined;
     const step = !!roadmap && !!rm.open.data?.roadmap.nodes.some((n) => n.id === id);
@@ -380,6 +416,9 @@
     const asked = !first || !history.state?.gmdLanded;
     if (at || set) history.replaceState({ ...history.state, gmdLanded: true }, '');
     card = null; menu = null; problem = ''; lost = false;
+    wanted = mapFocusOfHash(location.hash);
+    if (wanted) { side = 'none'; return true; }
+    if (viewed) endFocus(!at && !set && !roadmap);
     const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no ${what}. It may have been renamed or removed.`; };
     if (roadmap && roadmap !== SKILLS_ROADMAP_ID && !graph?.node(`roadmap:${roadmap}`)) { side = 'none'; missing(`roadmap "${roadmap}"`); }
     else if (roadmap) {
@@ -548,9 +587,10 @@
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}
     <button type="button" disabled={!here} title={here ? 'Your current or last exercise (h)' : 'No exercise opened yet'} onclick={() => here && void show(here)}><i class="codicon codicon-location" aria-hidden="true"></i> Where am I{here ? '' : ': no exercise opened yet'}</button>
     {#if focus.available}<MapPicks />{/if}
-    {#if session}<button type="button" aria-pressed={focusOn === 'session'} disabled={!sessionIds.length}
+    {#if session}<button type="button" bind:this={focusSwitch} aria-pressed={focusOn === 'session'} disabled={!sessionIds.length}
       title={!sessionIds.length ? 'Your focus session has no exercises on the Map' : focusOn === 'session' ? 'Back to the view from before' : 'Show only your focus session: the rest fades, and a ring marks the next exercise'}
-      onclick={() => (focusOn === 'session' ? endFocus() : startFocus('session'))}><ActionIcon name="focus" /> Focus</button>{/if}
+      onclick={() => (focusOn === 'session' ? endFocus() : startFocus('session'))}><ActionIcon name="focus" /> Focus</button>
+      {#if focusOn === 'session'}<span class="shown" role="status" title={session.title}>Showing {session.title}{session.id === focus.active ? '' : session.endedAt ? ' (finished)' : ' (not the active session)'}</span>{#if viewed}<button type="button" title="Stops showing only this session. Nothing in the session changes." onclick={() => { focusSwitch?.focus(); endFocus(); }}>Back to the full map</button>{/if}{/if}{/if}
     <button type="button" class:picking={hideDone.on} aria-pressed={hideDone.on} title="Hides what is done, skipped or archived. What you picked stays. Select mode remembers its own choice." onclick={() => setHideDone(!hideDone.on)}><i class="codicon codicon-eye-closed" aria-hidden="true"></i> Hide done</button>
     <button type="button" title="Out to the whole tree, and back (z)" onclick={() => canvas?.zoomOutAndBack()}>Whole tree</button>
     <button type="button" aria-pressed={side === 'settings'} onclick={() => pickSide('settings')}><i class="codicon codicon-settings" aria-hidden="true"></i> Settings</button>
@@ -664,6 +704,7 @@
   .fact { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font: inherit; color: var(--fg, #d0d0d0); background: none; border: 1px solid var(--edge, #757a80); border-radius: 4px; cursor: pointer; }
   .fact.lead { color: var(--bg, #1e1e1e); font-weight: 600; background: var(--accent, #58a6ff); border-color: transparent; }
   .fact:hover { border-color: var(--accent, #58a6ff); }
+  .shown { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fact:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
   .fline { color: var(--dim, #a0a0a0); }
   .map { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }

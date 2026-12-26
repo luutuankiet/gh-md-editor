@@ -9,6 +9,8 @@
   import FocusNotes from '../FocusNotes.svelte';
   import LinkField from './LinkField.svelte';
   import ReopenedLine from './ReopenedLine.svelte';
+  import StateIcon from './StateIcon.svelte';
+  import { goMapFocus } from '../../../lib/reveal-item.svelte';
 
   let { id, folder }: { id: string; folder: string } = $props();
 
@@ -136,6 +138,7 @@
     {:else}
       <button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start()}>{begun ? 'Continue' : 'Start'}</button>
     {/if}
+    <button type="button" aria-label="Show this session on Map" disabled={!home.loaded || !count.total} title={!home.loaded ? 'Loading...' : count.total ? 'Shows only the exercises of this session on the Map. It changes nothing in the session.' : 'None of its exercises are on the Map'} onclick={() => goMapFocus(id)}><i class="codicon codicon-map" aria-hidden="true"></i> Show on Map</button>
     <button type="button" onclick={() => void copy()}>Copy link</button>
     <ExerciseRowMenu name={session.title} items={actions} />
   </div>
@@ -160,7 +163,8 @@
         <li data-item={r.id} class:over={over === r.id && dragged !== r.id} draggable={editable} onkeydown={(e) => rowKeys(e, r.id)}
           ondragstart={(e) => { dragged = r.id; e.dataTransfer?.setData('text/plain', r.title); }} ondragend={() => (dragged = over = null)}
           ondragover={(e) => { if (dragged) { e.preventDefault(); over = r.id; } }} ondrop={(e) => { e.preventDefault(); drop(r.id); }}>
-          <div class="what">
+          <StateIcon state={r.state} />
+          <div class="what" class:cleared={isCleared(r)}>
           {#if r.here?.inWorkspace}<button type="button" class="open" onclick={() => openFromHome(r.here!.path)}>{r.title}</button>
           {:else if url}<a href={url} target="_blank" rel="noopener">{r.title}</a>
           {:else}<span>{r.title}</span>{/if}
@@ -192,6 +196,7 @@
   button { font: inherit; padding: 4px 12px; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer; }
   button:disabled { opacity: 0.6; cursor: default; }
   .main { background: #a85500; border-color: #a85500; color: #fff; }
+  .acts .codicon { font-size: 14px; vertical-align: -2px; }
   h2 { font-size: 15px; margin: 24px 0 8px; }
   /* FocusNotes takes its look from the left panel, which is not around it here. */
   .notebox { max-width: 640px; margin-top: 24px; }
@@ -208,5 +213,5 @@
   .what { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
   .name { box-sizing: border-box; width: 100%; max-width: 420px; padding: 6px 8px; color: inherit; background: var(--ctl); border: 1px solid #757a80; border-radius: 4px; font: inherit; }
   .open { padding: 0; border: 0; background: none; text-align: left; }
-  .open, a { color: var(--accent); } .open:hover, a:hover { text-decoration: underline; }
+  .open, a { color: var(--accent); } .cleared > :is(.open, a, span) { color: #8f959b; } .open:hover, a:hover { text-decoration: underline; }
 </style>

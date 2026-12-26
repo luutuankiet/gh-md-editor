@@ -9,6 +9,7 @@
   import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
   import LinkField from './LinkField.svelte';
   import ReopenedLine from './ReopenedLine.svelte';
+  import { goMapFocus } from '../../../lib/reveal-item.svelte';
 
   let { folder }: { folder: string } = $props();
 
@@ -192,7 +193,7 @@
                         <input aria-label="Session name" maxlength="300" bind:value={draft} use:selectAll onblur={() => endRename(s, true, false)}
                           onkeydown={(e) => { if (e.key === 'Enter') endRename(s, true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
                       {:else}<a class="open" href={focusHash(s.id)} onclick={(e) => show(e, s.id)}>{s.title}</a>{/if}
-                      <small class="dim">{#if !home.loaded}Loading...{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}</small>
+                      <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}</small>
                       <!-- always there, so rows keep their height when progress loads and a reload lands on the same row -->
                       <span class="bar" aria-hidden="true"><i style:width="{home.loaded && n.total ? ((n.total - n.left) / n.total) * 100 : 0}%"></i></span>
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}
@@ -200,6 +201,7 @@
                       {#if refused?.id === s.id}<LinkField link={refused.link} />{/if}
                       {#if blocked?.id === s.id}<span role="alert">The browser blocked the new tab. <a class="open" href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></span>{/if}
                     </div>
+                    <button type="button" aria-label="Show on Map: {s.title}" disabled={!home.loaded || !n.total} title={!home.loaded ? 'Loading...' : n.total ? 'Shows only the exercises of this session on the Map. It changes nothing in the session.' : 'None of its exercises are on the Map'} onclick={() => goMapFocus(s.id)}><i class="codicon codicon-map" aria-hidden="true"></i> Show on Map</button>
                     {#if s.endedAt}<button type="button" onclick={() => reopen(s)}>Reopen</button>
                     {:else}<button type="button" class="main" disabled={busy || !home.loaded} onclick={() => void start(s.id)}>{s.id === focus.active || begun(s) ? 'Continue' : 'Start'}</button>{/if}
                     <ExerciseRowMenu name={s.title} items={actions(s)} />
@@ -230,6 +232,7 @@
   li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
   .what { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
   .open { color: var(--accent); text-decoration: none; } .open:hover { text-decoration: underline; }
+  li .codicon { font-size: 14px; vertical-align: -2px; }
   .bar { width: 160px; height: 4px; background: var(--ctl); border-radius: 2px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .note { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

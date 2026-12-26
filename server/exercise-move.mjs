@@ -559,11 +559,29 @@ async function copyIn(abs, folder) {
 
 // ---- The steps, each safe to repeat ----------------------------------------
 
-// Runs `work` and gives these folders their times back.
-async function keepTimes(folders, work) {
+// Runs `work` and gives these folders their times back. `known` has the times
+// from the journal, for a run that was stopped before it could do so.
+async function keepTimes(folders, known, work) {
   const times = await Promise.all(folders.map((f) => lstat(f)));
-  await work();
-  for (const [i, f] of folders.entries()) if (times[i] && await lstat(f)) await fs.utimes(f, times[i].atimeMs / 1000, times[i].mtimeMs / 1000);
+  try { await work(); } finally {
+    for (const [i, f] of folders.entries()) if (times[i] && await lstat(f)) await fs.utimes(f, times[i].atimeMs / 1000, (known?.[i] ?? times[i].mtimeMs) / 1000);
+  }
+}
+
+// [the exercise folder, its .grade], for keepTimes()
+async function exerciseTimes(ex) {
+  return Promise.all([ex, path.join(ex, '.grade')].map(async (f) => (await lstat(f))?.mtimeMs ?? null));
+}
+const knownTimes = (j, name) => (j.resumed ? j.times?.[name] : null);
+
+// The same for a package link of linkPackages(). A running IDE makes them too: its own stay.
+async function sweepLinkTemps(ctx, to) {
+  for (let dir = path.dirname(to); under(dir, ctx.home); dir = path.dirname(dir)) {
+    for (const n of await fs.readdir(dir).catch(() => [])) {
+      const pid = /^node_modules\.(\d+)\.[0-9a-f-]{36}\.tmp$/.exec(n)?.[1];
+      if (pid && !isAlive(Number(pid)) && (await lstat(path.join(dir, n)))?.isSymbolicLink()) await fs.unlink(path.join(dir, n));
+    }
+  }
 }
 
 // A process killed inside a write leaves its temporary file behind.
@@ -573,19 +591,19 @@ async function sweepRootTemps(ex) {
   for (const n of left) await fs.unlink(path.join(dir, n));
 }
 
-async function setRoot(ex, data) {
+async function setRoot(ex, data, known = null) {
   const grade = path.join(ex, '.grade');
-  await keepTimes([ex, grade], async () => {
+  await keepTimes([ex, grade], known, async () => {
     await sweepRootTemps(ex);
     await writeRoot(ex, data);
     await syncToDisk(rootFileOf(ex));
   });
 }
 
-async function restoreRoot(ex, was) {
+async function restoreRoot(ex, was, known = null) {
   const grade = path.join(ex, '.grade');
   if (!(await lstat(ex))) return;
-  await keepTimes([ex, grade], async () => {
+  await keepTimes([ex, grade], known, async () => {
     await sweepRootTemps(ex);
     if (was.rootText === null) await fs.rm(rootFileOf(ex), { force: true });
     else if (await readText(rootFileOf(ex)) !== was.rootText) {
@@ -679,7 +697,9 @@ async function forward(ctx, file, j, warnings) {
     await syncToDisk(movedFile(ctx.configHome));
     await step('moved');
     for (const e of j.exercises) {
-      await setRoot(path.join(j.from, e.name), { ...e.repo, id: e.id, path: path.join(j.to, e.name), from: e.from });
+      // Deleted since the backup: writing its root file would bring the folder back.
+      if (!(await lstat(path.join(j.from, e.name)))) continue;
+      await setRoot(path.join(j.from, e.name), { ...e.repo, id: e.id, path: path.join(j.to, e.name), from: e.from }, knownTimes(j, e.name));
       await step('root');
     }
     await fs.mkdir(path.dirname(j.to), { recursive: true });
@@ -690,7 +710,7 @@ async function forward(ctx, file, j, warnings) {
     await syncToDisk(path.dirname(j.to));
     await syncToDisk(path.dirname(j.from));
     await step('rename');
-  } else if (at.stray) warnings.push(`${j.from} exists again: something wrote there during the move. It was left as it is`);
+  }
   for (const e of j.exercises) {
     const [here, there] = [path.join(j.from, e.name), path.join(j.to, e.name)];
     if (!(await lstat(there))) continue;
@@ -703,6 +723,7 @@ async function forward(ctx, file, j, warnings) {
   const wrong = await wrongIds(ctx, j);
   if (wrong.length > 0) throw problem(`these exercises lost their id: ${wrong.join(', ')}`);
   await step('verified');
+  await sweepLinkTemps(ctx, j.to);
   for (const e of j.exercises) {
     const there = path.join(j.to, e.name);
     if (!(await lstat(there))) continue;
@@ -711,6 +732,7 @@ async function forward(ctx, file, j, warnings) {
   await step('links');
   for (const dir of foldersAbove(j).slice(0, 2)) if (!(await fs.rmdir(dir).then(() => true, () => false))) break;
   await step('parents');
+  if (await lstat(j.from)) warnings.push(`${j.from} exists again: something wrote there during the move. It was left as it is`);
   await writeJournal(file, { ...j, done: true, after: await timesOf(foldersAbove(j)), warnings });
   await step('done');
 }
@@ -744,8 +766,8 @@ async function backward(ctx, file, j, warnings) {
     const [old, home] = [path.join(j.from, e.name), path.join(j.to, e.name)];
     if (!(await lstat(old))) continue;
     // Chats started in the home keep naming it, so the exercise must remember it.
-    if (later.chats.includes(e.name)) await setRoot(old, { ...e.repo, id: e.id, path: old, from: [...e.from.slice(0, -1), home] });
-    else await restoreRoot(old, e);
+    if (later.chats.includes(e.name)) await setRoot(old, { ...e.repo, id: e.id, path: old, from: [...e.from.slice(0, -1), home] }, knownTimes(j, e.name));
+    else await restoreRoot(old, e, knownTimes(j, e.name));
     await step('undo-root');
     await moveRecord(ctx, home, old, e.record);
     await step('undo-record');
@@ -755,7 +777,7 @@ async function backward(ctx, file, j, warnings) {
   for (const a of later.added) {
     const [old, home] = [path.join(j.from, a.name), path.join(j.to, a.name)];
     if (!(await lstat(old))) continue;
-    await setRoot(old, { ...a.repo, id: a.id, path: old, from: [...a.from, home] });
+    await setRoot(old, { ...a.repo, id: a.id, path: old, from: [...a.from, home] }, knownTimes(j, a.name));
     await moveRecord(ctx, home, old, null);
     await moveChats(ctx, home, old, [...a.from, home], warnings);
     await step('undo-added');
@@ -774,6 +796,7 @@ async function backward(ctx, file, j, warnings) {
     if (j.linksBefore.includes(link) || (await listSets(path.dirname(link))).sets.length > 0) continue;
     await fs.unlink(link);
   }
+  await sweepLinkTemps(ctx, j.to);
   for (const dir of j.madeFolders) await fs.rmdir(dir).catch(() => {}); // only when empty
   await step('undo-home');
   for (const dir of foldersAbove(j)) {
@@ -783,6 +806,7 @@ async function backward(ctx, file, j, warnings) {
     if (remade) await fs.chmod(dir, was.mode);
     if (remade || !j.after || dirUntouched(j, dir, after, now)) await fs.utimes(dir, now.atimeMs / 1000, was.time / 1000);
   }
+  if (await lstat(j.to)) warnings.push(`${j.to} exists again: something wrote there during the undo. It was left as it is`);
   await writeJournal(file, { ...j, done: true, undone: true, warnings });
   await step('undo-done');
 }
@@ -822,6 +846,8 @@ export async function applyMove(ctx, options) {
   return result;
 }
 
+const timesIn = async (set, names) => Object.fromEntries(await Promise.all(names.map(async (n) => [n, await exerciseTimes(path.join(set, n))])));
+
 async function moveOne(ctx, runId, number, set, ids, result) {
   const nn = String(number).padStart(2, '0');
   const file = path.join(journalDir(ctx.configHome), `${runId}-${nn}.json`);
@@ -850,7 +876,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
     j = {
       version: 1, done: false, run: runId, from: set.from, to: set.to, dated: set.dated, backup, exercises,
       ino: (await fs.lstat(set.from)).ino, before: await timesOf(foldersAbove(set)),
-      madeFolders: missingAbove(set.to), linksBefore: await packageLinks(ctx, set.to),
+      madeFolders: missingAbove(set.to), linksBefore: await packageLinks(ctx, set.to), times: await timesIn(set.from, set.exercises),
     };
     await writeJournal(file, j);
   } catch (e) {
@@ -865,7 +891,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
   } catch (e) {
     if ((await whereIs(j).catch(() => null))?.at === 'from') {
       try {
-        await backward(ctx, file, j, result.warnings);
+        await backward(ctx, file, { ...j, resumed: true }, result.warnings);
         result.failed.push({ from: set.from, reason: `${e.message} (taken back, nothing moved)` });
         return null;
       } catch { /* the journal stays open: resume goes on from here */ }
@@ -894,7 +920,7 @@ export async function resumeRun(ctx, runId) {
       const used = [...usersOf(data.from, data.to, around), ...usersOf(data.to, data.from, around)];
       try {
         if (used.length > 0) throw problem(used[0]);
-        await (data.undo ? backward : forward)(ctx, file, data, result.warnings);
+        await (data.undo ? backward : forward)(ctx, file, { ...data, resumed: true }, result.warnings);
         result.moved.push(data.undo ? { from: data.to, to: data.from, backup: data.backup } : { from: data.from, to: data.to, backup: data.backup });
       } catch (e) {
         // The sets do not depend on each other: the rest can still finish.
@@ -954,7 +980,7 @@ export async function undoRun(ctx, runId) {
         const names = await exercisesIn(journal.to);
         await backUp(ctx, backup, journal.to, names, (name) => [path.join(journal.to, name), ...(journal.exercises.find((e) => e.name === name)?.from ?? set.added.find((a) => a.name === name).from)]);
         await ctx.onStep('undo-backup');
-        j = { ...journal, done: false, undo: true, backup, later: { chats: set.chats, added: set.added }, seen: await timesOf(foldersAbove(journal)) };
+        j = { ...journal, done: false, undo: true, backup, resumed: false, times: await timesIn(journal.to, names), later: { chats: set.chats, added: set.added }, seen: await timesOf(foldersAbove(journal)) };
         await writeJournal(file, j);
       } catch (e) {
         result.failed.push({ from: set.from, reason: e.message });

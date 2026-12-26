@@ -5,6 +5,7 @@
   // the same ones the roadmaps show.
   import type { PromptNode } from '../../../../server/exercise-prompt.mjs';
   import PromptButtons from '../roadmaps/PromptButtons.svelte';
+  import { currentWorkspace } from '../../../lib/lsp-control.svelte';
 
   let { node, emphasis = false }: { node: PromptNode; emphasis?: boolean } = $props();
 
@@ -15,7 +16,7 @@
     if (asked === id) return;
     asked = id;
     fromServer = null;
-    fetch(`/api/learner/brief?${new URLSearchParams({ node: id, format: 'json' })}`)
+    fetch(`/api/learner/brief?${new URLSearchParams({ node: id, format: 'json', workspace: currentWorkspace() })}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (asked === id && j?.node) fromServer = { ...node, ...j.node, exercises: j.node.exercises ?? node.exercises }; })
       .catch(() => {});

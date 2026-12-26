@@ -17,6 +17,7 @@
   import InfoTip from '../learn/InfoTip.svelte';
   import Lineage from '../learn/Lineage.svelte';
   import PromptButtons from './PromptButtons.svelte';
+  import { currentWorkspace } from '../../../lib/lsp-control.svelte';
 
   let { node, learner, look, nodeTitle, onOpenExercise = undefined, onClose }: {
     node: RoadmapNode; learner: LearnerNode | undefined; look: ReturnType<typeof lookOf>;
@@ -53,7 +54,7 @@
   $effect(() => {
     const id = node.id;
     let gone = false;
-    fetch(`/api/learner/brief?node=${encodeURIComponent(id)}&format=json${rm.openId ? `&roadmap=${encodeURIComponent(rm.openId)}` : ''}`)
+    fetch(`/api/learner/brief?node=${encodeURIComponent(id)}&format=json&workspace=${encodeURIComponent(currentWorkspace())}${rm.openId ? `&roadmap=${encodeURIComponent(rm.openId)}` : ''}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((b) => { if (!gone && b?.node) served = { id, node: b.node as PromptNode }; })
       .catch(() => {});

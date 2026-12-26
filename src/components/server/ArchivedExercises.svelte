@@ -91,7 +91,7 @@
     <button type="button" title="Restore it with your last answer in it" onclick={() => void restore(e, 'last')}>As I left it</button>
     <button type="button" onclick={() => (choosing = null)}>Cancel</button>
   {:else}
-    <button type="button" aria-label="Restore {titleOf(e.name)} into this workspace" disabled={busy === keyOf(e)} onclick={() => void choose(e)}>{busy === keyOf(e) ? 'Working…' : 'Restore…'}</button>
+    <button type="button" aria-label="Restore {titleOf(e.name)} into your exercise folder" disabled={busy === keyOf(e)} onclick={() => void choose(e)}>{busy === keyOf(e) ? 'Working…' : 'Restore…'}</button>
   {/if}
 {/snippet}
 
@@ -102,7 +102,7 @@
 {:else if archived.length}
   <details class="archived">
     <summary><h2>Archived ({archived.length})</h2></summary>
-    <p class="muted">Deleted on their host. Restore puts a copy in the folder open here.</p>
+    <p class="muted">Deleted on their host. Restore puts a copy in your exercise folder.</p>
     <ul>
       {#each archived as e (keyOf(e))}
         {@const k = keyOf(e)}

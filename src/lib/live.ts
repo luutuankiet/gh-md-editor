@@ -11,10 +11,14 @@ const DOWN_MS = 3000;        // how often to ask while the socket is down
 const LONG_DOWN_MS = 10_000; // and once it has been down for a minute
 const LONG_DOWN_AFTER = 60_000;
 const RETRY_MS = 3000;
-const QUIET_MS = 35_000;     // the server speaks every 15 s, so longer means a dead connection
+const QUIET_MS = 9_000;      // the server speaks every 4 s, so longer means a dead connection
 const ANSWER_MS = 4000;
+const TICK_MS = 2000;
+const SLEPT_MS = 6000;       // a timer this late means the machine was asleep
 
-const topics = new Map<string, { looks: Set<Look>; sig: string | null }>();
+// `seen`: the state the last finished look was for.
+type Topic = { looks: Set<Look>; sig: string | null; seen: string | null };
+const topics = new Map<string, Topic>();
 let socket: WebSocket | null = null;
 let downSince = Date.now();
 let sendTimer: ReturnType<typeof setTimeout> | undefined;
@@ -24,13 +28,19 @@ let reconnect: () => void = () => {};
 
 const shown = () => document.visibilityState === 'visible';
 
-async function run(key: string, sig: string | null) {
+async function run(key: string, sig: string | null, only?: Look) {
   const topic = topics.get(key);
   if (!topic) return;
-  const results = await Promise.all([...topic.looks].map(async (look) => {
+  const results = await Promise.all((only ? [only] : [...topic.looks]).map(async (look) => {
     try { return await look(sig); } catch { return false; }
   }));
-  if (!results.includes(false)) return;
+  if (!results.includes(false)) {
+    // A slow look that ends after a newer one may have put older data back.
+    const late = sig !== null && topic.sig !== sig && topic.sig !== null && topic.seen === topic.sig;
+    if (late) void run(key, topic.sig);
+    else if (sig !== null) topic.seen = sig;
+    return;
+  }
   setTimeout(() => {
     // Hidden: forget the state instead, so being shown again looks once more.
     if (!shown()) topic.sig = null;
@@ -48,6 +58,9 @@ function expectWord(within: number) {
 function tell() {
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => {
+    // Kept until now: a topic dropped and followed again at once is the same
+    // topic to the server, which will not repeat what it said about it.
+    for (const [key, topic] of topics) if (!topic.looks.size) topics.delete(key);
     if (socket?.readyState !== WebSocket.OPEN) return;
     socket.send(JSON.stringify({ t: 'show', topics: shown() ? [...topics.keys()] : [] }));
     expectWord(ANSWER_MS);
@@ -72,19 +85,17 @@ function askWhileDown() {
 export function follow(key: string, look: Look): () => void {
   let topic = topics.get(key);
   if (!topic) {
-    topics.set(key, topic = { looks: new Set(), sig: null });
+    topics.set(key, topic = { looks: new Set(), sig: null, seen: null });
     tell();
   } else if (topic.sig !== null) {
     // The server will not repeat what it already said, so tell the newcomer.
     const sig = topic.sig;
-    queueMicrotask(() => void Promise.resolve(look(sig)).catch(() => {}));
+    queueMicrotask(() => void run(key, sig, look));
   }
   topic.looks.add(look);
   return () => {
     topic.looks.delete(look);
-    if (topic.looks.size || topics.get(key) !== topic) return;
-    topics.delete(key);
-    tell();
+    if (!topic.looks.size && topics.get(key) === topic) tell();
   };
 }
 
@@ -123,5 +134,15 @@ export function startLive(again: () => void) {
     askWhileDown();
     reconnect();
   });
+  // After a sleep nothing here is known to be current, and the connection may
+  // be dead without having closed: look at once and expect an answer.
+  let last = Date.now();
+  setInterval(() => {
+    const slept = Date.now() - last > SLEPT_MS;
+    last = Date.now();
+    if (!slept || !shown()) return;
+    for (const key of topics.keys()) void run(key, null);
+    if (socket) tell(); else reconnect();
+  }, TICK_MS);
   window.addEventListener('online', () => { if (socket) tell(); else reconnect(); });
 }

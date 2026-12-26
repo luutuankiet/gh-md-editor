@@ -162,6 +162,8 @@
   const expandedKey = (f: string) => `${nested ? 'ghmd.exercise.tree' : 'ghmd.explorer'}:${f}`;
   const MAX_SAVED_EXPANDED = 300;
   let expandedRestored = $state(false);
+  // The first listing of this folder has ended, well or not.
+  let listed = $state(false);
 
   function readExpanded(f: string): string[] {
     try {
@@ -176,12 +178,14 @@
     const f = folder;
     rootError = '';
     expandedRestored = false;
+    listed = false;
     fetchChildren(f)
       // The reveal effect below usually fires first, on a reload while `roots`
       // is still empty, finds no ancestor and gives up. Run it again now that
       // the top level exists, or the restored file stays hidden in the tree.
       .then(async (nodes) => {
         roots = nodes;
+        listed = true;
         await reveal(activePath);
         // collectExpanded wrote parents before children, so each folder's
         // parent is open by the time it is asked for.
@@ -194,7 +198,8 @@
         }
         expandedRestored = true;
       })
-      .catch((err) => { rootError = err instanceof Error ? err.message : String(err); });
+      // Followed from here on too, so that it recovers without a reload.
+      .catch((err) => { rootError = err instanceof Error ? err.message : String(err); if (folder === f) listed = true; });
   });
 
   // refresh() collapses everything and walks it back open; the half-open
@@ -382,13 +387,16 @@
   }
 
   // The folders on screen. The server says when one of them moved.
-  const openFolders = $derived(expandedRestored && (!nested || nested.visible) ? [folder, ...collectExpanded(roots)].join('\n') : null);
+  const openFolders = $derived(listed && (!nested || nested.visible) ? [folder, ...collectExpanded(roots)].join('\n') : null);
+  // Kept across changes: opening one folder must not start the others again.
+  const followed = new Map<string, () => void>();
   $effect(() => {
-    if (openFolders === null) return;
     const ws = untrack(() => folder);
-    const stops = openFolders.split('\n').map((path) => follow(`folder:${path}\n${ws}`, () => syncLevel(path)));
-    return () => { for (const stop of stops) stop(); };
+    const wanted = new Map((openFolders === null ? [] : openFolders.split('\n')).map((path) => [`folder:${path}\n${ws}`, path]));
+    for (const [key, stop] of followed) if (!wanted.has(key)) { stop(); followed.delete(key); }
+    for (const [key, path] of wanted) if (!followed.has(key)) followed.set(key, follow(key, () => syncLevel(path)));
   });
+  $effect(() => () => { for (const stop of followed.values()) stop(); followed.clear(); });
 
   $effect(() => {
     // A nested tree out of sight costs no requests; it catches up when shown.

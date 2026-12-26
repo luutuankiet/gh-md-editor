@@ -48,7 +48,9 @@ export function startEvents() {
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
     current = ws;
     const tellOpen = (open: boolean) => window.dispatchEvent(new CustomEvent('gmd:events', { detail: { open } }));
-    ws.onopen = () => { if (current !== ws) return; delay = 1000; tellOpen(true); liveSocket(ws); };
+    // A network that drops everything leaves a connection opening for minutes.
+    const opening = setTimeout(() => ws.close(), 8000);
+    ws.onopen = () => { clearTimeout(opening); if (current !== ws) return; delay = 1000; tellOpen(true); liveSocket(ws); };
     ws.onmessage = (ev) => {
       if (current !== ws) return;
       let msg: { t?: string; changed?: Record<string, string>; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
@@ -63,6 +65,7 @@ export function startEvents() {
       else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
     };
     ws.onclose = () => {
+      clearTimeout(opening);
       if (current !== ws) return; // replaced below: the new one speaks for the page
       current = null;
       tellOpen(false);

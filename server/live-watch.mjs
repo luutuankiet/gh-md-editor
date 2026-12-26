@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 
 const MAX_TOPICS = 2000; // per page
-const BEAT_MS = 15_000;  // lets a page notice a connection that died silently
+const BEAT_MS = 4000;    // lets a page notice a connection that died silently
 
 export const hashOf = (text) => createHash('sha1').update(text).digest('base64url').slice(0, 16);
 

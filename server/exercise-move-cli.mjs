@@ -74,6 +74,7 @@ function printPlan(plan) {
     for (const s of rows) {
       say(`  ${path.relative(project, s.from)} (${exercisesOf([s])})\n    -> ${s.to}`);
       for (const n of s.notes) say(`    note: ${n}`);
+      for (const b of s.breaks) say(`    breaks: ${b}`);
     }
   }
   if (refused.length > 0) say('\nRefused, they stay where they are:');
@@ -126,6 +127,7 @@ async function move(argv, ctx) {
       console.log(`${s.from}\n   -> ${s.to}`);
       for (const r of s.refusals) console.log(`    refused: ${r}`);
       for (const n of s.notes) console.log(`    note: ${n}`);
+      for (const b of s.breaks) console.log(`    breaks: ${b}`);
       if (s.added.length > 0) console.log(`    made after the move, comes along: ${s.added.map((a) => a.name).join(', ')}`);
     }
     const ready = plan.sets.some((s) => s.refusals.length === 0);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { follow } from '../../lib/live';
   import { setting } from '../../lib/settings-schema.svelte';
   // workbench.tree.indent, pixels per level.
   let treeIndent = $derived(setting<number>('workbench.tree.indent'));
@@ -329,7 +330,7 @@
   // still there keeps its node, so expansion, selection and scroll stay put,
   // and nothing is reassigned when the listing has not moved. refresh() below
   // rebuilds from scratch and is kept for the explicit command.
-  async function mergeLevel(path: string, old: TreeNode[]): Promise<TreeNode[] | null> {
+  async function mergeLevel(path: string, old: TreeNode[], deep = true): Promise<TreeNode[] | null> {
     const fresh = await fetchChildren(path);
     const byPath = new Map(old.map((n) => [n.path, n]));
     let changed = fresh.length !== old.length;
@@ -340,7 +341,7 @@
       if (o.ignored !== f.ignored) o.ignored = f.ignored;
       return o;
     });
-    for (const n of out) {
+    if (deep) for (const n of out) {
       if (n.type !== 'dir' || !n.expanded || !n.children) continue;
       try {
         const sub = await mergeLevel(n.path, n.children);
@@ -365,6 +366,29 @@
     } catch { /* server restarting: the next tick tries again */ }
     finally { syncing = false; }
   }
+
+  // One folder moved on disk: list that one again. False asks to be told again.
+  async function syncLevel(path: string) {
+    if (syncing || refreshing || editing || dragPaths.length) return false;
+    const node = path === folder ? null : nodeAt(path);
+    if (!node && path !== folder) return;
+    const old = node ? node.children : roots;
+    if (!old) return;
+    const next = await mergeLevel(path, old, false);
+    if ((node ? node.children : roots) !== old) return false;
+    if (node) { if (next) node.children = next; return; }
+    if (next) roots = next;
+    rootError = '';
+  }
+
+  // The folders on screen. The server says when one of them moved.
+  const openFolders = $derived(expandedRestored && (!nested || nested.visible) ? [folder, ...collectExpanded(roots)].join('\n') : null);
+  $effect(() => {
+    if (openFolders === null) return;
+    const ws = untrack(() => folder);
+    const stops = openFolders.split('\n').map((path) => follow(`folder:${path}\n${ws}`, () => syncLevel(path)));
+    return () => { for (const stop of stops) stop(); };
+  });
 
   $effect(() => {
     // A nested tree out of sight costs no requests; it catches up when shown.

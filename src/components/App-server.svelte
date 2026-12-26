@@ -1159,6 +1159,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import HoursLogged from './server/learn/HoursLogged.svelte';
   import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
+  import { follow } from '../lib/live';
   import { teach, loadSettings, startEvents, confetti, movedPath, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
@@ -1953,13 +1954,14 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     } catch { tab.restoreFailed = 'server unreachable'; }
   }
 
-  async function revalidateTab(tab: Tab) {
-    if (tab.restoreFailed) return retryRestore(tab);
+  // False when it could not look, so the live check asks again.
+  async function revalidateTab(tab: Tab): Promise<boolean | void> {
+    if (tab.restoreFailed) { await retryRestore(tab); return !tab.restoreFailed; }
     if (tab.untitled || tab.binary || tab.error || tab.large || tab.kind === 'diff' || !tab.mtimeMs) return;
     // A save in flight changes the file under this read. Without these two
     // checks the save's own write reads as someone else's, and the periodic
     // poll would raise the stale bar on a buffer that is mid-save.
-    if (savingPaths.has(tab.path)) return;
+    if (savingPaths.has(tab.path)) return false;
     const base = tab.mtimeMs;
     try {
       const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
@@ -1968,16 +1970,16 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         if (to && !savingPaths.has(tab.path)) repointTab(tab, to);
         return;
       }
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const data = await res.json();
-      if (savingPaths.has(tab.path) || tab.mtimeMs !== base) return;
+      if (savingPaths.has(tab.path) || tab.mtimeMs !== base) return false;
       if (data.binary || typeof data.mtimeMs !== 'number' || data.mtimeMs === tab.mtimeMs) return;
       if (isDirty(tab)) { tab.stale = true; return; }
       tab.content = data.content;
       tab.savedContent = data.content;
       tab.mtimeMs = data.mtimeMs;
       tab.stale = false;
-    } catch { /* offline or mid-restart: the next focus tries again */ }
+    } catch { return false; /* offline or mid-restart */ }
   }
 
   // An SVG is both a picture and source. It opens as a preview; this turns the
@@ -2041,13 +2043,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // Focus and visibility only catch changes made in another window. A command
   // run in the built-in terminal, or an agent writing files, changes disk
   // while this window keeps focus, so nothing used to notice until the user
-  // clicked away and back. A light poll covers that: every few seconds, while
-  // the page is on screen, re-check the visible tabs (a dirty buffer is only
+  // clicked away and back. The server watches what is on screen and says when
+  // it moved (live.ts). Then this page does the work: re-check the visible tabs (a dirty buffer is only
   // flagged stale, never overwritten), ask the explorer to re-list the folders
   // it has open, and compare git's status with the last answer. Git listeners
   // are told only when that answer moved, so an idle repository costs one
   // status call per tick and repaints nothing.
-  const POLL_MS = 3000;
   let lastGitStatus = '';
   let lastGitRepo = '';
   // A slow answer for the repository just left must not replace the baseline of
@@ -2068,17 +2069,23 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         window.dispatchEvent(new CustomEvent('gmd:git-refresh'));
         window.dispatchEvent(new CustomEvent('gmd:git-changed'));
       }
-    } catch { /* server restarting: the next tick tries again */ }
+    } catch { return false; /* server restarting */ }
   }
+  const visiblePaths = $derived([...new Set(groups.flatMap((g) => {
+    const t = g.tabs.find((x) => x.path === g.activePath);
+    return t && !t.untitled && !t.binary && !t.large && t.kind !== 'diff' ? [t.path] : [];
+  }))].join('\n'));
   $effect(() => {
-    const tick = () => {
-      if (document.visibilityState !== 'visible') return;
-      revalidateVisible();
-      window.dispatchEvent(new CustomEvent('gmd:sync-explorer'));
-      void pollGit();
-    };
-    const id = setInterval(tick, POLL_MS);
-    return () => clearInterval(id);
+    const stops = (visiblePaths ? visiblePaths.split('\n') : []).map((p) => follow(`file:${p}`, async (sig) => {
+      const shown = groups.flatMap((g) => g.tabs.filter((x) => x.path === p && x.path === g.activePath));
+      const looks = await Promise.all(shown.map((t) => (sig !== null && sig === String(t.mtimeMs) ? true : revalidateTab(t))));
+      return !looks.includes(false);
+    }));
+    return () => { for (const stop of stops) stop(); };
+  });
+  const gitTopic = $derived(gitBlocked ? '' : gitAnchor);
+  $effect(() => {
+    if (gitTopic) return follow(`git:${gitTopic}`, pollGit);
   });
 
   function baseName(p: string): string {

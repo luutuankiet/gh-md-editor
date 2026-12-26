@@ -6,6 +6,7 @@
 import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { homeFolder, placeOf, readRoot } from './exercise-place.mjs';
+import { projectTySettings } from './lsp-ty-settings.mjs';
 
 const EX_ROOT = 'teaching-exercises';
 const WINDOWS = process.platform === 'win32';
@@ -47,20 +48,45 @@ const projectFolders = (placed) => [...new Set([placed?.project, placed?.repo].f
 
 // The project's folders of installed programs, nearest first.
 export function programFolders(placed) {
-  const folders = projectFolders(placed);
-  return [
-    ...folders.map((dir) => ({ dir: path.join(dir, 'node_modules', '.bin'), via: 'node_modules' })),
-    ...folders.map((dir) => ({ dir: path.join(dir, '.venv', WINDOWS ? 'Scripts' : 'bin'), via: 'venv' })),
-  ];
+  return projectFolders(placed).map((dir) => path.join(dir, 'node_modules', '.bin'));
 }
 
 // The Python a file without its own environment would find by walking up from
 // inside its project. An activated environment comes first, as it does there.
-export function projectPython(placed, env = process.env) {
+function projectPython(placed, env = process.env) {
   if (!placed || env.VIRTUAL_ENV) return null;
   return projectFolders(placed)
     .map((dir) => path.join(dir, '.venv', ...(WINDOWS ? ['Scripts', 'python.exe'] : ['bin', 'python'])))
     .find(canRun) ?? null;
+}
+
+function foldersAbove(folder) {
+  const out = [];
+  for (let dir = folder; dir !== path.dirname(dir); dir = path.dirname(dir)) out.push(path.dirname(dir));
+  return out;
+}
+
+// What ty would find by walking up from inside the project, as its
+// `configuration` setting; null when there is nothing to add. A script with a
+// header has an environment of its own, never the project's.
+export async function projectTy(placed, script) {
+  if (!placed?.repo) return null;
+  const [topic, set] = foldersAbove(placed.folder);
+  const found = await projectTySettings([placed.folder, topic, set], foldersAbove(placed.logicalFolder).slice(2));
+  const python = script?.scope.metadata ? null : projectPython(placed);
+  if (!found && !python) return null;
+  return { ...found, environment: { ...(python && { python }), ...found?.environment } };
+}
+
+// Those settings under the ones the server gets anyway. ty joins its lists of
+// folders, the project's first.
+export function underTySettings(project, settings, merge) {
+  const out = merge({ ty: { configuration: project } }, settings);
+  const own = settings.ty?.configuration?.environment ?? {};
+  for (const key of ['root', 'extra-paths']) {
+    if (project.environment[key] && own[key]) out.ty.configuration.environment[key] = [...project.environment[key], ...own[key]];
+  }
+  return out;
 }
 
 // The nearest folder at or above `from`, up to `top`, that holds `marker`.

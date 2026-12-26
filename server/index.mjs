@@ -195,7 +195,7 @@ import { copyPrompt } from './prompt-copy.mjs';
 import { ChatError, SCROLL_KEYS, createTmuxChats, isTmuxId } from './tmux-chats.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
-import { offerFolder, placedExercise, programFolders, projectPython, rememberedFolder, startFolder } from './lsp-exercises.mjs';
+import { offerFolder, placedExercise, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
 import { homeFolder } from './exercise-place.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
@@ -6519,7 +6519,7 @@ async function lspLoadSettings(wsAbs) {
 
 // defaults, then what the bridge derives for this folder, then settings.json,
 // then the user's own settings for this server, then the per-workspace store.
-function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null, python = null) {
+function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null, project = null) {
   const spec = LSP_KINDS[kind];
   const ignoredRel = ignored.map((d) => path.relative(folderAbs, d).split(path.sep).join('/'));
   const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel, script }) : {};
@@ -6530,9 +6530,8 @@ function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null,
   const merged = lspMergePatch(base, settings.servers?.[kind] ?? {});
   // A script's own environment beats what the workspace set for its project.
   const out = script ? lspMergePatch(merged, derived) : merged;
-  // The project's own Python, for an exercise kept outside it: ty finds it by
-  // walking up, so it only counts when nothing else names one.
-  return python && kind === 'ty' ? lspMergePatch({ ty: { configuration: { environment: { python } } } }, out) : out;
+  // What ty would read in the project, for an exercise kept outside it.
+  return project ? underTySettings(project, out, lspMergePatch) : out;
 }
 
 // workspace/configuration: a dotted section walks the tree; no section is the
@@ -6614,11 +6613,11 @@ async function lspResolveLocal(spec, folderAbs, placed = null) {
         accessSync(local, fsConstants.X_OK);
         candidates.push({ path: local, via: 'node_modules' });
       } catch {}
-      for (const { dir, via } of programFolders(placed)) {
+      for (const dir of programFolders(placed)) {
         const file = path.join(dir, spec.bin);
         try {
           accessSync(file, fsConstants.X_OK);
-          candidates.push({ path: file, via });
+          candidates.push({ path: file, via: 'node_modules' });
         } catch {}
       }
     } else if (where === 'path') {
@@ -7229,9 +7228,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
   const ignored = scope || placed ? [] : await lspIgnoredDirs(folderAbs);
   const stored = await lspLoadSettings(workspaceAbs);
   const script = scope ? await lspScriptState(scope) : null;
-  // A script with a header has its own environment, never the project's.
-  const python = script?.scope.metadata ? null : projectPython(placed);
-  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script, python);
+  const project = kind === 'ty' ? await projectTy(placed, script) : null;
+  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script, project);
   // A toolchain chosen in the picker (gopls: the go binary) reaches the
   // server as environment, not settings.
   const pickedEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
@@ -8069,7 +8067,7 @@ async function lspApplySettings(workspaceAbs) {
   const settings = await lspLoadSettings(workspaceAbs);
   for (const s of lspServers.values()) {
     if (s.workspaceAbs !== workspaceAbs || s.state === 'exited' || s.state === 'stopping') continue;
-    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored, s.script, s.script?.scope.metadata ? null : projectPython(s.placed));
+    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored, s.script, s.kind === 'ty' ? await projectTy(s.placed, s.script) : null);
     s.sharedSettings = settings.shared;
     lspPushSettings(s, 'settings changed');
   }

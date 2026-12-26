@@ -178,7 +178,7 @@ const reached = new Set<string>((() => {
  * sibling workspace should start that workspace's own server instead.
  */
 export function rememberOrigin(path: string, conn: Conn) {
-  if (folderConn(path)) return;
+  if (folderConn(path) || homeExercise(path)) return;
   if (!isAbsPath(path) && !LIBRARY_DIR.test(path)) return;
   extOrigin.set(path, conn.entry.id);
   if (reached.has(path)) return;
@@ -512,10 +512,11 @@ export function refreshServers(): Promise<void> {
     try {
       const r = await fetch(lspListUrl());
       if (r.ok) {
-        const d = (await r.json()) as { servers?: ServerEntry[]; kinds?: unknown; scripts?: unknown };
+        const d = (await r.json()) as { servers?: ServerEntry[]; kinds?: unknown; scripts?: unknown; exerciseHome?: string | null };
         list = d.servers ?? [];
         setLspKinds(d.kinds);
         setScriptMode(d.scripts);
+        exerciseHome = (d.exerciseHome ?? '').replace(/\/+$/, '');
       }
     } catch { /* no bridge on this server: behave as if none run */ }
     const live = list.filter((s) => s.state !== 'exited');
@@ -546,6 +547,20 @@ export function refreshServers(): Promise<void> {
     if (changed) emit();
   })().finally(() => { inflight = null; });
   return inflight;
+}
+
+// Where exercises are kept, as the server names it; '' until the first list,
+// and on a server without such a folder.
+let exerciseHome = '';
+
+/**
+ * True for a file of an exercise kept outside the served root. It is the
+ * user's own file, so it gets servers of its own, unlike a library there.
+ */
+function homeExercise(path: string): boolean {
+  if (!exerciseHome || !isAbsPath(path) || !path.startsWith(exerciseHome + '/')) return false;
+  const inside = path.slice(exerciseHome.length);
+  return /\/teaching-exercises\/[^/]+\/[^/]+\//.test(inside) && !LIBRARY_DIR.test(inside);
 }
 
 /** The connection whose folder holds `path` and whose language matches; deepest folder wins. */
@@ -581,16 +596,17 @@ export function connFor(path: string): Conn | null {
   if (own) return own;
   const origin = conns.get(extOrigin.get(path) ?? '');
   if (origin && lang.kinds.includes(origin.entry.kind)) return origin;
-  if (!isAbsPath(path)) return null;
+  // An exercise waits for its own server: any other one lacks its project.
+  if (!isAbsPath(path) || homeExercise(path)) return null;
   // Outside every root with no origin (a restored tab has lost it): any
   // server of the kind, one serving a single script first.
   const kin = [...conns.values()].filter((c) => lang.kinds.includes(c.entry.kind));
   return kin.find((c) => c.entry.script) ?? kin[0] ?? null;
 }
 
-/** True for an absolute path no server folder holds: a library file. */
+/** True for an absolute path no server folder holds, exercises aside: a library file. */
 export function outsideRoots(path: string): boolean {
-  return isAbsPath(path) && pathForUri(absUri(path)) == null;
+  return isAbsPath(path) && !homeExercise(path) && pathForUri(absUri(path)) == null;
 }
 
 /**
@@ -631,8 +647,8 @@ export function lspPendingFor(path: string): boolean {
  */
 export async function lspFor(path: string): Promise<{ conn: Conn; uri: string; extension: Extension } | null> {
   if (!path) return null;
-  // The mode comes with the first server list.
-  if (inflight && /\.pyi?$/i.test(path)) await inflight;
+  // The mode and the exercise folder come with the first server list.
+  if (inflight && (isAbsPath(path) || /\.pyi?$/i.test(path))) await inflight;
   const conn = connFor(path);
   const id = languageIdFor(path);
   if (!id) return null;

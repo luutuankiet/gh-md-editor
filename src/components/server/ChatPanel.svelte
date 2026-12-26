@@ -162,9 +162,9 @@
   async function stop(r: Row) {
     const s = r.session;
     if (!s) return;
-    const question = s.origin === 'grading'
-      ? `Stop the chat about ${r.title}? It also ends in cc-web. The conversation is saved and stays in this list.`
-      : `Stop ${s.name}? Everything running in it ends, in cc-web too. It leaves this list.${s.resume ? ` A Claude conversation can still be resumed from a terminal in ${s.cwdLabel ?? s.cwd}.` : ''}`;
+    // The delete stops the chat first. Stopping alone would leave it here as a saved row.
+    if (r.saved) return remove(r);
+    const question = `Stop ${s.name}? Everything running in it ends, in cc-web too. It leaves this list.${s.resume ? ` A Claude conversation can still be resumed from a terminal in ${s.cwdLabel ?? s.cwd}.` : ''}`;
     if (s.state !== 'ended' && !confirm(question)) return;
     actionError = '';
     try {
@@ -180,7 +180,10 @@
 
   async function remove(r: Row) {
     const c = r.saved;
-    if (!c || !confirm(`Delete the saved chat about ${r.title} from ${when(r.at)}? The conversation file is removed. This cannot be undone. Your exercise and its results stay.`)) return;
+    const what = r.session && r.session.state !== 'ended'
+      ? `Stop and delete the chat about ${r.title}? It also ends in cc-web.`
+      : `Delete the saved chat about ${r.title} from ${when(r.at)}?`;
+    if (!c || !confirm(`${what} The conversation file is removed. This cannot be undone. Your exercise and its results stay.`)) return;
     actionError = '';
     const res = await fetch('/api/chats/delete', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: c.cwd, sessionId: c.sessionId }),
@@ -202,7 +205,7 @@
         <span class="cwhen">{r.sub}</span>
       </button>
       {#if r.session}
-        <button type="button" class="cact" title={state === 'ended' ? 'Remove' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
+        <button type="button" class="cact" title={state === 'ended' ? 'Remove' : r.saved ? 'Stop and delete this chat' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
       {:else}
         <button type="button" class="cact" title="Delete this saved chat" aria-label={`Delete the saved chat about ${r.title}`} onclick={() => remove(r)}><i class="codicon codicon-trash" aria-hidden="true"></i></button>
       {/if}

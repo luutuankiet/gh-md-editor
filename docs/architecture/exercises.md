@@ -638,6 +638,8 @@ too when a pane runs the chat program. The id is `tmux:<session name>`.
 
 - **Closing a view ends nothing.** Each open view is one attached tmux client. Only
   `DELETE /api/terminals?id=&created=` stops a chat; `created` guards a reused name.
+  The panel calls it only for a chat with no saved conversation in its lists. For the others its
+  stop button calls `POST /api/chats/delete`, which stops the chat and deletes the conversation.
 - **One conversation, one chat.** A resume of a conversation that already runs returns
   that chat with `attached: true`. If it runs outside tmux, the answer is 409.
 - **Errors the form can place.** 400 with `field` for a missing folder or a bad name;

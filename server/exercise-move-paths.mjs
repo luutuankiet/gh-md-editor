@@ -4,19 +4,22 @@
 // move command shows file and line and lets the owner accept.
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
+import { globalsReader } from './exercise-move-globals.mjs';
 import { parseJsonc } from './user-settings.mjs';
 
 const MAX_BYTES = 2 << 20;
 const SKIP = /(^|\/)(node_modules|\.git|\.venv|venv|__pycache__|dist|build|target|\.cache)\//;
 const CODE = /\.(m|c)?[jt]sx?$|\.(svelte|vue|css|scss|less)$/;
+const TYPED = /\.(m|c)?[jt]sx?$|\.(svelte|vue)$/;
 const DATA = /\.(json|jsonc|ya?ml|toml)$/;
 const SHELL = /\.(sh|bash|zsh)$|(^|\/)(Makefile|justfile)$/;
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|@import\s+|@use\s+|\burl\(\s*)["']([^"'\n]+)["']/g;
-const SOURCED = /(?:^|[;&|]\s*|\s)(?:source|\.)\s+["']?([^\s"';&|]+)/g;
+const SOURCED = /(?:(?:^|[;&|]\s*|\s)(?:source|\.)\s+|#\s*shellcheck\s.*?\bsource=)["']?([^\s"';&|]+)/g;
 const CLIMB = /(?:\.{1,2}\/)*\.\.(?:\/[\w@.+-]+)*\/?/g;
 const DOT_CHAIN = /(["'])\.\.\1(?:\s*[,/]\s*(["'])\.\.\2)*/g;
 
 const under = (abs, folder) => abs === folder || abs.startsWith(folder + path.sep);
+const isFile = (abs) => fs.stat(abs).then((st) => st.isFile(), () => false);
 const up = (dir, n) => path.resolve(dir, ...Array(n).fill('..'));
 
 async function configAbove(dir, names, stop) {
@@ -44,6 +47,16 @@ async function compilerPaths(file, depth = 0) {
 
 const matches = (pattern, name) => (pattern.includes('*') ? name.startsWith(pattern.split('*')[0]) && name.endsWith(pattern.split('*')[1]) : name === pattern);
 
+// Node and TypeScript let a package import itself by name when it has `exports`.
+async function ownNameProblem(name, dir, set, project) {
+  const file = await configAbove(dir, ['package.json'], project);
+  if (!file || under(file, set)) return null;
+  let pkg;
+  try { pkg = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
+  const own = pkg?.exports && typeof pkg.name === 'string' && (name === pkg.name || name.startsWith(`${pkg.name}/`));
+  return own ? `imports ${name}, the repo's own package, which only resolves inside the repo` : null;
+}
+
 async function aliasProblem(name, dir, set, project) {
   if (name.startsWith('#')) {
     const pkg = await configAbove(dir, ['package.json'], project);
@@ -66,6 +79,7 @@ async function aliasProblem(name, dir, set, project) {
 // → {refusals, notes, mentions}, each row {at: 'file:line', text}
 export async function climbingPaths({ set, project, exercises, files, names }) {
   const [refusals, notes, mentions] = [[], [], []];
+  const usedGlobals = globalsReader();
   for (const { abs, st } of files) {
     const rel = path.relative(set, abs);
     if (st.size > MAX_BYTES || SKIP.test(rel) || /\.(jsonl|log)$/.test(rel)) continue;
@@ -78,15 +92,24 @@ export async function climbingPaths({ set, project, exercises, files, names }) {
     const leaves = (ref, base = dir) => !under(path.resolve(base, ref), set);
     const shell = SHELL.test(rel) || /^#!.*\b(ba|z)?sh\b/.test(text);
     const markdown = /\.(md|mdx|markdown)$/.test(rel);
+    if (TYPED.test(rel)) {
+      const config = await configAbove(dir, ['tsconfig.json', 'jsconfig.json'], project);
+      if (config && !under(config, set)) for (const { line, name, from } of await usedGlobals(abs, text, config)) {
+        refusals.push({ at: `${rel}:${line}`, text: `uses ${name}, a global only ${from} declares` });
+      }
+    }
     for (const [i, line] of text.split('\n').entries()) {
       const at = `${rel}:${i + 1}`;
       const found = new Set();
       if (names.some((n) => `${line}\n`.includes(n))) mentions.push({ at, text: line.trim().slice(0, 160) });
       if (CODE.test(rel)) for (const [, name] of line.matchAll(SPECIFIER)) {
         if (name.startsWith('.')) { if (leaves(name)) found.add(`imports ${name}, outside the set`); }
-        else { const why = await aliasProblem(name, dir, set, project); if (why) found.add(why); }
+        else { const why = await ownNameProblem(name, dir, set, project) ?? await aliasProblem(name, dir, set, project); if (why) found.add(why); }
       }
-      if (shell) for (const [, ref] of line.matchAll(SOURCED)) if (ref.includes('..') && bases.some((b) => leaves(ref, b))) found.add(`sources ${ref}, outside the set`);
+      if (shell) for (const [, ref] of line.matchAll(SOURCED)) {
+        if (ref.includes('..')) { if (bases.some((b) => leaves(ref, b))) found.add(`sources ${ref}, outside the set`); }
+        else if (/^[\w@]|^\.\//.test(ref) && !bases.some((b) => existsSync(path.join(b, ref))) && await isFile(path.join(project, ref))) found.add(`sources ${ref} from the repo root, which stays behind`);
+      }
       for (const [ref] of line.matchAll(CLIMB)) {
         const out = bases.filter((b) => leaves(ref, b));
         if (out.length === 0) continue;

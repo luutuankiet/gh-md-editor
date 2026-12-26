@@ -14,6 +14,7 @@
     "exercise-scan.mjs",
     "exercise-place.mjs",
     "exercise-move.mjs",
+    "exercise-move-globals.mjs",
     "exercise-move-paths.mjs",
     "exercise-move-cli.mjs",
     "demo-space.mjs",

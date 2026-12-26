@@ -469,6 +469,9 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     for (const id of Object.keys(sessions)) if (!SESSION_ID.test(id)) throw new HttpError(400, `session ${id.slice(0, 80)}: has a bad id`);
     if (!isObject(expect) || !Object.entries(expect).every(([id, at]) => SESSION_ID.test(id) && isTime(at))) throw new HttpError(400, '`expect` must be {<session id>: <the updatedAt you read>}');
     const file = at('focus.json');
+    // The ledger must have seen a session to know later that it was removed. With sync off no
+    // pass ever shows it one. A ledger that cannot be written must not stop the removal.
+    if (Object.values(sessions).includes(null)) await absorb('focus', { recordOnly: true }).catch(() => {});
     // A removed session's notes stay in the ledger, so its id must never name another session.
     const { value: ledger } = await readChecked(ledgerFile(), ledgerProblemOf);
     const used = (id) => !!ledger?.docs.focus && Object.hasOwn(ledger.docs.focus.entries, `session|${id}`);

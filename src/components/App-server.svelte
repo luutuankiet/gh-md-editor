@@ -1159,7 +1159,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import HoursLogged from './server/learn/HoursLogged.svelte';
   import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
-  import { follow } from '../lib/live';
+  import { follow, read } from '../lib/live';
   import { teach, loadSettings, startEvents, confetti, movedPath, settingsReady, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
@@ -1966,7 +1966,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (savingPaths.has(tab.path)) return false;
     const base = tab.mtimeMs;
     try {
-      const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
+      const res = await read(`/api/file?path=${encodeURIComponent(tab.path)}`);
       if (res.status === 404) {
         const to = await movedPath(tab.path);
         if (to && savingPaths.has(tab.path)) return false;
@@ -2061,7 +2061,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const repo = gitBlocked ? '' : gitAnchor;
     if (!repo) { lastGitStatus = ''; lastGitRepo = ''; return; }
     try {
-      const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
+      const r = await read(`/api/git/status?repo=${encodeURIComponent(repo)}`);
       const text = r.ok ? await r.text() : `HTTP ${r.status}`;
       if (repo !== (gitBlocked ? '' : gitAnchor)) return;
       // A repository switch already refreshes everything on its own; the

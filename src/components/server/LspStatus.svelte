@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+  import { read } from '../../lib/live';
   import {
     LSP_KINDS,
     clearUnusedLspCaches,
@@ -61,7 +62,7 @@
 
   async function refresh() {
     try {
-      const r = await fetch(lspListUrl(), { cache: 'no-store' });
+      const r = await read(lspListUrl(), { cache: 'no-store' });
       if (r.ok) {
         const d = (await r.json()) as { servers?: Entry[]; kinds?: unknown; scripts?: Scripts };
         servers = d.servers ?? [];

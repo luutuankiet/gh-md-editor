@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { read } from '../../lib/live';
   import { setting } from '../../lib/settings-schema.svelte';
   // workbench.tree.indent, pixels per level.
   let treeIndent = $derived(setting<number>('workbench.tree.indent'));
@@ -71,7 +72,7 @@
       return;
     }
     try {
-      const r = await fetch(`/api/git/status?repo=${encodeURIComponent(repo)}`);
+      const r = await read(`/api/git/status?repo=${encodeURIComponent(repo)}`);
       const d = await r.json();
       if (turn !== refreshTurn) return;
       if (!r.ok) { error = d.error ?? `HTTP ${r.status}`; status = null; return; }

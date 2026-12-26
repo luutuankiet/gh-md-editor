@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { follow } from '../../lib/live';
+  import { follow, read } from '../../lib/live';
   import { setting } from '../../lib/settings-schema.svelte';
   // workbench.tree.indent, pixels per level.
   let treeIndent = $derived(setting<number>('workbench.tree.indent'));
@@ -136,7 +136,7 @@
   async function fetchChildren(path: string): Promise<TreeNode[]> {
     // ws: the workspace root is the ignore boundary, so a workspace opened on
     // a gitignored folder (tmp/<topic>) is not dimmed by the repo around it.
-    const res = await fetch(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
+    const res = await read(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { msg = (await res.json()).error ?? msg; } catch { /* keep status */ }

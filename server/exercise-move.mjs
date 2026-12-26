@@ -138,6 +138,49 @@ async function chatsAt(ctx, exReal, owners) {
   return out;
 }
 
+// The other conversations of a set at `here`: started in its own folder, or in a
+// subfolder of an exercise, which may be gone. `exercises` are {name, from}; their
+// own chats are left out. → {rows: [{id, cwd, dir, to}], notes}, `to` is null for
+// a chat that cannot follow to `there`.
+async function chatsBeside(ctx, here, there, exercises) {
+  const [prefix, next] = [here, there].map((s) => path.basename(chatFolder(ctx, s)));
+  const isOf = (folder, key) => folder === key.slice(0, MAX_PATH) || folder.startsWith(`${key.slice(0, MAX_PATH)}-`);
+  const places = [here, there, ...exercises.flatMap((e) => e.from.map((f) => path.dirname(f)))];
+  const own = new Map(exercises.map((e) => [path.basename(chatFolder(ctx, path.join(here, e.name))), [path.join(here, e.name), path.join(there, e.name), ...e.from]]));
+  const projects = path.join(ctx.claude, 'projects');
+  const folders = (await fs.readdir(projects).catch(() => [])).filter((n) => isOf(n, prefix)).sort();
+  const siblings = (await fs.readdir(path.dirname(here)).catch(() => [])).map((n) => path.join(path.dirname(here), n)).filter((s) => s !== here);
+  const [rows, notes] = [[], []];
+  for (const folder of folders) {
+    const dir = path.join(projects, folder);
+    const ofSibling = siblings.some((s) => isOf(folder, path.basename(chatFolder(ctx, s))));
+    const to = Math.max(prefix.length, folder.length, next.length + folder.length - prefix.length) > MAX_PATH ? null : path.join(projects, next + folder.slice(prefix.length));
+    let found = 0;
+    for (const name of (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl')).sort()) {
+      const file = path.join(dir, name);
+      if (!(await lstat(file))?.isFile()) continue;
+      const cwd = await firstCwd(file);
+      if (own.get(folder)?.includes(cwd)) continue;
+      if (cwd === null || !places.some((p) => under(cwd, p))) {
+        // `s` and `s-2` share the start of the name: that one is not lost.
+        if (!ofSibling && !(cwd && existsSync(cwd))) notes.push(`the conversation ${file} stays: ${cwd ? `it started in ${cwd}, which is not in this set` : 'it does not say where it started'}`);
+        continue;
+      }
+      found += 1;
+      rows.push({ id: name.slice(0, -'.jsonl'.length), cwd, dir, to });
+      if (!to) notes.push(`the conversation ${file} stays: its folder name is too long to be worked out for the new place. It started in ${cwd}`);
+    }
+    if (found > 0 && !own.has(folder) && await lstat(path.join(dir, 'memory'))) notes.push(`Claude's memory folder stays at ${path.join(dir, 'memory')}`);
+  }
+  return { rows, notes };
+}
+
+async function takenBeside(rows) {
+  const out = [];
+  for (const { id, to } of rows) if (to && (await lstat(path.join(to, `${id}.jsonl`)) || await lstat(path.join(to, id)))) out.push(`the conversation ${id} already exists for the new place, in ${to}`);
+  return out;
+}
+
 // ---- Who is using a set ----------------------------------------------------
 
 function ownProcesses() {
@@ -386,6 +429,11 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
     if (await lstat(path.join(chatFolder(ctx, here), 'memory'))) set.notes.push(`Claude's memory folder of ${name} stays at ${path.join(chatFolder(ctx, here), 'memory')}`);
   }
 
+  const withFrom = await Promise.all(set.exercises.map(async (name) => ({ name, from: (await readRoot(path.join(from, name)))?.from ?? [] })));
+  const beside = await chatsBeside(ctx, from, set.to, withFrom);
+  for (const text of await takenBeside(beside.rows)) refuse(text);
+  set.notes.push(...beside.notes);
+
   // Who uses it.
   for (const text of usersOf(from, set.to, around)) refuse(text);
   const compose = entries.find((e) => e.st.isFile() && /^(docker-)?compose[\w.-]*\.ya?ml$/.test(path.basename(e.abs)));
@@ -540,7 +588,7 @@ async function journalsOf(ctx, runId) {
 
 // The set as a tar, its records and conversations as copies. Throws, with
 // nothing changed yet, when the set moved under it or the tar is not complete.
-async function backUp(ctx, folder, set, exercises, owners) {
+async function backUp(ctx, folder, set, there, exercises, owners) {
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   const before = await walk(set);
   const tar = path.join(folder, 'set.tar');
@@ -551,18 +599,27 @@ async function backUp(ctx, folder, set, exercises, owners) {
   if (list.error || count !== before.length + 1) throw problem(`the backup holds ${count} entries, not ${before.length + 1}`);
   if (signature(await walk(set)) !== signature(before)) throw problem('something in it changed while the backup was made');
   await syncToDisk(tar);
+  await backUpAround(ctx, folder, set, there, exercises, owners);
+}
+
+// What belongs to the set at `set` and lies outside it.
+async function backUpAround(ctx, folder, set, there, exercises, owners) {
   for (const name of exercises) await backUpBeside(ctx, folder, path.join(set, name), owners(name));
+  const { rows } = await chatsBeside(ctx, set, there, exercises.map((name) => ({ name, from: owners(name) })));
+  for (const { id, dir } of rows) await copyChat(folder, dir, id);
+}
+
+async function copyChat(folder, dir, id) {
+  const to = path.join(folder, 'chats', path.basename(dir));
+  await copyIn(path.join(dir, `${id}.jsonl`), to);
+  if (await lstat(path.join(dir, id))) await copyIn(path.join(dir, id), to);
 }
 
 // Its opened record and its conversations.
 async function backUpBeside(ctx, folder, ex, owners) {
   const record = await readText(recordFile(ctx, ex));
   if (record !== null) await copyIn(recordFile(ctx, ex), path.join(folder, 'records'));
-  for (const c of await chatsAt(ctx, ex, owners)) {
-    const to = path.join(folder, 'chats', path.basename(chatFolder(ctx, ex)));
-    await copyIn(path.join(chatFolder(ctx, ex), `${c.id}.jsonl`), to);
-    if (await lstat(path.join(chatFolder(ctx, ex), c.id))) await copyIn(path.join(chatFolder(ctx, ex), c.id), to);
-  }
+  for (const c of await chatsAt(ctx, ex, owners)) await copyChat(folder, chatFolder(ctx, ex), c.id);
 }
 
 async function copyIn(abs, folder) {
@@ -660,8 +717,20 @@ async function moveRecord(ctx, here, there, rawText, j, warnings) {
 // after a kill between the two.
 async function moveChats(ctx, here, there, owners, warnings) {
   const [from, to] = [chatFolder(ctx, here), chatFolder(ctx, there)];
-  if (from === to) return;
-  for (const { id } of await chatsAt(ctx, here, owners)) {
+  if (from !== to) await moveChatFiles(ctx, from, to, await chatsAt(ctx, here, owners), warnings);
+}
+
+async function moveBeside(ctx, here, there, exercises, warnings) {
+  const { rows, notes } = await chatsBeside(ctx, here, there, exercises);
+  for (const dir of new Set(rows.filter((r) => r.to).map((r) => r.dir))) {
+    const chats = rows.filter((r) => r.dir === dir);
+    await moveChatFiles(ctx, dir, chats[0].to, chats, warnings);
+  }
+  warnings.push(...notes);
+}
+
+async function moveChatFiles(ctx, from, to, chats, warnings) {
+  for (const { id } of chats) {
     await fs.mkdir(to, { recursive: true });
     for (const name of [id, `${id}.jsonl`]) {
       if (!(await lstat(path.join(from, name)))) continue;
@@ -747,6 +816,7 @@ async function forward(ctx, file, j, warnings) {
     await moveChats(ctx, here, there, e.from, warnings);
     await step('chats');
   }
+  await moveBeside(ctx, j.from, j.to, j.exercises, warnings);
   const wrong = await wrongIds(ctx, j);
   if (wrong.length > 0) throw problem(`these exercises lost their id: ${wrong.join(', ')}`);
   await step('verified');
@@ -819,6 +889,7 @@ async function backward(ctx, file, j, warnings) {
     await moveChats(ctx, home, old, [...a.from, home], warnings);
     await step('undo-added');
   }
+  await moveBeside(ctx, j.to, j.from, [...j.exercises, ...later.added], warnings);
   await updateMoved(ctx.configHome, (moved) => {
     for (const e of j.exercises) {
       const row = moved.get(path.join(j.from, e.name));
@@ -915,7 +986,8 @@ async function idsWith(ctx, set, moves) {
 // that names the home tells such work from work made in the old folder.
 async function laterWork(ctx, j, set, moves, ids) {
   const out = { added: [], chats: [] };
-  for (const name of await exercisesIn(set)) {
+  const names = await exercisesIn(set);
+  for (const name of names) {
     const [ex, home, old] = [set, j.to, j.from].map((s) => path.join(s, name));
     const root = await readRoot(ex);
     const chats = await chatsAt(ctx, home, [home]);
@@ -924,6 +996,17 @@ async function laterWork(ctx, j, set, moves, ids) {
     else if (set === j.to || chats.length > 0 || await lstat(recordFile(ctx, home))) {
       out.added.push({ name, id: ids.get(ex) ?? (await placeOf(ex, ctx.settings, moves)).id, from: root?.from ?? [], repo: repoFrom(root, j.exercises[0].repo) });
     }
+  }
+  // Chats beside the exercises: one exercise has to remember the home for them.
+  const known = [...j.exercises, ...out.added];
+  const { rows } = await chatsBeside(ctx, j.to, j.from, known);
+  if (set === j.from) rows.push(...(await chatsBeside(ctx, j.from, j.to, known)).rows);
+  const kept = j.exercises.map((e) => e.name).filter((n) => names.includes(n));
+  for (const { cwd } of rows.filter((r) => under(r.cwd, j.to))) {
+    const [first] = path.relative(j.to, cwd).split(path.sep);
+    if (out.added.some((a) => a.name === first)) continue;
+    const name = kept.includes(first) ? first : kept[0];
+    if (name && !out.chats.includes(name)) out.chats.push(name);
   }
   return out;
 }
@@ -969,8 +1052,8 @@ async function refresh(ctx, file, j, warnings) {
     const folder = `${j.backup}-${n}`;
     const all = await exercisesIn(set);
     const owners = (name) => [path.join(old, name), path.join(next, name), ...([...grown.exercises, ...(grown.later?.added ?? [])].find((e) => e.name === name)?.from ?? [])];
-    await backUp(ctx, folder, set, all, owners);
-    if (set !== old) for (const name of all) await backUpBeside(ctx, folder, path.join(old, name), owners(name));
+    await backUp(ctx, folder, set, set === old ? next : old, all, owners);
+    if (set !== old) await backUpAround(ctx, folder, old, next, all, owners);
     grown.laterBackups = [...(j.laterBackups ?? []), folder];
     Object.assign(grown.times, await timesIn(set, names));
     warnings.push(`${names.join(', ')} came after the backup of ${old}, so there is a second backup: ${folder}`);
@@ -989,7 +1072,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
     for (const name of set.exercises) {
       exercises.push(await exerciseEntry(ctx, path.join(set.from, name), ids.get(path.join(set.from, name)), set.repo));
     }
-    await backUp(ctx, backup, set.from, set.exercises, (name) => exercises.find((e) => e.name === name).from);
+    await backUp(ctx, backup, set.from, set.to, set.exercises, (name) => exercises.find((e) => e.name === name).from);
     await ctx.onStep('backup');
     // The checks ran before the first set of the run: a chat may have started since.
     const used = usersOf(set.from, set.to, await lookAround());
@@ -1063,7 +1146,7 @@ export async function planUndo(ctx, runId) {
   const around = await lookAround();
   const sets = [];
   for (const { file, data: j } of done.reverse()) {
-    const set = { file, journal: j, from: j.to, to: j.from, refusals: [], added: [], chats: [] };
+    const set = { file, journal: j, from: j.to, to: j.from, refusals: [], notes: [], added: [], chats: [] };
     sets.push(set);
     if (await lstat(j.from)) set.refusals.push(`${j.from} is taken`);
     const here = await lstat(j.to);
@@ -1073,6 +1156,9 @@ export async function planUndo(ctx, runId) {
     set.refusals.push(...usersOf(j.to, j.from, around));
     if (await deviceOf(j.from) !== here.dev) set.refusals.push(`${j.from} is on another filesystem`);
     Object.assign(set, await laterWork(ctx, j, j.to, moves, ids));
+    const beside = await chatsBeside(ctx, j.to, j.from, [...j.exercises, ...set.added]);
+    set.refusals.push(...await takenBeside(beside.rows));
+    set.notes.push(...beside.notes);
     for (const name of await exercisesIn(j.to)) {
       const [ex, old] = [path.join(j.to, name), path.join(j.from, name)];
       const root = await readRoot(ex);
@@ -1100,7 +1186,7 @@ export async function undoRun(ctx, runId) {
       let j;
       try {
         const names = await exercisesIn(journal.to);
-        await backUp(ctx, backup, journal.to, names, (name) => [path.join(journal.to, name), ...(journal.exercises.find((e) => e.name === name)?.from ?? set.added.find((a) => a.name === name).from)]);
+        await backUp(ctx, backup, journal.to, journal.from, names, (name) => [path.join(journal.to, name), ...(journal.exercises.find((e) => e.name === name)?.from ?? set.added.find((a) => a.name === name).from)]);
         await ctx.onStep('undo-backup');
         j = { ...journal, done: false, undo: true, backup, resumed: false, times: await timesIn(journal.to, names), later: { chats: set.chats, added: set.added }, seen: await timesOf(foldersAbove(journal)) };
         await writeJournal(file, j);

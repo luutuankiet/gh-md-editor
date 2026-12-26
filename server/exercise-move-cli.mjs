@@ -116,6 +116,7 @@ async function move(argv, ctx) {
     for (const s of plan.sets) {
       console.log(`${s.from}\n   -> ${s.to}`);
       for (const r of s.refusals) console.log(`    refused: ${r}`);
+      for (const n of s.notes) console.log(`    note: ${n}`);
       if (s.added.length > 0) console.log(`    made after the move, comes along: ${s.added.map((a) => a.name).join(', ')}`);
     }
     const ready = plan.sets.some((s) => s.refusals.length === 0);

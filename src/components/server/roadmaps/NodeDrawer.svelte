@@ -17,7 +17,7 @@
   import InfoTip from '../learn/InfoTip.svelte';
   import Lineage from '../learn/Lineage.svelte';
   import PromptButtons from './PromptButtons.svelte';
-  import { currentWorkspace } from '../../../lib/lsp-control.svelte';
+  import { openProject } from '../../../lib/lsp-control.svelte';
 
   let { node, learner, look, nodeTitle, onOpenExercise = undefined, onClose }: {
     node: RoadmapNode; learner: LearnerNode | undefined; look: ReturnType<typeof lookOf>;
@@ -51,11 +51,19 @@
   // The prompt input: the brief route's `.node` when the server has it, else
   // built here from the roadmap and learner view (same fields).
   let served = $state<{ id: string; node: PromptNode } | null>(null);
+  // Why the server refused the open folder; the prompt then lacks its place.
+  let refused = $state('');
   $effect(() => {
     const id = node.id;
     let gone = false;
-    fetch(`/api/learner/brief?node=${encodeURIComponent(id)}&format=json&workspace=${encodeURIComponent(currentWorkspace())}${rm.openId ? `&roadmap=${encodeURIComponent(rm.openId)}` : ''}`)
-      .then((r) => (r.ok ? r.json() : null))
+    refused = '';
+    fetch(`/api/learner/brief?node=${encodeURIComponent(id)}&format=json&workspace=${encodeURIComponent(openProject())}${rm.openId ? `&roadmap=${encodeURIComponent(rm.openId)}` : ''}`)
+      .then(async (r) => {
+        if (r.ok) return r.json();
+        const why = r.status === 400 ? (await r.json().catch(() => null))?.error : '';
+        if (!gone && why) refused = why;
+        return null;
+      })
       .then((b) => { if (!gone && b?.node) served = { id, node: b.node as PromptNode }; })
       .catch(() => {});
     return () => { gone = true; };
@@ -154,6 +162,7 @@
   {/if}
 
   <PromptButtons node={promptNode} emphasis={!shown.length} />
+  {#if refused}<p class="bad" role="alert">The prompt may name the wrong folder: {refused}</p>{/if}
 
   {#if ev}
     <dl class="facts">

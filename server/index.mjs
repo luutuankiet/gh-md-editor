@@ -5170,7 +5170,9 @@ async function chatVerdict(command, folder, resume) {
     await replaceFile(noteFile, `${chatNote(files.launcher)}\n${start.text}\n`, 0o600);
     // Every resume needs the file again: the flags of the last start are gone.
     const full = chatLaunchCommand(start.command, { ...files, noteFile, resume, knowsVerdict: false, supported, flags: start.flags });
-    return { command: full, env: full.includes(noteFile) ? { ...env, GMD_EXERCISE_CONTEXT: '1' } : env };
+    // The owner's own --append-system-prompt wins: folders, memory and the variable, but not our text.
+    const ownPrompt = command.includes('--append-system-prompt');
+    return { command: full, env: ownPrompt || full.includes(noteFile) ? { ...env, GMD_EXERCISE_CONTEXT: '1' } : env };
   }
   const knowsVerdict = !!resume && await sessionKnowsVerdict(exercise.real, resume);
   return { command: chatLaunchCommand(command, { ...files, resume, knowsVerdict, supported }), env };

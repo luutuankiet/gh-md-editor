@@ -13,7 +13,7 @@
 //   removed   {host, endpoint, id} | null   the last removal that finished
 //   epoch     changes when rows may have left the service, so every server process
 //             of this user forgets which copies it thought the service held
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { EX_ROOT } from './exercise-scan.mjs';
@@ -24,15 +24,16 @@ const MIN_COPIES = 3;        // fewer copies than this in a folder is no pattern
 const COPY_SHARE = 0.8;
 
 const under = (abs, folder) => abs.startsWith(folder + path.sep);
-const idOf = (real) => createHash('sha1').update(real).digest('hex').slice(0, 16);
 
 // The part of an exercise's path that stays the same in a mirror of its folder:
-// from the last tmp/<date>/ (or the exercise root) down to the exercise.
+// from the last tmp/<date>/, or the <date>/ of an exercise home, or else the
+// exercise root, down to the exercise.
 function tailOf(p) {
   const parts = String(p ?? '').split(/[\\/]/).filter(Boolean);
   const i = parts.lastIndexOf(EX_ROOT);
   if (i === -1) return null;
-  return parts.slice(i >= 2 && parts[i - 2] === 'tmp' ? i - 2 : i).join('/');
+  if (i >= 2 && parts[i - 2] === 'tmp') return parts.slice(i - 2).join('/');
+  return parts.slice(i >= 1 && /^\d{8}(-\d+)?$/.test(parts[i - 1]) ? i - 1 : i).join('/');
 }
 const depthOf = (p) => String(p).split(/[\\/]/).filter(Boolean).length;
 
@@ -103,10 +104,10 @@ export function createHostData(deps) {
 
   // Every exercise of this host with its real path, ignored ones included.
   async function allHere() {
-    const { items } = await exercises.listAll('.', false, { withIgnored: true });
+    const { items, ids } = await exercises.listAll('.', false, { withIgnored: true });
     const out = await Promise.all(items.filter((i) => !i.missing).map(async (i) => {
       const real = await fs.realpath(path.resolve(root, i.path)).catch(() => null);
-      return real && { real, id: idOf(real), name: i.name, topic: i.topic };
+      return real && { real, id: ids.get(i.dir), name: i.name, topic: i.topic };
     }));
     return out.filter(Boolean);
   }

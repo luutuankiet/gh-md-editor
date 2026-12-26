@@ -16,7 +16,6 @@
 // After each snapshot, the full text copy (blueprint) of every exercise whose
 // copy changed is uploaded on its own (PUT /v1/blueprints/{host}/{id}).
 // index.mjs passes in what it owns; this file never imports it.
-import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -160,7 +159,7 @@ export function createProgressSync(deps) {
   // This host's exercises in the shape of API v1. Each also carries the
   // `clientPath` the page opens it by and its `entry` file; those are never sent.
   async function snapshotItems() {
-    const [{ items }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
+    const [{ items, ids }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
     const out = await pool(items, 8, async (i) => {
       if (i.missing) return null;
       const real = await fs.realpath(path.resolve(root, i.path)).catch(() => null);
@@ -169,7 +168,7 @@ export function createProgressSync(deps) {
       const created = stat ? (stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs) : null;
       const day = i.doneAt ? dayOf(i.doneAt) : null;
       return {
-        id: createHash('sha1').update(real).digest('hex').slice(0, 16),
+        id: ids.get(i.dir),
         path: real,
         topic: i.topic,
         name: i.name,
@@ -199,14 +198,14 @@ export function createProgressSync(deps) {
   function loadItems(id) {
     const load = exercises.loadOf(id);
     if (!load) return null;
-    load.evidence ??= load.read.then(async ({ own }) => (await pool(own, 8, async (i) => {
+    load.evidence ??= load.read.then(async ({ own, ids }) => (await pool(own, 8, async (i) => {
       const real = i.missing ? null : await fs.realpath(i.dir).catch(() => null);
       if (!real) return null;
       const stat = i.lastActivity ? null : await fs.stat(real).catch(() => null);
       const created = stat ? new Date(stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs).toISOString() : null;
       const day = i.doneAt ? dayOf(i.doneAt) : null;
       return {
-        id: createHash('sha1').update(real).digest('hex').slice(0, 16), topic: i.topic, name: i.name, state: i.state ?? 'new',
+        id: ids.get(i.dir), topic: i.topic, name: i.name, state: i.state ?? 'new',
         updatedAt: i.lastActivity ?? created, finishedDates: day ? [day] : [], attempts: i.tries ?? 0, lesson: i.lesson ?? null,
         firstTry: i.firstTry === true, byHand: i.byHand === true, passes: Array.isArray(i.passes) ? i.passes : [],
       };

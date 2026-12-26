@@ -12,7 +12,7 @@
 //   journal/*.json  {version:1, done:false, from, to, ...}   one per set
 //
 // Reading never writes. A linked worktree is never recorded as a repo.
-import { promises as fs, existsSync, realpathSync, statSync } from 'node:fs';
+import { promises as fs, accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -68,7 +68,18 @@ async function writeJson(file, value) {
 
 // Checks one value of the setting `exercises.home`; an empty one means the default.
 // → {home: absolute real path or null, error: text or null, warning: text or null}
+// It creates nothing: for a missing folder the nearest one above it must be writable.
 export function checkHome(value, settings = {}, homeDir = os.homedir()) {
+  const found = locateHome(value, settings, homeDir);
+  if (found.error) return found;
+  let dir = found.home;
+  while (!existsSync(dir) && dir !== path.dirname(dir)) dir = path.dirname(dir);
+  try { accessSync(dir, constants.W_OK | constants.X_OK); } catch { return { home: null, error: `cannot write to ${dir}`, warning: null }; }
+  return found;
+}
+
+// The checks that need no write access: exercises in a read-only home can still be read.
+function locateHome(value, settings, homeDir = os.homedir()) {
   const no = (error) => ({ home: null, error, warning: null });
   if (value !== undefined && value !== null && typeof value !== 'string') return no('the exercise folder must be text');
   const text = value?.trim() || '~/dev/exercises';
@@ -92,7 +103,7 @@ export function checkHome(value, settings = {}, homeDir = os.homedir()) {
 // default. Null on a practice-space server, which has no home.
 export function homeFolder(settings) {
   if (IS_DEMO) return null;
-  return checkHome(settings?.[HOME_KEY], settings).home ?? checkHome(undefined, {}).home;
+  return locateHome(settings?.[HOME_KEY], settings).home ?? locateHome(undefined, {}).home;
 }
 
 // ---- The root file ---------------------------------------------------------
@@ -256,7 +267,8 @@ export function projectFromPath(real) {
 }
 
 // All that is known about one exercise folder (its real path).
-// → {real, id, idRule, repo, project, projectName, logical, from, inHome, repoMissing}
+// → {real, id, idRule, rooted, repo, project, projectName, logical, from, inHome, repoMissing}
+//   rooted      it has a usable root file
 //   repo        main checkout, or null when none is recorded
 //   project     folder it was made for; the client may show it even when gone
 //   logical     where it would sit inside its project; `real` when not known
@@ -268,7 +280,7 @@ export async function placeOf(exReal, settings, moves = NO_MOVES) {
   const { id, rule } = identify(exReal, root, moves);
   const home = homeFolder(settings);
   const inHome = !!home && under(exReal, home);
-  const place = { real: exReal, id, idRule: rule, repo: null, from: root?.from ?? [], inHome, repoMissing: false };
+  const place = { real: exReal, id, idRule: rule, rooted: !!root, repo: null, from: root?.from ?? [], inHome, repoMissing: false };
   if (!root) {
     const project = projectFromPath(exReal);
     return { ...place, project, projectName: path.basename(project), logical: exReal };

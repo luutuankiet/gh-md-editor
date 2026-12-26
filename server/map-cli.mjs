@@ -29,6 +29,18 @@ export function askServer(e) {
   };
 }
 
+// `patch(route, change)` answers like `get`. An error without a `status` means no answer came.
+export function patchServer(e) {
+  return async (route, change) => {
+    const res = await fetch(`${e.base}${route}${e.auth ? `?token=${encodeURIComponent(e.auth)}` : ''}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change), signal: AbortSignal.timeout(SERVER_LIMIT),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(body.error ?? `${route} answered ${res.status}`), { status: res.status });
+    return body;
+  };
+}
+
 // No server: the same routes in this process, over the working folder.
 export async function askHere() {
   const settings = await readSettings();

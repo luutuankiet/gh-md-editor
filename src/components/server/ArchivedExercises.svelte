@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Archived section of the exercises home: exercises deleted on their host
   // whose copy the sync service still keeps. Each can be read, restored into
-  // today's tmp/ folder of the served project, or removed from the cloud.
+  // the exercise folder of this host, or removed from the cloud.
   // Given `row`, it renders only the Read and Restore buttons for that one
   // archived row, for the host view. Restore first reads the copy, because the
   // list does not say whether it holds starting files, then offers the choices:

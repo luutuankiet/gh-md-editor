@@ -2944,11 +2944,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   }
 
   // Check solution reads the disk, so an exercise's unsaved edits are written
-  // before the grader runs. Returns the names still unsaved afterwards.
-  async function saveExercise(dir: string): Promise<string[]> {
+  // before the grader runs. Returns the names still unsaved afterwards, and the
+  // exercise's folder, which is a new one when a save found that it had moved.
+  async function saveExercise(dir: string): Promise<{ unsaved: string[]; dir: string }> {
     const mine = groups.flatMap((g) => g.tabs).filter((t) => t.path.startsWith(`${dir}/`));
     for (const t of mine) if (isDirty(t)) await saveTab(t);
-    return mine.filter(isDirty).map((t) => t.name);
+    const moved = mine.find((t) => !t.path.startsWith(`${dir}/`));
+    return { unsaved: mine.filter(isDirty).map((t) => t.name), dir: (moved && exerciseDirOf(moved.path)) ?? dir };
   }
 
   // Save As landed: the untitled buffer becomes a real file tab in place.

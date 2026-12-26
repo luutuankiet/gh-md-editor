@@ -407,6 +407,18 @@ export async function linkPackages(place, settings) {
   return out;
 }
 
+// A repo was renamed: a link above this exercise that led into the old place
+// leads to the same folder of the new one. The mirror keeps its old name, so
+// linkPackages() does not look there. The set and what is in it are not touched.
+export async function repointPackages(exReal, home, oldRoot, newRoot) {
+  for (let dir = path.dirname(path.dirname(exReal)); dir !== home && under(dir, home); dir = path.dirname(dir)) {
+    const link = path.join(dir, 'node_modules');
+    const now = await fs.readlink(link).catch(() => null);
+    const target = now && path.resolve(dir, now);
+    if (target && under(target, oldRoot)) await linkTo(path.join(newRoot, path.relative(oldRoot, target)), link);
+  }
+}
+
 async function linkTo(target, link) {
   const now = await fs.lstat(link).catch(() => null);
   if (now && !now.isSymbolicLink()) return 'in the way';

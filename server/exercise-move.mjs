@@ -386,6 +386,20 @@ async function freeTarget(ctx, mirror, date, name, taken) {
 }
 
 // Reads one set: → {from, name, project, exercises, skip, to, refusals, notes, mentions}
+// The links in a set that a move away from `was` breaks, one text per link. The
+// set is at `at` now, which is another place than `was` once it has moved.
+async function brokenLinks(entries, at, was = at) {
+  const out = [];
+  for (const e of entries.filter((x) => x.link)) {
+    const name = path.relative(at, e.abs);
+    const link = await fs.readlink(e.abs);
+    const full = path.resolve(path.dirname(path.join(was, name)), link);
+    const inside = under(full, was) || under(realish(full), was);
+    if (path.isAbsolute(link) ? inside : !under(full, was)) out.push(`the symlink ${name} points to ${link}, which breaks when the set moves`);
+  }
+  return out;
+}
+
 async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
   const set = { from, name: path.basename(from), project: projectFromPath(path.join(from, 'x')), exercises: [], skip: null, to: null, refusals: [], notes: [], mentions: [] };
   const refuse = (text, canAccept = false) => {
@@ -424,12 +438,7 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
   const entries = await walk(from);
   const newest = Math.max((await fs.stat(from)).mtimeMs, ...entries.map((e) => e.st.mtimeMs));
   if (Date.now() - newest < RECENT_MS) refuse('something in it changed in the last 10 minutes');
-  for (const e of entries.filter((x) => x.link)) {
-    const link = await fs.readlink(e.abs);
-    const full = path.resolve(path.dirname(e.abs), link);
-    const inside = under(full, from) || under(realish(full), from);
-    if (path.isAbsolute(link) ? inside : !under(full, from)) refuse(`the symlink ${path.relative(from, e.abs)} points to ${link}, which breaks when the set moves`);
-  }
+  for (const text of await brokenLinks(entries, from)) refuse(text);
   for (const dir of [path.dirname(from), from, ...set.exercises.map((n) => path.join(from, n))]) {
     if (!(await fs.access(dir, constants.W_OK | constants.X_OK).then(() => true, () => false))) refuse(`no permission to change ${dir}`);
   }
@@ -1178,6 +1187,16 @@ async function readyFor(ctx, runId, journals) {
   if (blockers.length > 0) throw problem(blockers.join('\n'));
 }
 
+// What was made in a set between the stop and the resume, and is broken now. The
+// set has moved, so a failure here must not look like a failed move.
+async function afterResume(at, was) {
+  try {
+    return (await brokenLinks(await walk(at), at, was)).map((text) => `${at}: ${text}`);
+  } catch (e) {
+    return [`${at}: its links were not checked: ${e.message}`];
+  }
+}
+
 // Finishes what a stopped run left: forward for a move, back for an undo.
 export async function resumeRun(ctx, runId) {
   const all = await journalsOf(ctx, runId);
@@ -1194,7 +1213,9 @@ export async function resumeRun(ctx, runId) {
         if (used.length > 0) throw problem(used[0]);
         const j = await refresh(ctx, file, { ...data, resumed: true }, result.warnings);
         await (data.undo ? backward : forward)(ctx, file, j, result.warnings);
-        result.moved.push(data.undo ? { from: data.to, to: data.from, backup: data.backup } : { from: data.from, to: data.to, backup: data.backup });
+        const [was, at] = data.undo ? [data.to, data.from] : [data.from, data.to];
+        result.moved.push({ from: was, to: at, backup: data.backup });
+        result.warnings.push(...await afterResume(at, was));
       } catch (e) {
         // The sets do not depend on each other: the rest can still finish.
         result.stopped = [result.stopped, `${data.from}: ${e.message}`].filter(Boolean).join('\n');
@@ -1222,6 +1243,7 @@ export async function planUndo(ctx, runId) {
     const gone = repoGone(j);
     if (gone) { set.refusals.push(gone); continue; }
     set.refusals.push(...usersOf(j.to, j.from, around));
+    set.refusals.push(...await brokenLinks(await walk(j.to), j.to));
     if (await deviceOf(j.from) !== here.dev) set.refusals.push(`${j.from} is on another filesystem`);
     Object.assign(set, await laterWork(ctx, j, j.to, moves, ids));
     const beside = await chatsBeside(ctx, j.to, j.from, [...j.exercises, ...set.added]);

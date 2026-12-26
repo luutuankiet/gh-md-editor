@@ -367,7 +367,7 @@
             <div class="err">{p}</div>
           {/each}
           {#each warningsOf(d) as w}
-            <div class="warn">{w}</div>
+            <div class="fieldwarn">{w}</div>
           {/each}
         </section>
       {:else}
@@ -459,7 +459,7 @@
   .add:hover:not(:disabled) { background: #1177bb; }
   .ok { background: #0e639c; color: #fff; }
   .link { color: #4daafc; padding: 0 4px; font-size: 12px; }
-  .warn { color: #cca700; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+  .fieldwarn { color: #cca700; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
   .err { color: #f48771; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
   .note { color: #888; padding: 12px 0; }
 </style>

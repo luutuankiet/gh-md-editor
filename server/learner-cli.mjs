@@ -551,7 +551,7 @@ async function searchHere(query, args) {
   ]);
   const root = process.cwd();
   const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
-  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [] };
+  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
   const { createKeyPin } = await import('./learner-search-key.mjs');
   const { allowed: keyAllowed } = createKeyPin(() => path.join(configHome(), 'learner-search-key.json'));
   const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });

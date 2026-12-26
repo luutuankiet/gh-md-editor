@@ -59,7 +59,9 @@ function nearestName(asked, topics, index, nearName) {
 function findConcept(asked, index, unplaced, nearName) {
   const topics = index.nodes.filter((n) => n.kind !== 'exercise' && n.id !== unplaced);
   const found = (match, [first, ...rest]) => ({ asked, title: first.title, node: first.id, targets: [first.id], match, others: rest.slice(0, 3).map((n) => ({ id: n.id, title: n.title })) });
-  const exact = topics.filter((n) => n.id === asked || plain(n.title) === plain(asked));
+  // Two roadmaps can use one name: the one with something to practise with comes first.
+  const isEmpty = (n) => ![...withInside(index, [n.id])].some((id) => index.byId.get(id).kind === 'exercise');
+  const exact = topics.filter((n) => n.id === asked || plain(n.title) === plain(asked)).sort((a, b) => (b.id === asked) - (a.id === asked) || isEmpty(a) - isEmpty(b));
   if (exact.length) return found('name', exact);
   if (EXPRESSION.test(asked)) {
     const { picked, left } = select(index, asked);
@@ -175,6 +177,8 @@ async function activeItems(missing) {
 async function suggest(asked, limit) {
   const data = await loadMap();
   const missing = [...data.missing];
+  // A server started before an update still answers without them.
+  if (!data.hasLevel) missing.push({ source: 'level', what: 'your level and recent struggles', why: 'the running server is older than this command: restart it' });
   const inFocus = await activeItems(missing);
   const { nearName, selectIndex } = await placement();
   const graph = data.build(data.guesses);
@@ -194,7 +198,7 @@ async function suggest(asked, limit) {
     }));
     g.exercises.forEach((x) => used.add(x.id));
     g.notProposed = isProposed ? 0 : open.length;
-    g.struggled = data.struggles.some((s) => s.node === g.node);
+    g.struggled = data.struggles.some((s) => withInside(index, g.targets).has(s.node));
   }
 
   const taken = takeInTurn(groups, limit);
@@ -228,7 +232,7 @@ function headOf(g) {
     g.match === 'exercise name' && 'not on the map, found by exercise name',
     g.others.length && `also close: ${g.others.map((o) => `${o.title} [${o.id}]`).join(', ')}`,
     g.near && `nearest name: ${g.near}`,
-    g.reach === 'ready' && !g.needs.length && 'no "do first" links on the map: check this yourself',
+    g.reach === 'ready' && !g.needs.length && (g.node ? 'no "do first" links on the map: check this yourself' : 'no "do first" links lead outside it: check this yourself'),
     g.struggled && 'recent struggle here',
     g.notProposed > 0 && `${g.notProposed} open, not proposed`,
   ].filter(Boolean);

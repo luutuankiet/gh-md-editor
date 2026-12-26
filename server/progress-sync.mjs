@@ -6,7 +6,7 @@
 //   POST /api/sync/test      → {health, auth}: the service answers, and takes the login
 //   GET  /api/sync/fleet     → {enabled, host, hosts, exercises, local, error}
 //   GET  /api/sync/blueprint?host=&id= → {host, id, name, topic, path, files, skipped, legacy, partial, canStartFresh}
-//   POST /api/sync/restore   {host, id, mode?: 'last' | 'fresh'} → {path}: the copy re-created under tmp/<today>/
+//   POST /api/sync/restore   {host, id, mode?: 'last' | 'fresh'} → {path}: the copy re-created in the exercise home (also takes workspace)
 //   POST /api/sync/forget    {host, id} → {ok}: an archived exercise removed from the cloud
 //
 // The page never holds the login: this file pushes this host's snapshot
@@ -21,7 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { createHostData } from './exercise-host-data.mjs';
-import { pool } from './exercise-scan.mjs';
+import { IS_DEMO, pool } from './exercise-scan.mjs';
+import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, repoOf, writeRoot } from './exercise-place.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const FIRST_PUSH = 5_000;        // after start
@@ -34,7 +35,6 @@ const BLUEPRINT_UPLOADS = 4;     // at a time
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const ID_RE = /^[a-f0-9]{16}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
-const EX_ROOT = 'teaching-exercises';
 
 class HttpError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -61,11 +61,6 @@ function folderName(v, fallback) {
   const clean = s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 81);
   return clean || fallback;
 }
-
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-};
 
 // At most `n` of fn at a time over items, in order.
 async function limited(items, n, fn) {
@@ -481,8 +476,8 @@ export function createProgressSync(deps) {
     return { ...bp, canStartFresh };
   }
 
-  // Re-creates an archived exercise under the served folder's
-  // tmp/<today>/teaching-exercises/<topic>/<name>/, never at its old path:
+  // Re-creates an archived exercise in the exercise home, at
+  // <project>/<today>/teaching-exercises/<topic>/<name>/, never at its old path:
   // that project may be gone or on another host. It gets a new id there;
   // `.grade/restored.json` links it back to the archived row. `mode` is 'last'
   // (the default, the folder as the learner left it) or 'fresh' (its starting
@@ -493,8 +488,19 @@ export function createProgressSync(deps) {
     if (mode !== 'last' && mode !== 'fresh') throw new HttpError(400, "mode must be 'fresh' or 'last'");
     const bp = await blueprintOf(await ready(), host, id);
     if (bp.files.length === 0) throw new HttpError(404, 'nothing was saved for this exercise');
-    const rel = path.join('tmp', today(), EX_ROOT, folderName(bp.topic, 'restored'), folderName(bp.name, id));
-    const abs = path.join(root, rel);
+    // Its project is the open workspace (`workspace`, else the served folder)
+    // when that is a git repo, and none otherwise.
+    if (body.workspace !== undefined && typeof body.workspace !== 'string') throw new HttpError(400, 'workspace must be a path');
+    const conf = await settings();
+    const project = await fs.realpath(path.resolve(root, body.workspace || '.')).catch(() => root);
+    const repo = await repoOf(project);
+    const inRepo = !!(await fs.lstat(path.join(repo.root, '.git')).catch(() => null));
+    let folder;
+    try { folder = await folderForNew({ project: IS_DEMO ? root : inRepo ? project : null, settings: conf }); } catch (e) { throw new HttpError(400, e.message); }
+    const within = homeFolder(conf) ?? root;
+    const abs = path.join(folder, folderName(bp.topic, 'restored'), folderName(bp.name, id));
+    const rootReal = await fs.realpath(root);
+    const rel = [root, rootReal].filter((r) => abs.startsWith(r + path.sep)).map((r) => path.relative(r, abs))[0] ?? abs;
     if (await fs.lstat(abs).catch(() => null)) throw new HttpError(409, `${rel} already exists; delete or rename it first`);
     try {
       if (mode === 'fresh') {
@@ -502,7 +508,13 @@ export function createProgressSync(deps) {
         if (!files) throw new HttpError(400, 'this copy has no complete set of starting files; restore it as you left it');
         bp.files = files;
       }
-      await restoreBlueprint(abs, bp, { host, id, path: bp.path }, root);
+      await fs.mkdir(within, { recursive: true });
+      await restoreBlueprint(abs, bp, { host, id, path: bp.path }, within);
+      if (!IS_DEMO) {
+        await writeRoot(abs, inRepo ? repo : { root: '', within: '' });
+        await linkPackages(await placeOf(abs, conf, await loadMoves(configHome())), conf)
+          .catch((e) => console.error(`exercises: could not link the packages for ${abs}: ${e.message}`));
+      }
     } catch (e) {
       if (e?.code === 'EEXIST') throw new HttpError(409, `${rel} already exists; delete or rename it first`);
       if (e?.code === 'EUNSAFE') throw new HttpError(400, e.message);

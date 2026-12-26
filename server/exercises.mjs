@@ -20,7 +20,7 @@ import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
 import { readLesson, readTopicMeta } from './exercise-lesson.mjs';
-import { blockedWrite, findMoved, folderForNew, homeFolder, idsOf, isMoving, loadMoves, placeOf } from './exercise-place.mjs';
+import { blockedWrite, findMoved, folderForNew, homeFolder, idsOf, isMoving, loadMoves, placeOf, updateMoved } from './exercise-place.mjs';
 
 const MAX_ITEMS = 500;
 const MAX_OPEN_FILES = 20;
@@ -195,7 +195,7 @@ export function createExercises(deps) {
     }));
     return chatTerminals().filter((_, i) => hit[i]);
   }
-  const checkPath = (p) => checkDeletable(p, { toAbs, exerciseDirOf, root: rootReal, isGrading: (real) => grading.has(real) });
+  const checkPath = async (p) => checkDeletable(p, { toAbs, exerciseDirOf, root: rootReal, exerciseHome: homeFolder(await settings()), isGrading: (real) => grading.has(real) });
 
   async function exercisesIn(exRoot) {
     const found = [];
@@ -531,7 +531,12 @@ export function createExercises(deps) {
       await fs.rm(parked, { recursive: true, force: true });
       await keepWin(real, attempts).catch((e) => console.error(`exercises: could not keep the win of ${real}: ${e.message}`));
       await records.remove(real);
-      const parents = await removeEmptyParents(real);
+      if (isMoved) {
+        await updateMoved(configHome(), (m) => { for (const to of m.values()) if (to.id === exId) to.deleted = true; })
+          .catch((e) => console.error(`exercises: could not note that ${real} was deleted: ${e.message}`));
+      }
+      const home = homeFolder(await settings());
+      const parents = await removeEmptyParents(real, { exerciseHome: home && under(real, home) ? home : null, keep: [rootReal] });
       const own = freedChats.filter((b) => b !== null);
       return {
         path: p, ok: true, reason: null, freed: bytes + own.reduce((n, b) => n + b, 0),

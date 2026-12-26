@@ -1799,8 +1799,15 @@ const server = http.createServer(async (req, res) => {
       const cwdRel = url.searchParams.get('cwd');
       const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
       if (cwdRel && !cwdAbs) return sendJson(res, 400, { error: 'cwd escapes root' });
+      // The exercise being read, when there is one: the shell starts there if the
+      // folder still exists, else in cwd. The session keeps the workspace that
+      // asked, because an exercise can live outside it.
+      const exerciseRel = url.searchParams.get('exercise');
+      const exerciseAbs = exerciseRel ? resolveSafe(exerciseRel) : null;
+      const inExercise = !!exerciseAbs && await fs.stat(exerciseAbs).then((st) => st.isDirectory(), () => false);
       try {
-        return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
+        const session = inExercise ? createSession(exerciseAbs, { workspace: cwdRel ?? '' }) : createSession(cwdAbs ?? undefined);
+        return sendJson(res, 200, sessionInfo(session));
       } catch (e) {
         return sendJson(res, 500, { error: `failed to spawn shell: ${String(e?.message ?? e)}` });
       }
@@ -4584,6 +4591,7 @@ function createSession(cwd, opts = {}) {
     resume: opts.resume || null,
     created: Math.floor(Date.now() / 1000),
     origin: opts.origin ?? null,
+    workspace: opts.workspace,
   };
   p.onData((d) => {
     const all = s.buf + d;
@@ -4625,7 +4633,7 @@ function sessionInfo(s) {
   // to the served root, or absolute when the shell sits outside it.
   const abs = s.cwd ?? ROOT;
   const rel = abs === ROOT ? '' : path.relative(ROOT, abs);
-  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns, resume: s.resume };
+  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns, resume: s.resume, workspace: s.workspace };
 }
 
 // Kill the shell AND everything it started. Two passes, because one is not

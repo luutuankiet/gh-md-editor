@@ -1159,7 +1159,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import HoursLogged from './server/learn/HoursLogged.svelte';
   import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
-  import { teach, loadSettings, startEvents, confetti, movedPath, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
+  import { teach, loadSettings, startEvents, confetti, movedPath, settingsReady, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
@@ -1863,6 +1863,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     void openLinked(file, lineSpec, isDir, anchor || null);
   }
   const sessionReady = restoreSession();
+  // Until both are in, the page cannot tell whether an exercise is in front.
+  const exerciseKnown = Promise.allSettled([sessionReady, settingsReady]);
   void sessionReady.then(openFromUrl);
 
   // Links opened in another tab of this browser for this same workspace are
@@ -4071,7 +4073,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         </div>
         <!-- Both stay mounted: hiding the terminal must not kill the shell. -->
         <div class="panel-view" class:hidden={bottomView !== 'terminal'}>
-          <TerminalPanel visible={layout.showBottom && bottomView === 'terminal'} />
+          <TerminalPanel visible={layout.showBottom && bottomView === 'terminal'} exerciseDir={activeExerciseDir} {exerciseKnown} />
         </div>
         <div class="panel-view" class:hidden={bottomView !== 'problems'}>
           <ProblemsPanel visible={layout.showBottom && bottomView === 'problems'} />

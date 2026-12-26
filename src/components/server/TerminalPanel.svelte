@@ -10,7 +10,11 @@
   // owns N shell sessions, this panel lists them, spawns, kills and switches.
   // Every session's xterm stays mounted (CSS-hidden) so switching costs
   // nothing and running output keeps streaming in the background.
-  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', activeId = $bindable(null), onnew, onchange }: {
+  let { visible = true, ns = '', autoSpawn = true, label = 'Terminal', activeId = $bindable(null), onnew, onchange, exerciseDir = null, exerciseKnown }: {
+    // The exercise in front: a new shell starts there unless a folder was asked for.
+    exerciseDir?: string | null;
+    // Settles when `exerciseDir` can be trusted after a page load.
+    exerciseKnown?: Promise<unknown>;
     // The session on screen.
     activeId?: string | null;
     // What the New button does, when that is not starting a session at once.
@@ -24,11 +28,11 @@
     label?: string;
   } = $props();
 
-  // Shells start in the workspace the session is anchored to, not the server's
-  // launch directory — same anchor the explorer and git panel read.
+  // Outside an exercise, shells start in the workspace the session is anchored
+  // to, not the server's launch directory — same anchor the explorer and git panel read.
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
 
-  type Term = { id: string; title: string; pid: number; cwd?: string; resume?: string | null; mode?: 'tmux' | 'direct'; name?: string; state?: string };
+  type Term = { id: string; title: string; pid: number; cwd?: string; workspace?: string; resume?: string | null; mode?: 'tmux' | 'direct'; name?: string; state?: string };
 
   let terms = $state<Term[]>([]);
   let error = $state<string | null>(null);
@@ -46,7 +50,10 @@
   // "open terminal here" on a subfolder is still this workspace. A window
   // anchored at the served root owns only shells born there, so it stays one
   // workspace among others instead of swallowing all of them.
-  const owns = (cwd: string) => (folder ? cwd === folder || cwd.startsWith(folder + '/') : cwd === '');
+  // A shell started in an exercise also carries the workspace that asked for it,
+  // since the exercise may sit outside that workspace.
+  const within = (cwd: string) => (folder ? cwd === folder || cwd.startsWith(folder + '/') : cwd === '');
+  const owns = (t: Term) => within(t.cwd ?? '') || (t.workspace !== undefined && within(t.workspace));
 
   // Grouped by the directory each shell was spawned in. With several windows
   // open on different workspaces, a flat list is exactly how a command lands
@@ -60,7 +67,7 @@
       if (g) g.push(t);
       else by.set(k, [t]);
     }
-    return [...by].map(([cwd, items]) => ({ cwd, items, mine: owns(cwd) }));
+    return [...by].map(([cwd, items]) => ({ cwd, items, mine: items.some(owns) }));
   });
   let folded = $state<Record<string, boolean>>({});
   const isFolded = (cwd: string, mine: boolean) => folded[cwd] ?? !mine;
@@ -149,9 +156,12 @@
         return;
       }
       terms = terminals ?? [];
-      const mine = terms.filter((t) => owns(t.cwd ?? ''));
+      const mine = terms.filter(owns);
       if (mine.length > 0) activeId = mine[0].id;
-      else if (autoSpawn) await spawn();
+      else if (autoSpawn) {
+        await exerciseKnown;
+        await spawn();
+      }
     } catch (e) {
       error = String((e as Error)?.message ?? e);
     } finally {
@@ -170,6 +180,7 @@
       const target = cwd ?? folder;
       const q = new URLSearchParams();
       if (target) q.set('cwd', target);
+      if (cwd === undefined && exerciseDir) q.set('exercise', exerciseDir);
       if (ns) q.set('ns', ns);
       if (extra.resume) q.set('resume', extra.resume);
       if (extra.label) q.set('label', extra.label);
@@ -262,7 +273,7 @@
     if (activeId !== id) return;
     if (ns === 'chat') { activeId = null; return; }
     // Fall back inside this workspace before reaching into another one.
-    const mine = terms.filter((t) => owns(t.cwd ?? ''));
+    const mine = terms.filter(owns);
     const pool = mine.length > 0 ? mine : terms;
     activeId = pool[Math.min(idx, pool.length - 1)]?.id ?? null;
   }

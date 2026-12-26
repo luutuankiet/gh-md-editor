@@ -52,6 +52,7 @@
     "learner-cli.mjs",
     "map-cli.mjs",
     "focus-cli.mjs",
+    "focus-suggest.mjs",
     "focus-write.mjs",
     "verdict-cli.mjs",
     "exercise-verdict-note.mjs",

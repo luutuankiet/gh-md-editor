@@ -41,7 +41,7 @@ const isRealDir = async (abs) => !!(await fs.lstat(abs).catch(() => null))?.isDi
 
 // tmp/ holds scratch copies, so only tmp/YYYYMMDD/teaching-exercises counts.
 // Links on that way are not followed; `links` collects them.
-async function datedRoots(tmpAbs, links = []) {
+export async function datedRoots(tmpAbs, links = []) {
   const all = (await readDir(tmpAbs)).filter((e) => DATED.test(e.name));
   const dated = all.filter((e) => e.isDirectory());
   links.push(...all.filter((e) => e.isSymbolicLink()).map((e) => path.join(tmpAbs, e.name)));
@@ -80,6 +80,7 @@ export function createScanner(overrides = {}) {
     if (path.basename(start) === EX_ROOT) return { roots: [start], tmps: [], links: [], partial: false };
     const roots = [];
     const tmps = [];
+    const others = []; // every other link, for `exercises move`
     const links = []; // where exercises would be looked for, were it no link
     const deadline = Date.now() + limits.ms;
     let reads = 0;
@@ -95,6 +96,7 @@ export function createScanner(overrides = {}) {
         for (const e of entries) {
           // isDirectory() is false for a symlink, so links are never followed.
           if (e.isSymbolicLink() && (e.name === 'tmp' || e.name === EX_ROOT)) links.push(path.join(dir, e.name));
+          else if (e.isSymbolicLink() && !EX_SKIP.has(e.name) && !e.name.startsWith('.')) others.push(path.join(dir, e.name));
           if (!e.isDirectory() || EX_SKIP.has(e.name)) continue;
           const abs = path.join(dir, e.name);
           if (e.name === EX_ROOT) roots.push(abs);
@@ -105,7 +107,7 @@ export function createScanner(overrides = {}) {
       level = below;
     }
     for (const found of await pool(tmps, limits.parallel, (tmp) => datedRoots(tmp, links))) roots.push(...found);
-    return { roots, tmps, links, partial };
+    return { roots, tmps, links, others, partial };
   }
 
   // Simultaneous callers share one walk. On a warm cache the usual places are
@@ -124,8 +126,8 @@ export function createScanner(overrides = {}) {
       cache.delete(start);
       cache.set(start, hit);
       if (cache.size > limits.folders) cache.delete(cache.keys().next().value);
-      const { roots, tmps, links, partial } = await hit.promise;
-      return { roots: [...new Set(roots)], tmps, links, partial };
+      const { roots, tmps, links, others, partial } = await hit.promise;
+      return { roots: [...new Set(roots)], tmps, links, others, partial };
     }
     const { roots, tmps, partial } = await hit.promise;
     const all = new Set(roots);

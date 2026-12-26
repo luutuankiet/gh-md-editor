@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { EX_ROOT, EX_SKIP, IS_DEMO, createScanner, inDemoSpace, pool } from './exercise-scan.mjs';
+import { EX_ROOT, EX_SKIP, IS_DEMO, createScanner, datedRoots, inDemoSpace, pool } from './exercise-scan.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { exerciseEntrypoint } from './exercises.mjs';
 import { climbingPaths } from './exercise-move-paths.mjs';
@@ -585,7 +585,7 @@ function matcher(names, given, all) {
 }
 
 async function listSets(folder) {
-  const { roots, tmps = [], links = [], partial, only } = await createScanner(SCAN).find(folder, true);
+  const { roots, tmps = [], links = [], others = [], partial, only } = await createScanner(SCAN).find(folder, true);
   if (only) throw problem(`${folder} is inside a ${EX_ROOT} folder; choose a folder above it`);
   const sets = [];
   const loose = [];
@@ -598,7 +598,7 @@ async function listSets(folder) {
       else loose.push(abs);
     }
   }
-  return { sets, loose, partial, unread: await unreadLinks(links, [...tmps, ...roots]) };
+  return { sets, loose, partial, unread: [...await unreadLinks(links, [...tmps, ...roots]), ...await unreadProjects(others, roots)] };
 }
 
 // The links the search did not follow. One is left out when it leads nowhere, or
@@ -611,6 +611,20 @@ async function unreadLinks(links, searched) {
     if (!searched.some((s) => under(target, s))) out.push({ link, target });
   }
   return out;
+}
+
+// The linked project folders with exercises the search did not see. Looks only at
+// the usual places in the project itself. → [{link, target}]
+async function unreadProjects(links, roots) {
+  const seen = new Set(roots);
+  const rows = await pool(links.sort(), 16, async (link) => {
+    const target = await fs.realpath(link).catch(() => null);
+    if (!target || !(await fs.stat(target)).isDirectory()) return null;
+    const direct = path.join(target, EX_ROOT);
+    const found = [...((await lstat(direct))?.isDirectory() ? [direct] : []), ...await datedRoots(path.join(target, 'tmp'))];
+    return found.some((r) => !seen.has(realish(r))) ? { link, target } : null;
+  });
+  return rows.filter(Boolean);
 }
 
 // Every exercise in these sets as placeOf() sees it, for idsOf().

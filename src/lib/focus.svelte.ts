@@ -7,10 +7,25 @@ import { place, setWork } from './learn-place.svelte';
 import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
+/** What a session is meant to teach. `node` is a map id, null when it is not on the map. */
+export type FocusConcept = {
+  node: string | null; title: string; why: string;
+  /** The exercises that train it. An id the session's own `items` lacks is ignored. */
+  items: string[];
+};
 export type FocusSession = {
   id: string; title: string; source: FocusSource; items: string[];
   createdAt: string; updatedAt: string; endedAt: string | null;
   notes: string; notesAt: string | null;
+  // Said by whoever planned it. A session made on a page has none of these; null in a change removes one.
+  /** The task it is for. */
+  purpose?: string | null;
+  concepts?: FocusConcept[] | null;
+  by?: { kind: 'agent'; name: string } | null;
+  /** The search that found the items: a note, never run again. */
+  query?: string | null;
+  /** The session this is a part of. */
+  partOf?: string | null;
 };
 export type RowState = 'passed' | 'self-marked' | 'unconfirmed' | 'progress' | 'new' | 'archived' | 'missing' | 'unknown';
 export type FocusRow = {
@@ -226,14 +241,14 @@ export const reopenForLater = (id: string) => change({ sessions: { [id]: { ended
 /** Undo of that: finished again, at the time it was finished before. */
 export const undoReopen = (id: string, endedAt: string) => change({ sessions: { [id]: { endedAt } } });
 /** Makes a session and leaves the active one alone. Returns its id. */
-export function saveForLater(title: string, items: string[]): string {
+export function saveForLater(title: string, items: string[], plan: Pick<FocusSession, 'purpose' | 'concepts'> = {}): string {
   const id = newId();
   const source: FocusSource = { kind: 'custom', id: null };
-  void change({ sessions: { [id]: { id, title: title.trim().slice(0, 300) || 'Focus session', source, items: [...new Set(items)] } } });
+  void change({ sessions: { [id]: { id, title: title.trim().slice(0, 300) || 'Focus session', source, items: [...new Set(items)], ...plan } } });
   return id;
 }
-/** The same exercises in the same order, without the notes. */
-export const duplicateFocus = (s: FocusSession) => saveForLater(`${s.title.slice(0, 295)} copy`, s.items);
+/** The same exercises in the same order, with the plan but without the notes. */
+export const duplicateFocus = (s: FocusSession) => saveForLater(`${s.title.slice(0, 295)} copy`, s.items, { ...(s.purpose ? { purpose: s.purpose } : {}), ...(s.concepts?.length ? { concepts: s.concepts } : {}) });
 
 // The server refuses a deleted id for good, so Undo has to come before the delete is
 // sent. A window closed before that keeps the session.
@@ -250,6 +265,8 @@ export function undoDelete(id: string) {
   delete focus.deleting[id];
 }
 export const renameFocus = (id: string, title: string) => change({ sessions: { [id]: { title: title.trim().slice(0, 300) } } });
+/** An empty text takes the purpose off. */
+export const setPurpose = (id: string, text: string) => change({ sessions: { [id]: { purpose: text.trim().slice(0, 1000) || null } } });
 export const setFocusItems = (id: string, items: string[]) => change({ sessions: { [id]: { items: [...new Set(items)] } } });
 
 /** Undo of a start: the earlier session is active again, and one made by that start goes. */

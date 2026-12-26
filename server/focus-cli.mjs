@@ -1,5 +1,5 @@
 // `gh-md-editor focus`: the active focus session, or the one an id or a link
-// names, what is left in it, and the owner's notes; `focus list`: all of them; `focus select`: the exercises an expression names. Read only. `brief` prints a short form of the same answer.
+// names, what is left in it, and the owner's notes; `focus list`: all of them; `focus select`: the exercises an expression names. These only read; focus-write.mjs has the commands that save. `brief` prints a short form of the same answer.
 import path from 'node:path';
 import { addressOf } from './daemon.mjs';
 import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-cli.mjs';
@@ -12,11 +12,11 @@ import { directMatches, parse, readback, select, SelectError } from './select-sy
 
 // The first server that knows focus sessions, else the saved file. The file is
 // read directly: the route would also start a sync, which this must not do.
-async function openFocus() {
+export async function openFocus() {
   const { servers, elsewhere } = serversToAsk();
   for (const e of servers) {
     const get = askServer(e);
-    try { return { get, focus: await get('/api/focus'), root: e.root, from: 'server', elsewhere, address: addressOf(e) }; } catch (err) {
+    try { return { get, focus: await get('/api/focus'), root: e.root, from: 'server', elsewhere, server: e, ...(await addressFor(e)) }; } catch (err) {
       if (err.status === 403) throw await refused(err.message);
     }
   }
@@ -26,7 +26,24 @@ async function openFocus() {
   const { value, problem } = await readFocusFile(configHome());
   if (problem) throw fail(`the focus sessions did not load: ${problem}`, 1);
   const sync = settings['sync.enabled'] ? { state: 'not-run', message: 'no server is running here, so changes from other hosts may be missing' } : { state: 'off' };
-  return { get: await askHere(), focus: { ...value, sync }, root: process.cwd(), from: 'local', elsewhere: false };
+  return { get: await askHere(), focus: { ...value, sync }, root: process.cwd(), from: 'local', elsewhere: false, ...(await addressFor(null)) };
+}
+
+// The address to put in a link: the one this host gives its other hosts, because it stays the same,
+// else the running server's. Only its path is kept: a query could hold a token.
+async function addressFor(server) {
+  const given = (await readSettings())['sync.openUrl'];
+  const url = URL.canParse(given) ? new URL(given) : null;
+  if (['http:', 'https:'].includes(url?.protocol)) return { address: `${url.origin}${url.pathname.replace(/\/+$/, '')}/`, addressFrom: 'setting' };
+  if (!server) return { address: undefined, addressFrom: null };
+  return { address: addressOf(server), addressFrom: server.tunnelUrl ? 'tunnel' : 'local' };
+}
+
+// What to say beside a link, or null when it works anywhere.
+export function linkNote({ addressFrom }) {
+  if (addressFrom === 'setting') return null;
+  if (addressFrom === 'tunnel') return 'this address can change when the server restarts: set sync.openUrl for a lasting one';
+  return addressFrom === 'local' ? 'works only on this computer: set sync.openUrl for an address that works elsewhere' : NO_ADDRESS;
 }
 
 // One id means every copy of the exercise, on any host. First match wins.
@@ -129,6 +146,16 @@ function countLine(c) {
 
 const sourceText = ({ kind, id }) => (id ? `${kind} ${id}` : kind);
 
+// An exercise that left the queue no longer counts for its concept.
+function conceptLines({ concepts }, queue) {
+  if (!concepts?.length) return [];
+  const line = (c) => {
+    const ids = c.items.filter((id) => queue.includes(id));
+    return ['  -', oneLine(c.title), c.node ?? 'not on the Map', ids.join(' ') || 'no exercise yet', oneLine(c.why)].join('\t').trimEnd();
+  };
+  return [`concepts: ${concepts.length}`, ...concepts.map(line)];
+}
+
 function renderFocus(d) {
   if (!d.session) return [...warnings(d), 'no active focus session'].join('\n');
   const { session: s, counts, next, items } = d;
@@ -136,11 +163,16 @@ function renderFocus(d) {
     ...warnings(d),
     `focus session: ${oneLine(s.title)}`,
     ...(d.state ? [`state: ${d.state}`] : []),
-    `link: ${d.link}${d.from === 'local' ? ` (${NO_ADDRESS})` : ''}`,
+    `link: ${d.link}${d.linkNote ? ` (${d.linkNote})` : ''}`,
+    ...(s.purpose ? [`purpose: ${oneLine(s.purpose)}`] : []),
+    ...(s.by ? [`made by: ${oneLine(s.by.name)}`] : []),
     `source: ${sourceText(s.source)}`,
+    ...(s.query ? [`found with: ${oneLine(s.query)}`] : []),
+    ...(s.partOf ? [`part of: ${s.partOf}`] : []),
     `progress: ${countLine(counts)}`,
     `next: ${next ?? (d.state === 'finished' ? 'none, the session is finished' : 'nothing left')}`,
     ...(s.notes.trim() ? [`notes (${s.notesAt ?? 'no date'}):`, ...s.notes.split('\n').map((l) => `  ${l}`.trimEnd())] : ['notes: none']),
+    ...conceptLines(s, items.map((i) => i.id)),
     `queue: ${items.length}`,
     ...items.map((i, n) => [`${i.id === next ? '>' : ' '} ${n + 1}`, i.id, i.title, LABEL[i.state](i), i.path ?? ''].join('\t').trimEnd()),
   ].join('\n');
@@ -179,13 +211,13 @@ export async function addSession(data, open) {
 
 // ---------- links
 
-const linkOf = (id, address) => `${address ?? ''}#focus=${encodeURIComponent(id)}`;
+export const linkOf = (id, address) => `${address ?? ''}#focus=${encodeURIComponent(id)}`;
 
 const OTHER_LINKS = [['skill', 'a skill'], ['roadmap', 'a roadmap'], ['item', 'an item on the Map'], ['at', 'an item on the Map'], ['set', 'an exercise set'], ['view', 'a page']];
 
 // The id in an id, a bare hash or a full link. The rest of a link is not used,
 // and no message repeats any of it: it can hold a sign-in token.
-function idOf(given) {
+export function idOf(given) {
   if (SESSION_ID.test(given)) return given;
   const cut = given.indexOf('#');
   const hash = new URLSearchParams(cut < 0 ? '' : given.slice(cut + 1));
@@ -342,49 +374,64 @@ async function runSelect(argv) {
 
 // ---------- gh-md-editor focus
 
-const USAGE = "usage: gh-md-editor focus [list | '<id or link>' | select '<expression>'] [--json]";
+const USAGE = "usage: gh-md-editor focus [list | [show] '<id or link>' | select '<expression>' | create | change | remove] [--json]";
 const HELP = `${USAGE}
   focus                   the active focus session: its progress, its notes and what is left
   focus list              every focus session, with its state, the day it was made, its progress and its link
-  focus '<id or link>'    one focus session, active or not. Quote a link: a shell drops what follows a #.
+  focus show '<id or link>'
+                          one focus session, active or not; the word show may be left out. Quote a link: a shell drops what follows a #.
                           Only the id in a link is used; its address is never contacted.
   focus select '<expression>'
                           the exercises an expression names; focus select --help explains expressions
   --json                  the same as data
-  Changes nothing.`;
+  These change nothing. The next three save, need a running server, and explain themselves with --help:
+  focus create --file <draft.json>
+                          save a planned session for a task, without starting it, and print its link
+  focus change '<id or link>' --file <draft.json>
+                          replace the fields that are in the file
+  focus remove '<id or link>'
+                          delete a planned session`;
 
 const NO_ADDRESS = "no server is running here: put this host's address in front";
 const localDay = (time) => new Date(time).toLocaleDateString('sv-SE'); // YYYY-MM-DD
-const stateIn = (focus, s) => (s.endedAt ? 'finished' : s.id === focus.active ? 'active' : 'not active');
+export const stateIn = (focus, s) => (s.endedAt ? 'finished' : s.id === focus.active ? 'active' : 'not active');
 
 function renderList(d) {
-  const note = d.from === 'local' && d.sessions.length ? [`note: ${NO_ADDRESS} of each link`] : [];
+  const note = d.linkNote && d.sessions.length ? [`note on every link: ${d.linkNote}`] : [];
   return [
     ...warnings(d), ...note,
-    ...(d.sessions.length ? d.sessions.map((s) => [s.state, localDay(s.createdAt), countLine(s.counts), oneLine(s.title), s.link].join('\t')) : ['no focus sessions']),
+    ...(d.sessions.length ? d.sessions.map((s) => [s.state, localDay(s.createdAt), countLine(s.counts), oneLine(s.title), s.link, oneLine(s.purpose ?? ''), s.by ? `by ${oneLine(s.by.name)}` : ''].join('\t').trimEnd()) : ['no focus sessions']),
   ].join('\n');
 }
 
 async function listSessions(opened) {
   const { focus, address } = opened;
+  const about = linkNote(opened);
   const { missing, itemsOf } = await loadItems(opened);
   const rank = (s) => ['active', 'not active', 'finished'].indexOf(s.state);
   const sessions = Object.values(focus.sessions)
     .map((s) => ({
       id: s.id, title: s.title, state: stateIn(focus, s), createdAt: s.createdAt, updatedAt: s.updatedAt, endedAt: s.endedAt,
-      counts: countsOf(itemsOf(s)), link: linkOf(s.id, address),
+      counts: countsOf(itemsOf(s)), link: linkOf(s.id, address), purpose: s.purpose ?? null, by: s.by ?? null,
     }))
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
-  return { missing, sessions };
+  return { missing, linkNote: about, sessions };
+}
+
+export async function findSession({ focus, get, server }, id) {
+  if (Object.hasOwn(focus.sessions, id)) return focus.sessions[id];
+  // An older server gives no `was`, and then the general message stays true.
+  const was = server ? (await get(`/api/focus?was=${id}`).catch(() => null))?.was : null;
+  if (was === 'removed') throw fail(`focus session ${id} was removed, so there is nothing to show or change. See what is left with: gh-md-editor focus list`, 1);
+  throw fail(`no focus session ${id} on this host: it may have been deleted, or sync has not brought it yet. See what is here with: gh-md-editor focus list`, 1);
 }
 
 async function showSession(opened, id) {
   const { focus, address } = opened;
-  const found = id === null ? null : Object.hasOwn(focus.sessions, id) ? focus.sessions[id] : null;
-  if (id !== null && !found) throw fail(`no focus session ${id} on this host: it may have been deleted, or sync has not brought it yet`, 1);
+  const found = id === null ? null : await findSession(opened, id);
   const data = await loadSession(async () => opened, id);
   const link = data.session && linkOf(data.session.id, address);
-  return { ...data, link, ...(found && { state: stateIn(focus, found), endedAt: found.endedAt }) };
+  return { ...data, link, linkNote: link && linkNote(opened), ...(found && { state: stateIn(focus, found), endedAt: found.endedAt }) };
 }
 
 // Exit 0 with or without an active session, also when `complete` is false; 1
@@ -392,16 +439,19 @@ async function showSession(opened, id) {
 // link to something else, 3 when exercises are off.
 export async function runFocus(argv) {
   if (argv[0] === 'select') return runSelect(argv.slice(1));
+  if (['create', 'change', 'remove'].includes(argv[0])) return (await import('./focus-write.mjs')).runWrite(argv[0], argv.slice(1));
+  const shows = argv[0] === 'show';
+  if (shows) argv = argv.slice(1);
   if (argv.some((a) => a === '--help' || a === '-h')) { console.log(HELP); return 0; }
   const json = argv.includes('--json');
   const words = argv.filter((a) => !a.startsWith('-'));
   const wrong = argv.find((a) => a.startsWith('-') && a !== '--json');
   // Only the name of an option is repeated: its value may be a secret.
   if (wrong !== undefined) { console.error(`unknown argument ${/^-+[\w-]*/.exec(wrong)[0]}\n${USAGE}`); return 2; }
-  if (words.length > 1) { console.error(`give one session id or link\n${USAGE}`); return 2; }
+  if (words.length > 1 || (shows && !words.length)) { console.error(`give one session id or link\n${USAGE}`); return 2; }
   const print = json ? jsonOnStdout() : console.log;
   try {
-    const isList = words[0] === 'list';
+    const isList = !shows && words[0] === 'list';
     const id = words.length && !isList ? idOf(words[0].trim()) : null;
     const opened = await openFocus();
     const { root, from, elsewhere } = opened;

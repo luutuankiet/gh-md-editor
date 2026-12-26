@@ -496,6 +496,30 @@ async function movedFolder(abs) {
   return to && (await fs.stat(to).catch(() => null))?.isDirectory() ? toClientPath(to) : null;
 }
 
+// The page's address when its workspace is the old folder of a moved exercise or
+// set: the same address at the new place. Null when the folder is there, or was
+// never moved. `moved-from` lets the page keep the tabs saved for the old folder.
+async function movedWorkspaceUrl(url) {
+  const folder = url.searchParams.get('folder');
+  const abs = folder ? resolveSafe(folder) : null;
+  const gone = abs && await fs.stat(abs).then(() => false, (e) => e.code === 'ENOENT');
+  const to = gone ? await movedFolder(abs) : null;
+  if (!to) return null;
+  const query = new URLSearchParams(url.search);
+  query.set('folder', to);
+  query.set('moved-from', folder);
+  // A path that climbs out of the old folder (`../../src/a.js`) would climb out
+  // of the new one to somewhere else.
+  for (const key of ['file', 'dir']) {
+    const target = path.join(abs, query.get(key) ?? '');
+    if (target === abs || target.startsWith(abs + path.sep)) continue;
+    const now = existsSync(target) ? target : findMoved(await realOf(target), await loadMoves(LSP_CONFIG_HOME)) ?? target;
+    query.set(key, path.relative(resolveSafe(to), now));
+  }
+  // One leading slash only: //name would send the browser to another site.
+  return `${url.pathname.replace(/^\/+/, '/')}?${query}`;
+}
+
 async function apiTree(res, params) {
   const abs = resolveSafe(params.get('path') ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
@@ -1770,6 +1794,11 @@ const server = http.createServer(async (req, res) => {
     }
   }
   try {
+    const movedPage = isPageLoad(req, url) ? await movedWorkspaceUrl(url) : null;
+    if (movedPage) {
+      res.writeHead(302, { location: movedPage, 'cache-control': 'no-store' });
+      return res.end();
+    }
     if (url.pathname === '/api/root' && req.method === 'GET') return await apiRoot(res);
     if (url.pathname === '/api/tree' && req.method === 'GET') return await apiTree(res, url.searchParams);
     if (url.pathname === '/api/browse' && req.method === 'GET') return await apiBrowse(res, url.searchParams);

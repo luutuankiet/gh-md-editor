@@ -106,6 +106,13 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import { filterLangModes } from '../lib/lang-mode-list';
 
   const folder = new URLSearchParams(location.search).get('folder') ?? '';
+  // The old folder this workspace moved from, when the server sent an old link here.
+  const movedFrom = new URLSearchParams(location.search).get('moved-from');
+  if (movedFrom !== null) {
+    const here = new URL(location.href);
+    here.searchParams.delete('moved-from');
+    history.replaceState(history.state, '', here);
+  }
 
   // Per-tab word wrap, diff view mode and scroll position. Scoped to the
   // workspace, and initialised before any tab mounts so the first editor built
@@ -509,7 +516,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     notedWorkspace = true;
     const abs = toAbsPath(home);
     const prior = readList<string>(RECENT_WS_KEY).map(toAbsPath);
-    const next = [abs, ...prior.filter((w) => w !== abs)].slice(0, RECENT_WS_MAX);
+    const old = movedFrom && toAbsPath(movedFrom.replace(/\/+$/, ''));
+    const next = [abs, ...prior.filter((w) => w !== abs && w !== old)].slice(0, RECENT_WS_MAX);
     recentWorkspaces = next;
     localStorage.setItem(RECENT_WS_KEY, JSON.stringify(next));
   });
@@ -1625,7 +1633,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   }
   async function restoreSessionInner() {
     let snap: any = null;
-    try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { /* corrupt — fresh start */ }
+    // The first visit after a move brings back the old folder's tabs and drafts.
+    const saved = localStorage.getItem(SESSION_KEY) ?? (movedFrom && localStorage.getItem(`ghmd.session:${movedFrom}`));
+    try { snap = JSON.parse(saved ?? 'null'); } catch { /* corrupt — fresh start */ }
     if (!Array.isArray(snap?.groups)) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
     const restored: Group[] = [];
     // Files of an exercise that moved since: old path -> new path.

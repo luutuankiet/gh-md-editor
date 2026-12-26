@@ -74,6 +74,8 @@ export async function projectTy(placed, script) {
   const [topic, set] = foldersAbove(placed.folder);
   const found = await projectTySettings([placed.folder, topic, set], foldersAbove(placed.logicalFolder).slice(2));
   const python = script?.scope.metadata ? null : projectPython(placed);
+  // Inside the project such a script gets the project's extra paths, not its root.
+  if (script?.scope.metadata) delete found?.environment?.root;
   if (!found && !python) return null;
   return { ...found, environment: { ...(python && { python }), ...found?.environment } };
 }

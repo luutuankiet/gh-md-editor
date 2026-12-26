@@ -630,18 +630,27 @@ async function restoreRoot(ex, was, known = null) {
 }
 
 // `rawText` is the text to put back when only the path differs from it.
-async function moveRecord(ctx, here, there, rawText) {
+// A different record already at the new place wins; the old one is kept in the backup.
+async function moveRecord(ctx, here, there, rawText, j, warnings) {
   const text = await readText(recordFile(ctx, here));
   if (text === null) return;
   const record = usableRecord(text, here);
-  if (!record) return; // unreadable: left where it is
-  if (!(await lstat(recordFile(ctx, there)))) {
-    const next = { ...record, path: there };
+  if (!record) { warnings.push(`the opened record of ${here} cannot be read and was left: ${recordFile(ctx, here)}`); return; }
+  const next = { ...record, path: there };
+  const present = await readText(recordFile(ctx, there));
+  if (present === null) {
     const same = rawText && JSON.stringify(JSON.parse(rawText)) === JSON.stringify(next);
     const tmp = `${recordFile(ctx, there)}.${process.pid}.${randomUUID()}.tmp`;
     await fs.writeFile(tmp, same ? rawText : `${JSON.stringify(next, null, 2)}\n`);
     await syncToDisk(tmp);
     await fs.rename(tmp, recordFile(ctx, there));
+  } else if (JSON.stringify(usableRecord(present, there)) !== JSON.stringify(next)) {
+    const kept = path.join(j.backup, 'records-kept', path.basename(recordFile(ctx, here)));
+    await fs.mkdir(path.dirname(kept), { recursive: true, mode: 0o700 });
+    await fs.copyFile(recordFile(ctx, here), kept);
+    await syncToDisk(kept);
+    await syncToDisk(path.dirname(kept));
+    warnings.push(`${there} already had an opened record, which was kept; the one of ${here} is saved as ${kept}`);
   }
   await ctx.onStep('record-written');
   await fs.unlink(recordFile(ctx, here));
@@ -733,7 +742,7 @@ async function forward(ctx, file, j, warnings) {
     const [here, there] = [path.join(j.from, e.name), path.join(j.to, e.name)];
     if (!(await lstat(there))) continue;
     await fs.mkdir(path.join(ctx.configHome, 'exercises'), { recursive: true });
-    await moveRecord(ctx, here, there, null);
+    await moveRecord(ctx, here, there, null, j, warnings);
     await step('record');
     await moveChats(ctx, here, there, e.from, warnings);
     await step('chats');
@@ -797,7 +806,7 @@ async function backward(ctx, file, j, warnings) {
     if (later.chats.includes(e.name)) await setRoot(old, { ...e.repo, id: e.id, path: old, from: [...e.from.slice(0, -1), home] }, knownTimes(j, e.name));
     else await restoreRoot(old, e, knownTimes(j, e.name));
     await step('undo-root');
-    await moveRecord(ctx, home, old, e.record);
+    await moveRecord(ctx, home, old, e.record, j, warnings);
     await step('undo-record');
     await moveChats(ctx, home, old, [...e.from, home], warnings);
     await step('undo-chats');
@@ -806,7 +815,7 @@ async function backward(ctx, file, j, warnings) {
     const [old, home] = [path.join(j.from, a.name), path.join(j.to, a.name)];
     if (!(await lstat(old))) continue;
     await setRoot(old, { ...a.repo, id: a.id, path: old, from: [...a.from, home] }, knownTimes(j, a.name));
-    await moveRecord(ctx, home, old, null);
+    await moveRecord(ctx, home, old, null, j, warnings);
     await moveChats(ctx, home, old, [...a.from, home], warnings);
     await step('undo-added');
   }

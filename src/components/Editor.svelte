@@ -468,8 +468,7 @@
           { key: 'Mod--', preventDefault: true, run: (vw) => { bumpFontSize(vw, -1); return true; } },
           { key: 'Mod-Minus', preventDefault: true, run: (vw) => { bumpFontSize(vw, -1); return true; } },
           { key: 'Mod-0', preventDefault: true, run: (vw) => { resetFontSize(vw); return true; } },
-          // Deliberately NOT bound to Mod-, which is Cmd on macOS and would
-          // shadow the platform-native select-to-line-start/end.
+          // Not bound to Mod-: on macOS Cmd+Shift+Left stays select-to-line-start.
           { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
           { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // VS Code's own chord for the same pair on Windows/Linux. Left off
@@ -479,6 +478,8 @@
           // macOS swallows Ctrl+Shift+Arrow at the window-server level; adding
           // Cmd clears it while keeping right = expand on every platform.
           { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
+          // Cmd+Shift+Right expands too, in place of select-to-line-end.
+          { mac: 'Cmd-Shift-ArrowRight', preventDefault: true, run: expandHere },
           { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // Select all occurrences — see the note in CodeTab for why this is
           // bound to both Shift+D and Shift+L.

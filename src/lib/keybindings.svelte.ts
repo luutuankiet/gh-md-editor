@@ -124,8 +124,10 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'alt+m', command: 'gmd.exercises.showOnMap', when: '!isMac || !textFieldFocus' },
   { key: 'alt+o', command: 'gmd.exercises.openCurrent', when: '!isMac || !textFieldFocus' },
   // Editor (CodeMirror) bindings.
+  // macOS: Cmd+Shift+Right expands too, instead of selecting to the line end.
+  // Cmd+Shift+Left keeps its macOS meaning, select to the line start.
   { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
-  { key: 'alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
+  { key: 'alt+shift+right', mac: 'cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
   { key: 'ctrl+shift+left', mac: 'ctrl+cmd+shift+left', command: 'editor.action.smartSelect.shrink', when: E },
   { key: 'alt+shift+left', mac: 'ctrl+cmd+shift+left', command: 'editor.action.smartSelect.shrink', when: E },
   { key: 'mod+shift+l', command: 'editor.action.selectHighlights', when: E },

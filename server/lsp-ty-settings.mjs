@@ -149,13 +149,30 @@ export function patternInside(pattern, names) {
   return left.map((rest) => not + rest.join('/') + (rest.at(-1) === '**' ? '' : folderOnly));
 }
 
-// `include` and `exclude` of a table for that folder; null when nothing there is included.
-function filesInside(table, names) {
-  const out = { ...table };
-  for (const key of ['include', 'exclude']) {
-    if (Array.isArray(table[key])) out[key] = table[key].flatMap((pattern) => patternInside(String(pattern), names));
+// Does the pattern name this very folder, not only one above it?
+function namesFolder(pattern, names) {
+  const covered = (upTo) => patternInside(pattern, names.slice(0, upTo)).some((rest) => /^!?\*\*$/.test(rest));
+  return covered(names.length) && (/\*\*\/?$/.test(pattern) || !covered(names.length - 1));
+}
+
+// As in .gitignore the last match decides, and nothing inside an excluded
+// folder comes back with `!`.
+function excludesInside(patterns, names) {
+  for (let depth = 1; depth <= names.length; depth++) {
+    const last = patterns.findLast((pattern) => namesFolder(pattern, names.slice(0, depth)));
+    if (last && !last.startsWith('!')) return ['**'];
   }
-  return table.include?.length && !out.include.length ? null : out;
+  return patterns.flatMap((pattern) => patternInside(pattern, names)).filter((rest) => !/^!?\*\*$/.test(rest));
+}
+
+// `include` and `exclude` of a table for that folder. `include` is left out
+// when it names nothing there.
+function filesInside(table, names) {
+  const { include, exclude, ...out } = table;
+  const included = (include ?? []).flatMap((pattern) => patternInside(String(pattern), names));
+  if (included.length) out.include = included;
+  if (exclude) out.exclude = excludesInside(exclude.map(String), names);
+  return out;
 }
 
 const PATHS = ['python', 'typeshed'];
@@ -178,8 +195,10 @@ export async function projectTySettings(near, far, logical) {
   for (const key of PATH_LISTS) if (Array.isArray(env[key])) env[key] = env[key].map(resolve);
   const version = env['python-version'] ?? lowestPython(project.requires);
   if (version) env['python-version'] = String(version);
-  const files = filesInside(src, names) ?? { ...src, include: undefined, exclude: ['**'] };
-  const special = overrides.map((table) => filesInside(table, names)).filter(Boolean);
+  // ty checks an open file that `src` does not include, but an override skips it.
+  const files = filesInside(src, names);
+  const special = overrides.map((table) => ({ ...filesInside(table, names), missed: table.include?.length }))
+    .filter((table) => table.include || !table.missed).map(({ missed, ...table }) => table);
   const out = {
     ...(rules && { rules }),
     ...(analysis && { analysis }),

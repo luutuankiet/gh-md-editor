@@ -173,3 +173,15 @@ export async function rememberedFolder(placed, spec, folderAbs, workspaceAbs, ro
   }
   return [workspaceAbs, root].find((dir) => dir && holds(dir, placed.logicalFolder)) ?? placed.project ?? folderAbs;
 }
+
+// The ignored folders whose files a server for the exercise leaves out of its
+// results: those of the folder it would run in inside the project (`list`
+// gives them for a folder). None for ty, or for an exercise with a marker file
+// of its own: git lists nothing from inside an ignored folder. The folder the
+// exercise would sit in is never left out.
+export async function ignoredBeside(placed, kind, spec, folderAbs, workspaceAbs, root, list) {
+  if (kind === 'ty') return [];
+  const remembered = await rememberedFolder(placed, spec, folderAbs, workspaceAbs, root);
+  const from = remembered !== folderAbs ? remembered : placed.shared === folderAbs ? placed.project : null;
+  return from ? (await list(from)).filter((dir) => !holds(dir, placed.logicalFolder)) : [];
+}

@@ -195,7 +195,7 @@ import { copyPrompt } from './prompt-copy.mjs';
 import { ChatError, SCROLL_KEYS, createTmuxChats, isTmuxId } from './tmux-chats.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
-import { offerFolder, placedExercise, placedMirror, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
+import { ignoredBeside, offerFolder, placedExercise, placedMirror, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
 import { homeFolder } from './exercise-place.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
@@ -6673,10 +6673,15 @@ function lspIgnoredDirs(folderAbs) {
 // most this often, in the background, when the editor asks for locations;
 // that answer still uses the old list, the next ones the new.
 const LSP_IGNORED_TTL_MS = 30_000;
+// For an exercise kept outside its project: the folders its project ignores,
+// so a package's own files stay out of its results as they do inside.
+const lspIgnoredFor = (kind, folderAbs, workspaceAbs, placed) => (placed
+  ? ignoredBeside(placed, kind, LSP_KINDS[kind], folderAbs, workspaceAbs, ROOT, lspIgnoredDirs)
+  : lspIgnoredDirs(folderAbs));
 function lspRefreshIgnored(s) {
   // Script servers filter nothing; see lspStart.
-  if (s.script || s.placed || s.ignoredRefresh || Date.now() - s.ignoredAt < LSP_IGNORED_TTL_MS) return;
-  s.ignoredRefresh = lspIgnoredDirs(s.folderAbs).then((dirs) => {
+  if (s.script || s.ignoredRefresh || Date.now() - s.ignoredAt < LSP_IGNORED_TTL_MS) return;
+  s.ignoredRefresh = lspIgnoredFor(s.kind, s.folderAbs, s.workspaceAbs, s.placed).then((dirs) => {
     s.ignored = dirs;
     s.ignoredAt = Date.now();
     s.ignoredRefresh = null;
@@ -7227,7 +7232,7 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     resolved = { cmd: runner, args: spec.download.args, via: spec.download.via };
   }
   // Exercises usually sit in a gitignored folder, which would hide all of it.
-  const ignored = scope || placed ? [] : await lspIgnoredDirs(folderAbs);
+  const ignored = scope ? [] : await lspIgnoredFor(kind, folderAbs, workspaceAbs, placed);
   const stored = await lspLoadSettings(workspaceAbs);
   const script = scope ? await lspScriptState(scope) : null;
   const project = kind === 'ty' ? await projectTy(placed, script) : null;

@@ -20,6 +20,8 @@
   type View = {
     effective: { associations: Record<string, string>; scrollbarSize: number | null };
     errors: SettingsErr[];
+    // Values that work but deserve a word; they never block a save. Absent from an older server.
+    warnings?: { file: string; key?: string; warning: string }[];
     layers: Layer[];
     files: { user: string; workspace: string };
   };
@@ -98,6 +100,10 @@
   // Server-side problems for this key in this tab's file, or in VS Code's
   // (which affect every tab, since they are inherited), plus a value of the
   // wrong type in this tab's file.
+  function warningsOf(d: SettingDef): string[] {
+    const mine = layerOf(scopeFor(d.key))[0]?.file;
+    return (data?.warnings ?? []).filter((w) => w.key === d.key && w.file === mine).map((w) => w.warning);
+  }
   function problems(d: SettingDef): string[] {
     if (!data) return [];
     const mine = layerOf(scopeFor(d.key))[0]?.file;
@@ -360,6 +366,9 @@
           {#each probs as p}
             <div class="err">{p}</div>
           {/each}
+          {#each warningsOf(d) as w}
+            <div class="warn">{w}</div>
+          {/each}
         </section>
       {:else}
         {#if !searchShown && !dbtShown && !hostDataShown}<div class="note">No settings match "{query}".</div>{/if}
@@ -450,6 +459,7 @@
   .add:hover:not(:disabled) { background: #1177bb; }
   .ok { background: #0e639c; color: #fff; }
   .link { color: #4daafc; padding: 0 4px; font-size: 12px; }
+  .warn { color: #cca700; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
   .err { color: #f48771; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
   .note { color: #888; padding: 12px 0; }
 </style>

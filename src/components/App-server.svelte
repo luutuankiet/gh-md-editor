@@ -1678,7 +1678,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           // snapshot no longer listed the tab, so a server blip during a reload
           // threw away unsaved work for good. Only a file that is gone with
           // nothing unsaved in it is dropped now.
-          let res: Response | null = null;
+          let res = null as Response | null; // assigned inside read()
           let data: any = null;
           let fail = '';
           const read = async () => {

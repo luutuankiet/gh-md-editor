@@ -4929,7 +4929,13 @@ const live = createLiveWatch({
       async check(rest) {
         const abs = resolveSafe(rest);
         const s = abs && await fs.stat(abs).catch(() => null);
-        return s ? String(s.mtimeMs) : 'gone';
+        if (s) return String(s.mtimeMs);
+        // An exercise's new place can be recorded some time after its file has
+        // gone, so the record is part of the answer: pages look again then.
+        if (!abs || !exerciseDirOf(abs)) return 'gone';
+        const real = await realOf(abs);
+        const moves = await loadMoves(LSP_CONFIG_HOME);
+        return isMoving(real, moves) ? 'gone, moving' : `gone:${findMoved(real, moves) ?? ''}`;
       },
     },
     // "<folder>\n<workspace>": the workspace decides which rows are dimmed.

@@ -1955,7 +1955,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   }
 
   // False when it could not look, so the live check asks again.
-  async function revalidateTab(tab: Tab): Promise<boolean | void> {
+  async function revalidateTab(tab: Tab, moved = false): Promise<boolean | void> {
     if (tab.restoreFailed) { await retryRestore(tab); return !tab.restoreFailed; }
     if (tab.untitled || tab.binary || tab.error || tab.large || tab.kind === 'diff' || !tab.mtimeMs) return;
     // A save in flight changes the file under this read. Without these two
@@ -1967,7 +1967,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
       if (res.status === 404) {
         const to = await movedPath(tab.path);
-        if (to && !savingPaths.has(tab.path)) repointTab(tab, to);
+        if (to && savingPaths.has(tab.path)) return false;
+        if (to) repointTab(tab, to);
+        else if (moved) return false; // the server knows its new place, so this lookup failed
         return;
       }
       if (!res.ok) return false;
@@ -2078,7 +2080,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   $effect(() => {
     const stops = (visiblePaths ? visiblePaths.split('\n') : []).map((p) => follow(`file:${p}`, async (sig) => {
       const shown = groups.flatMap((g) => g.tabs.filter((x) => x.path === p && x.path === g.activePath));
-      const looks = await Promise.all(shown.map((t) => (sig !== null && sig === String(t.mtimeMs) ? true : revalidateTab(t))));
+      const looks = await Promise.all(shown.map((t) => (sig !== null && sig === String(t.mtimeMs) ? true : revalidateTab(t, !!sig && /^gone:./.test(sig)))));
       return !looks.includes(false);
     }));
     return () => { for (const stop of stops) stop(); };

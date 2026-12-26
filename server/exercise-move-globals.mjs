@@ -1,7 +1,10 @@
 // Names a repo declares for all its TypeScript files (`declare global`, or a
 // declaration file without imports) and an exercise uses. They reach a file
-// only through the repo's tsconfig, so a moved exercise loses them. Reads only,
-// and guesses from the text.
+// only through the repo's tsconfig, so a moved exercise loses them. So do
+// members added to `Window` and modules from `declare module 'x'`. Reads only,
+// and guesses from the text. Not found: a plain .ts script (no import, export
+// or `declare`) whose top-level names are global, and members a module adds to
+// another package's types.
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import { patternInside } from './lsp-ty-settings.mjs';
@@ -41,13 +44,42 @@ const namesIn = (outer, mustDeclare) => outer.split('\n')
   .filter((line) => !mustDeclare || /^\s*declare\b/.test(line))
   .map((line) => DECLARED.exec(line)?.[1]).filter(Boolean);
 
+// → [`window.name`] for each member an `interface Window` in the code adds.
+function windowMembers(code) {
+  const out = [];
+  for (const m of code.matchAll(/\binterface\s+Window\b[^{]*\{/g)) {
+    for (const line of outerText(blockAfter(code, m.index + m[0].length)).split('\n')) {
+      const name = /^\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??\s*[:(<]/.exec(line)?.[1];
+      if (name) out.push(`window.${name}`);
+    }
+  }
+  return out;
+}
+
+// Plain names, `window.name` for members of Window, `module:x` for modules.
 export function globalsOf(text, declarationFile) {
   const code = codeOnly(text);
   const out = [];
-  for (const m of code.matchAll(/\bdeclare\s+global\s*\{/g)) out.push(...namesIn(outerText(blockAfter(code, m.index + m[0].length)), false));
-  const outer = outerText(code);
-  if (!/^\s*(?:import|export)\b/m.test(outer)) out.push(...namesIn(outer, !declarationFile));
+  const add = (part, mustDeclare) => out.push(...namesIn(outerText(part), mustDeclare).filter((name) => name !== 'Window'), ...windowMembers(part));
+  for (const m of code.matchAll(/\bdeclare\s+global\s*\{/g)) add(blockAfter(code, m.index + m[0].length), false);
+  if (/^\s*(?:import|export)\b/m.test(outerText(code))) return out;
+  add(code, !declarationFile);
+  for (const m of code.matchAll(/\bdeclare\s+module\b/g)) {
+    const name = /^\s*(['"])([^'"\n]+)\1/.exec(text.slice(m.index + m[0].length))?.[2];
+    if (name) out.push(`module:${name}`);
+  }
   return out;
+}
+
+// Where the code imports something from a module of that name; `*` in the name
+// stands for any text. An import for its effect alone needs no types.
+function importOf(name, text, code) {
+  const [start, end] = name.split('*');
+  const same = (ref) => (end === undefined ? ref === name : ref.length >= start.length + end.length && ref.startsWith(start) && ref.endsWith(end));
+  for (const m of text.matchAll(/\b(?:from|import\s*\(|require\s*\()\s*(['"])([^'"\n]+)\1/g)) {
+    if (code[m.index] === text[m.index] && same(m[2])) return m;
+  }
+  return null;
 }
 
 // → {include, exclude, files, js, references}, file patterns as absolute paths.
@@ -127,14 +159,24 @@ export function globalsReader() {
     if (!config) return [];
     const code = codeOnly(text);
     const out = [];
+    const lineAt = (index) => code.slice(0, index).split('\n').length;
+    const ownNames = new Set(globalsOf(text, false).concat(windowMembers(code)));
     for (const [name, from] of await declaredBy(configFile, config)) {
+      if (/^(?:module:|window\.)/.test(name)) {
+        if (ownNames.has(name)) continue;
+        const [, kind, plain] = /^(module:|window\.)(.*)$/.exec(name);
+        const use = kind === 'module:' ? importOf(plain, text, code)
+          : new RegExp(`(?<![\\w$.])(?:window|globalThis|self)\\s*\\??\\.\\s*${plain.replaceAll('$', '\\$')}(?![\\w$])`).exec(code);
+        if (use) out.push({ line: lineAt(use.index), name: kind === 'module:' ? `the module ${plain}` : name, from });
+        continue;
+      }
       if (!code.includes(name)) continue;
       const id = name.replaceAll('$', '\\$');
       const own = new RegExp(`\\b(?:function\\*?|const|let|var|class|enum|namespace|interface|type|import)\\s+${id}(?![\\w$])|\\b(?:import|const|let|var)\\s[^;=()]*[{,\\[]\\s*(?:[\\w$]+\\s*(?::|\\bas\\b)\\s*)?${id}\\s*[,}\\]]`);
       if (own.test(code)) continue;
       // Not a property, nor a key or a parameter with a type.
       const use = new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${id}(?![\\w$]|\\s*\\??:)`).exec(code);
-      if (use) out.push({ line: code.slice(0, use.index).split('\n').length, name, from });
+      if (use) out.push({ line: lineAt(use.index), name: `the global ${name}`, from });
     }
     return out;
   };

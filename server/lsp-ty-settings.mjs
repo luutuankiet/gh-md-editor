@@ -175,6 +175,20 @@ function filesInside(table, names) {
   return out;
 }
 
+// The project folder whose ty `src.include` applies to Python files in
+// `folder`, or null. ty also searches what it names (symbols, references), and
+// from outside the project it cannot: a second workspace folder brings back
+// the symbols but not the references.
+export async function includingProject(folder, top) {
+  const folders = [];
+  for (let dir = folder; holds(top, dir); dir = path.dirname(dir)) {
+    folders.push(dir);
+    if (dir === path.dirname(dir)) break;
+  }
+  const project = await projectOf(folders);
+  return project?.options.src?.include?.length ? project.dir : null;
+}
+
 const PATHS = ['python', 'typeshed'];
 const PATH_LISTS = ['root', 'extra-paths'];
 
@@ -189,8 +203,6 @@ export async function projectTySettings(near, far, logical) {
   const names = path.relative(project.dir, logical).split(path.sep);
   const resolve = (p) => (path.isAbsolute(p) || p.startsWith('~') ? p : path.join(project.dir, p));
   const env = { ...environment };
-  // The older name of the same setting.
-  if (typeof root === 'string') env.root ??= [root];
   for (const key of PATHS) if (typeof env[key] === 'string') env[key] = resolve(env[key]);
   for (const key of PATH_LISTS) if (Array.isArray(env[key])) env[key] = env[key].map(resolve);
   const version = env['python-version'] ?? lowestPython(project.requires);

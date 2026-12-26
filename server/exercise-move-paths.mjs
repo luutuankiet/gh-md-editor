@@ -5,6 +5,7 @@
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import { globalsReader } from './exercise-move-globals.mjs';
+import { includingProject } from './lsp-ty-settings.mjs';
 import { parseJsonc } from './user-settings.mjs';
 
 const MAX_BYTES = 2 << 20;
@@ -95,8 +96,12 @@ export async function climbingPaths({ set, project, exercises, files, names }) {
     if (TYPED.test(rel)) {
       const config = await configAbove(dir, ['tsconfig.json', 'jsconfig.json'], project);
       if (config && !under(config, set)) for (const { line, name, from } of await usedGlobals(abs, text, config)) {
-        refusals.push({ at: `${rel}:${line}`, text: `uses ${name}, a global only ${from} declares` });
+        refusals.push({ at: `${rel}:${line}`, text: `uses ${name}, which only ${from} declares` });
       }
+    }
+    if (/\.pyi?$/.test(rel)) {
+      const including = await includingProject(dir, project);
+      if (including && !under(including, set)) refusals.push({ at: `${rel}:1`, text: `the ty setting src.include in ${including} makes lookups search files that stay behind` });
     }
     for (const [i, line] of text.split('\n').entries()) {
       const at = `${rel}:${i + 1}`;

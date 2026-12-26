@@ -114,23 +114,78 @@ async function projectOf(folders) {
   return plain;
 }
 
+// One folder or file name against one part of a pattern.
+function nameMatches(part, name) {
+  const source = part.replace(/\\(.)|\[(!?)([^\]]+)\]|[*?]|[.+^${}()|\]\\[]/g, (all, escaped, not, set) => {
+    if (escaped) return escaped.replace(/\W/, '\\$&');
+    if (set) return `[${not ? '^' : ''}${set.replace(/[\\^]/g, '\\$&')}]`;
+    return all === '*' ? '.*' : all === '?' ? '.' : `\\${all}`;
+  });
+  try { return new RegExp(`^(?:${source})$`).test(name); } catch { return false; }
+}
+
+// A file pattern of the project as patterns for one folder inside it, given
+// that folder's path as names. `**` when it covers the whole folder, none when
+// it covers nothing there.
+export function patternInside(pattern, names) {
+  const not = pattern.startsWith('!') ? '!' : '';
+  const folderOnly = pattern.endsWith('/') ? '/' : '';
+  const parts = pattern.slice(not.length).split('/').filter((part) => part && part !== '.');
+  let left = [parts];
+  for (const name of names) {
+    const next = new Map();
+    const add = (rest) => next.set(rest.join('/'), rest);
+    // `**` stands for any number of folders, none included.
+    const follow = (rest) => {
+      if (rest[0] === '**') {
+        add(rest);
+        if (rest.length > 1) follow(rest.slice(1));
+      } else if (rest.length && nameMatches(rest[0], name)) add(rest.slice(1));
+    };
+    for (const rest of left) follow(rest);
+    left = [...next.values()];
+    if (left.some((rest) => !rest.length)) return [`${not}**`];
+  }
+  return left.map((rest) => not + rest.join('/') + (rest.at(-1) === '**' ? '' : folderOnly));
+}
+
+// `include` and `exclude` of a table for that folder; null when nothing there is included.
+function filesInside(table, names) {
+  const out = { ...table };
+  for (const key of ['include', 'exclude']) {
+    if (Array.isArray(table[key])) out[key] = table[key].flatMap((pattern) => patternInside(String(pattern), names));
+  }
+  return table.include?.length && !out.include.length ? null : out;
+}
+
 const PATHS = ['python', 'typeshed'];
 const PATH_LISTS = ['root', 'extra-paths'];
 
 // What ty would take from the project, as its `configuration` setting, or null
 // when it finds the same by itself. `near` are the exercise and the folders that
-// moved with it, `far` those above them inside the project.
-// File patterns (src, overrides) name the project's own files, so they stay out.
-export async function projectTySettings(near, far) {
+// moved with it, `far` those above them inside the project, `logical` where the
+// exercise would sit inside it: file patterns (src, overrides) are matched there.
+export async function projectTySettings(near, far, logical) {
   const project = await projectOf([...near, ...far]);
   if (!project || holds(project.dir, near[0])) return null;
-  const { rules, analysis, environment = {} } = project.options;
+  const { rules, analysis, environment = {}, src: { root, ...src } = {}, overrides = [] } = project.options;
+  const names = path.relative(project.dir, logical).split(path.sep);
   const resolve = (p) => (path.isAbsolute(p) || p.startsWith('~') ? p : path.join(project.dir, p));
   const env = { ...environment };
+  // The older name of the same setting.
+  if (typeof root === 'string') env.root ??= [root];
   for (const key of PATHS) if (typeof env[key] === 'string') env[key] = resolve(env[key]);
   for (const key of PATH_LISTS) if (Array.isArray(env[key])) env[key] = env[key].map(resolve);
   const version = env['python-version'] ?? lowestPython(project.requires);
   if (version) env['python-version'] = String(version);
-  const out = { ...(rules && { rules }), ...(analysis && { analysis }), ...(Object.keys(env).length && { environment: env }) };
+  const files = filesInside(src, names) ?? { ...src, include: undefined, exclude: ['**'] };
+  const special = overrides.map((table) => filesInside(table, names)).filter(Boolean);
+  const out = {
+    ...(rules && { rules }),
+    ...(analysis && { analysis }),
+    ...(Object.keys(env).length && { environment: env }),
+    ...(Object.keys(files).length && { src: files }),
+    ...(special.length && { overrides: special }),
+  };
   return Object.keys(out).length ? JSON.parse(JSON.stringify(out)) : null;
 }

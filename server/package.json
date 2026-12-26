@@ -1,6 +1,6 @@
 {
   "name": "@luutuankiet/gh-md-editor",
-  "version": "0.189.0",
+  "version": "0.189.1",
   "description": "Lightweight browser editor served from any folder: markdown cockpit (editor + live preview + outline), code tabs with syntax highlight, git source control, integrated terminal, ripgrep search.",
   "type": "module",
   "bin": {
@@ -49,6 +49,11 @@
     "focus-cli.mjs",
     "verdict-cli.mjs",
     "exercise-verdict-note.mjs",
+    "exercise-place.mjs",
+    "exercise-agent.mjs",
+    "exercise-move.mjs",
+    "exercise-move-cli.mjs",
+    "lsp-exercises.mjs",
     "user-settings.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",

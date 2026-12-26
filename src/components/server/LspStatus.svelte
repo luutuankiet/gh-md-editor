@@ -91,7 +91,8 @@
     const rank = (e: Entry) => (e.state === 'exited' ? 0 : 1);
     for (const s of servers) {
       if (!lang.kinds.includes(s.kind)) continue;
-      const f = s.folder.replace(/^\/+|\/+$/g, '');
+      // An absolute folder keeps its leading slash, as the paths under it have one.
+      const f = s.folder.replace(/\/+$/, '');
       if (f && path !== f && !path.startsWith(f + '/')) continue;
       if (!best || rank(s) > rank(best) || (rank(s) === rank(best) && f.length > best.folder.length)) best = s;
     }

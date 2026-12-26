@@ -32,6 +32,9 @@ const SECRET_FILE = /^\.|\.env\.|\.(env|pem|key|ppk|p12|pfx|jks|keystore|kdbx|tf
 const ATTEMPTS = '.grade/attempts.jsonl';
 const STARTER = '.grade/starter/';
 const RESTORED = '.grade/restored.json';
+// Names folders of this host: never in a copy, not even as left out, and never
+// taken from one.
+const ROOT_FILE = '.grade/root.json';
 const RESTORED_RE = /^[a-z0-9-]{1,40}~[a-f0-9]{16}$/;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -77,7 +80,7 @@ async function walk(exAbs) {
         await visit(path.join(dirAbs, e.name), p, depth + 1);
         continue;
       }
-      if (!e.isFile()) continue;
+      if (!e.isFile() || p === ROOT_FILE) continue;
       if (SECRET_FILE.test(e.name)) { skipped.push({ path: p, reason: 'excluded' }); continue; }
       if (p === ATTEMPTS) { skipped.push({ path: p, reason: 'excluded' }); continue; }
       if (pathProblem(p)) { skipped.push({ path: p.replace(/[\\\0]/g, '?').slice(0, MAX_PATH), reason: 'excluded' }); continue; }
@@ -168,7 +171,7 @@ const inside = (child, parent) => child === parent || child.startsWith(parent + 
 // → {files, partial}. Throws an Error with `code` 'EEXIST' when the folder
 // exists, 'EUNSAFE' for a path that would escape.
 export async function restoreBlueprint(targetAbs, blueprint, from, within = path.dirname(targetAbs)) {
-  const list = (Array.isArray(blueprint?.files) ? blueprint.files : []).filter((f) => f?.path !== RESTORED);
+  const list = (Array.isArray(blueprint?.files) ? blueprint.files : []).filter((f) => f?.path !== RESTORED && String(f?.path).toLowerCase() !== ROOT_FILE);
   for (const f of list) {
     const bad = pathProblem(f?.path);
     if (bad) throw unsafe(`refusing to write ${JSON.stringify(String(f?.path).slice(0, 80))}: ${bad}`);

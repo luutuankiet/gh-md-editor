@@ -1222,10 +1222,11 @@
   /** Frames an item with everything above it, up to its domain. */
   export function framePath(id: string) { frameThem([id]); }
   /** Frames several items together, such as every step of a roadmap. */
-  export function frameAll(ids: string[]) { frameThem(ids); }
+  /** `whole`: every one of them must be seen, so the legend folds in a wide window too. */
+  export function frameAll(ids: string[], whole = false) { frameThem(ids, whole); }
   let legend = $state<MapLegend>();
-  function frameThem(ids: string[]) {
-    if (width < 800) legend?.fold();   // open, it would cover what the reader is taken to
+  function frameThem(ids: string[], whole = false) {
+    if (whole || width < 800) legend?.fold();   // open, it would cover what the reader is taken to
     const view = width ? pathView(ids) : null;
     if (view) { before = null; glideTo(view); }
     framing = ids;

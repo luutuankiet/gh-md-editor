@@ -66,11 +66,14 @@ export function exercisePrompt(node) {
     '',
     `Write it under ${node.folder ?? 'teaching-exercises/'} on this host, in a topic folder that fits.`,
     `Write \`.grade/lesson.json\` with \`"nodes": ["${node.id}"]\` and its difficulty, pattern and tags.`,
+    ...(node.project ? [`After writing the files run \`gh-md-editor exercises root <exercise folder> --project ${shellWord(node.project)}\`.`] : []),
     'Validate with `gh-md-editor brief --check <exercise folder>` and fix anything it reports.',
     `For more learner context run \`gh-md-editor brief --node ${node.id}\`.`,
   );
   return lines.join('\n');
 }
+
+const shellWord = (text) => (/^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 // The planning prompt: for a node (the same `node` block as above) or, with
 // null, for the day as a whole.

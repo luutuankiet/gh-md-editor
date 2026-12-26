@@ -18,6 +18,8 @@ export type PromptNode = PromptNeighbour & {
   leadsTo?: PromptNeighbour[];
   exercises?: PromptExercise[];
   folder?: string;
+  /** The repo folder it is for; the prompt then asks the agent to record it. */
+  project?: string;
 };
 /** The one skill every prompt names on its first line. */
 export const LEARNING_SKILL: string;

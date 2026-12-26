@@ -2,11 +2,12 @@
   // Exercises activity view: the focus session, or the set of the open exercise,
   // and below it a file tree rooted at the current exercise.
   import { onMount, tick, untrack } from 'svelte';
-  import { arrangeExercise, exerciseDirOf } from '../../lib/teach.svelte';
+  import { arrangeExercise, exerciseDirOf, movedPath } from '../../lib/teach.svelte';
   import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { setPlace } from '../../lib/learn-place.svelte';
   import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, panelOn, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
+  import { goMapFocus } from '../../lib/reveal-item.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
@@ -65,6 +66,9 @@
       for (const p of openPaths) { const dir = exerciseDirOf(p); if (dir) sent.set(dir, openIn(dir)); }
       restored = true;
     });
+    // The exercise shown last time may have moved since.
+    const was = current;
+    if (was) void movedPath(was).then((to) => { if (to && current === was) current = to; });
   });
   $effect(() => {
     const dir = activeDir;
@@ -72,7 +76,11 @@
     if (!dir || !restored || opening || files === '[]' || sent.get(dir) === files) return;
     const timer = setTimeout(() => {
       sent.set(dir, files);
-      reportOpened(dir, JSON.parse(files)).catch(() => { sent.delete(dir); });
+      reportOpened(dir, JSON.parse(files)).catch(async () => {
+        sent.delete(dir);
+        const to = await movedPath(dir);
+        if (to && current === dir) current = to;
+      });
     }, 1000);
     return () => clearTimeout(timer);
   });
@@ -85,6 +93,8 @@
     sent.delete(ex.path);
     try {
       const item = await fetchExercise(ex.path, folder).catch(() => null);
+      // A list read before a move still has the old place.
+      if (item && item.path !== ex.path) { ex = item; current = item.path; }
       // Older versions kept the list in this browser only. Use that copy once.
       const saved = item?.openFiles.length ? item.openFiles.map((f) => `${ex.path}/${f}`) : lsGet<string[]>(openKey(ex.path), []);
       // Older versions opened task.md themselves, so a saved one is not the learner's choice.
@@ -196,11 +206,7 @@
     heldId = id;
   }
   function openSessions() { goPage('sessions'); onHome?.(); }
-  function sessionOnMap(row: FocusRow | null) {
-    const { kind, id } = session!.source;
-    if ((kind === 'node' || kind === 'roadmap') && id) onShowOnMap(id);
-    else if (row) onShowOnMap(row.here?.path ?? row.id);
-  }
+  function sessionOnMap() { goMapFocus(session!.id); onHome?.(); }
   // Up and Down move between the rows of either list.
   function moveRow(e: KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -336,7 +342,7 @@
     {#if session}
       <FocusSessionPanel {session} {openId} {visible} {offline} onOpen={(r) => void openRow(r)} onCheck={(r) => r.here && check(r.here)}
         onMenu={(e, r) => r.here && openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
-        onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} />
+        onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} onShowOneOnMap={(row) => onShowOnMap(row.here?.path ?? row.id)} />
     {:else if topics.length}
       <ExerciseSetPanel sets={topics} {current} {visible} {offline} onOpen={(ex) => void openExercise(ex)} onCheck={check} onMenu={openMenu}
         onStart={(set, title, ids) => void startSet(set, title, ids)} onResume={(id) => void resume(id)} onSwitch={openSessions} />
@@ -404,6 +410,11 @@
   .xpanel :global(.fr:hover) { background: #272a2c; }
   .xpanel :global(.fr.cur) { border-left-color: #58a6ff; background: #272a2c; }
   .xpanel :global(.fr-open) { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; padding: 4px 6px 4px 9px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  /* A focus session's row: its state icon stands before both lines. */
+  .xpanel :global(.fr-open.state) { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; }
+  .xpanel :global(.fr-open.state > i) { grid-row: 1 / span 2; }
+  .xpanel :global(.fr-open.state > *:not(i)) { grid-column: 2; }
+  .xpanel :global(.fr-open.cleared > span) { color: #8f959b; }
   .xpanel :global(.fr .fb) { flex: 0 0 auto; }
   .xpanel :global(.ffold) { display: block; width: 100%; padding: 5px 12px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .xpanel :global(.ffold.in) { padding-left: 22px; }
@@ -411,7 +422,7 @@
   .xpanel :global(.fempty) { margin: 0; padding: 8px 12px; color: #a0a0a0; }
   .xpanel :global(.fmenu-at) { position: relative; }
   .xpanel :global(.fmenu) { position: absolute; right: 0; top: 100%; z-index: 20; display: flex; flex-direction: column; min-width: 140px; padding: 4px; background: #252526; border: 1px solid #404040; border-radius: 6px; }
-  .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
   .xpanel :global(.fmenu button:hover) { background: #04395e; }
   .fnote { padding: 6px 12px; font-size: 12px; color: #c5c8c6; background: #272a2c; }
   .fnote a, .fnote a:visited { color: #8ab4f8; }

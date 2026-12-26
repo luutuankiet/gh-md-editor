@@ -10,15 +10,16 @@
 //
 // Data: a live server on this host (serversToAsk), else the sync service, else the
 // local roadmap folder. Exercises near the scope come from lesson cards under
-// the working folder (a server's root when one runs). Exit 3: no learner data.
+// the working folder (a server's root when one runs) and in the exercise home.
+// Exit 3: no learner data.
 // Offline (sync service or local folder) there are no grader passes: cards
 // count as new exercises, and the header says so.
-import { promises as fs, realpathSync } from 'node:fs';
+import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
+import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -31,6 +32,9 @@ const CAPS = { suggest: 4, gaps: 4, near: 10, ids: 12 };
 const GLYPH = { done: '+', learning: '~', new: '.', skip: '-', claimed: '?' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
 const MAX_SCAN_DEPTH = 8;
+// The server's scan finds teaching-exercises/ down to 11 levels below the home,
+// so an exercise sits at most 13 below it.
+const HOME_SCAN_DEPTH = 13;
 
 export function configHome() {
   if (process.env.GH_MD_EDITOR_HOME) return path.join(process.env.GH_MD_EDITOR_HOME, 'config');
@@ -141,15 +145,17 @@ async function loadData(cards, days) {
   return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises).catch(() => null);
 }
 
-// Lesson cards under `root`: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
+// Lesson cards under `root` and in the exercise home: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
 // Folders matching */tmp/*/ws/ are scratch copies and skipped.
 // So are the folders in the exercises.ignoredFolders setting.
 async function scanCards(root) {
   const out = [];
-  const folders = ignoredFolders((await readSettings())['exercises.ignoredFolders']);
+  const seen = new Set(); // the home may be inside `root`
+  const settings = await readSettings();
+  const folders = ignoredFolders(settings['exercises.ignoredFolders']);
   const ignored = [...folders, ...await Promise.all(folders.map((f) => fs.realpath(f).catch(() => f)))];
-  const walk = async (dir, depth) => {
-    if (depth > MAX_SCAN_DEPTH || /\/tmp\/[^/]+\/ws(\/|$)/.test(dir)) return;
+  const walk = async (dir, depth, max) => {
+    if (depth > max || /\/tmp\/[^/]+\/ws(\/|$)/.test(dir)) return;
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const ent of entries) {
       if (!ent.isDirectory() || SKIP_DIRS.has(ent.name)) continue;
@@ -158,20 +164,25 @@ async function scanCards(root) {
         const lesson = await readCard(dir);
         if (lesson && path.basename(path.dirname(path.dirname(dir))) === 'teaching-exercises') {
           const real = await fs.realpath(dir).catch(() => dir);
-          if (isIgnored(real, ignored)) continue;
+          if (seen.has(real) || isIgnored(real, ignored)) continue;
+          seen.add(real);
           out.push({
-            id: createHash('sha1').update(real).digest('hex').slice(0, 16), ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
+            ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
             topic: path.basename(path.dirname(dir)), lesson, dir: real, readme: await readmeOf(real, null), archived: false,
           });
         }
         continue;
       }
       if (ent.name.startsWith('.')) continue;
-      await walk(abs, depth + 1);
+      await walk(abs, depth + 1, max);
     }
   };
-  await walk(root, 0);
-  return out;
+  await walk(root, 0, MAX_SCAN_DEPTH);
+  const home = homeFolder(settings);
+  if (home) await walk(home, 0, HOME_SCAN_DEPTH);
+  const moves = await loadMoves(configHome());
+  const ids = idsOf(await Promise.all(out.map((k) => placeOf(k.dir, settings, moves))));
+  return out.map((k) => ({ id: ids.get(k.dir), ...k }));
 }
 
 async function readCard(exDir) {
@@ -267,6 +278,17 @@ export function briefData(data, cards, activity, args) {
   };
 }
 
+// Where a new exercise for `folder` (absolute, or null for none) goes:
+// {newFolder, project?}, `project` only when the folder is in a git repo.
+// Empty without a usable exercise home; nodeBlock then names a folder itself.
+export async function newExercisePlace(folder, settings) {
+  if (!homeFolder(settings)) return {};
+  const newFolder = await folderForNew({ project: folder, settings }).catch(() => null);
+  if (!newFolder) return {};
+  const repo = folder ? await repoOf(folder) : null;
+  return { newFolder, ...(repo && existsSync(path.join(repo.root, '.git')) ? { project: path.join(repo.root, repo.within) } : {}) };
+}
+
 // One node's evidence and what the "build an exercise" prompt needs.
 function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
   const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
@@ -276,7 +298,7 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
   const toNeighbour = neighbour(byId, state);
   const joined = cards.filter((k) => nodesOfLesson(k.lesson, roadmap).includes(id));
   const anyDir = cards.map((k) => k.dir).find((d) => d && d.includes('/teaching-exercises/'));
-  const folder = data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null;
+  const folder = data.newFolder ?? (data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null);
   return {
     id,
     title: own.title,
@@ -295,6 +317,7 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
       pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '', difficulty: k.lesson?.difficulty ?? null, tags: tagsOf(k.lesson?.tags),
     })),
     folder,
+    project: data.project,
   };
 }
 
@@ -486,6 +509,7 @@ export async function runBrief(argv) {
     checkins: {}, days: args.days,
   });
   if (!args.prompt) await (await import('./focus-cli.mjs')).addSession(data);
+  if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
   print(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);
@@ -527,7 +551,7 @@ async function searchHere(query, args) {
   ]);
   const root = process.cwd();
   const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
-  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [] };
+  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
   const { createKeyPin } = await import('./learner-search-key.mjs');
   const { allowed: keyAllowed } = createKeyPin(() => path.join(configHome(), 'learner-search-key.json'));
   const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });

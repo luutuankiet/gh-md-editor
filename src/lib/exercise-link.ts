@@ -32,9 +32,23 @@ function projectOf(dir: string): string {
 // Exercises in a dated tmp/ folder are named by their full path: another day can
 // reuse the same topic and name later, and a short link saved in a note today
 // would then open whichever the scan finds first. `full` forces the full path.
-export function exerciseHref(path: string, opts: { full?: boolean } = {}): string | null {
+//
+// An exercise that remembers its project (`item` from the server) opens there,
+// also by full path: its own folder says nothing about the project. With that
+// project gone from this disk, the exercise's folder is the workspace.
+export type LinkItem = { path?: string; project?: string; repo?: string | null; inHome?: boolean; repoMissing?: boolean };
+type LinkOpts = { full?: boolean; item?: LinkItem | null };
+export function exerciseHref(path: string, opts: LinkOpts = {}): string | null {
   const dir = exerciseDirFor(path);
   if (!dir) return null;
+  const item = opts.item;
+  if (item && (item.inHome || item.repo)) {
+    const folder = item.repo && !item.repoMissing ? item.project ?? '' : dir;
+    const at = new URLSearchParams();
+    if (folder && folder !== '.') at.set('folder', folder);
+    at.set('exercise', dir);
+    return `${location.pathname}?${at}`;
+  }
   const project = projectOf(dir);
   const dated = /(?:^|\/)tmp\/\d{8}\/teaching-exercises\//.test(dir);
   const short = dir.split('/').slice(-2).join('/');
@@ -45,14 +59,24 @@ export function exerciseHref(path: string, opts: { full?: boolean } = {}): strin
 }
 
 /** The absolute address, for pasting into notes outside the IDE. */
-export function exerciseLink(path: string, opts: { full?: boolean } = {}): string | null {
+export function exerciseLink(path: string, opts: LinkOpts = {}): string | null {
   const href = exerciseHref(path, opts);
   return href ? `${location.origin}${href}` : null;
 }
 
+// A dated tmp/ folder names its project itself, so only other places are asked about.
+async function itemOf(path: string): Promise<LinkItem | null> {
+  const dir = exerciseDirFor(path);
+  if (!dir || /(?:^|\/)tmp\/\d{8}\/teaching-exercises\//.test(dir)) return null;
+  try {
+    const res = await fetch(`/api/exercises/item?path=${encodeURIComponent(dir)}`);
+    return res.ok ? (await res.json())?.item ?? null : null;
+  } catch { return null; }
+}
+
 /** Copy it and say so. False when `path` is in no exercise. */
-export async function copyExerciseLink(path: string, opts: { full?: boolean } = {}): Promise<boolean> {
-  const link = exerciseLink(path, opts);
+export async function copyExerciseLink(path: string, opts: LinkOpts = {}): Promise<boolean> {
+  const link = exerciseLink(path, { ...opts, item: opts.item ?? await itemOf(path) });
   if (!link) {
     error('This is not inside an exercise (teaching-exercises/<topic>/<exercise>/).', [], { key: 'exercise-link' });
     return false;

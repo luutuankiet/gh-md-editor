@@ -47,7 +47,7 @@ export async function measure(dir) {
 }
 
 // The one gate to deletion: → {real, identity, token} or a Refusal.
-export async function checkDeletable(input, { toAbs, exerciseDirOf, root, isGrading }) {
+export async function checkDeletable(input, { toAbs, exerciseDirOf, root, exerciseHome, isGrading }) {
   if (typeof input !== 'string' || !input || input.includes('\0')) throw new Refusal('not a path');
   if (input.split(/[\\/]/).includes('..')) throw new Refusal('the path contains ".."');
   const abs = toAbs(input);
@@ -62,7 +62,7 @@ export async function checkDeletable(input, { toAbs, exerciseDirOf, root, isGrad
     if (!(await lstat(dir))?.isDirectory()) throw new Refusal('not a real folder');
   }
   const home = await fs.realpath(process.env.HOME || os.homedir()).catch(() => os.homedir());
-  for (const keep of [root, home]) {
+  for (const keep of [root, home, exerciseHome].filter(Boolean)) {
     if (keep === real || keep.startsWith(real + path.sep)) throw new Refusal('it holds the served folder or the home folder');
   }
   if (await lstat(path.join(real, '.git'))) throw new Refusal('it is a git repository');
@@ -104,14 +104,35 @@ export async function sweepLeftovers(topic) {
 }
 
 // rmdir only ever takes an empty folder; the first that is not ends the climb.
-export async function removeEmptyParents(real) {
+// In the exercise home the climb goes on through the mirror folders, up to the
+// home itself, which stays. A folder with nothing but the link to its repo's
+// packages counts as empty: the link goes, never what it points to.
+export async function removeEmptyParents(real, { exerciseHome = null, keep = [] } = {}) {
   const topic = path.dirname(real);
   const root = path.dirname(topic);
   const dated = path.dirname(root);
   const removed = [];
-  for (const dir of [topic, root, ...(/^\d{8}$/.test(path.basename(dated)) ? [dated] : [])]) {
-    try { await fs.rmdir(dir); } catch { break; }
+  const climb = [topic, root, ...(/^\d{8}$/.test(path.basename(dated)) ? [dated] : [])];
+  if (exerciseHome && real.startsWith(exerciseHome + path.sep)) {
+    climb.length = 0;
+    for (let dir = topic; dir !== exerciseHome; dir = path.dirname(dir)) climb.push(dir);
+  }
+  for (const dir of climb) {
+    if (keep.some((k) => k === dir || k.startsWith(dir + path.sep))) break;
+    if (!(exerciseHome ? await removeWithLink(dir) : await fs.rmdir(dir).then(() => true, () => false))) break;
     removed.push(dir);
   }
   return removed;
+}
+
+async function removeWithLink(dir) {
+  const link = path.join(dir, 'node_modules');
+  const names = await fs.readdir(dir).catch(() => []);
+  const target = names.length === 1 && names[0] === 'node_modules' ? await fs.readlink(link).catch(() => null) : null;
+  if (target !== null) await fs.unlink(link);
+  try { await fs.rmdir(dir); return true; } catch {
+    // Something was saved here meanwhile, and it may need the packages.
+    if (target !== null) await fs.symlink(target, link).catch(() => {});
+    return false;
+  }
 }

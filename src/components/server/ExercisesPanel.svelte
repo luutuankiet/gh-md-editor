@@ -7,6 +7,7 @@
   import { setPlace } from '../../lib/learn-place.svelte';
   import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, panelOn, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
+  import { goMapFocus } from '../../lib/reveal-item.svelte';
   import ExerciseSetPanel, { type PanelExercise as Exercise, type PanelSet as Topic } from './ExerciseSetPanel.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
   import FileTree from './FileTree.svelte';
@@ -196,11 +197,7 @@
     heldId = id;
   }
   function openSessions() { goPage('sessions'); onHome?.(); }
-  function sessionOnMap(row: FocusRow | null) {
-    const { kind, id } = session!.source;
-    if ((kind === 'node' || kind === 'roadmap') && id) onShowOnMap(id);
-    else if (row) onShowOnMap(row.here?.path ?? row.id);
-  }
+  function sessionOnMap() { goMapFocus(session!.id); onHome?.(); }
   // Up and Down move between the rows of either list.
   function moveRow(e: KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -336,7 +333,7 @@
     {#if session}
       <FocusSessionPanel {session} {openId} {visible} {offline} onOpen={(r) => void openRow(r)} onCheck={(r) => r.here && check(r.here)}
         onMenu={(e, r) => r.here && openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
-        onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} />
+        onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} onShowOneOnMap={(row) => onShowOnMap(row.here?.path ?? row.id)} />
     {:else if topics.length}
       <ExerciseSetPanel sets={topics} {current} {visible} {offline} onOpen={(ex) => void openExercise(ex)} onCheck={check} onMenu={openMenu}
         onStart={(set, title, ids) => void startSet(set, title, ids)} onResume={(id) => void resume(id)} onSwitch={openSessions} />
@@ -404,6 +401,11 @@
   .xpanel :global(.fr:hover) { background: #272a2c; }
   .xpanel :global(.fr.cur) { border-left-color: #58a6ff; background: #272a2c; }
   .xpanel :global(.fr-open) { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; padding: 4px 6px 4px 9px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  /* A focus session's row: its state icon stands before both lines. */
+  .xpanel :global(.fr-open.state) { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: center; }
+  .xpanel :global(.fr-open.state > i) { grid-row: 1 / span 2; }
+  .xpanel :global(.fr-open.state > *:not(i)) { grid-column: 2; }
+  .xpanel :global(.fr-open.cleared > span) { color: #8f959b; }
   .xpanel :global(.fr .fb) { flex: 0 0 auto; }
   .xpanel :global(.ffold) { display: block; width: 100%; padding: 5px 12px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .xpanel :global(.ffold.in) { padding-left: 22px; }
@@ -411,7 +413,7 @@
   .xpanel :global(.fempty) { margin: 0; padding: 8px 12px; color: #a0a0a0; }
   .xpanel :global(.fmenu-at) { position: relative; }
   .xpanel :global(.fmenu) { position: absolute; right: 0; top: 100%; z-index: 20; display: flex; flex-direction: column; min-width: 140px; padding: 4px; background: #252526; border: 1px solid #404040; border-radius: 6px; }
-  .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .xpanel :global(.fmenu button) { padding: 4px 10px; border: none; background: transparent; color: inherit; font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
   .xpanel :global(.fmenu button:hover) { background: #04395e; }
   .fnote { padding: 6px 12px; font-size: 12px; color: #c5c8c6; background: #272a2c; }
   .fnote a, .fnote a:visited { color: #8ab4f8; }

@@ -28,6 +28,13 @@ export function itemHash(view: ItemView, place: ItemPlace): string {
   return `#view=${view}${parts.join('')}`;
 }
 
+/** The Map showing only one focus session. The session need not be the active one. */
+export const mapFocusHash = (id: string) => `#view=map&focus=${encodeURIComponent(id)}`;
+export function mapFocusOfHash(hash: string): string | null {
+  const h = new URLSearchParams(hash.replace(/^#/, ''));
+  return h.get('view') === 'map' ? h.get('focus') : null;
+}
+
 /** The item an address names, or null. Reads the older #item=, #skill= and #roadmap=&node= too. */
 export function itemOfHash(hash: string): ({ view: ItemView } & ItemPlace) | null {
   const h = new URLSearchParams(hash.replace(/^#/, ''));

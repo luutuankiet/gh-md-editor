@@ -11,8 +11,9 @@
   import { copyFocusLink } from '../../lib/learn-link';
   import FocusNotes from './FocusNotes.svelte';
   import LinkField from './learn/LinkField.svelte';
+  import StateIcon from './learn/StateIcon.svelte';
 
-  let { session, openId, visible, offline, onOpen, onCheck, onMenu, onArchived, onLeave, onFinish, onReopen, onSwitch, onShowOnMap }: {
+  let { session, openId, visible, offline, onOpen, onCheck, onMenu, onArchived, onLeave, onFinish, onReopen, onSwitch, onShowOnMap, onShowOneOnMap }: {
     session: FocusSession;
     /** Node id of the exercise open in the editor. */
     openId: string | null;
@@ -26,7 +27,8 @@
     onFinish: (left: number) => void;
     onReopen: () => void;
     onSwitch: () => void;
-    onShowOnMap: (row: FocusRow | null) => void;
+    onShowOnMap: () => void;
+    onShowOneOnMap: (row: FocusRow) => void;
   } = $props();
 
   const rows = $derived(rowsOf(session));
@@ -39,6 +41,7 @@
   // An exercise that was already open when it was queued is not where the reader is in this session.
   const at = $derived(openRow && openRow.id === place.work[session.id] ? openRow.id : null);
   const currentId = $derived(at ?? wayBack(session.id, rows));
+  const current = $derived(rows.find((r) => r.id === currentId) ?? null);
   const next = $derived(panelNext(session.id, rows));
   const nextHost = $derived(next && !next.here ? next.away.find((a) => a.url)?.host : null);
   const skipped = $derived(queue.filter((r) => r.away.length > 0 && !r.here && !canBeNext(r)));
@@ -98,8 +101,9 @@
   {@const far = !r.here && r.away.length > 0}
   {@const url = r.away.find((a) => a.url)}
   <li class="fr" class:cur={r.id === currentId}>
-    <button type="button" class="fr-open" aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
+    <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
       disabled={!r.here && !url} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
+      <StateIcon state={r.state} />
       <span>{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>
     </button>
@@ -134,7 +138,7 @@
         {#if menuOpen}
           <div class="fmenu" role="menu">
             <button type="button" role="menuitem" title="Give this session another name" onclick={rename}>Rename</button>
-            <button type="button" role="menuitem" title="See where this session belongs in your skills" onclick={() => onShowOnMap(rows.find((r) => r.id === currentId) ?? null)}>Show on Map</button>
+            {#if current}<button type="button" role="menuitem" title={`See where "${current.title}" belongs in your skills`} onclick={() => onShowOneOnMap(current)}>Show this exercise on Map</button>{/if}
             <button type="button" role="menuitem" title="Copy an address that opens this session" onclick={() => void copyLink()}>Copy link</button>
             <button type="button" role="menuitem" title="Pick another one on the Focus sessions page" onclick={onSwitch}>Switch session</button>
             {#if !session.endedAt}<button type="button" role="menuitem" use:tip={'Ends the session. Your work, notes and results are kept, and you can reopen it.'} onclick={() => onFinish(count.left)}>Finish session</button>{/if}
@@ -145,8 +149,11 @@
     {#if refused}<LinkField link={refused} />{/if}
     {#if count.total}
       <div class="fbar" aria-hidden="true"><i style="width: {(count.passed / count.total) * 100}%"></i><b style="width: {(count.selfMarked / count.total) * 100}%"></b></div>
-      <div>{count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} marked done` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on ${doneHosts.join(', ') || 'another host'}` : ''}</div>
     {/if}
+    <div class="fline">
+      <span class="fgrow">{#if count.total}{count.passed} of {count.total} passed{count.selfMarked ? `, ${count.selfMarked} marked done` : ''}{count.unconfirmed ? `, ${count.unconfirmed} done on ${doneHosts.join(', ') || 'another host'}` : ''}{/if}</span>
+      <button type="button" class="fb" aria-label="Show this session on Map" disabled={!count.total} title={count.total ? 'Shows only the exercises of this session on the Map. It changes nothing in the session.' : 'None of its exercises are on the Map'} onclick={onShowOnMap}><i class="codicon codicon-map ci-inline" aria-hidden="true"></i> Show on Map</button>
+    </div>
     {#if fleet.enabled && fleet.error}<small>Other hosts not reachable.{fleet.settings?.lastPush?.at ? ` Last synced ${ago(fleet.settings.lastPush.at)}.` : ''}</small>{/if}
   </div>
 

@@ -6,7 +6,7 @@ import { STATE_WORDS } from './learn-words';
 import { exerciseHref } from './exercise-link';
 import { progressOf, type Win } from './exercise-progress';
 import { asLesson, topicMetaOf, type Lesson, type TopicMeta } from './lesson';
-import { focusHash, focusOfHash, itemHash, itemOfHash } from './learn-link';
+import { focusHash, focusOfHash, itemHash, itemOfHash, mapFocusOfHash } from './learn-link';
 import { place, sameFolder } from './learn-place.svelte';
 import { emptyFilter, type LearnFilter } from './learn-filter';
 
@@ -147,7 +147,7 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
     return { page: 'exercises', group: item?.set ? 'topic' : 'tree', at: item?.at ?? (item?.roadmap ? `roadmap:${item.roadmap}` : undefined) };
   }
   // Roadmaps and Skill map were pages of their own: their addresses open the Map.
-  if (itemOfHash(hash)?.view === 'map' || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
+  if (mapFocusOfHash(hash) || itemOfHash(hash)?.view === 'map' || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   if (hash === '#view=focus') return { page: 'sessions' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
   if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };

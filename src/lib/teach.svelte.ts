@@ -15,6 +15,10 @@ export const teach = $state<{ settings: TeachSettings; loaded: boolean }>({
   loaded: false,
 });
 
+let settingsRead: () => void;
+/** Settles once the first settings read is over, whether or not it worked. */
+export const settingsReady = new Promise<void>((done) => { settingsRead = done; });
+
 export async function loadSettings() {
   try {
     const res = await fetch('/api/teach/settings');
@@ -23,6 +27,7 @@ export async function loadSettings() {
     // Server too old or offline: features stay off.
   } finally {
     teach.loaded = true;
+    settingsRead();
   }
 }
 

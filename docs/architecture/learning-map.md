@@ -240,7 +240,9 @@ too. `Start over` ends unfinished sessions and saves the open exercise before th
 `gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
 the state of every item, with the session's link. `focus list` shows all sessions and
 `focus '<id or link>'` shows one. A folder named `focus` is served instead, by the same rule, unless
-a word follows `focus`. The code is `server/focus-cli.mjs`, and it writes nothing:
+a word follows `focus`. That code is `server/focus-cli.mjs`, and it only reads. `focus create`, `focus change`
+and `focus remove` are in `server/focus-write.mjs`: they save through a running server (`PATCH /api/focus`),
+refuse when none runs, and never make a session active. For the commands that read:
 
 - `idOf` takes only the id from a link. The link's address is never contacted, and no message repeats
   any part of a link except a valid id, because a link can hold a sign-in token.

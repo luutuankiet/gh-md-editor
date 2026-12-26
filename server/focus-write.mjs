@@ -73,7 +73,7 @@ function checkIds(items, where) {
 async function readDraft(file, command) {
   let raw;
   try { raw = file === '-' ? await text(process.stdin) : await fs.readFile(file, 'utf8'); } catch (e) {
-    throw bad(`the draft ${file} cannot be read (${e.code ?? e.message}): check the path after --file`);
+    throw bad(`the draft ${file} ${e.code === 'ENOENT' ? 'does not exist' : `cannot be read (${e.code ?? e.message})`}: check the path after --file`);
   }
   let draft;
   try { draft = JSON.parse(raw); } catch (e) { throw bad(`the draft is not valid JSON: ${e.message}`); }
@@ -153,7 +153,7 @@ async function openForWriting() {
   return opened;
 }
 
-// `expect` is always sent: a server too old to know it refuses the change instead of half saving it.
+// `expect` is always sent: a server too old to know it refuses the change instead of saving it unchecked.
 async function save(opened, change) {
   const [[id, expected] = []] = Object.entries(change.expect);
   try { return await patchServer(opened.server)('/api/focus', change); } catch (e) {
@@ -194,7 +194,7 @@ async function change({ file, id, flags }) {
   const { updatedAt, ...draft } = await readDraft(file, 'change');
   if (!Object.keys(draft).length) throw bad('the draft has no field to change');
   const opened = await openForWriting();
-  const had = findSession(opened.focus, id);
+  const had = await findSession(opened, id);
   refuseClosed(opened.focus, had, flags.has('--even-active'), 'changed');
   if (updatedAt !== undefined && updatedAt !== had.updatedAt) throw fail(`this session changed after you read it. Nothing was saved.\nRead it again with: gh-md-editor focus show ${id} --json\nThen repeat your change on top of that.`, 1);
   const session = { ...had, ...draft };
@@ -207,7 +207,7 @@ async function change({ file, id, flags }) {
 
 async function remove({ id, flags }) {
   const opened = await openForWriting();
-  const had = findSession(opened.focus, id);
+  const had = await findSession(opened, id);
   refuseClosed(opened.focus, had, flags.has('--even-active'), 'removed');
   await save(opened, { sessions: { [id]: null }, expect: { [id]: had.updatedAt } });
   return { done: 'removed', saved: true, id, title: had.title, warnings: [] };

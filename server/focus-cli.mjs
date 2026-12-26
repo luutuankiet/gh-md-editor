@@ -147,10 +147,10 @@ function countLine(c) {
 const sourceText = ({ kind, id }) => (id ? `${kind} ${id}` : kind);
 
 // An exercise that left the queue no longer counts for its concept.
-function conceptLines({ concepts, items }) {
+function conceptLines({ concepts }, queue) {
   if (!concepts?.length) return [];
   const line = (c) => {
-    const ids = c.items.filter((id) => items.includes(id));
+    const ids = c.items.filter((id) => queue.includes(id));
     return ['  -', oneLine(c.title), c.node ?? 'not on the Map', ids.join(' ') || 'no exercise yet', oneLine(c.why)].join('\t').trimEnd();
   };
   return [`concepts: ${concepts.length}`, ...concepts.map(line)];
@@ -172,7 +172,7 @@ function renderFocus(d) {
     `progress: ${countLine(counts)}`,
     `next: ${next ?? (d.state === 'finished' ? 'none, the session is finished' : 'nothing left')}`,
     ...(s.notes.trim() ? [`notes (${s.notesAt ?? 'no date'}):`, ...s.notes.split('\n').map((l) => `  ${l}`.trimEnd())] : ['notes: none']),
-    ...conceptLines(s),
+    ...conceptLines(s, items.map((i) => i.id)),
     `queue: ${items.length}`,
     ...items.map((i, n) => [`${i.id === next ? '>' : ' '} ${n + 1}`, i.id, i.title, LABEL[i.state](i), i.path ?? ''].join('\t').trimEnd()),
   ].join('\n');
@@ -418,14 +418,17 @@ async function listSessions(opened) {
   return { missing, linkNote: about, sessions };
 }
 
-export function findSession(focus, id) {
+export async function findSession({ focus, get, server }, id) {
   if (Object.hasOwn(focus.sessions, id)) return focus.sessions[id];
+  // An older server gives no `was`, and then the general message stays true.
+  const was = server ? (await get(`/api/focus?was=${id}`).catch(() => null))?.was : null;
+  if (was === 'removed') throw fail(`focus session ${id} was removed, so there is nothing to show or change. See what is left with: gh-md-editor focus list`, 1);
   throw fail(`no focus session ${id} on this host: it may have been deleted, or sync has not brought it yet. See what is here with: gh-md-editor focus list`, 1);
 }
 
 async function showSession(opened, id) {
   const { focus, address } = opened;
-  const found = id === null ? null : findSession(focus, id);
+  const found = id === null ? null : await findSession(opened, id);
   const data = await loadSession(async () => opened, id);
   const link = data.session && linkOf(data.session.id, address);
   return { ...data, link, linkNote: link && linkNote(opened), ...(found && { state: stateIn(focus, found), endedAt: found.endedAt }) };

@@ -45,7 +45,7 @@ Simply true, and expensive to re-derive.
 |---|---|---|
 | [Stack choices and the numbers behind them](../../../docs/reference/stack-choices.md) | what each layer is, and the measured evidence that picked it over the obvious alternative | 2026-08-20 |
 | [Terminal key chords and their byte sequences](../../../docs/reference/terminal-key-chords.md) | the escape sequences the integrated terminal sends for line-editing chords, and the prior art they come from | 2026-08-20 |
-| [Terminal ownership and workspace scope](../../../docs/reference/terminal-ownership-and-workspace-scope.md) | how the terminal panel decides which shells belong to the open workspace | 2026-08-20 |
+| [Terminal ownership and workspace scope](../../../docs/reference/terminal-ownership-and-workspace-scope.md) | where a new terminal starts, and how the panel decides which shells belong to the open workspace | 2026-12-26 |
 
 ## Decisions
 

@@ -270,6 +270,8 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor focus [--json]              show the active focus session, its notes and what is left');
     console.log('    gh-md-editor focus list [--json]         every focus session, with its progress and its link');
     console.log("    gh-md-editor focus '<id or link>'        show one focus session; quote a link, it holds a #");
+    console.log('    gh-md-editor focus create --file <draft> save a planned focus session for a task, and print its link');
+    console.log("    gh-md-editor focus change '<id or link>' --file <draft>  replace fields of one; focus remove deletes one");
     console.log("    gh-md-editor focus select '<expression>' list the exercises an expression names, e.g. +git,state:new");
     console.log('');
     console.log('    gh-md-editor verdict pass|retry --message "..."');
@@ -1800,8 +1802,15 @@ const server = http.createServer(async (req, res) => {
       const cwdRel = url.searchParams.get('cwd');
       const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
       if (cwdRel && !cwdAbs) return sendJson(res, 400, { error: 'cwd escapes root' });
+      // The exercise being read, when there is one: the shell starts there if the
+      // folder still exists, else in cwd. The session keeps the workspace that
+      // asked, because an exercise can live outside it.
+      const exerciseRel = url.searchParams.get('exercise');
+      const exerciseAbs = exerciseRel ? resolveSafe(exerciseRel) : null;
+      const inExercise = !!exerciseAbs && await fs.stat(exerciseAbs).then((st) => st.isDirectory(), () => false);
       try {
-        return sendJson(res, 200, sessionInfo(createSession(cwdAbs ?? undefined)));
+        const session = inExercise ? createSession(exerciseAbs, { workspace: cwdRel ?? '' }) : createSession(cwdAbs ?? undefined);
+        return sendJson(res, 200, sessionInfo(session));
       } catch (e) {
         return sendJson(res, 500, { error: `failed to spawn shell: ${String(e?.message ?? e)}` });
       }
@@ -4585,6 +4594,7 @@ function createSession(cwd, opts = {}) {
     resume: opts.resume || null,
     created: Math.floor(Date.now() / 1000),
     origin: opts.origin ?? null,
+    workspace: opts.workspace,
   };
   p.onData((d) => {
     const all = s.buf + d;
@@ -4626,7 +4636,7 @@ function sessionInfo(s) {
   // to the served root, or absolute when the shell sits outside it.
   const abs = s.cwd ?? ROOT;
   const rel = abs === ROOT ? '' : path.relative(ROOT, abs);
-  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns, resume: s.resume };
+  return { id: s.id, title: s.title, pid: s.pid, cwd: rel.startsWith('..') ? abs : rel, ns: s.ns, resume: s.resume, workspace: s.workspace };
 }
 
 // Kill the shell AND everything it started. Two passes, because one is not

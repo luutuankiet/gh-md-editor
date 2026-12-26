@@ -1,7 +1,7 @@
 ---
 title: The Map (server mode)
 covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
-verified: 2026-12-25
+verified: 2026-12-26
 ---
 
 # The Map (server mode)
@@ -198,6 +198,21 @@ host). Settings stay on the host. Why it works entry by entry:
 - Edits made while no server runs share one time, the last save of their file. That time
   decides against edits on other hosts.
 - `PATCH /api/focus` answers 409 for the id of a removed session.
+- A focus session may also say what it was planned for: `purpose`, `concepts`, `by`, `query` and
+  `partOf`. All are optional, `planProblem` in `server/learner-sync.mjs` holds their limits, and null in a
+  change removes one. They sync inside the session's own entry, so with two edits the later one wins for
+  all of it except the notes. A concept without an exercise goes in `concepts`, never in `items`: an
+  older host hides a session that has an item not starting with `ex:`.
+- `expect: {<id>: <updatedAt>}` in that PATCH saves only if each named session still has the
+  `updatedAt` the sender read. Otherwise it answers 409 and the file stays as it was. A change of the
+  notes alone does not count, because it leaves `updatedAt` alone. Versions up to 0.190.0 answer 400 to `expect`.
+- `GET /api/focus?was=<id>` adds `was`: `removed` when the ledger holds the removal of that session, here
+  or on another host, else `unknown`. It means something only for an id that is not in `sessions`.
+  A PATCH that removes a session first notes it in the ledger, so this also works with sync off.
+- The page behind `#focus=<id>` is `SessionPage.svelte`. For a session with a purpose or concepts it adds
+  the purpose, a Next mark and `SessionGaps.svelte`, the list of concepts and what is done for each. Any
+  other session looks as it did before. Items are `ex:<set>/<name>`, without a path, so a session keeps
+  its exercises when they move into the exercise home.
 - A PATCH carries single entries, with `null` to remove one, never the whole state. Two
   windows that save at once keep each other's pins.
 - A broken `state.json` is never written over: the PATCH answers 409 until it is repaired
@@ -227,10 +242,24 @@ facts are in `src/lib/walkthrough.svelte.ts`: a step is done when the app's own 
 server. The strip names buttons by their visible text, so renaming one there means changing `find` and the words
 too. `Start over` ends unfinished sessions and saves the open exercise before the server rewrites it.
 
+`gh-md-editor focus suggest '<name or expression>'...` proposes exercises for the concepts a task needs, one
+group per concept. The code is `server/focus-suggest.mjs`. It only reads, and never uses meaning search.
+
+- A name matches exactly, else when all words of one name are in the other. That second kind is marked
+  `close match`. When two roadmaps use one name, the one with exercises is taken and the other is named.
+- Reach follows the "do first" links: `known`, `ready`, `one step` (what is missing is proposed before it),
+  `too far` (not proposed, the chain is named), `no exercise`, `not on the map`.
+- One pass makes a topic known. An item with parts needs every part known.
+- The learner's level and struggles are `aim` and `recentStruggles` in `GET /api/roadmaps/:id`. A server
+  from before those fields gives an answer with `complete: false` and a line that says so.
+- `--json` holds a `draft`, the input of `focus create`, which refuses it until `purpose` is filled in.
+
 `gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
 the state of every item, with the session's link. `focus list` shows all sessions and
 `focus '<id or link>'` shows one. A folder named `focus` is served instead, by the same rule, unless
-a word follows `focus`. The code is `server/focus-cli.mjs`, and it writes nothing:
+a word follows `focus`. That code is `server/focus-cli.mjs`, and it only reads. `focus create`, `focus change`
+and `focus remove` are in `server/focus-write.mjs`: they save through a running server (`PATCH /api/focus`),
+refuse when none runs, and never make a session active. For the commands that read:
 
 - `idOf` takes only the id from a link. The link's address is never contacted, and no message repeats
   any part of a link except a valid id, because a link can hold a sign-in token.

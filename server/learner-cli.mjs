@@ -10,15 +10,16 @@
 //
 // Data: a live server on this host (serversToAsk), else the sync service, else the
 // local roadmap folder. Exercises near the scope come from lesson cards under
-// the working folder (a server's root when one runs). Exit 3: no learner data.
+// the working folder (a server's root when one runs) and in the exercise home.
+// Exit 3: no learner data.
 // Offline (sync service or local folder) there are no grader passes: cards
 // count as new exercises, and the header says so.
 import { promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
+import { homeFolder, idsOf, loadMoves, placeOf } from './exercise-place.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -31,6 +32,9 @@ const CAPS = { suggest: 4, gaps: 4, near: 10, ids: 12 };
 const GLYPH = { done: '+', learning: '~', new: '.', skip: '-', claimed: '?' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
 const MAX_SCAN_DEPTH = 8;
+// The server's scan finds teaching-exercises/ down to 11 levels below the home,
+// so an exercise sits at most 13 below it.
+const HOME_SCAN_DEPTH = 13;
 
 export function configHome() {
   if (process.env.GH_MD_EDITOR_HOME) return path.join(process.env.GH_MD_EDITOR_HOME, 'config');
@@ -141,15 +145,17 @@ async function loadData(cards, days) {
   return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises).catch(() => null);
 }
 
-// Lesson cards under `root`: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
+// Lesson cards under `root` and in the exercise home: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
 // Folders matching */tmp/*/ws/ are scratch copies and skipped.
 // So are the folders in the exercises.ignoredFolders setting.
 async function scanCards(root) {
   const out = [];
-  const folders = ignoredFolders((await readSettings())['exercises.ignoredFolders']);
+  const seen = new Set(); // the home may be inside `root`
+  const settings = await readSettings();
+  const folders = ignoredFolders(settings['exercises.ignoredFolders']);
   const ignored = [...folders, ...await Promise.all(folders.map((f) => fs.realpath(f).catch(() => f)))];
-  const walk = async (dir, depth) => {
-    if (depth > MAX_SCAN_DEPTH || /\/tmp\/[^/]+\/ws(\/|$)/.test(dir)) return;
+  const walk = async (dir, depth, max) => {
+    if (depth > max || /\/tmp\/[^/]+\/ws(\/|$)/.test(dir)) return;
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const ent of entries) {
       if (!ent.isDirectory() || SKIP_DIRS.has(ent.name)) continue;
@@ -158,20 +164,25 @@ async function scanCards(root) {
         const lesson = await readCard(dir);
         if (lesson && path.basename(path.dirname(path.dirname(dir))) === 'teaching-exercises') {
           const real = await fs.realpath(dir).catch(() => dir);
-          if (isIgnored(real, ignored)) continue;
+          if (seen.has(real) || isIgnored(real, ignored)) continue;
+          seen.add(real);
           out.push({
-            id: createHash('sha1').update(real).digest('hex').slice(0, 16), ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
+            ref: `${path.basename(path.dirname(dir))}/${path.basename(dir)}`,
             topic: path.basename(path.dirname(dir)), lesson, dir: real, readme: await readmeOf(real, null), archived: false,
           });
         }
         continue;
       }
       if (ent.name.startsWith('.')) continue;
-      await walk(abs, depth + 1);
+      await walk(abs, depth + 1, max);
     }
   };
-  await walk(root, 0);
-  return out;
+  await walk(root, 0, MAX_SCAN_DEPTH);
+  const home = homeFolder(settings);
+  if (home) await walk(home, 0, HOME_SCAN_DEPTH);
+  const moves = await loadMoves(configHome());
+  const ids = idsOf(await Promise.all(out.map((k) => placeOf(k.dir, settings, moves))));
+  return out.map((k) => ({ id: ids.get(k.dir), ...k }));
 }
 
 async function readCard(exDir) {

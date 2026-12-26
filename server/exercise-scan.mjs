@@ -40,12 +40,16 @@ const readDir = (abs) => fs.readdir(abs, { withFileTypes: true }).catch(() => []
 const isRealDir = async (abs) => !!(await fs.lstat(abs).catch(() => null))?.isDirectory();
 
 // tmp/ holds scratch copies, so only tmp/YYYYMMDD/teaching-exercises counts.
-async function datedRoots(tmpAbs) {
-  const dated = (await readDir(tmpAbs)).filter((e) => e.isDirectory() && DATED.test(e.name));
+// Links on that way are not followed; `links` collects them.
+async function datedRoots(tmpAbs, links = []) {
+  const all = (await readDir(tmpAbs)).filter((e) => DATED.test(e.name));
+  const dated = all.filter((e) => e.isDirectory());
+  links.push(...all.filter((e) => e.isSymbolicLink()).map((e) => path.join(tmpAbs, e.name)));
   const found = [];
   for (const e of dated) {
     const abs = path.join(tmpAbs, e.name, EX_ROOT);
     if (await isRealDir(abs)) found.push(abs);
+    else if ((await fs.lstat(abs).catch(() => null))?.isSymbolicLink()) links.push(abs);
   }
   return found;
 }
@@ -73,9 +77,10 @@ export function createScanner(overrides = {}) {
   // folder directly still finds what is in it.
   async function walk(start) {
     stats.scans += 1;
-    if (path.basename(start) === EX_ROOT) return { roots: [start], tmps: [], partial: false };
+    if (path.basename(start) === EX_ROOT) return { roots: [start], tmps: [], links: [], partial: false };
     const roots = [];
     const tmps = [];
+    const links = []; // where exercises would be looked for, were it no link
     const deadline = Date.now() + limits.ms;
     let reads = 0;
     let partial = false;
@@ -89,6 +94,7 @@ export function createScanner(overrides = {}) {
         if (!IS_DEMO && entries.some((e) => e.name === DEMO_MARKER)) return;
         for (const e of entries) {
           // isDirectory() is false for a symlink, so links are never followed.
+          if (e.isSymbolicLink() && (e.name === 'tmp' || e.name === EX_ROOT)) links.push(path.join(dir, e.name));
           if (!e.isDirectory() || EX_SKIP.has(e.name)) continue;
           const abs = path.join(dir, e.name);
           if (e.name === EX_ROOT) roots.push(abs);
@@ -98,8 +104,8 @@ export function createScanner(overrides = {}) {
       });
       level = below;
     }
-    for (const found of await pool(tmps, limits.parallel, datedRoots)) roots.push(...found);
-    return { roots, tmps, partial };
+    for (const found of await pool(tmps, limits.parallel, (tmp) => datedRoots(tmp, links))) roots.push(...found);
+    return { roots, tmps, links, partial };
   }
 
   // Simultaneous callers share one walk. On a warm cache the usual places are
@@ -118,8 +124,8 @@ export function createScanner(overrides = {}) {
       cache.delete(start);
       cache.set(start, hit);
       if (cache.size > limits.folders) cache.delete(cache.keys().next().value);
-      const { roots, partial } = await hit.promise;
-      return { roots: [...new Set(roots)], partial };
+      const { roots, tmps, links, partial } = await hit.promise;
+      return { roots: [...new Set(roots)], tmps, links, partial };
     }
     const { roots, tmps, partial } = await hit.promise;
     const all = new Set(roots);
@@ -127,7 +133,7 @@ export function createScanner(overrides = {}) {
     if (await isRealDir(direct)) all.add(direct);
     const ownTmp = path.join(start, 'tmp');
     const places = [...new Set([...tmps, ...((await isRealDir(ownTmp)) ? [ownTmp] : [])])];
-    for (const found of await pool(places, limits.parallel, datedRoots)) for (const r of found) all.add(r);
+    for (const found of await pool(places, limits.parallel, (tmp) => datedRoots(tmp))) for (const r of found) all.add(r);
     return { roots: [...all], partial };
   }
 

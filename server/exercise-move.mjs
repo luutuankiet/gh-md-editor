@@ -478,7 +478,7 @@ function matcher(names, given, all) {
 }
 
 async function listSets(folder) {
-  const { roots, partial, only } = await createScanner(SCAN).find(folder, true);
+  const { roots, tmps = [], links = [], partial, only } = await createScanner(SCAN).find(folder, true);
   if (only) throw problem(`${folder} is inside a ${EX_ROOT} folder; choose a folder above it`);
   const sets = [];
   const loose = [];
@@ -491,7 +491,19 @@ async function listSets(folder) {
       else loose.push(abs);
     }
   }
-  return { sets, loose, partial };
+  return { sets, loose, partial, unread: await unreadLinks(links, [...tmps, ...roots]) };
+}
+
+// The links the search did not follow. One is left out when it leads nowhere, or
+// to a place the search read at its real path. → [{link, target}]
+async function unreadLinks(links, searched) {
+  const out = [];
+  for (const link of links.sort()) {
+    const target = await fs.realpath(link).catch(() => null);
+    if (!target || !(await fs.stat(target)).isDirectory()) continue;
+    if (!searched.some((s) => under(target, s))) out.push({ link, target });
+  }
+  return out;
 }
 
 // Every exercise in these sets as placeOf() sees it, for idsOf().
@@ -501,7 +513,7 @@ async function placesOf(ctx, froms, moves) {
   return out;
 }
 
-// Reads only. → {served, home, blockers, sets, loose, ids}
+// Reads only. → {served, home, blockers, sets, loose, unread, ids}
 export async function planMove(ctx, { served, only = [], accept = [], ownLock = false } = {}) {
   const servers = await runningServers(ctx);
   const roots = [...new Set(servers.map((s) => s.root).filter(Boolean).map(realish))];
@@ -530,7 +542,7 @@ export async function planMove(ctx, { served, only = [], accept = [], ownLock = 
   const inHome = existsSync(home) ? (await listSets(home)).sets : [];
   const real = [...outside, ...inHome].filter((s) => !s.linked).map((s) => s.from);
   const ids = idsOf(await placesOf(ctx, [...new Set(real)], moves));
-  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), ids, docker: around.docker.state };
+  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), unread: found.unread.filter((u) => !under(u.link, home) && !under(u.target, home)), ids, docker: around.docker.state };
 }
 
 // ---- The lock and the journal ----------------------------------------------
@@ -933,13 +945,13 @@ function dirUntouched(j, dir, after, now) {
 const newRun = () => `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomUUID().slice(0, 4)}`;
 
 // `stayed` holds the sets the plan skipped or refused.
-// → {run, moved: [set], failed: [{from, reason}], stayed: [{from, reason}], warnings, stopped}
+// → {run, moved: [set], failed: [{from, reason}], stayed: [{from, reason}], unread, warnings, stopped}
 export async function applyMove(ctx, options) {
   const first = await planMove(ctx, options);
   if (first.blockers.length > 0) throw problem(first.blockers.join('\n'));
   const chosen = first.sets.filter((s) => !s.skip && s.refusals.length === 0);
   const stayed = first.sets.filter((s) => !chosen.includes(s)).map((s) => ({ from: s.from, reason: s.skip ?? s.refusals.map((r) => r.text).join('; ') }));
-  const result = { run: null, moved: [], failed: [], stayed, warnings: [], stopped: null };
+  const result = { run: null, moved: [], failed: [], stayed, unread: first.unread, warnings: [], stopped: null };
   if (chosen.length === 0) return result;
   const runId = result.run = newRun();
   const release = await takeLock(ctx, chosen);

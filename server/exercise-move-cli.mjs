@@ -48,6 +48,13 @@ const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const quoted = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 const exercisesOf = (sets) => count(sets.reduce((n, s) => n + s.exercises.length, 0), 'exercise');
 
+function printUnread(unread) {
+  if (unread.length === 0) return;
+  console.log('\nLinks that were not followed. Exercises behind them were not looked for, and nothing there is changed:');
+  for (const { link, target } of unread) console.log(`  ${link} is a link to ${target}`);
+  console.log('  To move exercises from there, put the real folder in place of the link, then run this again.');
+}
+
 function printPlan(plan) {
   const ready = plan.sets.filter((s) => !s.skip && s.refusals.length === 0);
   const refused = plan.sets.filter((s) => !s.skip && s.refusals.length > 0);
@@ -78,6 +85,7 @@ function printPlan(plan) {
   for (const s of skipped) say(`  ${s.from}: ${s.skip}`);
   if (plan.loose.length > 0) say('\nFiles that belong to no set, they stay where they are:');
   for (const f of plan.loose) say(`  ${f}`);
+  printUnread(plan.unread);
   const mentions = ready.flatMap((s) => s.mentions.map((m) => `${path.join(s.from, m.at)}: ${m.text}`));
   if (mentions.length > 0) say('\nLines that name the old place. They are not changed:');
   for (const m of mentions) say(`  ${m}`);
@@ -129,6 +137,7 @@ async function move(argv, ctx) {
     if (!result.run) console.log('No set is ready to move.');
     const code = printResult(result);
     for (const s of result.stayed) console.log(`stays: ${s.from}: ${s.reason}`);
+    printUnread(result.unread);
     return code;
   }
   const ready = printPlan(await planMove(ctx, args));

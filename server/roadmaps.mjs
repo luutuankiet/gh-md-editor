@@ -3,7 +3,7 @@
 // /v1 roadmap routes when sync is on.
 //
 //   GET  /api/roadmaps                    → {roadmaps: [{id, title, source, version, nodes, progress: {done, learning, skip}}]}
-//   GET  /api/roadmaps/:id                → {roadmap, progress, nodes: [{id, state, readiness, review, links}]}
+//   GET  /api/roadmaps/:id                → {roadmap, progress, nodes: [{id, state, readiness, review, links}], aim, recentStruggles}
 //   PUT  /api/roadmaps/:id                {…Roadmap, version} → {roadmap}; 409 when version is not the stored one
 //   PATCH /api/roadmaps/:id               {version, by?, force?, ops: [add|set|tailor|move|remove]} → {ok, version, changed}
 //   POST /api/roadmaps/:id/progress       {node, state, source} → {node, entry}; state null clears;
@@ -828,7 +828,7 @@ export function createRoadmaps(deps) {
     const { progress, links, view } = await viewOf(store, host, roadmap, null, load);
     const linkCount = new Map();
     for (const l of links) linkCount.set(l.node, (linkCount.get(l.node) ?? 0) + 1);
-    return { roadmap, progress, nodes: view.nodes.map((n) => ({ id: n.id, state: n.state, readiness: n.readiness, review: n.review, links: linkCount.get(n.id) ?? 0 })) };
+    return { roadmap, progress, nodes: view.nodes.map((n) => ({ id: n.id, state: n.state, readiness: n.readiness, review: n.review, links: linkCount.get(n.id) ?? 0 })), aim: view.aim, recentStruggles: view.recentStruggles };
   }
 
   async function apiPut({ store }, id, body) {

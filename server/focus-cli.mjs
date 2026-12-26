@@ -131,7 +131,7 @@ export async function loadSession(open = openFocus, id = null) {
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 const cutTo = (text, max) => (text.length > max ? `${text.slice(0, max).trimEnd()}...` : text);
 const on = (i) => (i.host ? ` on ${i.host}` : '');
-const LABEL = {
+export const LABEL = {
   passed: () => 'passed', 'self-marked': () => 'self-marked', 'done-unconfirmed': (i) => `done${on(i)}, not known if graded`,
   'in-progress': (i) => `in progress${on(i)}`, 'not-started': (i) => `not started${on(i)}`,
   archived: () => 'archived', 'not-found': () => 'not found', unknown: () => 'not known, some data did not load',
@@ -265,7 +265,7 @@ function selectState(node) {
   return node.state === 'attempted' ? 'in-progress' : 'not-started';
 }
 
-function selectRow(graph, index, id) {
+export function selectRow(graph, index, id) {
   const node = graph.node(id);
   const copies = node.copies ?? [];
   const live = copies.filter((c) => !c.archived);
@@ -374,7 +374,7 @@ async function runSelect(argv) {
 
 // ---------- gh-md-editor focus
 
-const USAGE = "usage: gh-md-editor focus [list | [show] '<id or link>' | select '<expression>' | create | change | remove] [--json]";
+const USAGE = "usage: gh-md-editor focus [list | [show] '<id or link>' | select '<expression>' | suggest '<concept>'... | create | change | remove] [--json]";
 const HELP = `${USAGE}
   focus                   the active focus session: its progress, its notes and what is left
   focus list              every focus session, with its state, the day it was made, its progress and its link
@@ -383,6 +383,8 @@ const HELP = `${USAGE}
                           Only the id in a link is used; its address is never contacted.
   focus select '<expression>'
                           the exercises an expression names; focus select --help explains expressions
+  focus suggest '<concept>'...
+                          exercises for the concepts a task needs, and which are within reach; focus suggest --help explains more
   --json                  the same as data
   These change nothing. The next three save, need a running server, and explain themselves with --help:
   focus create --file <draft.json>
@@ -439,6 +441,7 @@ async function showSession(opened, id) {
 // link to something else, 3 when exercises are off.
 export async function runFocus(argv) {
   if (argv[0] === 'select') return runSelect(argv.slice(1));
+  if (argv[0] === 'suggest') return (await import('./focus-suggest.mjs')).runSuggest(argv.slice(1));
   if (['create', 'change', 'remove'].includes(argv[0])) return (await import('./focus-write.mjs')).runWrite(argv[0], argv.slice(1));
   const shows = argv[0] === 'show';
   if (shows) argv = argv.slice(1);

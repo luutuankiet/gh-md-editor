@@ -126,7 +126,7 @@ export async function loadMap() {
   if (fleet.error) lost('hosts', "other hosts' exercises", fleet.error);
 
   const loaded = await Promise.all(list.roadmaps.map(({ id, title }) => get(`/api/roadmaps/${encodeURIComponent(id)}`)
-    .then((r) => ({ roadmap: r.roadmap, progress: Object.fromEntries((r.nodes ?? []).map((n) => [n.id, n.state])) }), (e) => { lost('roadmaps', `roadmap "${title}"`, e.message); return null; })));
+    .then((r) => ({ roadmap: r.roadmap, progress: Object.fromEntries((r.nodes ?? []).map((n) => [n.id, n.state])), aim: r.aim, struggles: r.recentStruggles }), (e) => { lost('roadmaps', `roadmap "${title}"`, e.message); return null; })));
   const roadmaps = loaded.filter(Boolean);
   if (map.guessesProblem) lost('guesses', 'installed guesses', map.guessesProblem);
   if (map.stateProblem) lost('state', 'your corrections', map.stateProblem);
@@ -136,7 +136,9 @@ export async function loadMap() {
     home, otherHosts: fleet.exercises ?? [], roadmaps: roadmaps.map((r) => r.roadmap),
     progress: Object.assign({}, ...roadmaps.map((r) => r.progress)), guesses, overrides: map.state?.overrides ?? null,
   });
-  return { get, root, from, elsewhere, missing, guesses: map.guesses ?? null, build, UNPLACED_ID };
+  // The level seen over the most exercises, as `brief` picks it.
+  const aim = roadmaps.reduce((best, r) => ((r.aim?.recent ?? 0) > (best?.recent ?? 0) ? r.aim : best), null);
+  return { get, root, from, elsewhere, missing, aim, struggles: roadmaps.flatMap((r) => r.struggles ?? []), hasLevel: roadmaps.every((r) => r.aim && r.struggles), guesses: map.guesses ?? null, build, UNPLACED_ID };
 }
 
 export function warnings({ missing, elsewhere, root }) {

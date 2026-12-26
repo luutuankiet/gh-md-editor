@@ -1,8 +1,11 @@
 // Focus sessions, and the sync of what the learner owns between hosts.
 //
 //   GET   /api/focus → {sessions: {id: FocusSession}, active: id|null, sync: {state, message, at}}
-//   PATCH /api/focus {sessions?: {id: FocusSession|null}, active?: id|null} → the same shape
+//         ?was=<id> adds was: 'removed' | 'unknown', for an id that is not in `sessions`
+//   PATCH /api/focus {sessions?: {id: FocusSession|null}, active?: id|null, expect?: {id: updatedAt}} → the same shape
 //        A saved session may be sent in part ({notes} or {items}); what is left out is kept.
+//        `expect`: the `updatedAt` the sender last read. Any other value now is a 409, and nothing is saved.
+//        `purpose`, `concepts`, `by`, `query` and `partOf` are optional; null removes one.
 //        `updatedAt` and `notesAt` are the server's; notes merge apart from the rest.
 //        sync.state: off | waiting | ok | old-service | error
 //
@@ -27,6 +30,9 @@ const MAX_BODY = 1024 * 1024;
 const MAX_SESSIONS = 5000;
 const MAX_ITEMS = 5000;
 const MAX_NOTES = 20_000;
+const MAX_CONCEPTS = 50;
+const MAX_PURPOSE = 1000;
+const MAX_QUERY = 1000;
 const SOURCE_KINDS = ['node', 'roadmap', 'set', 'custom'];
 const GUESS_LISTS = ['links', 'writtenMain', 'proposedSkills', 'principles', 'unplaced'];
 
@@ -36,6 +42,7 @@ class HttpError extends Error {
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+const isExerciseIds = (v) => Array.isArray(v) && v.length <= MAX_ITEMS && v.every((i) => isText(i, 500) && i.startsWith('ex:'));
 const isTime = (v) => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 
 // The same text for the same value, whatever the order of its keys.
@@ -56,10 +63,38 @@ function sessionProblem(id, s) {
   if (!isObject(s.source) || !SOURCE_KINDS.includes(s.source.kind)) return '`source.kind` must be node, roadmap, set or custom';
   if (s.source.id !== null && !isText(s.source.id, 500)) return '`source.id` must be an id or null';
   if (s.source.kind === 'set' && (s.source.id === null || s.source.id.includes('/'))) return 'the `source.id` of a set must be its folder name, as in ex:<folder>/<name>, not a path';
-  if (!Array.isArray(s.items) || s.items.length > MAX_ITEMS || !s.items.every((i) => isText(i, 500) && i.startsWith('ex:'))) return `\`items\` must be at most ${MAX_ITEMS} ids like ex:<folder>/<name>`;
+  if (!isExerciseIds(s.items)) return `\`items\` must be at most ${MAX_ITEMS} ids like ex:<folder>/<name>`;
   if (!isTime(s.createdAt) || !isTime(s.updatedAt)) return '`createdAt` and `updatedAt` must be ISO times';
   if (s.endedAt !== null && !isTime(s.endedAt)) return '`endedAt` must be an ISO time or null';
-  return notesProblem(s);
+  return planProblem(s) ?? notesProblem(s);
+}
+
+// What a planned session may also say. A session made on a page has none of it.
+const PLAN_FIELDS = ['purpose', 'concepts', 'by', 'query', 'partOf'];
+
+function planProblem({ id, purpose = null, concepts = null, by = null, query = null, partOf = null }) {
+  if (purpose !== null && !isText(purpose, MAX_PURPOSE)) return `\`purpose\` must be 1 to ${MAX_PURPOSE} characters`;
+  if (query !== null && !isText(query, MAX_QUERY)) return `\`query\` must be 1 to ${MAX_QUERY} characters`;
+  if (partOf !== null && (typeof partOf !== 'string' || !SESSION_ID.test(partOf) || partOf === id)) return '`partOf` must be the id of another session';
+  if (by !== null && !isMaker(by)) return '`by` must be {kind: "agent", name}, the name 1 to 80 characters without / or \\';
+  if (concepts === null) return null;
+  if (!Array.isArray(concepts) || concepts.length > MAX_CONCEPTS) return `\`concepts\` must be a list of at most ${MAX_CONCEPTS}`;
+  for (const [n, concept] of concepts.entries()) {
+    const wrong = conceptProblem(concept);
+    if (wrong) return `concept ${n + 1}: ${wrong}`;
+  }
+  return null;
+}
+
+// No other key: this syncs to every host, and must not carry a chat id, a host or a path.
+const isMaker = (by) => isObject(by) && by.kind === 'agent' && isText(by.name, 80) && !/[\\/]/.test(by.name) && Object.keys(by).length === 2;
+
+function conceptProblem(c) {
+  if (!isObject(c)) return 'must be {node, title, why, items}';
+  if (c.node !== null && !isText(c.node, 500)) return '`node` must be a map id, or null when it is not on the map';
+  if (!isText(c.title, 300)) return '`title` must be 1 to 300 characters';
+  if (typeof c.why !== 'string' || c.why.length > 300) return '`why` must be text of at most 300 characters';
+  return isExerciseIds(c.items) ? null : `\`items\` must be at most ${MAX_ITEMS} ids like ex:<folder>/<name>`;
 }
 
 function notesProblem(s) {
@@ -77,6 +112,7 @@ function patched(id, had, sent) {
   const now = new Date().toISOString();
   const base = had ?? { notes: '', notesAt: null, endedAt: null, createdAt: now };
   const next = { ...base, ...sent, updatedAt: base.updatedAt ?? now, notesAt: base.notesAt };
+  for (const field of PLAN_FIELDS) if (next[field] === null) delete next[field];
   if (canon(withoutTime(withoutNotes(next))) !== canon(withoutTime(withoutNotes(base)))) next.updatedAt = now;
   if (next.notes !== base.notes) next.notesAt = now;
   const wrong = sessionProblem(id, next);
@@ -402,11 +438,24 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     return { sessions, active: active !== null && sessions[active] ? active : null, sync: await syncStatus() };
   }
 
-  async function apiGet() {
+  // Was this id's session removed, here or on another host? The removal is noted first:
+  // a page may ask before the next sync pass has seen it.
+  async function wasOf(id) {
+    try {
+      const { entries } = await absorb('focus', { recordOnly: true });
+      const key = `session|${id}`;
+      return Object.hasOwn(entries, key) && entries[key].gone ? 'removed' : 'unknown';
+    } catch { return 'unknown'; }
+  }
+
+  async function apiGet(url) {
+    const was = url.searchParams.get('was');
+    if (was !== null && !SESSION_ID.test(was)) throw new HttpError(400, '`was` must be a session id');
     const { value, problem } = await readChecked(at('focus.json'), focusProblemOf);
     if (problem) throw new HttpError(409, `${problem}. Repair or move the file.`);
+    const said = was === null ? {} : { was: await wasOf(was) };
     refresh();
-    return answer(value ?? emptyFocus());
+    return { ...(await answer(value ?? emptyFocus())), ...said };
   }
 
   async function apiPatch(req) {
@@ -414,10 +463,11 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     if (raw.length > MAX_BODY) throw new HttpError(413, 'the change is larger than 1 MB');
     let patch;
     try { patch = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'the body is not JSON'); }
-    if (!isObject(patch) || Object.keys(patch).some((k) => !['sessions', 'active'].includes(k))) throw new HttpError(400, 'the change must be {sessions?, active?}');
-    const { sessions = {}, active } = patch;
+    if (!isObject(patch) || Object.keys(patch).some((k) => !['sessions', 'active', 'expect'].includes(k))) throw new HttpError(400, 'the change must be {sessions?, active?, expect?}');
+    const { sessions = {}, active, expect = {} } = patch;
     if (!isObject(sessions)) throw new HttpError(400, '`sessions` must be an object');
     for (const id of Object.keys(sessions)) if (!SESSION_ID.test(id)) throw new HttpError(400, `session ${id.slice(0, 80)}: has a bad id`);
+    if (!isObject(expect) || !Object.entries(expect).every(([id, at]) => SESSION_ID.test(id) && isTime(at))) throw new HttpError(400, '`expect` must be {<session id>: <the updatedAt you read>}');
     const file = at('focus.json');
     // A removed session's notes stay in the ledger, so its id must never name another session.
     const { value: ledger } = await readChecked(ledgerFile(), ledgerProblemOf);
@@ -426,6 +476,10 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
       const { value, problem } = await readChecked(file, focusProblemOf);
       if (problem) throw new HttpError(409, `${problem}. Nothing was saved; repair or move the file.`);
       const base = value ?? emptyFocus();
+      for (const [id, at] of Object.entries(expect)) {
+        if (!Object.hasOwn(base.sessions, id)) throw new HttpError(409, `session ${id}: is not here any more. Nothing was saved.`);
+        if (base.sessions[id].updatedAt !== at) throw new HttpError(409, `session ${id}: changed since you read it. Nothing was saved; read it again.`);
+      }
       const all = { ...base.sessions };
       for (const [id, sent] of Object.entries(sessions)) {
         if (sent === null) delete all[id];
@@ -447,7 +501,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
 
   // → true when the request was one of the routes above.
   async function route(req, res, url) {
-    const handler = url.pathname !== '/api/focus' ? null : req.method === 'GET' ? apiGet : req.method === 'PATCH' ? () => apiPatch(req) : null;
+    const handler = url.pathname !== '/api/focus' ? null : req.method === 'GET' ? () => apiGet(url) : req.method === 'PATCH' ? () => apiPatch(req) : null;
     if (!handler) return false;
     try {
       const conf = await settings();

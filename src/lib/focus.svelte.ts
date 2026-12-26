@@ -7,10 +7,25 @@ import { place, setWork } from './learn-place.svelte';
 import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
+/** What a session is meant to teach. `node` is a map id, null when it is not on the map. */
+export type FocusConcept = {
+  node: string | null; title: string; why: string;
+  /** The exercises that train it. An id the session's own `items` lacks is ignored. */
+  items: string[];
+};
 export type FocusSession = {
   id: string; title: string; source: FocusSource; items: string[];
   createdAt: string; updatedAt: string; endedAt: string | null;
   notes: string; notesAt: string | null;
+  // Said by whoever planned it. A session made on a page has none of these; null in a change removes one.
+  /** The task it is for. */
+  purpose?: string | null;
+  concepts?: FocusConcept[] | null;
+  by?: { kind: 'agent'; name: string } | null;
+  /** The search that found the items: a note, never run again. */
+  query?: string | null;
+  /** The session this is a part of. */
+  partOf?: string | null;
 };
 export type RowState = 'passed' | 'self-marked' | 'unconfirmed' | 'progress' | 'new' | 'archived' | 'missing' | 'unknown';
 export type FocusRow = {

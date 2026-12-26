@@ -198,6 +198,16 @@ host). Settings stay on the host. Why it works entry by entry:
 - Edits made while no server runs share one time, the last save of their file. That time
   decides against edits on other hosts.
 - `PATCH /api/focus` answers 409 for the id of a removed session.
+- A focus session may also say what it was planned for: `purpose`, `concepts`, `by`, `query` and
+  `partOf`. All are optional, `planProblem` in `server/learner-sync.mjs` holds their limits, and null in a
+  change removes one. They sync inside the session's own entry, so with two edits the later one wins for
+  all of it except the notes. A concept without an exercise goes in `concepts`, never in `items`: an
+  older host hides a session that has an item not starting with `ex:`.
+- `expect: {<id>: <updatedAt>}` in that PATCH saves only if each named session still has the
+  `updatedAt` the sender read. Otherwise it answers 409 and the file stays as it was. A change of the
+  notes alone does not count, because it leaves `updatedAt` alone. Versions up to 0.189.0 answer 400 to `expect`.
+- `GET /api/focus?was=<id>` adds `was`: `removed` when the ledger holds the removal of that session, here
+  or on another host, else `unknown`. It means something only for an id that is not in `sessions`.
 - A PATCH carries single entries, with `null` to remove one, never the whole state. Two
   windows that save at once keep each other's pins.
 - A broken `state.json` is never written over: the PATCH answers 409 until it is repaired

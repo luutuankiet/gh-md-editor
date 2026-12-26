@@ -81,7 +81,7 @@
     const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
     if (!wanted.length) return all;
     return all.filter((s) => {
-      const text = [s.title, s.notes, ...rows.get(s.id)!.map((r) => r.title)].join('\n').toLowerCase();
+      const text = [s.title, s.purpose ?? '', s.notes, ...rows.get(s.id)!.map((r) => r.title)].join('\n').toLowerCase();
       return wanted.every((w) => text.includes(w));
     });
   });
@@ -173,7 +173,7 @@
     </form>
   {:else}<p><button type="button" onclick={() => (making = true)}>New session</button></p>{/if}
   {#if all.length}
-    <input id="find-session" type="search" bind:value={words} aria-label="Find a session" placeholder="Find by name, note or exercise" autocomplete="off" spellcheck="false" />
+    <input id="find-session" type="search" bind:value={words} aria-label="Find a session" placeholder="Find by name, purpose, note or exercise" autocomplete="off" spellcheck="false" />
     <div bind:this={list}>
       {#if !found.length}<p class="dim" role="status">No session matches. <button type="button" onclick={() => (words = '')}>Clear</button></p>{/if}
       {#each groups as g (g.name)}
@@ -193,7 +193,8 @@
                         <input aria-label="Session name" maxlength="300" bind:value={draft} use:selectAll onblur={() => endRename(s, true, false)}
                           onkeydown={(e) => { if (e.key === 'Enter') endRename(s, true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
                       {:else}<a class="open" href={focusHash(s.id)} onclick={(e) => show(e, s.id)}>{s.title}</a>{/if}
-                      <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}</small>
+                      {#if s.purpose}<small class="note" title={s.purpose}>For: {s.purpose}</small>{/if}
+                      <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}{s.by ? ` · made by ${s.by.name}` : ''}</small>
                       <!-- always there, so rows keep their height when progress loads and a reload lands on the same row -->
                       <span class="bar" aria-hidden="true"><i style:width="{home.loaded && n.total ? ((n.total - n.left) / n.total) * 100 : 0}%"></i></span>
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}

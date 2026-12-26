@@ -265,6 +265,8 @@ export function undoDelete(id: string) {
   delete focus.deleting[id];
 }
 export const renameFocus = (id: string, title: string) => change({ sessions: { [id]: { title: title.trim().slice(0, 300) } } });
+/** An empty text takes the purpose off. */
+export const setPurpose = (id: string, text: string) => change({ sessions: { [id]: { purpose: text.trim().slice(0, 1000) || null } } });
 export const setFocusItems = (id: string, items: string[]) => change({ sessions: { [id]: { items: [...new Set(items)] } } });
 
 /** Undo of a start: the earlier session is active again, and one made by that start goes. */

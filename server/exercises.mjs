@@ -253,12 +253,25 @@ export function createExercises(deps) {
   const movesNow = () => loadMoves(configHome());
   const placeAt = async (real, moves) => placeOf(real, await settings(), moves ?? await movesNow());
 
+  // `exercises move` runs in another process, so a search kept from before it
+  // does not know the new folders. The lock is part of the stamp: a search made
+  // during the move is dropped when the move ends.
+  let movesSeen = null;
+  async function findRoots(start, fresh, exact = false) {
+    const { moved, lock, journals } = await movesNow();
+    const stamp = JSON.stringify([[...moved], lock.held, journals.map((j) => j.file)]);
+    if (movesSeen !== null && stamp !== movesSeen) scanner.clear();
+    movesSeen = stamp;
+    return scanner.find(start, fresh, exact);
+  }
+
   // The real paths of the exercises in the exercise home, and whether the scan
-  // was cut short. None on a practice-space server, which has no home.
+  // was cut short. None on a practice-space server, which has no home. New ones
+  // are made here, each in a new folder, so the search is an exact one.
   async function inTheHome(fresh) {
     const home = homeFolder(await settings());
     if (!home) return { found: [], partial: false };
-    const { roots, partial } = await scanner.find(home, fresh);
+    const { roots, partial } = await findRoots(home, fresh, true);
     return { found: (await pool(roots, 8, exercisesIn)).flat(), partial };
   }
 
@@ -284,7 +297,7 @@ export function createExercises(deps) {
   async function listAll(workspaceParam, fresh, { withIgnored = false } = {}) {
     await refreshChats();
     const workspace = await realOf(workspaceParam || '.');
-    const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => scanner.find(start, fresh)));
+    const scans = await Promise.all([...new Set([rootReal, workspace])].map((start) => findRoots(start, fresh)));
     const [recs, moves, conf, home] = await Promise.all([records.all(), movesNow(), settings(), inTheHome(fresh)]);
     // A start inside a tree lists only what is under it, never its sibling topics.
     const perScan = await pool(scans, 2, async (s) => (await pool(s.roots, 8, exercisesIn)).flat().filter((ex) => withinScope(ex, s.only)));
@@ -339,7 +352,7 @@ export function createExercises(deps) {
     if (!base) throw new HttpError(400, 'folder escapes root');
     // A folder inside a tree (a topic, an exercise) comes back with `only`:
     // its own topic, or its one exercise.
-    const { roots, partial, only } = await scanner.find(base, params.get('fresh') === '1');
+    const { roots, partial, only } = await findRoots(base, params.get('fresh') === '1');
     const recs = await records.all();
     const topics = [];
     const seen = new Set();
@@ -378,12 +391,12 @@ export function createExercises(deps) {
         await addTopic(topicAbs, exercises, toClientPath);
       }
     }
-    // Those in the exercise home that were made for this folder.
+    // Those in the exercise home that were made for this folder or are below it.
     const [baseReal, home, conf, skip] = await Promise.all([realOf(params.get('folder') || '.'), inTheHome(params.get('fresh') === '1'), settings(), ignored()]);
     const byTopic = new Map();
     for (const real of home.found.filter((abs) => !seen.has(abs) && !isIgnored(abs, skip))) {
       const at = await placeOf(real, conf);
-      const found = at.rooted && under(at.logical, baseReal) ? await row(real, toClient) : null;
+      const found = under(at.logical, baseReal) || under(real, baseReal) ? await row(real, toClient) : null;
       if (found) byTopic.set(path.dirname(real), [...(byTopic.get(path.dirname(real)) ?? []), found]);
     }
     for (const [topicAbs, exercises] of byTopic) await addTopic(topicAbs, exercises, toClient);

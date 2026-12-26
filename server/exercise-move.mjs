@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { EX_ROOT, EX_SKIP, IS_DEMO, createScanner, inDemoSpace } from './exercise-scan.mjs';
+import { EX_ROOT, EX_SKIP, IS_DEMO, createScanner, datedRoots, inDemoSpace, pool } from './exercise-scan.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { exerciseEntrypoint } from './exercises.mjs';
 import { climbingPaths } from './exercise-move-paths.mjs';
@@ -74,6 +74,35 @@ async function runningServers(ctx) {
     try { return JSON.parse(await fs.readFile(path.join(ctx.registry, n), 'utf8')); } catch { return null; }
   }));
   return rows.filter((r) => Number.isInteger(r?.pid) && r.pid > 0 && isAlive(r.pid));
+}
+
+// The IDEs that keep their list of moves in another folder than this command,
+// so they would never learn of a move: started with another GH_MD_EDITOR_HOME,
+// HOME or XDG_CONFIG_HOME. Only those that serve one of `places`, or a folder
+// in or above one. Linux only: elsewhere the variables of a process are hidden.
+const SEES_OTHER_IDES = existsSync('/proc/self/environ');
+async function strangeServers(ctx, places) {
+  if (!SEES_OTHER_IDES) return [];
+  const ours = [realish(ctx.registry), realish(ctx.configHome)];
+  const pidsIn = new Map(); // servers folder -> pids of the processes that use it
+  for (const pid of (await fs.readdir('/proc')).filter((n) => /^\d+$/.test(n))) {
+    const text = await fs.readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '');
+    const [own, home, xdg] = ['GH_MD_EDITOR_HOME', 'HOME', 'XDG_CONFIG_HOME'].map((name) => text.split('\0').find((v) => v.startsWith(`${name}=`))?.slice(name.length + 1));
+    if (![own || home].some((v) => v && path.isAbsolute(v))) continue;
+    const registry = realish(path.join(own || path.join(home, '.cache', 'gh-md-editor'), 'servers'));
+    const config = realish(own ? path.join(own, 'config') : path.join(xdg || path.join(home, '.config'), 'gh-md-editor'));
+    if (registry === ours[0] && config === ours[1]) continue;
+    pidsIn.set(registry, (pidsIn.get(registry) ?? new Set()).add(Number(pid)));
+  }
+  const reals = places.map(realish);
+  const out = [];
+  for (const [registry, pids] of pidsIn) {
+    for (const s of await runningServers({ registry })) {
+      const root = pids.has(s.pid) && s.root ? realish(s.root) : null;
+      if (root && reals.some((p) => under(p, root) || under(root, p))) out.push(s);
+    }
+  }
+  return out;
 }
 
 function olderThan(version, first) {
@@ -135,6 +164,49 @@ async function chatsAt(ctx, exReal, owners) {
     const cwd = await firstCwd(file);
     if (owners.includes(cwd)) out.push({ id: name.slice(0, -'.jsonl'.length), cwd });
   }
+  return out;
+}
+
+// The other conversations of a set at `here`: started in its own folder, or in a
+// subfolder of an exercise, which may be gone. `exercises` are {name, from}; their
+// own chats are left out. → {rows: [{id, cwd, dir, to}], notes}, `to` is null for
+// a chat that cannot follow to `there`.
+async function chatsBeside(ctx, here, there, exercises) {
+  const [prefix, next] = [here, there].map((s) => path.basename(chatFolder(ctx, s)));
+  const isOf = (folder, key) => folder === key.slice(0, MAX_PATH) || folder.startsWith(`${key.slice(0, MAX_PATH)}-`);
+  const places = [here, there, ...exercises.flatMap((e) => e.from.map((f) => path.dirname(f)))];
+  const own = new Map(exercises.map((e) => [path.basename(chatFolder(ctx, path.join(here, e.name))), [path.join(here, e.name), path.join(there, e.name), ...e.from]]));
+  const projects = path.join(ctx.claude, 'projects');
+  const folders = (await fs.readdir(projects).catch(() => [])).filter((n) => isOf(n, prefix)).sort();
+  const siblings = (await fs.readdir(path.dirname(here)).catch(() => [])).map((n) => path.join(path.dirname(here), n)).filter((s) => s !== here);
+  const [rows, notes] = [[], []];
+  for (const folder of folders) {
+    const dir = path.join(projects, folder);
+    const ofSibling = siblings.some((s) => isOf(folder, path.basename(chatFolder(ctx, s))));
+    const to = Math.max(prefix.length, folder.length, next.length + folder.length - prefix.length) > MAX_PATH ? null : path.join(projects, next + folder.slice(prefix.length));
+    let found = 0;
+    for (const name of (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl')).sort()) {
+      const file = path.join(dir, name);
+      if (!(await lstat(file))?.isFile()) continue;
+      const cwd = await firstCwd(file);
+      if (own.get(folder)?.includes(cwd)) continue;
+      if (cwd === null || !places.some((p) => under(cwd, p))) {
+        // `s` and `s-2` share the start of the name: that one is not lost.
+        if (!ofSibling && !(cwd && existsSync(cwd))) notes.push(`the conversation ${file} stays: ${cwd ? `it started in ${cwd}, which is not in this set` : 'it does not say where it started'}`);
+        continue;
+      }
+      found += 1;
+      rows.push({ id: name.slice(0, -'.jsonl'.length), cwd, dir, to });
+      if (!to) notes.push(`the conversation ${file} stays: its folder name is too long to be worked out for the new place. It started in ${cwd}`);
+    }
+    if (found > 0 && !own.has(folder) && await lstat(path.join(dir, 'memory'))) notes.push(`Claude's memory folder stays at ${path.join(dir, 'memory')}`);
+  }
+  return { rows, notes };
+}
+
+async function takenBeside(rows) {
+  const out = [];
+  for (const { id, to } of rows) if (to && (await lstat(path.join(to, `${id}.jsonl`)) || await lstat(path.join(to, id)))) out.push(`the conversation ${id} already exists for the new place, in ${to}`);
   return out;
 }
 
@@ -259,7 +331,7 @@ export function mountConflict(source, from, to, translate = hostPath) {
 
 async function lookAround() {
   const [procs, chats, docker] = await Promise.all([processes(), taggedChats(), containers()]);
-  return { procs, chats, docker };
+  return { procs, chats, docker, links: linkSearch() };
 }
 
 // Why a set cannot be renamed right now, one text per user of it.
@@ -314,8 +386,83 @@ async function freeTarget(ctx, mirror, date, name, taken) {
 }
 
 // Reads one set: → {from, name, project, exercises, skip, to, refusals, notes, mentions}
+// The links in a set that a move away from `was` breaks, one text per link. The
+// set is at `at` now, which is another place than `was` once it has moved.
+async function brokenLinks(entries, at, was = at) {
+  const out = [];
+  for (const e of entries.filter((x) => x.link)) {
+    const name = path.relative(at, e.abs);
+    const link = await fs.readlink(e.abs);
+    const full = path.resolve(path.dirname(path.join(was, name)), link);
+    const inside = under(full, was) || under(realish(full), was);
+    if (path.isAbsolute(link) ? inside : !under(full, was)) out.push(`the symlink ${name} points to ${link}, which breaks when the set moves`);
+  }
+  return out;
+}
+
+// Every symlink in a folder, read once per plan: a repo's tmp/ can hold a
+// million files, so all the reading of one plan shares one time limit.
+const LINK_SEARCH_MS = 60_000;
+const LINK_SKIP = new Set(['node_modules', '.git', '.venv']);
+function linkSearch() {
+  const known = new Map();
+  let deadline = 0;
+  const search = { partial: false, in: null };
+  const read = async (folder, deep) => {
+    deadline ||= Date.now() + LINK_SEARCH_MS;
+    const links = [];
+    for (let level = [folder]; level.length > 0;) {
+      const below = [];
+      await pool(level, 16, async (dir) => {
+        if (Date.now() > deadline) { search.partial = true; return; }
+        for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          const abs = path.join(dir, e.name);
+          if (e.isSymbolicLink()) links.push({ abs, target: path.resolve(dir, await fs.readlink(abs).catch(() => '')) });
+          else if (deep && e.isDirectory() && !LINK_SKIP.has(e.name)) below.push(abs);
+        }
+      });
+      level = below;
+    }
+    return links;
+  };
+  search.in = (folder, deep) => {
+    const key = `${deep}${folder}`;
+    if (!known.has(key)) known.set(key, read(folder, deep));
+    return known.get(key);
+  };
+  return search;
+}
+
+// What a move away from `was` breaks and does not repair, one text each: links
+// from outside and the scripts of a .venv. `at` is where the set is now, `dated`
+// its place in the repo. A link that led nowhere before is left out.
+async function breaksOf(ctx, { at, was, dated, entries, links }) {
+  const out = [];
+  const project = projectFromPath(path.join(dated, 'x'));
+  const { root } = await repoOf(project);
+  const rows = new Map();
+  for (const [folder, deep] of [[path.join(project, 'tmp'), true], [path.join(root, 'tmp'), true], [ctx.home, true], [project, false], [root, false]]) {
+    for (const l of await links.in(folder, deep)) rows.set(l.abs, l.target);
+  }
+  for (const [link, target] of [...rows].sort()) {
+    if (under(link, at) || under(link, was)) continue;
+    const inSet = [target, realish(target)].find((t) => under(t, was));
+    if (inSet && existsSync(path.join(at, path.relative(was, inSet)))) out.push(`the link ${link} points to ${target} and breaks`);
+  }
+  if (links.partial) out.push('links from outside were not all looked for: the folders are too large');
+
+  for (const e of entries.filter((x) => path.basename(x.abs) === 'pyvenv.cfg')) {
+    const venv = path.dirname(e.abs);
+    const holds = (f) => f.st.isFile() && f.st.size < 1 << 20 && (f === e || f.abs.endsWith('.pth') || ['bin', 'Scripts'].some((d) => path.dirname(f.abs) === path.join(venv, d)));
+    const old = [];
+    for (const f of entries.filter((x) => under(x.abs, venv) && holds(x))) if ((await fs.readFile(f.abs, 'latin1')).includes(Buffer.from(`${was}/`).toString('latin1'))) old.push(f);
+    if (old.length > 0) out.push(`${path.relative(at, venv)} holds the old path in ${old.length} file${old.length === 1 ? '' : 's'}, so its scripts break; make it again after the move`);
+  }
+  return out;
+}
+
 async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
-  const set = { from, name: path.basename(from), project: projectFromPath(path.join(from, 'x')), exercises: [], skip: null, to: null, refusals: [], notes: [], mentions: [] };
+  const set = { from, name: path.basename(from), project: projectFromPath(path.join(from, 'x')), exercises: [], skip: null, to: null, refusals: [], notes: [], mentions: [], breaks: [] };
   const refuse = (text, canAccept = false) => {
     if (canAccept && accepted(set)) set.notes.push(`accepted: ${text}`);
     else set.refusals.push({ text, canAccept });
@@ -352,12 +499,7 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
   const entries = await walk(from);
   const newest = Math.max((await fs.stat(from)).mtimeMs, ...entries.map((e) => e.st.mtimeMs));
   if (Date.now() - newest < RECENT_MS) refuse('something in it changed in the last 10 minutes');
-  for (const e of entries.filter((x) => x.link)) {
-    const link = await fs.readlink(e.abs);
-    const full = path.resolve(path.dirname(e.abs), link);
-    const inside = under(full, from) || under(realish(full), from);
-    if (path.isAbsolute(link) ? inside : !under(full, from)) refuse(`the symlink ${path.relative(from, e.abs)} points to ${link}, which breaks when the set moves`);
-  }
+  for (const text of await brokenLinks(entries, from)) refuse(text);
   for (const dir of [path.dirname(from), from, ...set.exercises.map((n) => path.join(from, n))]) {
     if (!(await fs.access(dir, constants.W_OK | constants.X_OK).then(() => true, () => false))) refuse(`no permission to change ${dir}`);
   }
@@ -386,6 +528,11 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
     if (await lstat(path.join(chatFolder(ctx, here), 'memory'))) set.notes.push(`Claude's memory folder of ${name} stays at ${path.join(chatFolder(ctx, here), 'memory')}`);
   }
 
+  const withFrom = await Promise.all(set.exercises.map(async (name) => ({ name, from: (await readRoot(path.join(from, name)))?.from ?? [] })));
+  const beside = await chatsBeside(ctx, from, set.to, withFrom);
+  for (const text of await takenBeside(beside.rows)) refuse(text);
+  set.notes.push(...beside.notes);
+
   // Who uses it.
   for (const text of usersOf(from, set.to, around)) refuse(text);
   const compose = entries.find((e) => e.st.isFile() && /^(docker-)?compose[\w.-]*\.ya?ml$/.test(path.basename(e.abs)));
@@ -394,6 +541,7 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
   }
   for (const point of mountsIn(from)) refuse(`${point} is a mounted folder`);
   if (await deviceOf(from) !== await deviceOf(set.to)) refuse(`${set.to} is on another filesystem`);
+  if (set.refusals.length === 0) set.breaks = await breaksOf(ctx, { at: from, was: from, dated: from, entries, links: around.links });
   return set;
 }
 
@@ -402,11 +550,17 @@ function usableRecord(text, exReal) {
 }
 
 // What stops a whole run, dry run excepted.
-async function runBlockers(ctx, moves, servers, ownRun = null) {
+async function runBlockers(ctx, moves, servers, places, ownRun = null) {
   const out = [];
   if (IS_DEMO) out.push('this is a practice space, which has no exercise home');
   if (ctx.homeError) out.push(`setting exercises.home: ${ctx.homeError}`);
   for (const s of servers) if (olderThan(s.version, FIRST_RELEASE)) out.push(`the IDE on port ${s.port} is ${s.version ?? 'an unknown version'}; it must be ${FIRST_RELEASE} or newer, so upgrade and restart it first`);
+  for (const s of await strangeServers(ctx, places)) {
+    const which = `the IDE on port ${s.port} (process ${s.pid}, serving ${s.root}) was started with another GH_MD_EDITOR_HOME, HOME or XDG_CONFIG_HOME`;
+    out.push(olderThan(s.version, FIRST_RELEASE)
+      ? `${which} and is ${s.version ?? 'an unknown version'}, which cannot follow a move; stop it first`
+      : `${which}, so it keeps its own list of moves and would not follow this one; stop it, or start it with the same ones as this command`);
+  }
   if (moves.lock.held) out.push(`another move is running (process ${moves.lock.pid}). If that is not a move command, delete ${lockFile(ctx.configHome)}`);
   if (moves.movedBroken) out.push(`${movedFile(ctx.configHome)} cannot be read`);
   for (const j of moves.journals) {
@@ -416,6 +570,7 @@ async function runBlockers(ctx, moves, servers, ownRun = null) {
   return [...new Set(out)];
 }
 
+const placesIn = (journals) => journals.flatMap((j) => [j.from, j.to]);
 const runOf = (file) => path.basename(file, '.json').replace(/-\d+$/, '');
 
 function matcher(names, given, all) {
@@ -430,7 +585,7 @@ function matcher(names, given, all) {
 }
 
 async function listSets(folder) {
-  const { roots, partial, only } = await createScanner(SCAN).find(folder, true);
+  const { roots, tmps = [], links = [], others = [], partial, only } = await createScanner(SCAN).find(folder, true);
   if (only) throw problem(`${folder} is inside a ${EX_ROOT} folder; choose a folder above it`);
   const sets = [];
   const loose = [];
@@ -443,7 +598,33 @@ async function listSets(folder) {
       else loose.push(abs);
     }
   }
-  return { sets, loose, partial };
+  return { sets, loose, partial, unread: [...await unreadLinks(links, [...tmps, ...roots]), ...await unreadProjects(others, roots)] };
+}
+
+// The links the search did not follow. One is left out when it leads nowhere, or
+// to a place the search read at its real path. → [{link, target}]
+async function unreadLinks(links, searched) {
+  const out = [];
+  for (const link of links.sort()) {
+    const target = await fs.realpath(link).catch(() => null);
+    if (!target || !(await fs.stat(target)).isDirectory()) continue;
+    if (!searched.some((s) => under(target, s))) out.push({ link, target });
+  }
+  return out;
+}
+
+// The linked project folders with exercises the search did not see. Looks only at
+// the usual places in the project itself. → [{link, target}]
+async function unreadProjects(links, roots) {
+  const seen = new Set(roots);
+  const rows = await pool(links.sort(), 16, async (link) => {
+    const target = await fs.realpath(link).catch(() => null);
+    if (!target || !(await fs.stat(target)).isDirectory()) return null;
+    const direct = path.join(target, EX_ROOT);
+    const found = [...((await lstat(direct))?.isDirectory() ? [direct] : []), ...await datedRoots(path.join(target, 'tmp'))];
+    return found.some((r) => !seen.has(realish(r))) ? { link, target } : null;
+  });
+  return rows.filter(Boolean);
 }
 
 // Every exercise in these sets as placeOf() sees it, for idsOf().
@@ -453,7 +634,7 @@ async function placesOf(ctx, froms, moves) {
   return out;
 }
 
-// Reads only. → {served, home, blockers, sets, loose, ids}
+// Reads only. → {served, home, blockers, sets, loose, unread, ids}
 export async function planMove(ctx, { served, only = [], accept = [], ownLock = false } = {}) {
   const servers = await runningServers(ctx);
   const roots = [...new Set(servers.map((s) => s.root).filter(Boolean).map(realish))];
@@ -461,7 +642,7 @@ export async function planMove(ctx, { served, only = [], accept = [], ownLock = 
   const start = served ? realish(path.resolve(served)) : roots[0];
   if (!(await fs.stat(start).catch(() => null))?.isDirectory()) throw problem(`${start} is not a folder`);
   const moves = await loadMoves(ctx.configHome);
-  const blockers = await runBlockers(ctx, ownLock ? { ...moves, lock: { held: false } } : moves, servers);
+  const blockers = await runBlockers(ctx, ownLock ? { ...moves, lock: { held: false } } : moves, servers, [start, ctx.home].filter(Boolean));
   if (!IS_DEMO && inDemoSpace(start)) blockers.push('that folder is in a practice space');
   const found = await listSets(start);
   if (found.partial) blockers.push('the search did not see every folder, so sets may be missing');
@@ -482,7 +663,7 @@ export async function planMove(ctx, { served, only = [], accept = [], ownLock = 
   const inHome = existsSync(home) ? (await listSets(home)).sets : [];
   const real = [...outside, ...inHome].filter((s) => !s.linked).map((s) => s.from);
   const ids = idsOf(await placesOf(ctx, [...new Set(real)], moves));
-  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), ids, docker: around.docker.state };
+  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), unread: found.unread.filter((u) => !under(u.link, home) && !under(u.target, home)), ids, docker: around.docker.state, seesOtherIdes: SEES_OTHER_IDES };
 }
 
 // ---- The lock and the journal ----------------------------------------------
@@ -540,8 +721,10 @@ async function journalsOf(ctx, runId) {
 
 // The set as a tar, its records and conversations as copies. Throws, with
 // nothing changed yet, when the set moved under it or the tar is not complete.
-async function backUp(ctx, folder, set, exercises, owners) {
+// `renamed`: the set is already at the new place, and `there` is the old one.
+async function backUp(ctx, folder, set, there, exercises, owners, renamed = false) {
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  await writeJournal(path.join(folder, 'origin.json'), originOf(ctx, folder, set, renamed ? [there, set] : [set, there]));
   const before = await walk(set);
   const tar = path.join(folder, 'set.tar');
   const made = await run('tar', ['--format=posix', '-cf', tar, '-C', path.dirname(set), `./${path.basename(set)}`], { timeout: 0, env: { ...process.env, COPYFILE_DISABLE: '1' } });
@@ -551,18 +734,45 @@ async function backUp(ctx, folder, set, exercises, owners) {
   if (list.error || count !== before.length + 1) throw problem(`the backup holds ${count} entries, not ${before.length + 1}`);
   if (signature(await walk(set)) !== signature(before)) throw problem('something in it changed while the backup was made');
   await syncToDisk(tar);
+  await backUpAround(ctx, folder, set, there, exercises, owners);
+}
+
+// For a person who has only the backup folder: what it holds and how to put it back.
+function originOf(ctx, folder, set, [from, to]) {
+  const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  return {
+    version: 1,
+    at: new Date().toISOString(),
+    from,
+    to,
+    copiedFrom: set,
+    restore: [
+      'Try "gh-md-editor exercises move --undo" first. By hand, with no IDE running:',
+      `1. The set, only when nothing is at ${set}: mkdir -p ${quoted(path.dirname(set))} && tar -xf ${quoted(path.join(folder, 'set.tar'))} -C ${quoted(path.dirname(set))}`,
+      `2. The files in records/, if there are any, go to ${path.join(ctx.configHome, 'exercises')}`,
+      `3. The folders in chats/, if there are any, go to ${path.join(ctx.claude, 'projects')}`,
+    ],
+  };
+}
+
+// What belongs to the set at `set` and lies outside it.
+async function backUpAround(ctx, folder, set, there, exercises, owners) {
   for (const name of exercises) await backUpBeside(ctx, folder, path.join(set, name), owners(name));
+  const { rows } = await chatsBeside(ctx, set, there, exercises.map((name) => ({ name, from: owners(name) })));
+  for (const { id, dir } of rows) await copyChat(folder, dir, id);
+}
+
+async function copyChat(folder, dir, id) {
+  const to = path.join(folder, 'chats', path.basename(dir));
+  await copyIn(path.join(dir, `${id}.jsonl`), to);
+  if (await lstat(path.join(dir, id))) await copyIn(path.join(dir, id), to);
 }
 
 // Its opened record and its conversations.
 async function backUpBeside(ctx, folder, ex, owners) {
   const record = await readText(recordFile(ctx, ex));
   if (record !== null) await copyIn(recordFile(ctx, ex), path.join(folder, 'records'));
-  for (const c of await chatsAt(ctx, ex, owners)) {
-    const to = path.join(folder, 'chats', path.basename(chatFolder(ctx, ex)));
-    await copyIn(path.join(chatFolder(ctx, ex), `${c.id}.jsonl`), to);
-    if (await lstat(path.join(chatFolder(ctx, ex), c.id))) await copyIn(path.join(chatFolder(ctx, ex), c.id), to);
-  }
+  for (const c of await chatsAt(ctx, ex, owners)) await copyChat(folder, chatFolder(ctx, ex), c.id);
 }
 
 async function copyIn(abs, folder) {
@@ -660,8 +870,20 @@ async function moveRecord(ctx, here, there, rawText, j, warnings) {
 // after a kill between the two.
 async function moveChats(ctx, here, there, owners, warnings) {
   const [from, to] = [chatFolder(ctx, here), chatFolder(ctx, there)];
-  if (from === to) return;
-  for (const { id } of await chatsAt(ctx, here, owners)) {
+  if (from !== to) await moveChatFiles(ctx, from, to, await chatsAt(ctx, here, owners), warnings);
+}
+
+async function moveBeside(ctx, here, there, exercises, warnings) {
+  const { rows, notes } = await chatsBeside(ctx, here, there, exercises);
+  for (const dir of new Set(rows.filter((r) => r.to).map((r) => r.dir))) {
+    const chats = rows.filter((r) => r.dir === dir);
+    await moveChatFiles(ctx, dir, chats[0].to, chats, warnings);
+  }
+  warnings.push(...notes);
+}
+
+async function moveChatFiles(ctx, from, to, chats, warnings) {
+  for (const { id } of chats) {
     await fs.mkdir(to, { recursive: true });
     for (const name of [id, `${id}.jsonl`]) {
       if (!(await lstat(path.join(from, name)))) continue;
@@ -747,6 +969,7 @@ async function forward(ctx, file, j, warnings) {
     await moveChats(ctx, here, there, e.from, warnings);
     await step('chats');
   }
+  await moveBeside(ctx, j.from, j.to, j.exercises, warnings);
   const wrong = await wrongIds(ctx, j);
   if (wrong.length > 0) throw problem(`these exercises lost their id: ${wrong.join(', ')}`);
   await step('verified');
@@ -819,6 +1042,7 @@ async function backward(ctx, file, j, warnings) {
     await moveChats(ctx, home, old, [...a.from, home], warnings);
     await step('undo-added');
   }
+  await moveBeside(ctx, j.to, j.from, [...j.exercises, ...later.added], warnings);
   await updateMoved(ctx.configHome, (moved) => {
     for (const e of j.exercises) {
       const row = moved.get(path.join(j.from, e.name));
@@ -862,13 +1086,13 @@ function dirUntouched(j, dir, after, now) {
 const newRun = () => `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomUUID().slice(0, 4)}`;
 
 // `stayed` holds the sets the plan skipped or refused.
-// → {run, moved: [set], failed: [{from, reason}], stayed: [{from, reason}], warnings, stopped}
+// → {run, moved: [set], failed: [{from, reason}], stayed: [{from, reason}], unread, warnings, stopped}
 export async function applyMove(ctx, options) {
   const first = await planMove(ctx, options);
   if (first.blockers.length > 0) throw problem(first.blockers.join('\n'));
   const chosen = first.sets.filter((s) => !s.skip && s.refusals.length === 0);
   const stayed = first.sets.filter((s) => !chosen.includes(s)).map((s) => ({ from: s.from, reason: s.skip ?? s.refusals.map((r) => r.text).join('; ') }));
-  const result = { run: null, moved: [], failed: [], stayed, warnings: [], stopped: null };
+  const result = { run: null, moved: [], failed: [], stayed, unread: first.unread, warnings: [], stopped: null };
   if (chosen.length === 0) return result;
   const runId = result.run = newRun();
   const release = await takeLock(ctx, chosen);
@@ -915,7 +1139,8 @@ async function idsWith(ctx, set, moves) {
 // that names the home tells such work from work made in the old folder.
 async function laterWork(ctx, j, set, moves, ids) {
   const out = { added: [], chats: [] };
-  for (const name of await exercisesIn(set)) {
+  const names = await exercisesIn(set);
+  for (const name of names) {
     const [ex, home, old] = [set, j.to, j.from].map((s) => path.join(s, name));
     const root = await readRoot(ex);
     const chats = await chatsAt(ctx, home, [home]);
@@ -924,6 +1149,17 @@ async function laterWork(ctx, j, set, moves, ids) {
     else if (set === j.to || chats.length > 0 || await lstat(recordFile(ctx, home))) {
       out.added.push({ name, id: ids.get(ex) ?? (await placeOf(ex, ctx.settings, moves)).id, from: root?.from ?? [], repo: repoFrom(root, j.exercises[0].repo) });
     }
+  }
+  // Chats beside the exercises: one exercise has to remember the home for them.
+  const known = [...j.exercises, ...out.added];
+  const { rows } = await chatsBeside(ctx, j.to, j.from, known);
+  if (set === j.from) rows.push(...(await chatsBeside(ctx, j.from, j.to, known)).rows);
+  const kept = j.exercises.map((e) => e.name).filter((n) => names.includes(n));
+  for (const { cwd } of rows.filter((r) => under(r.cwd, j.to))) {
+    const [first] = path.relative(j.to, cwd).split(path.sep);
+    if (out.added.some((a) => a.name === first)) continue;
+    const name = kept.includes(first) ? first : kept[0];
+    if (name && !out.chats.includes(name)) out.chats.push(name);
   }
   return out;
 }
@@ -969,8 +1205,8 @@ async function refresh(ctx, file, j, warnings) {
     const folder = `${j.backup}-${n}`;
     const all = await exercisesIn(set);
     const owners = (name) => [path.join(old, name), path.join(next, name), ...([...grown.exercises, ...(grown.later?.added ?? [])].find((e) => e.name === name)?.from ?? [])];
-    await backUp(ctx, folder, set, all, owners);
-    if (set !== old) for (const name of all) await backUpBeside(ctx, folder, path.join(old, name), owners(name));
+    await backUp(ctx, folder, set, set === old ? next : old, all, owners, set !== old);
+    if (set !== old) await backUpAround(ctx, folder, old, next, all, owners);
     grown.laterBackups = [...(j.laterBackups ?? []), folder];
     Object.assign(grown.times, await timesIn(set, names));
     warnings.push(`${names.join(', ')} came after the backup of ${old}, so there is a second backup: ${folder}`);
@@ -989,7 +1225,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
     for (const name of set.exercises) {
       exercises.push(await exerciseEntry(ctx, path.join(set.from, name), ids.get(path.join(set.from, name)), set.repo));
     }
-    await backUp(ctx, backup, set.from, set.exercises, (name) => exercises.find((e) => e.name === name).from);
+    await backUp(ctx, backup, set.from, set.to, set.exercises, (name) => exercises.find((e) => e.name === name).from);
     await ctx.onStep('backup');
     // The checks ran before the first set of the run: a chat may have started since.
     const used = usersOf(set.from, set.to, await lookAround());
@@ -1008,6 +1244,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
   try {
     await forward(ctx, file, j, result.warnings);
     result.moved.push({ from: set.from, to: set.to, backup });
+    result.warnings.push(...set.breaks);
     return null;
   } catch (e) {
     if ((await whereIs(j).catch(() => null))?.at === 'from') {
@@ -1021,10 +1258,21 @@ async function moveOne(ctx, runId, number, set, ids, result) {
   }
 }
 
-async function readyFor(ctx, runId) {
+async function readyFor(ctx, runId, journals) {
   const moves = await loadMoves(ctx.configHome);
-  const blockers = await runBlockers(ctx, moves, await runningServers(ctx), runId);
+  const blockers = await runBlockers(ctx, moves, await runningServers(ctx), placesIn(journals), runId);
   if (blockers.length > 0) throw problem(blockers.join('\n'));
+}
+
+// What a resumed run broke, in the set and outside it. The
+// set has moved, so a failure here must not look like a failed move.
+async function afterResume(ctx, { at, was, dated, links }) {
+  try {
+    const entries = await walk(at);
+    return [...await brokenLinks(entries, at, was), ...await breaksOf(ctx, { at, was, dated, entries, links })].map((text) => `${at}: ${text}`);
+  } catch (e) {
+    return [`${at}: its links were not checked: ${e.message}`];
+  }
 }
 
 // Finishes what a stopped run left: forward for a move, back for an undo.
@@ -1033,7 +1281,7 @@ export async function resumeRun(ctx, runId) {
   const open = all.filter((j) => j.data.done !== true);
   const result = { run: runId, moved: [], failed: [], warnings: [], stopped: null };
   if (open.length === 0) return result;
-  await readyFor(ctx, runId);
+  await readyFor(ctx, runId, open.map((j) => j.data));
   const release = await takeLock(ctx, open.map((j) => j.data));
   try {
     const around = await lookAround();
@@ -1043,7 +1291,9 @@ export async function resumeRun(ctx, runId) {
         if (used.length > 0) throw problem(used[0]);
         const j = await refresh(ctx, file, { ...data, resumed: true }, result.warnings);
         await (data.undo ? backward : forward)(ctx, file, j, result.warnings);
-        result.moved.push(data.undo ? { from: data.to, to: data.from, backup: data.backup } : { from: data.from, to: data.to, backup: data.backup });
+        const [was, at] = data.undo ? [data.to, data.from] : [data.from, data.to];
+        result.moved.push({ from: was, to: at, backup: data.backup });
+        result.warnings.push(...await afterResume(ctx, { at, was, dated: data.from, links: around.links }));
       } catch (e) {
         // The sets do not depend on each other: the rest can still finish.
         result.stopped = [result.stopped, `${data.from}: ${e.message}`].filter(Boolean).join('\n');
@@ -1063,7 +1313,7 @@ export async function planUndo(ctx, runId) {
   const around = await lookAround();
   const sets = [];
   for (const { file, data: j } of done.reverse()) {
-    const set = { file, journal: j, from: j.to, to: j.from, refusals: [], added: [], chats: [] };
+    const set = { file, journal: j, from: j.to, to: j.from, refusals: [], notes: [], added: [], chats: [], breaks: [] };
     sets.push(set);
     if (await lstat(j.from)) set.refusals.push(`${j.from} is taken`);
     const here = await lstat(j.to);
@@ -1071,8 +1321,13 @@ export async function planUndo(ctx, runId) {
     const gone = repoGone(j);
     if (gone) { set.refusals.push(gone); continue; }
     set.refusals.push(...usersOf(j.to, j.from, around));
+    const entries = await walk(j.to);
+    set.refusals.push(...await brokenLinks(entries, j.to));
     if (await deviceOf(j.from) !== here.dev) set.refusals.push(`${j.from} is on another filesystem`);
     Object.assign(set, await laterWork(ctx, j, j.to, moves, ids));
+    const beside = await chatsBeside(ctx, j.to, j.from, [...j.exercises, ...set.added]);
+    set.refusals.push(...await takenBeside(beside.rows));
+    set.notes.push(...beside.notes);
     for (const name of await exercisesIn(j.to)) {
       const [ex, old] = [path.join(j.to, name), path.join(j.from, name)];
       const root = await readRoot(ex);
@@ -1081,8 +1336,9 @@ export async function planUndo(ctx, runId) {
       if (await lstat(recordFile(ctx, old))) set.refusals.push(`an opened record for ${old} already exists`);
       for (const c of chats) if (await lstat(path.join(chatFolder(ctx, old), `${c.id}.jsonl`)) || await lstat(path.join(chatFolder(ctx, old), c.id))) set.refusals.push(`the conversation ${c.id} already exists for ${old}`);
     }
+    if (set.refusals.length === 0) set.breaks = await breaksOf(ctx, { at: j.to, was: j.to, dated: j.from, entries, links: around.links });
   }
-  return { run: runId, sets, blockers: await runBlockers(ctx, moves, await runningServers(ctx)) };
+  return { run: runId, sets, blockers: await runBlockers(ctx, moves, await runningServers(ctx), placesIn(done.map((j) => j.data))) };
 }
 
 export async function undoRun(ctx, runId) {
@@ -1100,7 +1356,7 @@ export async function undoRun(ctx, runId) {
       let j;
       try {
         const names = await exercisesIn(journal.to);
-        await backUp(ctx, backup, journal.to, names, (name) => [path.join(journal.to, name), ...(journal.exercises.find((e) => e.name === name)?.from ?? set.added.find((a) => a.name === name).from)]);
+        await backUp(ctx, backup, journal.to, journal.from, names, (name) => [path.join(journal.to, name), ...(journal.exercises.find((e) => e.name === name)?.from ?? set.added.find((a) => a.name === name).from)]);
         await ctx.onStep('undo-backup');
         j = { ...journal, done: false, undo: true, backup, resumed: false, times: await timesIn(journal.to, names), later: { chats: set.chats, added: set.added }, seen: await timesOf(foldersAbove(journal)) };
         await writeJournal(file, j);
@@ -1112,6 +1368,7 @@ export async function undoRun(ctx, runId) {
       try {
         await backward(ctx, file, j, result.warnings);
         result.moved.push({ from: set.from, to: set.to, backup });
+        result.warnings.push(...set.breaks);
       } catch (e) {
         result.stopped = `${set.from}: ${e.message}`;
         break;

@@ -48,6 +48,13 @@ const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const quoted = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 const exercisesOf = (sets) => count(sets.reduce((n, s) => n + s.exercises.length, 0), 'exercise');
 
+function printUnread(unread) {
+  if (unread.length === 0) return;
+  console.log('\nLinks that were not followed. Exercises behind them were not looked for, and nothing there is changed:');
+  for (const { link, target } of unread) console.log(`  ${link} is a link to ${target}`);
+  console.log('  To move exercises from there, put the real folder in place of the link, then run this again.');
+}
+
 function printPlan(plan) {
   const ready = plan.sets.filter((s) => !s.skip && s.refusals.length === 0);
   const refused = plan.sets.filter((s) => !s.skip && s.refusals.length > 0);
@@ -60,12 +67,14 @@ function printPlan(plan) {
     for (const b of plan.blockers) say(`  - ${b}`);
   }
   if (plan.docker === 'silent') say('\nDocker does not answer, so containers that use a set are not seen.');
+  if (!plan.seesOtherIdes) say('\nAn IDE started with another GH_MD_EDITOR_HOME cannot be seen on this system. Stop it before you move anything.');
   for (const project of [...new Set(ready.map((s) => s.project))]) {
     const rows = ready.filter((s) => s.project === project);
     say(`\n${project}: ${exercisesOf(rows)}`);
     for (const s of rows) {
       say(`  ${path.relative(project, s.from)} (${exercisesOf([s])})\n    -> ${s.to}`);
       for (const n of s.notes) say(`    note: ${n}`);
+      for (const b of s.breaks) say(`    breaks: ${b}`);
     }
   }
   if (refused.length > 0) say('\nRefused, they stay where they are:');
@@ -78,6 +87,7 @@ function printPlan(plan) {
   for (const s of skipped) say(`  ${s.from}: ${s.skip}`);
   if (plan.loose.length > 0) say('\nFiles that belong to no set, they stay where they are:');
   for (const f of plan.loose) say(`  ${f}`);
+  printUnread(plan.unread);
   const mentions = ready.flatMap((s) => s.mentions.map((m) => `${path.join(s.from, m.at)}: ${m.text}`));
   if (mentions.length > 0) say('\nLines that name the old place. They are not changed:');
   for (const m of mentions) say(`  ${m}`);
@@ -116,6 +126,8 @@ async function move(argv, ctx) {
     for (const s of plan.sets) {
       console.log(`${s.from}\n   -> ${s.to}`);
       for (const r of s.refusals) console.log(`    refused: ${r}`);
+      for (const n of s.notes) console.log(`    note: ${n}`);
+      for (const b of s.breaks) console.log(`    breaks: ${b}`);
       if (s.added.length > 0) console.log(`    made after the move, comes along: ${s.added.map((a) => a.name).join(', ')}`);
     }
     const ready = plan.sets.some((s) => s.refusals.length === 0);
@@ -128,6 +140,7 @@ async function move(argv, ctx) {
     if (!result.run) console.log('No set is ready to move.');
     const code = printResult(result);
     for (const s of result.stayed) console.log(`stays: ${s.from}: ${s.reason}`);
+    printUnread(result.unread);
     return code;
   }
   const ready = printPlan(await planMove(ctx, args));

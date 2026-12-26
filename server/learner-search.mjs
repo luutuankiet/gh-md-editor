@@ -37,7 +37,7 @@ function projectNames(root, exercises) {
       const at = parts.indexOf(marker);
       if (at > 0) names.add(parts[at - 1]);
       // In the exercise home the project's folder is the one above the date.
-      if (at > 1 && /^\d{8}$/.test(parts[at - 1])) names.add(parts[at - 2]);
+      if (at > 1 && /^\d{8}(-\d+)?$/.test(parts[at - 1])) names.add(parts[at - 2]);
     }
     if (typeof ex.lesson?.origin?.project === 'string') names.add(ex.lesson.origin.project);
     // A path in the exercise home need not hold the repo's name.

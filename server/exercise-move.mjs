@@ -551,15 +551,17 @@ async function backUp(ctx, folder, set, exercises, owners) {
   if (list.error || count !== before.length + 1) throw problem(`the backup holds ${count} entries, not ${before.length + 1}`);
   if (signature(await walk(set)) !== signature(before)) throw problem('something in it changed while the backup was made');
   await syncToDisk(tar);
-  for (const name of exercises) {
-    const ex = path.join(set, name);
-    const record = await readText(recordFile(ctx, ex));
-    if (record !== null) await copyIn(recordFile(ctx, ex), path.join(folder, 'records'));
-    for (const c of await chatsAt(ctx, ex, owners(name))) {
-      const to = path.join(folder, 'chats', path.basename(chatFolder(ctx, ex)));
-      await copyIn(path.join(chatFolder(ctx, ex), `${c.id}.jsonl`), to);
-      if (await lstat(path.join(chatFolder(ctx, ex), c.id))) await copyIn(path.join(chatFolder(ctx, ex), c.id), to);
-    }
+  for (const name of exercises) await backUpBeside(ctx, folder, path.join(set, name), owners(name));
+}
+
+// Its opened record and its conversations.
+async function backUpBeside(ctx, folder, ex, owners) {
+  const record = await readText(recordFile(ctx, ex));
+  if (record !== null) await copyIn(recordFile(ctx, ex), path.join(folder, 'records'));
+  for (const c of await chatsAt(ctx, ex, owners)) {
+    const to = path.join(folder, 'chats', path.basename(chatFolder(ctx, ex)));
+    await copyIn(path.join(chatFolder(ctx, ex), `${c.id}.jsonl`), to);
+    if (await lstat(path.join(chatFolder(ctx, ex), c.id))) await copyIn(path.join(chatFolder(ctx, ex), c.id), to);
   }
 }
 
@@ -722,6 +724,11 @@ async function forward(ctx, file, j, warnings) {
     await syncToDisk(path.dirname(j.from));
     await step('rename');
   }
+  const late = j.exercises.filter((e) => e.late);
+  if (late.length > 0) {
+    await updateMoved(ctx.configHome, (moved) => { for (const e of late) moved.set(path.join(j.from, e.name), { id: e.id, path: path.join(j.to, e.name) }); });
+    for (const e of late) if (await lstat(path.join(j.to, e.name))) await setRoot(path.join(j.to, e.name), { ...e.repo, id: e.id, path: path.join(j.to, e.name), from: e.from }, knownTimes(j, e.name));
+  }
   for (const e of j.exercises) {
     const [here, there] = [path.join(j.from, e.name), path.join(j.to, e.name)];
     if (!(await lstat(there))) continue;
@@ -873,6 +880,96 @@ export async function applyMove(ctx, options) {
 
 const timesIn = async (set, names) => Object.fromEntries(await Promise.all(names.map(async (n) => [n, await exerciseTimes(path.join(set, n))])));
 
+const repoFrom = (root, repo) => (root ? { root: root.root, within: root.within, ...(root.remote ? { remote: root.remote } : {}) } : repo);
+
+// What the journal keeps of one exercise. `old` is its folder before the move, when it is already in the home.
+async function exerciseEntry(ctx, ex, id, repo, old = ex) {
+  const known = await readRoot(ex);
+  const st = await lstat(rootFileOf(ex));
+  return {
+    name: path.basename(ex), id,
+    repo: repoFrom(known, repo),
+    from: [...new Set([...(known?.from ?? []).filter((f) => f !== old), old])],
+    rootText: await readText(rootFileOf(ex)), rootTime: st?.mtimeMs ?? null, rootMode: st ? st.mode & 0o777 : null,
+    hadGrade: !!(await lstat(path.join(ex, '.grade'))),
+    record: await readText(recordFile(ctx, old)),
+  };
+}
+
+async function idsWith(ctx, set, moves) {
+  const home = existsSync(ctx.home) ? (await listSets(ctx.home)).sets.filter((s) => !s.linked).map((s) => s.from) : [];
+  return idsOf(await placesOf(ctx, [...new Set([...home, set])], moves));
+}
+
+// What was added in the home since the move: whole exercises, and chats of moved
+// ones. After an undo's rename (`set` is the old folder) only a record or a chat
+// that names the home tells such work from work made in the old folder.
+async function laterWork(ctx, j, set, moves, ids) {
+  const out = { added: [], chats: [] };
+  for (const name of await exercisesIn(set)) {
+    const [ex, home, old] = [set, j.to, j.from].map((s) => path.join(s, name));
+    const root = await readRoot(ex);
+    const chats = await chatsAt(ctx, home, [home]);
+    if (set === j.from) chats.push(...await chatsAt(ctx, old, [home]));
+    if (j.exercises.some((e) => e.name === name)) { if (chats.length > 0) out.chats.push(name); }
+    else if (set === j.to || chats.length > 0 || await lstat(recordFile(ctx, home))) {
+      out.added.push({ name, id: ids.get(ex) ?? (await placeOf(ex, ctx.settings, moves)).id, from: root?.from ?? [], repo: repoFrom(root, j.exercises[0].repo) });
+    }
+  }
+  return out;
+}
+
+// The journal of a stopped run with the work added since. What it already holds
+// stays: those are the originals from before the run. Written only when it grew.
+async function refresh(ctx, file, j, warnings) {
+  const { at } = await whereIs(j);
+  const set = j[at];
+  const moves = await loadMoves(ctx.configHome);
+  const ids = await idsWith(ctx, set, moves);
+  const [old, next] = j.undo ? [j.to, j.from] : [j.from, j.to];
+  const grown = { ...j, times: { ...j.times } };
+  let names = [];
+  if (j.undo) {
+    const was = j.later ?? { added: [], chats: [] };
+    const now = await laterWork(ctx, j, set, moves, ids);
+    const added = now.added.filter((a) => !was.added.some((b) => b.name === a.name));
+    const chats = now.chats.filter((n) => !was.chats.includes(n));
+    if (added.length + chats.length === 0) return j;
+    names = added.map((a) => a.name);
+    grown.later = { added: [...was.added, ...added], chats: [...was.chats, ...chats] };
+  } else {
+    for (const name of await exercisesIn(set)) {
+      if (j.exercises.some((e) => e.name === name)) continue;
+      const [ex, before] = [path.join(set, name), path.join(j.from, name)];
+      // Already in the home: without a trace at the old path it was made there.
+      if (at === 'to' && !(await lstat(recordFile(ctx, before))) && (await chatsAt(ctx, before, [before])).length === 0) continue;
+      if (at === 'from' && moves.moved.has(before)) throw problem(`another exercise was moved away from ${before} earlier; rename the new one, then resume`);
+      if (path.join(j.to, name).length > MAX_PATH) throw problem(`the new path of ${name} is over ${MAX_PATH} characters; rename it, then resume`);
+      names.push(name);
+      grown.exercises = [...grown.exercises, { ...await exerciseEntry(ctx, ex, ids.get(ex), j.exercises[0].repo, before), ...(at === 'to' ? { late: true } : {}) }];
+    }
+    if (names.length === 0) return j;
+  }
+  for (const name of names) {
+    if (await lstat(rootFileOf(path.join(set, name))) && !(await readRoot(path.join(set, name)))) throw problem(`${name}/.grade/root.json cannot be read`);
+  }
+  if (names.length > 0) {
+    // The first backup was made before this work: keep it, and make another.
+    let n = 2;
+    while (await lstat(`${j.backup}-${n}`)) n += 1;
+    const folder = `${j.backup}-${n}`;
+    const all = await exercisesIn(set);
+    const owners = (name) => [path.join(old, name), path.join(next, name), ...([...grown.exercises, ...(grown.later?.added ?? [])].find((e) => e.name === name)?.from ?? [])];
+    await backUp(ctx, folder, set, all, owners);
+    if (set !== old) for (const name of all) await backUpBeside(ctx, folder, path.join(old, name), owners(name));
+    grown.laterBackups = [...(j.laterBackups ?? []), folder];
+    Object.assign(grown.times, await timesIn(set, names));
+    warnings.push(`${names.join(', ')} came after the backup of ${old}, so there is a second backup: ${folder}`);
+  }
+  await writeJournal(file, grown);
+  return grown;
+}
+
 async function moveOne(ctx, runId, number, set, ids, result) {
   const nn = String(number).padStart(2, '0');
   const file = path.join(journalDir(ctx.configHome), `${runId}-${nn}.json`);
@@ -881,17 +978,7 @@ async function moveOne(ctx, runId, number, set, ids, result) {
   try {
     const exercises = [];
     for (const name of set.exercises) {
-      const ex = path.join(set.from, name);
-      const known = await readRoot(ex);
-      const st = await lstat(rootFileOf(ex));
-      exercises.push({
-        name, id: ids.get(ex),
-        repo: known ? { root: known.root, within: known.within, ...(known.remote ? { remote: known.remote } : {}) } : set.repo,
-        from: [...new Set([...(known?.from ?? []).filter((f) => f !== ex), ex])],
-        rootText: await readText(rootFileOf(ex)), rootTime: st?.mtimeMs ?? null, rootMode: st ? st.mode & 0o777 : null,
-        hadGrade: !!(await lstat(path.join(ex, '.grade'))),
-        record: await readText(recordFile(ctx, ex)),
-      });
+      exercises.push(await exerciseEntry(ctx, path.join(set.from, name), ids.get(path.join(set.from, name)), set.repo));
     }
     await backUp(ctx, backup, set.from, set.exercises, (name) => exercises.find((e) => e.name === name).from);
     await ctx.onStep('backup');
@@ -945,7 +1032,8 @@ export async function resumeRun(ctx, runId) {
       const used = [...usersOf(data.from, data.to, around), ...usersOf(data.to, data.from, around)];
       try {
         if (used.length > 0) throw problem(used[0]);
-        await (data.undo ? backward : forward)(ctx, file, { ...data, resumed: true }, result.warnings);
+        const j = await refresh(ctx, file, { ...data, resumed: true }, result.warnings);
+        await (data.undo ? backward : forward)(ctx, file, j, result.warnings);
         result.moved.push(data.undo ? { from: data.to, to: data.from, backup: data.backup } : { from: data.from, to: data.to, backup: data.backup });
       } catch (e) {
         // The sets do not depend on each other: the rest can still finish.
@@ -975,13 +1063,11 @@ export async function planUndo(ctx, runId) {
     if (gone) { set.refusals.push(gone); continue; }
     set.refusals.push(...usersOf(j.to, j.from, around));
     if (await deviceOf(j.from) !== here.dev) set.refusals.push(`${j.from} is on another filesystem`);
+    Object.assign(set, await laterWork(ctx, j, j.to, moves, ids));
     for (const name of await exercisesIn(j.to)) {
       const [ex, old] = [path.join(j.to, name), path.join(j.from, name)];
       const root = await readRoot(ex);
-      const known = j.exercises.find((e) => e.name === name);
       const chats = await chatsAt(ctx, ex, [ex, ...(root?.from ?? [])]);
-      if (!known) set.added.push({ name, id: ids.get(ex) ?? (await placeOf(ex, ctx.settings, moves)).id, from: root?.from ?? [], repo: root ? { root: root.root, within: root.within, ...(root.remote ? { remote: root.remote } : {}) } : j.exercises[0].repo });
-      else if (chats.some((c) => c.cwd === ex)) set.chats.push(name);
       if (await lstat(rootFileOf(ex)) && !root) set.refusals.push(`${name}/.grade/root.json cannot be read`);
       if (await lstat(recordFile(ctx, old))) set.refusals.push(`an opened record for ${old} already exists`);
       for (const c of chats) if (await lstat(path.join(chatFolder(ctx, old), `${c.id}.jsonl`)) || await lstat(path.join(chatFolder(ctx, old), c.id))) set.refusals.push(`the conversation ${c.id} already exists for ${old}`);

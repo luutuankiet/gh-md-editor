@@ -1,7 +1,8 @@
 // dbt engine state for server mode. One status fetch at startup; nothing else runs until the user
 // starts dbt (choice toast, the dbt panel, or autoStart in the launch settings).
 import { tick } from 'svelte';
-import { DBT_API } from './api';
+import { follow, read } from '../live';
+import { DBT_API, DBT_TOPIC } from './api';
 import { choice, error as errorToast, progress } from '../toasts.svelte';
 
 // focus: path of the dbt SQL file last focused in an editor (the lineage canvas follows it); openLineage: bump to show it.
@@ -120,17 +121,16 @@ export async function dbtBoot() {
 // a restart the user started is plain 'parsing' and keeps the usual text.
 export const dbtWaitText = (what: string) => dbt.state === 'reparsing' && dbt.reparse ? 'Re-parsing dbt for branch ' + dbt.reparse + '...' : 'Start dbt to see ' + what + '.';
 
-// Follow git branch moves: while an engine runs and the tab is visible, ask the server for its state every
-// 2 s, and at once on a git refresh event. The timer exists only in that window: cleared when dbt stops
-// or the tab is hidden, set again when both hold. The server notices the checkout itself; this only
+// Follow git branch moves: while an engine runs, the server says when its state changed (see live.ts, which
+// also covers a hidden tab and a lost socket), and it is asked at once on a git refresh event. The server notices the checkout itself; this only
 // carries 'reparsing' and the return to 'ready' (which every view keys its reload on) to the browser.
 const LIVE = ['ready', 'reparsing', 'parsing', 'detecting'];
-let followTimer: ReturnType<typeof setInterval> | null = null, followArmed = false, followGen = -1;
-const following = () => LIVE.includes(dbt.state) && !document.hidden;
+let stopFollowing: (() => void) | null = null, followArmed = false, followGen = -1;
+const following = () => LIVE.includes(dbt.state);
 async function followStatus() {
   if (!following()) return;
   try {
-    const s = await (await fetch(DBT_API + 'status', { cache: 'no-store' })).json();
+    const s = await (await read(DBT_API + 'status', { cache: 'no-store' })).json();
     // A Fusion follow can finish between two polls: ready -> ready, but the counter moved. Show the
     // reparsing state for one flush so every view still reloads on the return to ready.
     const missed = followGen >= 0 && s.branchGen !== followGen && s.state === 'ready' && dbt.state === 'ready';
@@ -139,17 +139,16 @@ async function followStatus() {
     dbt.reparse = s.reparse || '';
     void offerDeps(s.pkgChanged);
     if (s.state !== dbt.state) { dbt.state = s.state; if (s.state === 'ready') void refreshDbtInfo(); }
-  } catch {}
+  } catch { return false; }
 }
 function syncFollow() {
   const on = following();
-  if (on && !followTimer) followTimer = setInterval(followStatus, 2000);
-  else if (!on && followTimer) { clearInterval(followTimer); followTimer = null; }
+  if (on && !stopFollowing) stopFollowing = follow(DBT_TOPIC, followStatus);
+  else if (!on && stopFollowing) { stopFollowing(); stopFollowing = null; }
 }
 export function followGit() {
   if (followArmed || typeof window === 'undefined') return;
   followArmed = true;
   $effect.root(() => { $effect(() => { void dbt.state; syncFollow(); }); });
-  document.addEventListener('visibilitychange', () => { syncFollow(); if (!document.hidden) void followStatus(); });
   window.addEventListener('gmd:git-refresh', () => void followStatus());
 }

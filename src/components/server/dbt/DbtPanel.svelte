@@ -29,7 +29,12 @@
   $effect(() => {
     if (!visible) return;
     void dbt.state; load();
-    const t = setInterval(() => { if (busy.includes(info?.state)) load(); }, 1500);
+  });
+  // The log grows line by line while an engine starts, so it is asked for, and only then.
+  const working = $derived(visible && busy.includes(info?.state));
+  $effect(() => {
+    if (!working) return;
+    const t = setInterval(() => { if (!document.hidden) void load(); }, 1500);
     return () => clearInterval(t);
   });
   $effect(() => { if (dbt.openPanel && visible) { loadLogs(); } });

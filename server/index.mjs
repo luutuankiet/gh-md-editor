@@ -5037,6 +5037,8 @@ const live = createLiveWatch({
       },
     },
     git: { every: 3000, check: (repo) => answerHash((res) => apiGitStatus(res, new URLSearchParams({ repo }))) },
+    // Workspace -> its engine's state. Followed only while an engine runs.
+    dbt: { every: 2000, check: (ws) => answerHash((res) => dbtManagerFor(ws).handle({ method: 'GET' }, res, new URL('http://x/api/dbt/status'), { sendJson })) },
     // The practice space's guide: its first step is passed by a line in a file.
     guide: { every: 1500, check: () => hashOf(JSON.stringify(DEMO?.walkthrough() ?? null)) },
     // One workspace's servers (status bar), and everyone's with memory (panel).

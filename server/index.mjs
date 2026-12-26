@@ -16,6 +16,7 @@ import { registerServer, patchServer, unregisterServer, listServers, run as runD
 import { createProgressSync } from './progress-sync.mjs';
 import { createHostNudge } from './host-nudge.mjs';
 import { createPomodoroServer } from './pomodoro-server.mjs';
+import { answerOf, createLiveWatch, hashOf } from './live-watch.mjs';
 import { createRoadmaps } from './roadmaps.mjs';
 import { createActivity } from './activity.mjs';
 import { createLearnerSearch } from './learner-search.mjs';
@@ -4914,7 +4915,64 @@ eventsWss.on('connection', (ws) => {
   ws.on('error', () => {});
   eventSockets.add(ws);
   pomodoro.pageConnected();
+  live.connect(ws);
   ws.on('close', () => eventSockets.delete(ws));
+});
+
+const answerHash = async (handler) => {
+  const { status, body } = await answerOf(handler);
+  return `${status}:${hashOf(body)}`;
+};
+
+// What a folder's listing depends on: its own entries, and the ignore rules and
+// git index above it. A few stat calls, so the listing itself (which runs git)
+// is made only when one of them moved. A change they cannot show, such as a
+// link's target or a global ignore file, is found by the listing every 30 s.
+const FOLDER_RELIST_MS = 30_000;
+async function folderStamp(abs) {
+  const files = [abs];
+  for (let dir = abs; dir === ROOT || dir.startsWith(ROOT + path.sep); dir = path.dirname(dir)) {
+    files.push(path.join(dir, '.gitignore'), path.join(dir, '.git', 'index'), path.join(dir, '.git', 'info', 'exclude'));
+    if (dir === path.dirname(dir)) break;
+  }
+  const stats = await Promise.all(files.map((f) => fs.stat(f).catch(() => null)));
+  return stats.map((s) => (s ? `${s.mtimeMs}/${s.ctimeMs}` : '-')).join(' ');
+}
+
+// What pages show, checked here once for all of them. See live-watch.mjs.
+const live = createLiveWatch({
+  kinds: {
+    file: {
+      every: 2000,
+      async check(rest) {
+        const abs = resolveSafe(rest);
+        const s = abs && await fs.stat(abs).catch(() => null);
+        if (s) return String(s.mtimeMs);
+        // An exercise's new place can be recorded some time after its file has
+        // gone, so the record is part of the answer: pages look again then.
+        if (!abs || !exerciseDirOf(abs)) return 'gone';
+        const real = await realOf(abs);
+        const moves = await loadMoves(LSP_CONFIG_HOME);
+        return isMoving(real, moves) ? 'gone, moving' : `gone:${findMoved(real, moves) ?? ''}`;
+      },
+    },
+    // "<folder>\n<workspace>": the workspace decides which rows are dimmed.
+    folder: {
+      every: 2000,
+      async check(rest, topic) {
+        const [folder, ws = ''] = rest.split('\n');
+        const abs = resolveSafe(folder || '.');
+        if (!abs) return 'outside';
+        const stamp = await folderStamp(abs);
+        if (topic.sig !== null && stamp === topic.stamp && Date.now() - topic.listedAt < FOLDER_RELIST_MS) return topic.sig;
+        const sig = await answerHash((res) => apiTree(res, new URLSearchParams({ path: folder, ws })));
+        topic.stamp = stamp;
+        topic.listedAt = Date.now();
+        return sig;
+      },
+    },
+    git: { every: 3000, check: (repo) => answerHash((res) => apiGitStatus(res, new URLSearchParams({ repo }))) },
+  },
 });
 
 function broadcastEvent(msg) {

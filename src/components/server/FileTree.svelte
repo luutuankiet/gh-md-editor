@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { follow, read } from '../../lib/live';
   import { setting } from '../../lib/settings-schema.svelte';
   // workbench.tree.indent, pixels per level.
   let treeIndent = $derived(setting<number>('workbench.tree.indent'));
@@ -135,7 +136,7 @@
   async function fetchChildren(path: string): Promise<TreeNode[]> {
     // ws: the workspace root is the ignore boundary, so a workspace opened on
     // a gitignored folder (tmp/<topic>) is not dimmed by the repo around it.
-    const res = await fetch(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
+    const res = await read(`/api/tree?path=${encodeURIComponent(path)}&ws=${encodeURIComponent(folder)}`);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { msg = (await res.json()).error ?? msg; } catch { /* keep status */ }
@@ -161,6 +162,8 @@
   const expandedKey = (f: string) => `${nested ? 'ghmd.exercise.tree' : 'ghmd.explorer'}:${f}`;
   const MAX_SAVED_EXPANDED = 300;
   let expandedRestored = $state(false);
+  // The first listing of this folder has ended, well or not.
+  let listed = $state(false);
 
   function readExpanded(f: string): string[] {
     try {
@@ -175,12 +178,14 @@
     const f = folder;
     rootError = '';
     expandedRestored = false;
+    listed = false;
     fetchChildren(f)
       // The reveal effect below usually fires first, on a reload while `roots`
       // is still empty, finds no ancestor and gives up. Run it again now that
       // the top level exists, or the restored file stays hidden in the tree.
       .then(async (nodes) => {
         roots = nodes;
+        listed = true;
         await reveal(activePath);
         // collectExpanded wrote parents before children, so each folder's
         // parent is open by the time it is asked for.
@@ -193,7 +198,8 @@
         }
         expandedRestored = true;
       })
-      .catch((err) => { rootError = err instanceof Error ? err.message : String(err); });
+      // Followed from here on too, so that it recovers without a reload.
+      .catch((err) => { rootError = err instanceof Error ? err.message : String(err); if (folder === f) listed = true; });
   });
 
   // refresh() collapses everything and walks it back open; the half-open
@@ -329,7 +335,7 @@
   // still there keeps its node, so expansion, selection and scroll stay put,
   // and nothing is reassigned when the listing has not moved. refresh() below
   // rebuilds from scratch and is kept for the explicit command.
-  async function mergeLevel(path: string, old: TreeNode[]): Promise<TreeNode[] | null> {
+  async function mergeLevel(path: string, old: TreeNode[], deep = true): Promise<TreeNode[] | null> {
     const fresh = await fetchChildren(path);
     const byPath = new Map(old.map((n) => [n.path, n]));
     let changed = fresh.length !== old.length;
@@ -340,7 +346,7 @@
       if (o.ignored !== f.ignored) o.ignored = f.ignored;
       return o;
     });
-    for (const n of out) {
+    if (deep) for (const n of out) {
       if (n.type !== 'dir' || !n.expanded || !n.children) continue;
       try {
         const sub = await mergeLevel(n.path, n.children);
@@ -365,6 +371,32 @@
     } catch { /* server restarting: the next tick tries again */ }
     finally { syncing = false; }
   }
+
+  // One folder moved on disk: list that one again. False asks to be told again.
+  async function syncLevel(path: string) {
+    if (syncing || refreshing || editing || dragPaths.length) return false;
+    const node = path === folder ? null : nodeAt(path);
+    if (!node && path !== folder) return;
+    const old = node ? node.children : roots;
+    if (!old) return;
+    const next = await mergeLevel(path, old, false);
+    if ((node ? node.children : roots) !== old) return false;
+    if (node) { if (next) node.children = next; return; }
+    if (next) roots = next;
+    rootError = '';
+  }
+
+  // The folders on screen. The server says when one of them moved.
+  const openFolders = $derived(listed && (!nested || nested.visible) ? [folder, ...collectExpanded(roots)].join('\n') : null);
+  // Kept across changes: opening one folder must not start the others again.
+  const followed = new Map<string, () => void>();
+  $effect(() => {
+    const ws = untrack(() => folder);
+    const wanted = new Map((openFolders === null ? [] : openFolders.split('\n')).map((path) => [`folder:${path}\n${ws}`, path]));
+    for (const [key, stop] of followed) if (!wanted.has(key)) { stop(); followed.delete(key); }
+    for (const [key, path] of wanted) if (!followed.has(key)) followed.set(key, follow(key, () => syncLevel(path)));
+  });
+  $effect(() => () => { for (const stop of followed.values()) stop(); followed.clear(); });
 
   $effect(() => {
     // A nested tree out of sight costs no requests; it catches up when shown.

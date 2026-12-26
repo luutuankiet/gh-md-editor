@@ -2,6 +2,7 @@
 // inert until the user's settings file turns it on, so a plain editor session
 // never opens the events socket's handlers to anything but settings changes.
 
+import { liveMessage, liveSocket, startLive } from './live';
 import { lspReplaced } from './lsp-control.svelte';
 
 export type TeachSettings = {
@@ -39,15 +40,23 @@ export function startEvents() {
   if (started || typeof window === 'undefined') return;
   started = true;
   let delay = 1000;
+  let current: WebSocket | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const connect = () => {
+    clearTimeout(retry);
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/api/events`);
+    current = ws;
     const tellOpen = (open: boolean) => window.dispatchEvent(new CustomEvent('gmd:events', { detail: { open } }));
-    ws.onopen = () => { delay = 1000; tellOpen(true); };
+    // A network that drops everything leaves a connection opening for minutes.
+    const opening = setTimeout(() => ws.close(), 8000);
+    ws.onopen = () => { clearTimeout(opening); if (current !== ws) return; delay = 1000; tellOpen(true); liveSocket(ws); };
     ws.onmessage = (ev) => {
-      let msg: { t?: string; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
+      if (current !== ws) return;
+      let msg: { t?: string; changed?: Record<string, string>; kind?: string; exercise?: string; deleted?: string[]; reason?: string; id?: string; replaces?: string };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
-      if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
+      if (msg.t === 'live') liveMessage(msg.changed ?? {});
+      else if (msg.t === 'effect') window.dispatchEvent(new CustomEvent('gmd:effect', { detail: { kind: msg.kind, exercise: msg.exercise } }));
       else if (msg.t === 'chats') window.dispatchEvent(new CustomEvent('gmd:chats'));
       else if (msg.t === 'exercises') window.dispatchEvent(new CustomEvent('gmd:exercises', { detail: { deleted: msg.deleted ?? [] } }));
       else if (msg.t === 'focus') window.dispatchEvent(new CustomEvent('gmd:focus'));
@@ -56,11 +65,23 @@ export function startEvents() {
       else if (msg.t === 'lsp' && msg.reason === 'replaced' && msg.id && msg.replaces) lspReplaced(msg.id, msg.replaces);
     };
     ws.onclose = () => {
+      clearTimeout(opening);
+      if (current !== ws) return; // replaced below: the new one speaks for the page
+      current = null;
       tellOpen(false);
-      setTimeout(connect, delay);
-      delay = Math.min(delay * 2, 30000);
+      liveSocket(null);
+      retry = setTimeout(connect, delay);
+      // A page in sight asks on a timer until this is back, so it tries often.
+      delay = Math.min(delay * 2, document.visibilityState === 'visible' ? 5000 : 30000);
     };
   };
+  startLive(() => {
+    const old = current;
+    current = null;
+    if (old) { liveSocket(null); old.close(); }
+    delay = 1000;
+    connect();
+  });
   connect();
 }
 

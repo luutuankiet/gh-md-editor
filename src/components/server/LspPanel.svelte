@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { read } from '../../lib/live';
   import { dbt } from '../../lib/dbt/state.svelte';
   import { currentWorkspace, LSP_KINDS, lspLabel, lspListAllUrl, missingInstall, restartLanguageServer, sameWorkspace, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
   import { progress } from '../../lib/toasts.svelte';
@@ -64,7 +65,7 @@
 
   async function refresh() {
     try {
-      const r = await fetch(lspListAllUrl(), { cache: 'no-store' });
+      const r = await read(lspListAllUrl(), { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       servers = d.servers ?? [];

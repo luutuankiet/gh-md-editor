@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { read } from '../../lib/live';
   import { untrack } from 'svelte';
   import TerminalPanel from './TerminalPanel.svelte';
   import NewChatDialog from './NewChatDialog.svelte';
@@ -75,7 +76,7 @@
   async function loadSessions() {
     const mine = ++pollSeq;
     try {
-      const res = await fetch('/api/terminals?ns=chat');
+      const res = await read('/api/terminals?ns=chat');
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       if (mine !== pollSeq) return;

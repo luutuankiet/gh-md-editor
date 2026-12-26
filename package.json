@@ -1,7 +1,7 @@
 {
   "name": "gh-md-editor",
   "private": true,
-  "version": "0.194.2",
+  "version": "0.195.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

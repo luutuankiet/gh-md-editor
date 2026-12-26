@@ -4976,13 +4976,20 @@ async function folderStamp(abs) {
 }
 
 // What a language server list shows, without its memory and its running log,
-// which move all the time. Reads no process table.
+// which move all the time. Reads no process table. The rest of the answer
+// (settings, tools on PATH) costs more, so it is made only when a server moved,
+// and every 10 s for a change made outside.
+const LSP_RELIST_MS = 10_000;
 async function lspListStamp(ws, topic) {
+  const moves = JSON.stringify([[...lspServers.values()].map((s) => [s.id, s.state, lspStatus(s), [...s.progress.values()].pop(), s.script?.state, s.script?.error]), [...lspScriptStopped]]);
+  if (moves === topic.moves && Date.now() - topic.listedAt < LSP_RELIST_MS) return topic.list;
   const { body } = await answerOf((res) => apiLspList(res, new URLSearchParams(ws === null ? {} : { workspace: ws }), { memory: false }));
   const list = JSON.parse(body);
   topic.moving = (list.servers ?? []).some((s) => ['starting', 'indexing', 'stopping', 'waiting'].includes(s.status));
   for (const s of list.servers ?? []) { s.rssMB = null; if (s.state !== 'exited') s.stderrTail = null; }
-  return hashOf(JSON.stringify(list));
+  topic.moves = moves;
+  topic.listedAt = Date.now();
+  return (topic.list = hashOf(JSON.stringify(list)));
 }
 const lspEvery = (topic) => (topic.moving ? 1000 : 3000);
 

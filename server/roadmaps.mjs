@@ -1040,13 +1040,20 @@ export function createRoadmaps(deps) {
 
   // The `brief` command's output from this server's own data: plain text by
   // default, the JSON form with format=json, the exercise-build prompt for one
-  // node with node=<id>&prompt=1. null when node= names no node. The modules
+  // node with node=<id>&prompt=1. null when node= names no node. workspace= is
+  // the open folder, which a new exercise is for; without it, no project. The modules
   // are loaded here, not at the top: learner-cli.mjs imports this one.
   async function apiBrief({ store, host }, q) {
-    const [{ cleanArgs, briefOutput }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
+    const [{ cleanArgs, briefOutput, newExercisePlace }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
     const raw = {};
     for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
     const args = cleanArgs({ ...raw, json: q.get('format') === 'json', prompt: q.get('prompt') === '1' });
+    let workspace = null;
+    if (q.get('workspace')) {
+      workspace = deps.resolveSafe(q.get('workspace'));
+      need(workspace, 'path escapes root');
+      need(await fs.stat(workspace).then((s) => s.isDirectory(), () => false), 'workspace is not a folder');
+    }
     const checkin = await store.getCheckin(localDay());
     const items = [];
     for (const r of await store.listRoadmaps()) {
@@ -1064,7 +1071,7 @@ export function createRoadmaps(deps) {
       exercises: cards.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
       checkins, days: args.days,
     });
-    const data = { src: 'server', root: null, items };
+    const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
     return briefOutput(data, cards, activity, args);
   }

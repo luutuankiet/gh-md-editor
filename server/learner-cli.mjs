@@ -14,12 +14,12 @@
 // Exit 3: no learner data.
 // Offline (sync service or local folder) there are no grader passes: cards
 // count as new exercises, and the header says so.
-import { promises as fs, realpathSync } from 'node:fs';
+import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
-import { homeFolder, idsOf, loadMoves, placeOf } from './exercise-place.mjs';
+import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -278,6 +278,17 @@ export function briefData(data, cards, activity, args) {
   };
 }
 
+// Where a new exercise for `folder` (absolute, or null for none) goes:
+// {newFolder, project?}, `project` only when the folder is in a git repo.
+// Empty without a usable exercise home; nodeBlock then names a folder itself.
+export async function newExercisePlace(folder, settings) {
+  if (!homeFolder(settings)) return {};
+  const newFolder = await folderForNew({ project: folder, settings }).catch(() => null);
+  if (!newFolder) return {};
+  const repo = folder ? await repoOf(folder) : null;
+  return { newFolder, ...(repo && existsSync(path.join(repo.root, '.git')) ? { project: path.join(repo.root, repo.within) } : {}) };
+}
+
 // One node's evidence and what the "build an exercise" prompt needs.
 function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
   const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
@@ -287,7 +298,7 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
   const toNeighbour = neighbour(byId, state);
   const joined = cards.filter((k) => nodesOfLesson(k.lesson, roadmap).includes(id));
   const anyDir = cards.map((k) => k.dir).find((d) => d && d.includes('/teaching-exercises/'));
-  const folder = data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null;
+  const folder = data.newFolder ?? (data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null);
   return {
     id,
     title: own.title,
@@ -306,6 +317,7 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
       pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '', difficulty: k.lesson?.difficulty ?? null, tags: tagsOf(k.lesson?.tags),
     })),
     folder,
+    project: data.project,
   };
 }
 
@@ -497,6 +509,7 @@ export async function runBrief(argv) {
     checkins: {}, days: args.days,
   });
   if (!args.prompt) await (await import('./focus-cli.mjs')).addSession(data);
+  if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
   print(out.type === 'json' ? JSON.stringify(out.body, null, 2) : out.body);

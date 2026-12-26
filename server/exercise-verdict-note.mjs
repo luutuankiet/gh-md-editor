@@ -35,7 +35,7 @@ const note = (lead, launcher) => `${lead}\n\n${BODY.replaceAll('{command}', () =
 export const graderNote = (launcher) => note(GRADING_LEAD, launcher);
 export const chatNote = (launcher) => note(CHAT_LEAD, launcher);
 
-async function replaceFile(file, text, mode) {
+export async function replaceFile(file, text, mode) {
   const same = await fs.readFile(file, 'utf8').then((old) => old === text, () => false);
   if (same) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -105,11 +105,12 @@ export function claudeFlags() {
 const ALLOW_VERDICT = true;
 
 // `command` with the note's flags, or unchanged when they cannot be added. An
-// unknown flag stops `claude`, so each one must be in `supported`.
-export function chatLaunchCommand(command, { launcher, noteFile, resume, knowsVerdict, supported, allowVerdict = ALLOW_VERDICT }) {
+// unknown flag stops `claude`, so each one must be in `supported`. `flags` are more
+// arguments for `claude`, already checked.
+export function chatLaunchCommand(command, { launcher, noteFile, resume, knowsVerdict, supported, flags: more = [], allowVerdict = ALLOW_VERDICT }) {
   const [, lead, rest] = /^(\s*claude)(?=\s|$)([^]*)$/.exec(command) ?? [];
   if (lead === undefined) return command;
-  const flags = [];
+  const flags = more.map(shellQuote);
   // In one word: `--allowedTools a b` would swallow a prompt that follows it.
   if (allowVerdict && supported.has('--allowedTools') && PLAIN_WORD.test(launcher)) flags.push(shellQuote(`--allowedTools=Bash(${launcher} verdict *)`));
   const wanted = ['--append-system-prompt-file', ...(resume ? ['--system-prompt-snapshot'] : [])];

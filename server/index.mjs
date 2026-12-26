@@ -25,12 +25,15 @@ import { parseJsonc, readSettingsFile } from './user-settings.mjs';
 import { createLearnerSync } from './learner-sync.mjs';
 import { demoServer } from './demo-space.mjs';
 import { IS_DEMO, inDemoSpace } from './exercise-scan.mjs';
-import { chatLaunchCommand, claudeFlags, ensureLauncher, graderNote, sessionKnowsVerdict, verdictFiles } from './exercise-verdict-note.mjs';
+import { blockedWrite, checkHome, findMoved, isMoving, loadMoves, placeOf } from './exercise-place.mjs';
+import { agentContext, contextFile, graderWithContext, startsClaude, withContext } from './exercise-agent.mjs';
+import { chatLaunchCommand, chatNote, claudeFlags, ensureLauncher, graderNote, replaceFile, sessionKnowsVerdict, verdictFiles } from './exercise-verdict-note.mjs';
 
 // Only a chat about an exercise may carry this, and it is set per chat below.
 // Every child copies this process's environment, and a server started from such
 // a chat, or by an upgrade, inherits a stale one. Dropped before anything spawns.
 delete process.env.PAIR_PROGRAMMING_WATCH;
+delete process.env.GMD_EXERCISE_CONTEXT;
 
 // `up` / `down` / `list-servers` never touch the server itself, and node-pty
 // just below is a native addon. Dispatch before paying for it. Safe this
@@ -55,11 +58,12 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     unplaced: map('runUnplaced'),
     focus: async (args) => (await import('./focus-cli.mjs')).runFocus(args),
     verdict: async (args) => (await import('./verdict-cli.mjs')).runVerdict(args),
+    exercises: async (args) => (await import('./exercise-move-cli.mjs')).runExercises(args),
     demo: async (args) => (await import('./demo-space.mjs')).runDemo(args),
   };
   // These came later: a folder of that name was served before, and still is
   // unless a flag says the command is meant.
-  const FOLDER_FIRST = ['unplaced', 'focus', 'verdict'];
+  const FOLDER_FIRST = ['unplaced', 'focus', 'verdict', 'exercises'];
   const sub = process.argv[2];
   const isFolder = (name) => {
     try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
@@ -67,7 +71,8 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   // `focus list` and `focus <id or link>`: a word after it is never a server option.
   const asksFocus = sub === 'focus' && process.argv[3] !== undefined && !process.argv[3].startsWith('-');
   const givesVerdict = sub === 'verdict' && ['pass', 'retry'].includes(process.argv[3]);
-  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !givesVerdict && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  const movesExercises = sub === 'exercises' && ['move', 'where', 'root'].includes(process.argv[3]);
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !givesVerdict && !movesExercises && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
   if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
     process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
@@ -266,6 +271,9 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor verdict pass|retry --message "..."');
     console.log('                                             record a check done in a chat, from the exercise folder');
     console.log('');
+    console.log('    gh-md-editor exercises move|where|root   move exercises to the exercise folder, or see where they are;');
+    console.log('                                             add --help for the options');
+    console.log('');
     console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');
     console.log('    gh-md-editor demo --reset | --remove     start it over, or stop and delete it');
     console.log('');
@@ -341,6 +349,26 @@ function toClientPath(abs) {
   if (abs.startsWith(ROOT + path.sep)) return path.relative(ROOT, abs);
   return abs;
 }
+
+// Why nothing may be written at `abs` now: its exercise is being moved, or has
+// moved, and a write would bring the old folder back. Null when it may.
+// `whole` also covers a folder that holds an exercise being moved.
+async function moveRefusal(abs, { whole = false } = {}) {
+  const moves = await loadMoves(LSP_CONFIG_HOME);
+  const real = await realOf(abs);
+  const inside = whole ? (moves.lock?.sets ?? []).flatMap((set) => [set.from, set.to]).find((set) => set.startsWith(real + path.sep) && isMoving(set, moves)) : null;
+  const hit = blockedWrite(inside ?? real, moves);
+  return hit && { code: hit.code, error: hit.message, ...(hit.movedTo ? { movedTo: toClientPath(hit.movedTo) } : {}) };
+}
+
+// The real path of something that may not exist, through its nearest folder that does.
+async function realOf(abs) {
+  const real = await fs.realpath(abs).catch(() => null);
+  if (real || path.dirname(abs) === abs) return real ?? abs;
+  return path.join(await realOf(path.dirname(abs)), path.basename(abs));
+}
+
+const sendRefusal = (res, { code, ...body }) => sendJson(res, code, body);
 
 // Opt-in auth (--auth <token>): accepted as ?token= query, x-auth-token
 // header, or the gmd_token cookie the server sets after a query-token hit —
@@ -814,6 +842,8 @@ async function apiFilePut(req, res) {
   }
   const abs = resolveSafe(rel);
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
+  const refused = await moveRefusal(abs);
+  if (refused) return sendRefusal(res, refused);
   try {
     const st = await fs.stat(abs).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
     if (st && typeof baseMtimeMs === 'number' && st.mtimeMs > baseMtimeMs + 0.5) {
@@ -883,6 +913,8 @@ async function apiUpload(req, res) {
   if (!rel) return sendJson(res, 400, { error: 'x-gmd-path required' });
   const abs = resolveSafe(rel);
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
+  const refused = await moveRefusal(abs);
+  if (refused) return sendRefusal(res, refused);
   const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.gmd-up-${process.pid}-${uploadSeq++}`);
   try {
     const st = await fs.stat(abs).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
@@ -1223,6 +1255,8 @@ async function apiDeleteEntry(res, params) {
     const abs = resolveSafe(rel);
     if (!abs) { errors.push({ path: rel, error: 'path escapes root' }); continue; }
     if (abs === ROOT) { errors.push({ path: rel, error: 'refusing to delete the workspace root' }); continue; }
+    const refused = await moveRefusal(abs, { whole: true });
+    if (refused) { errors.push({ path: rel, ...refused }); continue; }
     try {
       await fs.rm(abs, { recursive: true });
       deleted.push(rel);
@@ -1256,6 +1290,8 @@ async function apiCreateEntry(req, res) {
   } catch {
     // ENOENT is the happy path here.
   }
+  const refused = await moveRefusal(abs);
+  if (refused) return sendRefusal(res, refused);
   try {
     if (type === 'dir') {
       await fs.mkdir(abs, { recursive: true });
@@ -1300,6 +1336,8 @@ async function apiMoveEntry(req, res) {
     // it. rename() reports EINVAL for some of these but not all, so the guard
     // is explicit rather than inherited.
     if (dst.startsWith(src + path.sep)) { errors.push({ from, to, error: 'cannot move a folder into itself' }); continue; }
+    const refused = await moveRefusal(src, { whole: true }) ?? await moveRefusal(dst);
+    if (refused) { errors.push({ from, to, ...refused }); continue; }
     try {
       // rename() replaces an existing destination file silently, which for a
       // drag gesture means data loss with no undo. Refuse instead.
@@ -1356,6 +1394,8 @@ async function apiCopyEntry(req, res) {
     const src = resolveSafe(from);
     let dst = resolveSafe(to);
     if (!src || !dst) { errors.push({ from, to, error: 'path escapes root' }); continue; }
+    const refused = await moveRefusal(src, { whole: true }) ?? await moveRefusal(dst);
+    if (refused) { errors.push({ from, to, ...refused }); continue; }
     try {
       // The free name is picked before the containment check, not after:
       // pasting something back where it came from is the duplicate gesture,
@@ -2433,6 +2473,8 @@ async function replaceInFile(rel, hits, re, opts) {
     parts[idx] = next;
   }
   if (replaced) {
+    const refused = await moveRefusal(abs);
+    if (refused) return { path: rel, replaced: 0, skipped: want, error: refused.error };
     const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.gmd-tmp-${process.pid}`);
     try {
       await fs.writeFile(tmp, parts.join(''), 'utf8');
@@ -2523,6 +2565,8 @@ async function editLinesInFile(rel, lines, { dryRun = false, force = false } = {
     changed++;
   }
   if (changed && !dryRun) {
+    const refused = await moveRefusal(abs);
+    if (refused) return { path: rel, changed: 0, skipped: 0, skippedLines: [], error: refused.error };
     const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.gmd-tmp-${process.pid}`);
     try {
       await fs.writeFile(tmp, parts.join(''), 'utf8');
@@ -4360,9 +4404,14 @@ async function apiChatCreate(res, params) {
   if (resume && !/^[A-Za-z0-9_-]+$/.test(resume)) return sendJson(res, 400, { error: 'bad session id' });
   const alreadyDirect = () => (resume ? directChats().find((s) => s.resume === resume) : null);
   try {
+    const named = params.get('cwd') ? resolveSafe(params.get('cwd')) : null;
+    let refused = named ? await moveRefusal(named) : null;
+    if (refused) return sendRefusal(res, refused);
     let cwd = params.get('cwd') ? await chatFolder(params.get('cwd')) : null;
     const ownerFolder = resume ? await exercises.folderOfSession(resume) : null;
     cwd ??= ownerFolder ?? ROOT;
+    refused = await moveRefusal(cwd);
+    if (refused) return sendRefusal(res, refused);
     // The client only names a folder; whether it is an exercise is decided here.
     const pair = settings['chat.pairProgramming'] === true && settings['exercises.enabled']
       ? await exercises.exerciseForChat(cwd) : null;
@@ -4711,6 +4760,7 @@ const SETTINGS_DEFAULTS = {
   'chat.resumeCommand': 'claude --resume {sessionId}',
   'chat.pairProgramming': false,
   'exercises.enabled': false,
+  'exercises.home': '~/dev/exercises',
   // Absolute or ~/ folders whose exercises are left out of every list and of sync.
   'exercises.ignoredFolders': [],
   'exercises.graderCommand': ['claude', '-p', '{prompt}', '--model', '{model}', '--setting-sources', 'project', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash Read'],
@@ -4786,6 +4836,8 @@ function watchUserSettings() {
   }
 }
 
+const HOME_KEY = 'exercises.home'; // checked on every save, for this user only
+
 async function apiSettingsPatch(req, res) {
   let body;
   try {
@@ -4796,6 +4848,10 @@ async function apiSettingsPatch(req, res) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: 'expected an object' });
   for (const k of Object.keys(body)) {
     if (!SETTING_KEY_RE.test(k) || UNSAFE_KEYS.has(k)) return sendJson(res, 400, { error: `not a settings key: ${k}` });
+  }
+  if (Object.hasOwn(body, HOME_KEY)) {
+    const { error } = checkHome(body[HOME_KEY], { ...(await effectiveSettings()), ...body });
+    if (error) return sendJson(res, 400, { error });
   }
   try {
     await searchKey.saving(await effectiveSettings(), body);
@@ -5023,14 +5079,46 @@ async function readExerciseBody(req, res) {
     sendJson(res, 400, { error: 'not inside teaching-exercises/<topic>/<exercise>/' });
     return null;
   }
-  return exAbs;
+  const real = await realOf(exAbs);
+  const moves = await loadMoves(LSP_CONFIG_HOME);
+  const movedTo = existsSync(exAbs) ? null : findMoved(real, moves);
+  if (isMoving(real, moves) || (movedTo && isMoving(movedTo, moves))) {
+    sendRefusal(res, await moveRefusal(real) ?? await moveRefusal(movedTo));
+    return null;
+  }
+  return movedTo ?? exAbs;
+}
+
+const MOVE_WAIT_MS = 10 * 60_000;
+
+// Adds an attempt to an exercise that may have moved since the caller looked,
+// and returns the folder it is in now. Waits for a running move, because a row
+// written to a folder while it is copied is lost. `real` was its real path then.
+async function recordAttempt(real, row) {
+  const giveUp = Date.now() + MOVE_WAIT_MS;
+  for (;;) {
+    const moves = await loadMoves(LSP_CONFIG_HOME);
+    // A program that kept the old path may have made an empty folder there again.
+    const now = existsSync(path.join(real, '.grade')) ? real : findMoved(real, moves) ?? real;
+    if (!isMoving(real, moves) && !isMoving(now, moves)) {
+      if (!existsSync(now)) throw new Error('the exercise is gone');
+      try {
+        await exercises.append(now, row);
+        return now;
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
+    }
+    if (Date.now() > giveUp) throw new Error('the exercise is still being moved');
+    await new Promise((done) => setTimeout(done, 300));
+  }
 }
 
 async function apiExerciseComplete(req, res) {
   const exAbs = await readExerciseBody(req, res);
   if (!exAbs) return;
   if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
-  await exercises.append(exAbs, { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
+  await recordAttempt(await realOf(exAbs), { event: 'manual-complete', verdict: 'pass', message: 'Marked complete by hand', session_id: null });
   broadcastEvent({ t: 'effect', kind: 'confetti', exercise: toClientPath(exAbs) });
   return sendJson(res, 200, { ok: true });
 }
@@ -5039,7 +5127,7 @@ async function apiExerciseReopen(req, res) {
   const exAbs = await readExerciseBody(req, res);
   if (!exAbs) return;
   if (!(await fs.stat(exAbs).catch(() => null))?.isDirectory()) return sendJson(res, 404, { error: 'the exercise is gone' });
-  await exercises.append(exAbs, { event: 'reopened', session_id: null });
+  await recordAttempt(await realOf(exAbs), { event: 'reopened', session_id: null });
   return sendJson(res, 200, { ok: true });
 }
 
@@ -5053,6 +5141,17 @@ async function verdictLauncher() {
   });
 }
 
+// What an exercise outside its repo is given about that repo, or null. A failure
+// costs the context, never the chat or the grading.
+async function repoContext(exReal, settings, options) {
+  try {
+    return await agentContext(await placeOf(exReal, settings, await loadMoves(LSP_CONFIG_HOME)), { ...options, served: ROOT });
+  } catch (e) {
+    console.error(`exercises: no repo context for ${exReal}: ${e.message}`);
+    return null;
+  }
+}
+
 // How a chat is started so that it can record a verdict: {command, env}. Only a
 // chat in an exercise folder is changed.
 async function chatVerdict(command, folder, resume) {
@@ -5062,8 +5161,21 @@ async function chatVerdict(command, folder, resume) {
   const files = await verdictLauncher();
   const env = { GMD_CHAT_NOTE: files.noteFile };
   if (!/^\s*claude(\s|$)/.test(command) || !existsSync(files.noteFile)) return { command, env };
+  const supported = await claudeFlags();
+  const context = await repoContext(exercise.real, settings, { chat: true });
+  if (context) {
+    const cacheHome = path.resolve(CACHE_HOME);
+    const start = await withContext(command, context, { cacheHome, cwd: exercise.cwd, supported });
+    const noteFile = contextFile(cacheHome, context, 'context.md');
+    await replaceFile(noteFile, `${chatNote(files.launcher)}\n${start.text}\n`, 0o600);
+    // Every resume needs the file again: the flags of the last start are gone.
+    const full = chatLaunchCommand(start.command, { ...files, noteFile, resume, knowsVerdict: false, supported, flags: start.flags });
+    // The owner's own --append-system-prompt wins: folders, memory and the variable, but not our text.
+    const ownPrompt = command.includes('--append-system-prompt');
+    return { command: full, env: ownPrompt || full.includes(noteFile) ? { ...env, GMD_EXERCISE_CONTEXT: '1' } : env };
+  }
   const knowsVerdict = !!resume && await sessionKnowsVerdict(exercise.real, resume);
-  return { command: chatLaunchCommand(command, { ...files, resume, knowsVerdict, supported: await claudeFlags() }), env };
+  return { command: chatLaunchCommand(command, { ...files, resume, knowsVerdict, supported }), env };
 }
 
 const MAX_VERDICT_MESSAGE = 2000;
@@ -5093,11 +5205,11 @@ async function apiExerciseVerdict(req, res) {
     const id = req.json.session_id;
     const row = { event: 'graded', verdict, message, session_id: /^[A-Za-z0-9_-]{1,128}$/.test(typeof id === 'string' ? id : '') ? id : null, via: 'chat', knowsVerdict: true };
     if (await isRepeat(exAbs, row)) return sendJson(res, 200, { ok: true, verdict, repeated: true });
-    await exercises.append(exAbs, row);
+    const now = await recordAttempt(await realOf(exAbs), row);
     const kind = verdict === 'pass' ? 'confetti' : 'shake';
     chatEffect = { kind, at: Date.now() };
     // The command sends a real path; the page knows the folder as it is served.
-    const served = (await exercises.exerciseForChat(exAbs))?.cwd ?? exAbs;
+    const served = (await exercises.exerciseForChat(now))?.cwd ?? now;
     broadcastEvent({ t: 'effect', kind, exercise: toClientPath(served) });
     return sendJson(res, 200, { ok: true, verdict, repeated: false });
   } finally {
@@ -5160,7 +5272,15 @@ async function apiExerciseGrade(req, res) {
   if (!prompt.trim()) prompt = String(settings['exercises.graderPrompt'] || '') || DEFAULT_GRADER_PROMPT;
   // For the chat this grading can become later; the grading itself ignores it.
   prompt = `${prompt.trimEnd()}\n\n${graderNote((await verdictLauncher()).launcher)}`;
-  const { file, args } = graderArgv(settings['exercises.graderCommand'], prompt, String(settings['exercises.model'] || 'claude-sonnet-5-5'));
+  const exReal = await realOf(exAbs);
+  let graderCommand = settings['exercises.graderCommand'];
+  const context = startsClaude(graderCommand) ? await repoContext(exReal, settings, { chat: false }) : null;
+  if (context) {
+    const start = await graderWithContext(graderCommand, context, { cacheHome: path.resolve(CACHE_HOME), cwd: exAbs, supported: await claudeFlags() });
+    graderCommand = start.command;
+    if (start.promptText) prompt = `${start.promptText}\n\n${prompt}`;
+  }
+  const { file, args } = graderArgv(graderCommand, prompt, String(settings['exercises.model'] || 'claude-sonnet-5-5'));
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
   const emit = (o) => { try { res.write(JSON.stringify(o) + '\n'); } catch { /* client gone */ } };
@@ -5169,7 +5289,7 @@ async function apiExerciseGrade(req, res) {
   try {
     child = spawn(file, args, {
       cwd: exAbs,
-      env: { ...process.env, GMD_GRADING: '1', GMD_EXERCISE_DIR: exAbs, GMD_GRADER_PROMPT: prompt },
+      env: { ...process.env, GMD_GRADING: '1', GMD_EXERCISE_DIR: exAbs, GMD_GRADER_PROMPT: prompt, ...(context ? { GMD_EXERCISE_CONTEXT: '1' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (e) {
@@ -5215,12 +5335,17 @@ async function apiExerciseGrade(req, res) {
       return res.end();
     }
     const sid = typeof v.session_id === 'string' ? v.session_id : sessionId;
-    const message = String(v.message ?? '');
+    let message = String(v.message ?? '');
+    let now = exReal;
     try {
-      await exercises.append(exAbs, { event: 'graded', verdict: v.verdict, message, session_id: sid, knowsVerdict: true });
-    } catch { /* still report the verdict */ }
-    broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake', exercise: toClientPath(exAbs) });
-    emit({ t: 'done', verdict: v.verdict, message, session_id: sid });
+      now = await recordAttempt(exReal, { event: 'graded', verdict: v.verdict, message, session_id: sid, knowsVerdict: true });
+    } catch (e) {
+      console.error(`exercises: the verdict '${v.verdict}' for ${exReal} was not saved: ${e.message}`);
+      message = `${message}\n\nThis result was not saved: ${e.message}.`.trim();
+    }
+    const movedTo = now === exReal ? undefined : toClientPath(now);
+    broadcastEvent({ t: 'effect', kind: v.verdict === 'pass' ? 'confetti' : 'shake', exercise: movedTo ?? toClientPath(exAbs) });
+    emit({ t: 'done', verdict: v.verdict, message, session_id: sid, movedTo });
     res.end();
   });
 }
@@ -6087,11 +6212,15 @@ async function apiSettingsGet(res, params) {
   const wsAbs = lspWorkspaceAbs(params.get('workspace'));
   if (!wsAbs) return sendJson(res, 400, { error: 'workspace is outside the served root' });
   const c = await collectSettings(wsAbs);
+  const settings = await effectiveSettings();
+  const home = checkHome(settings[HOME_KEY], settings);
+  const about = { file: c.layers.find((l) => l.scope === 'user')?.file ?? c.user, key: HOME_KEY };
   return sendJson(res, 200, {
     keys: SETTINGS_KEYS,
     scrollbar: { min: SCROLLBAR_MIN, max: SCROLLBAR_MAX, default: SCROLLBAR_DEFAULT },
     effective: { associations: c.associations, scrollbarSize: c.scrollbarSize },
-    errors: c.errors,
+    errors: home.error ? [...c.errors, { ...about, error: home.error }] : c.errors,
+    warnings: home.warning ? [{ ...about, warning: home.warning }] : [],
     layers: c.layers,
     files: { user: toClientPath(c.user), workspace: toClientPath(c.workspace) },
   });
@@ -6133,6 +6262,11 @@ async function apiSettingsPut(req, res) {
     if (!st?.isDirectory()) return sendJson(res, 400, { error: 'workspace is not a folder' });
   }
   const file = t.file;
+  if (key === HOME_KEY) {
+    if (file !== userSettingsFile()) return sendJson(res, 400, { error: `${key} can only be saved in the user settings` });
+    const { error } = checkHome(value, await effectiveSettings());
+    if (error) return sendJson(res, 400, { error });
+  }
   if (SECRET_KEYS.has(key) && file !== userSettingsFile()) return sendJson(res, 400, { error: `${key} can only be saved in the user settings` });
   if (file === userSettingsFile()) {
     try { await searchKey.saving(await effectiveSettings(), { [key]: value }); } catch { return sendJson(res, 500, { error: 'the settings folder cannot be written' }); }

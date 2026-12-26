@@ -239,7 +239,8 @@ The guide in the practice space is `src/components/server/learn/GuideStrip.svelt
 facts are in `src/lib/walkthrough.svelte.ts`: a step is done when the app's own state shows it, and
 `GUIDE_FACTS` in `server/demo-space.mjs` must list every fact, or it is dropped without an error. Progress is
 `walkthrough.json` in the practice config home, behind `/api/walkthrough`, which answers null on an ordinary
-server. The strip names buttons by their visible text, so renaming one there means changing `find` and the words
+server. The strip follows the `guide` topic of the event socket, checked on the server every 1.5 s, so a pass
+written to the exercise's log shows by itself. The strip names buttons by their visible text, so renaming one there means changing `find` and the words
 too. `Start over` ends unfinished sessions and saves the open exercise before the server rewrites it.
 
 `gh-md-editor focus suggest '<name or expression>'...` proposes exercises for the concepts a task needs, one

@@ -61,6 +61,6 @@ Compile used to cost about 50 ms on BigQuery projects that authenticate with a s
 | env and secrets redaction | `server/dbt/env.mjs` |
 | SQL function catalogs | `server/dbt/functions/<dialect>.json` (`bigquery`, `snowflake`, `postgres`; only the active one is read), adapter map in `server/dbt/functions.mjs`, generators `scripts/gen-sql-functions.mjs` (BigQuery) and `scripts/gen-sql-functions-dialects.mjs` |
 | browser panes | `src/components/server/dbt/` (`DbtPanel`, `CompiledPane`, `PreviewPanel`, `ResultsGrid`, `LineageCanvas`, `MacroChain`) |
-| browser logic | `src/lib/dbt/` (`lang.ts` checks and hover, `selector.ts`, `lineage-worker.ts`, `cte.ts`, `sqlfn.ts`, `state.svelte.ts`) |
+| browser logic | `src/lib/dbt/` (`lang.ts` checks and hover, `selector.ts`, `lineage-worker.ts`, `cte.ts`, `sqlfn.ts`, `state.svelte.ts`: a running engine's state follows the topic `dbt:<workspace>`, checked on the server every 2 s) |
 
 Why dbt runs in the project's own Python: [ADR 0009](../adr/0009-dbt-runs-in-the-projects-own-python.md).

@@ -37,6 +37,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/tmux-chats.mjs` | `createTmuxChats`, `describe`, `create`, `attach`, `scroll` | chats as tmux sessions: listing, starting, viewing, stopping |
 | `server/index.mjs` | `apiChatCreate`, `apiChatList`, `apiChatStop`, `chatInfo`, `tmuxChatEnv` | the chat side of `/api/terminals` with `ns=chat` |
 | `server/index.mjs` | `broadcastEvent` | the `/api/events` socket |
+| `server/live-watch.mjs`, `const live` in `server/index.mjs` | `createLiveWatch` | what pages show (open file, folders, git, chats, language servers, guide, dbt), checked once for all pages and only while a visible page follows it |
+| `src/lib/live.ts` | `follow`, `read` | the page's side: looks again when the server says so, asks on a timer only while the socket is down |
 | `src/lib/teach.svelte.ts` | `teach`, `startEvents`, `exerciseDirOf`, `arrangeExercise` | settings in the page, server events turned into window events, what an exercise's file list shows |
 | `src/lib/exercises-home.svelte.ts` | `home`, `loadHome`, `groupOf`, `topicsOf`, `winLine`, `exerciseUrl` | the home tab's state and its calls to the server; the line shown beside the confetti |
 | `src/lib/exercises-home.svelte.ts` | `goPage`, `pageOfHash`, `HomePage`, `HomeGroup` | the home tab's pages: moving between them, and which page an address names |
@@ -68,7 +70,7 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
 | `src/components/server/GradeDialog.svelte` | `run`, `trouble`, `openNextRow`, `startChat` | the Check solution dialog: Passed, Not yet or No result, with one main button. After a pass that button is the next exercise of the active session (`nextAfter` in `src/lib/focus.svelte.ts`), `Finish session`, or `See what is next`. No result is never recorded as a try |
-| `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below |
+| `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below. The list follows the `chats` topic; what a chat prints has a socket of its own |
 | `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
 | `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |
 | `src/components/App-server.svelte` | `EXERCISE_COMMANDS` | the palette commands: open the home, one per page, copy link, reveal the current exercise; the same list is registered for key bindings |

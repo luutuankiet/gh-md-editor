@@ -54,10 +54,16 @@ function tell() {
   }, 50);
 }
 
-function askWhileDown() {
+function stopAsking() {
   clearTimeout(downTimer);
-  if (socket || !shown()) return;
+  downTimer = undefined;
+}
+
+function askWhileDown() {
+  // Called again by every failed reconnect, which must not restart the wait.
+  if (socket || !shown() || downTimer) return;
   downTimer = setTimeout(() => {
+    downTimer = undefined;
     for (const key of topics.keys()) void run(key, null);
     askWhileDown();
   }, Date.now() - downSince > LONG_DOWN_AFTER ? LONG_DOWN_MS : DOWN_MS);
@@ -97,7 +103,7 @@ export function liveSocket(ws: WebSocket | null) {
     // What was read while the socket was down is not known here: look once.
     for (const topic of topics.values()) topic.sig = null;
     socket = ws;
-    clearTimeout(downTimer);
+    stopAsking();
     tell();
     return;
   }
@@ -111,7 +117,7 @@ export function liveSocket(ws: WebSocket | null) {
 export function startLive(again: () => void) {
   reconnect = again;
   document.addEventListener('visibilitychange', () => {
-    if (!shown()) { clearTimeout(downTimer); clearTimeout(quietTimer); tell(); return; }
+    if (!shown()) { stopAsking(); clearTimeout(quietTimer); tell(); return; }
     if (socket) { tell(); return; }
     for (const key of topics.keys()) void run(key, null);
     askWhileDown();

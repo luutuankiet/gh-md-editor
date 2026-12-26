@@ -22,7 +22,7 @@ import path from 'node:path';
 import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { createHostData } from './exercise-host-data.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
-import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, repoOf, writeRoot } from './exercise-place.mjs';
+import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const FIRST_PUSH = 5_000;        // after start
@@ -151,10 +151,18 @@ export function createProgressSync(deps) {
     return data;
   }
 
+  // Every project name the exercise's root file gives, now and before moves.
+  function namesOf(place) {
+    if (!place?.rooted) return [];
+    const { repo, project, projectName, from } = place;
+    const folders = [...(repo ? [repo, project] : []), ...from.map(projectFromPath)];
+    return [...new Set([...(repo ? [projectName] : []), ...folders.map((f) => path.basename(f))])];
+  }
+
   // This host's exercises in the shape of API v1. Each also carries the
   // `clientPath` the page opens it by and its `entry` file; those are never sent.
   async function snapshotItems() {
-    const [{ items, ids }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
+    const [{ items, ids, places }, recs] = await Promise.all([exercises.listAll('.', false), exercises.records.all()]);
     const out = await pool(items, 8, async (i) => {
       if (i.missing) return null;
       const real = await fs.realpath(path.resolve(root, i.path)).catch(() => null);
@@ -162,7 +170,7 @@ export function createProgressSync(deps) {
       const stat = await fs.stat(real).catch(() => null);
       const created = stat ? (stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs) : null;
       const day = i.doneAt ? dayOf(i.doneAt) : null;
-      return {
+      const row = {
         id: ids.get(i.dir),
         path: real,
         topic: i.topic,
@@ -184,6 +192,9 @@ export function createProgressSync(deps) {
         byHand: i.byHand === true,
         passes: Array.isArray(i.passes) ? i.passes : [],
       };
+      // For the search scrubber. Not enumerable, so no copy of the row and no
+      // JSON made from it carries these names off this host.
+      return Object.defineProperty(row, 'projectNames', { value: namesOf(places.get(i.dir)) });
     });
     return out.filter(Boolean);
   }

@@ -280,6 +280,7 @@ export function createExercises(deps) {
   // Everything under the served folder, the open workspace and the exercise
   // home, plus whatever was opened before anywhere else.
   // `ids`: real path → exercise id, for every one that is there.
+  // `places`: real path → its placeOf().
   async function listAll(workspaceParam, fresh, { withIgnored = false } = {}) {
     await refreshChats();
     const workspace = await realOf(workspaceParam || '.');
@@ -317,7 +318,7 @@ export function createExercises(deps) {
     const listed = items.filter(Boolean).sort(newestFirst);
     const there = new Set(listed.filter((i) => !i.missing).map((i) => i.dir));
     const ids = idsOf(places.filter((p) => there.has(p.real)));
-    return { partial: home.partial || scans.some((s) => s.partial), items: listed, own: listed.filter((i) => own.has(i.dir)), ids };
+    return { partial: home.partial || scans.some((s) => s.partial), items: listed, own: listed.filter((i) => own.has(i.dir)), ids, places: new Map(places.map((p) => [p.real, p])) };
   }
 
   // A page that opens asks for the list and for roadmaps, and both need every

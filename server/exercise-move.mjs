@@ -600,8 +600,10 @@ async function journalsOf(ctx, runId) {
 
 // The set as a tar, its records and conversations as copies. Throws, with
 // nothing changed yet, when the set moved under it or the tar is not complete.
-async function backUp(ctx, folder, set, there, exercises, owners) {
+// `renamed`: the set is already at the new place, and `there` is the old one.
+async function backUp(ctx, folder, set, there, exercises, owners, renamed = false) {
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  await writeJournal(path.join(folder, 'origin.json'), originOf(ctx, folder, set, renamed ? [there, set] : [set, there]));
   const before = await walk(set);
   const tar = path.join(folder, 'set.tar');
   const made = await run('tar', ['--format=posix', '-cf', tar, '-C', path.dirname(set), `./${path.basename(set)}`], { timeout: 0, env: { ...process.env, COPYFILE_DISABLE: '1' } });
@@ -612,6 +614,24 @@ async function backUp(ctx, folder, set, there, exercises, owners) {
   if (signature(await walk(set)) !== signature(before)) throw problem('something in it changed while the backup was made');
   await syncToDisk(tar);
   await backUpAround(ctx, folder, set, there, exercises, owners);
+}
+
+// For a person who has only the backup folder: what it holds and how to put it back.
+function originOf(ctx, folder, set, [from, to]) {
+  const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  return {
+    version: 1,
+    at: new Date().toISOString(),
+    from,
+    to,
+    copiedFrom: set,
+    restore: [
+      'Try "gh-md-editor exercises move --undo" first. By hand, with no IDE running:',
+      `1. The set, only when nothing is at ${set}: mkdir -p ${quoted(path.dirname(set))} && tar -xf ${quoted(path.join(folder, 'set.tar'))} -C ${quoted(path.dirname(set))}`,
+      `2. The files in records/, if there are any, go to ${path.join(ctx.configHome, 'exercises')}`,
+      `3. The folders in chats/, if there are any, go to ${path.join(ctx.claude, 'projects')}`,
+    ],
+  };
 }
 
 // What belongs to the set at `set` and lies outside it.
@@ -1064,7 +1084,7 @@ async function refresh(ctx, file, j, warnings) {
     const folder = `${j.backup}-${n}`;
     const all = await exercisesIn(set);
     const owners = (name) => [path.join(old, name), path.join(next, name), ...([...grown.exercises, ...(grown.later?.added ?? [])].find((e) => e.name === name)?.from ?? [])];
-    await backUp(ctx, folder, set, set === old ? next : old, all, owners);
+    await backUp(ctx, folder, set, set === old ? next : old, all, owners, set !== old);
     if (set !== old) await backUpAround(ctx, folder, old, next, all, owners);
     grown.laterBackups = [...(j.laterBackups ?? []), folder];
     Object.assign(grown.times, await timesIn(set, names));

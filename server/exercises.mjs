@@ -257,20 +257,21 @@ export function createExercises(deps) {
   // does not know the new folders. The lock is part of the stamp: a search made
   // during the move is dropped when the move ends.
   let movesSeen = null;
-  async function findRoots(start, fresh) {
+  async function findRoots(start, fresh, exact = false) {
     const { moved, lock, journals } = await movesNow();
     const stamp = JSON.stringify([[...moved], lock.held, journals.map((j) => j.file)]);
     if (movesSeen !== null && stamp !== movesSeen) scanner.clear();
     movesSeen = stamp;
-    return scanner.find(start, fresh);
+    return scanner.find(start, fresh, exact);
   }
 
   // The real paths of the exercises in the exercise home, and whether the scan
-  // was cut short. None on a practice-space server, which has no home.
+  // was cut short. None on a practice-space server, which has no home. New ones
+  // are made here, each in a new folder, so the search is an exact one.
   async function inTheHome(fresh) {
     const home = homeFolder(await settings());
     if (!home) return { found: [], partial: false };
-    const { roots, partial } = await findRoots(home, fresh);
+    const { roots, partial } = await findRoots(home, fresh, true);
     return { found: (await pool(roots, 8, exercisesIn)).flat(), partial };
   }
 
@@ -390,12 +391,12 @@ export function createExercises(deps) {
         await addTopic(topicAbs, exercises, toClientPath);
       }
     }
-    // Those in the exercise home that were made for this folder.
+    // Those in the exercise home that were made for this folder or are below it.
     const [baseReal, home, conf, skip] = await Promise.all([realOf(params.get('folder') || '.'), inTheHome(params.get('fresh') === '1'), settings(), ignored()]);
     const byTopic = new Map();
     for (const real of home.found.filter((abs) => !seen.has(abs) && !isIgnored(abs, skip))) {
       const at = await placeOf(real, conf);
-      const found = at.rooted && under(at.logical, baseReal) ? await row(real, toClient) : null;
+      const found = under(at.logical, baseReal) || under(real, baseReal) ? await row(real, toClient) : null;
       if (found) byTopic.set(path.dirname(real), [...(byTopic.get(path.dirname(real)) ?? []), found]);
     }
     for (const [topicAbs, exercises] of byTopic) await addTopic(topicAbs, exercises, toClient);

@@ -84,11 +84,13 @@ function printPlan(plan) {
   return ready;
 }
 
-function printResult(result, undo = false) {
+function printResult(result, undo = false, undoing = false) {
   for (const m of result.moved) console.log(`moved ${m.from}\n   -> ${m.to}\n   backup: ${m.backup}`);
   for (const w of result.warnings) console.log(`note: ${w}`);
   for (const f of result.failed) console.error(`not moved: ${f.from}: ${f.reason}`);
-  if (result.stopped) console.error(`stopped: ${result.stopped}\nGo on with: ${COMMAND} move --resume ${result.run}`);
+  if (result.stopped) console.error(`stopped: ${result.stopped}\nThis set is not finished, and new folders or links may be left. Go on with: ${COMMAND} move --resume ${result.run}`);
+  if (undoing && result.stopped) console.error(`Then take back the sets that are left: ${COMMAND} move --undo ${result.run} --apply`);
+  if (undoing && !result.stopped && result.failed.length > 0) console.error(`These sets are still in the exercise home, and it keeps its folders and links. When the reason is gone, try again: ${COMMAND} move --undo ${result.run} --apply`);
   console.log(`${count(result.moved.length, 'set')} moved.`);
   if (result.moved.length > 0 && !undo && !result.stopped) console.log(`To take it back: ${COMMAND} move --undo ${result.run}`);
   return result.stopped || result.failed.length > 0 ? 1 : 0;
@@ -108,7 +110,7 @@ async function move(argv, ctx) {
   }
   if (args.undo !== undefined) {
     if (selects) throw usage('--undo takes only --apply');
-    if (args.apply) return printResult(await undoRun(ctx, args.undo), true);
+    if (args.apply) return printResult(await undoRun(ctx, args.undo), true, true);
     const plan = await planUndo(ctx, args.undo);
     for (const b of plan.blockers) console.log(`Nothing can be moved yet: ${b}`);
     for (const s of plan.sets) {
@@ -116,7 +118,9 @@ async function move(argv, ctx) {
       for (const r of s.refusals) console.log(`    refused: ${r}`);
       if (s.added.length > 0) console.log(`    made after the move, comes along: ${s.added.map((a) => a.name).join(', ')}`);
     }
-    console.log(plan.sets.length === 0 ? 'Nothing to take back.' : `\nNothing was changed. To do it: ${COMMAND} move --undo ${quoted(args.undo)} --apply`);
+    const ready = plan.sets.some((s) => s.refusals.length === 0);
+    if (plan.sets.length === 0) console.log('Nothing to take back.');
+    else console.log(`\nNothing was changed.${ready ? ` To do it: ${COMMAND} move --undo ${quoted(args.undo)} --apply` : ' No set can go back.'}`);
     return 0;
   }
   if (args.apply) {

@@ -10,7 +10,7 @@
 // opened records, conversations, ids checked, package links, empty folders.
 //
 // planMove() only reads. exercise-place.mjs says what the files left behind mean.
-import { promises as fs, createReadStream, existsSync, readFileSync, realpathSync, constants } from 'node:fs';
+import { promises as fs, createReadStream, existsSync, readFileSync, realpathSync, statSync, constants } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -756,10 +756,20 @@ async function wrongIds(ctx, j) {
 }
 
 // Takes a set back, from any state between a finished move and none at all.
+// Why a set cannot go back: its repo was renamed or deleted. Making the old folder
+// again would split the work from the repo, and a new name is not guessed.
+function repoGone(j) {
+  const project = projectFromPath(path.join(j.from, 'x'));
+  if (statSync(project, { throwIfNoEntry: false })?.isDirectory()) return null;
+  return `${project} no longer exists, so the set stays at ${j.to}. If the repo was renamed, rename it back and undo again, or keep the set where it is`;
+}
+
 async function backward(ctx, file, j, warnings) {
   const step = ctx.onStep;
   const made = [];
   if ((await whereIs(j)).at === 'to') {
+    const gone = repoGone(j);
+    if (gone) throw problem(gone);
     if (await lstat(j.from)) throw problem(`${j.from} is taken`);
     made.push(...missingAbove(j.from));
     if (made.length > 0) {
@@ -808,7 +818,9 @@ async function backward(ctx, file, j, warnings) {
     await fs.unlink(link);
   }
   await sweepLinkTemps(ctx, j.to);
-  for (const dir of j.madeFolders) await fs.rmdir(dir).catch(() => {}); // only when empty
+  for (const dir of j.madeFolders) await fs.rmdir(dir).catch((e) => { // only when empty
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(e.code)) warnings.push(`the empty folder ${dir} could not be removed: ${e.message}`);
+  });
   await step('undo-home');
   for (const dir of foldersAbove(j)) {
     const [was, after, now] = [j.before[dir], j.after?.[dir], await lstat(dir)];
@@ -959,6 +971,8 @@ export async function planUndo(ctx, runId) {
     if (await lstat(j.from)) set.refusals.push(`${j.from} is taken`);
     const here = await lstat(j.to);
     if (!here?.isDirectory() || here.ino !== j.ino) { set.refusals.push(`the set is no longer at ${j.to}`); continue; }
+    const gone = repoGone(j);
+    if (gone) { set.refusals.push(gone); continue; }
     set.refusals.push(...usersOf(j.to, j.from, around));
     if (await deviceOf(j.from) !== here.dev) set.refusals.push(`${j.from} is on another filesystem`);
     for (const name of await exercisesIn(j.to)) {

@@ -205,9 +205,14 @@ host). Settings stay on the host. Why it works entry by entry:
   older host hides a session that has an item not starting with `ex:`.
 - `expect: {<id>: <updatedAt>}` in that PATCH saves only if each named session still has the
   `updatedAt` the sender read. Otherwise it answers 409 and the file stays as it was. A change of the
-  notes alone does not count, because it leaves `updatedAt` alone. Versions up to 0.189.0 answer 400 to `expect`.
+  notes alone does not count, because it leaves `updatedAt` alone. Versions up to 0.190.0 answer 400 to `expect`.
 - `GET /api/focus?was=<id>` adds `was`: `removed` when the ledger holds the removal of that session, here
   or on another host, else `unknown`. It means something only for an id that is not in `sessions`.
+  A PATCH that removes a session first notes it in the ledger, so this also works with sync off.
+- The page behind `#focus=<id>` is `SessionPage.svelte`. For a session with a purpose or concepts it adds
+  the purpose, a Next mark and `SessionGaps.svelte`, the list of concepts and what is done for each. Any
+  other session looks as it did before. Items are `ex:<set>/<name>`, without a path, so a session keeps
+  its exercises when they move into the exercise home.
 - A PATCH carries single entries, with `null` to remove one, never the whole state. Two
   windows that save at once keep each other's pins.
 - A broken `state.json` is never written over: the PATCH answers 409 until it is repaired

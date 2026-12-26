@@ -8,6 +8,8 @@
   import { skillNode, skillParent, skillLeadsTo, type MapExercise, type SkillNode, type SkillState, type SkillMark } from '../../../lib/skill-map.svelte';
   import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
   import type { PromptNode } from '../../../../server/exercise-prompt.mjs';
+  import { newExerciseFolder } from '../../../lib/teach.svelte';
+  import { currentWorkspace } from '../../../lib/lsp-control.svelte';
 
   let { node, state: shownState, exercises, stateOf, onPick, onClose, mark = null, onMark }: {
     mark?: SkillMark | null; onMark?: (to: SkillMark | null) => Promise<void>;
@@ -19,6 +21,8 @@
 
   // Learning / done / skip by hand; pressing the active one again clears it.
   const MARKS: { to: SkillMark; label: string }[] = [{ to: 'learning', label: 'In progress' }, { to: 'done', label: 'Done' }, { to: 'skip', label: 'Skip' }];
+  let newFolder = $state('teaching-exercises/');
+  void newExerciseFolder(currentWorkspace()).then((to) => { newFolder = to; });
   let busy = $state(false);
   let markError = $state('');
   async function setMark(to: SkillMark | null) {
@@ -40,7 +44,7 @@
       ref: e.name, host: e.host ?? undefined, path: e.local?.path ?? e.remote?.path ?? null,
       archived: e.archived, state: e.state,
     })),
-    folder: 'teaching-exercises/',
+    folder: newFolder,
   });
 </script>
 

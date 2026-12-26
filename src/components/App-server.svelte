@@ -1159,7 +1159,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import HoursLogged from './server/learn/HoursLogged.svelte';
   import { pomodoro } from '../lib/pomodoro.svelte';
   import ChatPanel from './server/ChatPanel.svelte';
-  import { teach, loadSettings, startEvents, confetti, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
+  import { teach, loadSettings, startEvents, confetti, movedPath, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
@@ -1627,6 +1627,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { /* corrupt — fresh start */ }
     if (!Array.isArray(snap?.groups)) { sessionWritten = JSON.stringify(sessionSnapshot()); sessionRestored = true; return; }
     const restored: Group[] = [];
+    // Files of an exercise that moved since: old path -> new path.
+    const moves = new Map<string, string>();
+    const savedPaths = new Set<string>(snap.groups.flatMap((g: any) => (g.tabs ?? []).map((t: any) => t?.path)));
     for (const g of snap.groups) {
       const grp: Group = { id: g.id, size: g.size ?? 1, tabs: [], activePath: null };
       for (const st of g.tabs ?? []) {
@@ -1663,20 +1666,43 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           // The second test upgrades a picture saved by an older build as a
           // "binary file" code tab. SVG is excluded from it: an SVG saved as
           // code was opened as text on purpose.
-          tab = { path: st.path, name: st.name ?? baseName(st.path), kind: 'media', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0 };
+          const to = await movedPath(st.path);
+          if (to) {
+            moves.set(st.path, to);
+            if (savedPaths.has(to)) continue;
+            savedPaths.add(to);
+          }
+          tab = { path: to ?? st.path, name: st.name ?? baseName(st.path), kind: 'media', pinned: st.pinned !== false, content: '', savedContent: '', mtimeMs: 0 };
         } else {
           // A failed read used to drop the tab, and the draft with it: the next
           // snapshot no longer listed the tab, so a server blip during a reload
           // threw away unsaved work for good. Only a file that is gone with
           // nothing unsaved in it is dropped now.
-          let res: Response | null = null;
+          let res = null as Response | null; // assigned inside read()
           let data: any = null;
           let fail = '';
-          try {
-            res = await fetch(`/api/file?path=${encodeURIComponent(st.path)}`);
-            data = await res.json().catch(() => ({}));
-            if (!res.ok) fail = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
-          } catch { fail = 'server unreachable'; }
+          const read = async () => {
+            fail = '';
+            try {
+              res = await fetch(`/api/file?path=${encodeURIComponent(st.path)}`);
+              data = await res.json().catch(() => ({}));
+              if (!res.ok) fail = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
+            } catch { fail = 'server unreachable'; }
+            return res?.status;
+          };
+          const to = await read() === 404 ? await movedPath(st.path) : null;
+          if (to && savedPaths.has(to)) {
+            // The new place has a saved tab of its own. Only unsaved text keeps this one.
+            if (typeof st.draft !== 'string') { moves.set(st.path, to); continue; }
+            fail = `moved to ${to}, which is open in another tab`;
+          } else if (to) {
+            moves.set(st.path, to);
+            savedPaths.add(to);
+            renameTabView(st.path, to);
+            renameHistory(st.path, to);
+            st.path = to;
+            await read();
+          }
           const name = st.name ?? baseName(st.path);
           if (res?.status === 413 && typeof data?.size === 'number') {
             // Never reloaded on its own: a restored session should not start
@@ -1713,8 +1739,9 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         if (tab) grp.tabs.push(tab);
       }
       settleSticky(grp);
-      grp.activePath = grp.tabs.some((t) => t.path === g.activePath) ? g.activePath : (grp.tabs[0]?.path ?? null);
-      if (Array.isArray(g.mru)) grp.mru = g.mru.filter((p: unknown) => typeof p === 'string' && grp.tabs.some((t) => t.path === p));
+      const nowAt = (p: any) => moves.get(p) ?? p;
+      grp.activePath = grp.tabs.some((t) => t.path === nowAt(g.activePath)) ? nowAt(g.activePath) : (grp.tabs[0]?.path ?? null);
+      if (Array.isArray(g.mru)) grp.mru = [...new Set<string>(g.mru.map(nowAt))].filter((p: unknown) => typeof p === 'string' && grp.tabs.some((t) => t.path === p));
       if (grp.tabs.length) restored.push(grp);
     }
     if (restored.length) {
@@ -1875,10 +1902,41 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   // Paths with a PUT in flight; see revalidateTab.
   const savingPaths = new Set<string>();
 
+  // The tab's exercise moved: the same tab, with its unsaved text, now edits the
+  // file at its new place. False when another tab already holds that file: a
+  // clean one gives way, but two unsaved copies both stay.
+  function repointTab(tab: Tab, to: string): boolean {
+    const from = tab.path;
+    const other = groups.find((g) => g.tabs.some((t) => t !== tab && t.path === to));
+    if (other) {
+      const twin = other.tabs.find((t) => t.path === to)!;
+      if (!isDirty(tab)) {
+        const mine = groups.find((g) => g.tabs.includes(tab));
+        const front = mine?.activePath === from;
+        if (mine) closeTab(mine, from, true);
+        if (front) { activeGroupId = other.id; other.activePath = to; }
+        return false;
+      }
+      if (isDirty(twin)) return false;
+      closeTab(other, to, true);
+    }
+    tab.path = to;
+    renameTabView(from, to);
+    renameHistory(from, to);
+    for (const g of groups) if (g.activePath === from) g.activePath = to;
+    renameInMru(from, to);
+    toastInfo(`${tab.name} moved with its exercise. This tab now edits ${to}`, { key: `moved:${to}` });
+    return true;
+  }
+
   async function retryRestore(tab: Tab) {
     try {
       const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
       const data = await res.json().catch(() => ({}));
+      if (res.status === 404) {
+        const to = await movedPath(tab.path);
+        if (to && repointTab(tab, to)) return void await retryRestore(tab);
+      }
       if (!res.ok) {
         tab.restoreFailed = res.status === 404 ? 'not found on disk' : (data?.error ?? `HTTP ${res.status}`);
         return;
@@ -1905,6 +1963,11 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     const base = tab.mtimeMs;
     try {
       const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}`);
+      if (res.status === 404) {
+        const to = await movedPath(tab.path);
+        if (to && !savingPaths.has(tab.path)) repointTab(tab, to);
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
       if (savingPaths.has(tab.path) || tab.mtimeMs !== base) return;
@@ -2092,6 +2155,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     if (mediaKindOf(name)) {
       // Decided by name, before /api/file: that endpoint caps reads at 5 MB,
       // and a PDF past the cap would fail there before it could be previewed.
+      const to = await movedPath(path);
+      if (to) { pendingOpens.delete(path); return openFile(to, { ...opts, pinned: opt.pinned }); }
       tab = { path, name, kind: 'media', pinned: opt.pinned, content: '', savedContent: '', mtimeMs: 0 };
       pendingOpens.delete(path);
     } else try {
@@ -2100,6 +2165,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       if (res.status === 413 && typeof data.size === 'number') {
         tab = largeTab(path, name, opt.pinned, data.size);
       } else if (!res.ok) {
+        const to = res.status === 404 ? await movedPath(path) : null;
+        if (to) return openFile(to, { ...opts, pinned: opt.pinned });
         tab = { path, name, kind: 'code', pinned: opt.pinned, content: '', savedContent: '', mtimeMs: 0, error: data.error ?? `HTTP ${res.status}` };
       } else if (data.binary) {
         tab = { path, name, kind: 'code', pinned: opt.pinned, content: '', savedContent: '', mtimeMs: data.mtimeMs ?? 0, binary: true };
@@ -2820,15 +2887,30 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       window.alert(`Could not save ${tab.name}: ${d.error ?? `HTTP ${r.status}`}`);
     };
 
+    const saving = [tab.path];
     savingPaths.add(tab.path);
     try {
-      const res = await put(tab.mtimeMs);
+      let res = await put(tab.mtimeMs);
+      let data: any = res.status === 409 ? await res.json() : null;
+      // Moved, not changed: the same text goes to the new place. Asked before the
+      // overwrite question, whose OK would write to the old one again.
+      for (let hop = 0; data?.movedTo; hop++) {
+        const from = tab.path;
+        if (hop > 2 || !repointTab(tab, data.movedTo)) {
+          if (isDirty(tab)) window.alert(`Could not save ${tab.name}: its exercise moved to ${data.movedTo}, and that file is open in another tab with unsaved changes. Save or close that tab first. Your text is still in this one (${from}).`);
+          return;
+        }
+        saving.push(tab.path);
+        savingPaths.add(tab.path);
+        res = await put(tab.mtimeMs);
+        data = res.status === 409 ? await res.json() : null;
+      }
       if (res.ok) {
         if (/(^|\/)settings\.json$/.test(tab.path)) {
           void loadLangAssociations(true);
           window.dispatchEvent(new CustomEvent('gmd:settings-changed'));
         }
-        const data = await res.json();
+        data = await res.json();
         tab.mtimeMs = data.mtimeMs;
         tab.savedContent = sent;
         tab.stale = false;
@@ -2837,7 +2919,6 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
         return;
       }
       if (res.status !== 409) return await failed(res);
-      const data = await res.json();
       if (window.confirm('File changed on disk since you opened it. Overwrite disk version?')) {
         const res2 = await put(data.mtimeMs);
         if (!res2.ok) return await failed(res2);
@@ -2858,16 +2939,18 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       // no sign anywhere that the file is still unsaved.
       window.alert(`Could not save ${tab.name}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      savingPaths.delete(tab.path);
+      for (const p of saving) savingPaths.delete(p);
     }
   }
 
   // Check solution reads the disk, so an exercise's unsaved edits are written
-  // before the grader runs. Returns the names still unsaved afterwards.
-  async function saveExercise(dir: string): Promise<string[]> {
+  // before the grader runs. Returns the names still unsaved afterwards, and the
+  // exercise's folder, which is a new one when a save found that it had moved.
+  async function saveExercise(dir: string): Promise<{ unsaved: string[]; dir: string }> {
     const mine = groups.flatMap((g) => g.tabs).filter((t) => t.path.startsWith(`${dir}/`));
     for (const t of mine) if (isDirty(t)) await saveTab(t);
-    return mine.filter(isDirty).map((t) => t.name);
+    const moved = mine.find((t) => !t.path.startsWith(`${dir}/`));
+    return { unsaved: mine.filter(isDirty).map((t) => t.name), dir: (moved && exerciseDirOf(moved.path)) ?? dir };
   }
 
   // Save As landed: the untitled buffer becomes a real file tab in place.

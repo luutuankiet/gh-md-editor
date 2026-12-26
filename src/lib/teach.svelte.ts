@@ -133,3 +133,24 @@ export const exerciseDirOf = (p: string): string | null => {
   const m = /^(.*?(?:^|\/)teaching-exercises\/[^/]+\/[^/]+)(?:\/|$)/.exec(p);
   return m ? m[1] : null;
 };
+
+/** Where a file (or folder) of a moved exercise is now; null when it was not moved. */
+export async function movedPath(path: string): Promise<string | null> {
+  if (!exerciseDirOf(path)) return null;
+  try {
+    const res = await fetch(`/api/exercises/item?path=${encodeURIComponent(path)}`);
+    if (!res.ok) return null;
+    const to = (await res.json())?.movedTo;
+    return typeof to === 'string' && to && to !== path ? to : null;
+  } catch { return null; }
+}
+
+/** The folder a build prompt names for new exercises. An older server, or practice space, sends none. */
+export async function newExerciseFolder(workspace: string): Promise<string> {
+  try {
+    const res = await fetch(`/api/exercises?folder=${encodeURIComponent(workspace || '.')}`);
+    const to = res.ok ? (await res.json())?.newFolder : null;
+    if (typeof to === 'string' && to) return `${to.replace(/\/+$/, '')}/`;
+  } catch { /* the default below */ }
+  return 'teaching-exercises/';
+}

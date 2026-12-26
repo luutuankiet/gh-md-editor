@@ -571,7 +571,7 @@
     ...(i.state === 'done' ? [] : [{ label: 'Mark done without checking', tip: 'It counts as done, but not as passed.', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${titleOf(i.name)} marked done. It does not count as passed.`)) }]),
     ...(i.state === 'done' && i.byHand ? [{ label: 'Undo marked done', run: () => void act(reopenExercise(i.path), () => afterMark(i.path, `${titleOf(i.name)} is no longer marked done`)) }] : []),
     { label: 'Show on Map', run: () => { goMap({ item: i.path }); void focusPage(); } },
-    { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i) }) },
+    { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i), item: i }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
     { label: `Delete set ${setTitle(i.topicPath, i.topic)}…`, danger: true, run: () => askTopic(i) },
   ];

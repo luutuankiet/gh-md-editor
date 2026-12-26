@@ -683,6 +683,15 @@ export const SETTINGS: SettingDef[] = [
     desc: 'User setting. Show the Exercises side view for every teaching-exercises/<topic>/<exercise> folder in the workspace, with a Check solution button that runs the grader.',
   },
   {
+    key: 'exercises.home',
+    cat: 'Exercise engine',
+    userOnly: true,
+    title: 'Exercise folder',
+    type: 'string',
+    default: '~/dev/exercises',
+    desc: 'User setting. Where new and restored exercises are saved. Each one remembers the project it came from. Changing this does not move exercises you already have. To move them, run `gh-md-editor exercises move`.',
+  },
+  {
     key: 'python.scriptEnvironments',
     cat: 'Exercise engine',
     userOnly: true,

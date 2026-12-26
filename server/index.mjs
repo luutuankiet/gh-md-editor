@@ -488,6 +488,13 @@ async function apiRoot(res) {
 
 // One directory per call — the lazy-tree contract. The client fetches a
 // directory only when the user expands it; no upfront workspace scan.
+// Where a missing folder of a moved exercise, or a moved set, is now. Null when
+// it was not moved, or when what is there now is not a folder.
+async function movedFolder(abs) {
+  const to = findMoved(await realOf(abs), await loadMoves(LSP_CONFIG_HOME));
+  return to && (await fs.stat(to).catch(() => null))?.isDirectory() ? toClientPath(to) : null;
+}
+
 async function apiTree(res, params) {
   const abs = resolveSafe(params.get('path') ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'path escapes root' });
@@ -495,7 +502,8 @@ async function apiTree(res, params) {
   try {
     entries = await fs.readdir(abs, { withFileTypes: true });
   } catch (e) {
-    return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e) });
+    const movedTo = e.code === 'ENOENT' ? await movedFolder(abs) : null;
+    return sendJson(res, e.code === 'ENOENT' ? 404 : 500, { error: String(e.message ?? e), ...(movedTo ? { movedTo } : {}) });
   }
   // A symlink is classified by what it points AT, never by being a link.
   // readdir reports lstat types, so a symlinked directory used to arrive as

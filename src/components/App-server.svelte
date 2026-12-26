@@ -1139,7 +1139,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
 
   import QuickOpen from './server/QuickOpen.svelte';
   import StatusBar from './server/StatusBar.svelte';
-  import { toastState, info as toastInfo } from '../lib/toasts.svelte';
+  import { toastState, info as toastInfo, error as toastError } from '../lib/toasts.svelte';
   import { focus, openedInSession } from '../lib/focus.svelte';
   import { place, setOpenExercise } from '../lib/learn-place.svelte';
   import { goMap, revealItem } from '../lib/reveal-item.svelte';
@@ -1807,27 +1807,49 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
       return out;
     }, []).join('/');
     const path = ws.startsWith('/') ? toWorkspacePath(`/${joined}`) : joined;
-    if (!dir && !lineSpec && !anchor) dir = !path || await isDirectory(path);
-    if (dir) { revealInExplorer(path); return; }
+    const at = dir || (!lineSpec && !anchor) ? await folderAt(path) : null;
+    if (at !== null && at !== path) { await openMovedFolder(at); return; }
+    if (dir || at !== null) { revealInExplorer(path); return; }
     const { line, endLine } = parseLineSpec(lineSpec);
     await openFile(path, { pinned: true, line, endLine });
     if (!anchor || line) return;
     const t = groups.flatMap((g) => g.tabs).find((x) => x.path === path);
-    const at = t?.kind === 'md' ? headingLineForAnchor(t.content ?? '', anchor) : null;
-    if (at) void openFile(path, { pinned: true, line: at });
+    const heading = t?.kind === 'md' ? headingLineForAnchor(t.content ?? '', anchor) : null;
+    if (heading) void openFile(path, { pinned: true, line: heading });
   }
-  async function isDirectory(path: string): Promise<boolean> {
+  // The folder of a moved exercise, or of a moved set. The explorer cannot show
+  // one outside the workspace: an exercise opens in its own view instead, and
+  // anything else is offered as a workspace.
+  async function openMovedFolder(to: string) {
+    const ws = folder.replace(/\/+$/, '');
+    if (!ws || ws === '.' || to.startsWith(`${ws}/`)) { revealInExplorer(to); return; }
+    await settingsReady;
+    await tick();
+    const exercise = exerciseDirOf(to);
+    if (exercise && teach.settings['exercises.enabled']) {
+      window.dispatchEvent(new CustomEvent('gmd:open-exercise', { detail: { path: exercise } }));
+      return;
+    }
+    toastError(`This folder moved to ${to}`, [{ label: 'Open folder', run: () => openWorkspaceIn(to, 'same') }], { key: 'moved-folder' });
+  }
+  // `path` when a folder is there, its new place when it was moved, else null.
+  async function folderAt(path: string): Promise<string | null> {
+    if (!path) return path;
+    let movedTo: string | null = null;
     const list = async (at: string) => {
       const r = await fetch(`/api/tree?path=${encodeURIComponent(at)}&ws=${encodeURIComponent(folder)}`);
-      return r.ok ? await r.json() : null;
+      const data = await r.json();
+      if (!r.ok && at === path) movedTo = data.movedTo ?? null;
+      return r.ok ? data : null;
     };
     try {
       // Ask the parent folder first: listing a file is a failed request in the console.
       const clean = path.replace(/\/+$/, '');
       const cut = clean.lastIndexOf('/');
       const entry = (await list(cut > 0 ? clean.slice(0, cut) : cut === 0 ? '/' : '.'))?.entries?.find((e: { name: string; type: string }) => e.name === clean.slice(cut + 1));
-      return entry ? entry.type === 'dir' : !!(await list(path));
-    } catch { return false; }
+      if (entry) return entry.type === 'dir' ? path : null;
+      return await list(path) ? path : movedTo;
+    } catch { return null; }
   }
   // Shows the explorer and hands the path to the tree, which expands its
   // ancestors, selects, centres and flashes it. The workspace root itself

@@ -271,9 +271,10 @@ for (let i = 0; i < argv.length; i++) {
     console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');
     console.log('    gh-md-editor demo --reset | --remove     start it over, or stop and delete it');
     console.log('');
+    console.log('  the exercise home:');
+    console.log('    gh-md-editor exercises move|where|root   where your exercises live (--help)');
     console.log('  the Map:');
     console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
-    console.log('    gh-md-editor exercises move|where|root   the folder that holds your exercises (--help)');
     console.log('    gh-md-editor guesses <file>              check a file of guessed links and install it');
     console.log('    gh-md-editor guesses <file> --dry-run    show what the file would change, write nothing');
     console.log('');

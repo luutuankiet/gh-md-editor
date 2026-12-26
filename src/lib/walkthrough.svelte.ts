@@ -1,6 +1,7 @@
 // The guide of the practice space (`gh-md-editor demo`): six steps, each done
 // when the app itself shows it was done. An ordinary server answers null and
 // nothing of the guide exists there. Facts are kept by the practice server.
+import { read } from './live';
 import { home } from './exercises-home.svelte';
 import { focus } from './focus.svelte';
 import { nodeOf, place } from './learn-place.svelte';
@@ -30,12 +31,13 @@ export const guide = $state<{ progress: Progress | null; error: string }>({ prog
 
 export async function loadGuide(change?: Record<string, unknown>) {
   try {
-    const res = await fetch('/api/walkthrough', change && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) });
+    const res = await (change ? fetch : read)('/api/walkthrough', change && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     guide.progress = await res.json();
     guide.error = '';
   } catch (e) {
     if (guide.progress) guide.error = `The guide could not save: ${(e as Error).message}`;
+    return false;
   }
 }
 

@@ -5037,6 +5037,8 @@ const live = createLiveWatch({
       },
     },
     git: { every: 3000, check: (repo) => answerHash((res) => apiGitStatus(res, new URLSearchParams({ repo }))) },
+    // The practice space's guide: its first step is passed by a line in a file.
+    guide: { every: 1500, check: () => hashOf(JSON.stringify(DEMO?.walkthrough() ?? null)) },
     // One workspace's servers (status bar), and everyone's with memory (panel).
     lsp: { every: lspEvery, check: lspListStamp },
     'lsp-all': { every: lspEvery, check: async (_, topic) => `${await lspListStamp(null, topic)}/${await lspMemoryStamp(topic)}` },

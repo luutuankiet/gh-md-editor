@@ -5,6 +5,7 @@
   import { openFromHome, showHome } from '../../../lib/exercises-home.svelte';
   import { finishFocus, focus, loadFocus, unfinished } from '../../../lib/focus.svelte';
   import { place } from '../../../lib/learn-place.svelte';
+  import { follow } from '../../../lib/live';
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { factsNow, guide, loadGuide, STEPS, type StepId } from '../../../lib/walkthrough.svelte';
 
@@ -30,11 +31,10 @@
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
   });
-  // The pass is a line in a file, so it is asked for, and only during step 1.
+  // The pass is a line in a file, so the server watches it, and only during step 1.
   $effect(() => {
     if (!running || step?.id !== 'passed') return;
-    const timer = setInterval(() => void loadGuide(), 1500);
-    return () => clearInterval(timer);
+    return follow('guide', () => loadGuide());
   });
   $effect(() => {
     if (!p || !running) return;

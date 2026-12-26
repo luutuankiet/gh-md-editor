@@ -201,6 +201,8 @@ import { copyPrompt } from './prompt-copy.mjs';
 import { ChatError, SCROLL_KEYS, createTmuxChats, isTmuxId } from './tmux-chats.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
+import { ignoredBeside, offerFolder, placedExercise, placedMirror, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
+import { homeFolder } from './exercise-place.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
 
@@ -6656,7 +6658,7 @@ async function lspLoadSettings(wsAbs) {
 
 // defaults, then what the bridge derives for this folder, then settings.json,
 // then the user's own settings for this server, then the per-workspace store.
-function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null) {
+function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null, project = null) {
   const spec = LSP_KINDS[kind];
   const ignoredRel = ignored.map((d) => path.relative(folderAbs, d).split(path.sep).join('/'));
   const derived = spec.derive ? spec.derive({ shared: settings.shared, folderAbs, ignoredRel, script }) : {};
@@ -6666,7 +6668,9 @@ function lspEffectiveSettings(kind, settings, folderAbs, ignored, script = null)
   const base = spec.settingsAtInit ? fromFiles : lspMergeFile(fromFiles, settings.custom?.servers[kind]?.settings, derived);
   const merged = lspMergePatch(base, settings.servers?.[kind] ?? {});
   // A script's own environment beats what the workspace set for its project.
-  return script ? lspMergePatch(merged, derived) : merged;
+  const out = script ? lspMergePatch(merged, derived) : merged;
+  // What ty would read in the project, for an exercise kept outside it.
+  return project ? underTySettings(project, out, lspMergePatch) : out;
 }
 
 // workspace/configuration: a dotted section walks the tree; no section is the
@@ -6733,8 +6737,9 @@ function binMajorVersion(bin) {
 }
 
 // The spec's lookup order (default <folder>/node_modules/.bin, then PATH).
-// null when nothing qualifies.
-async function lspResolveLocal(spec, folderAbs) {
+// null when nothing qualifies. `placed` is the exercise the folder is, when it
+// is kept outside its project: that project's programs come before PATH.
+async function lspResolveLocal(spec, folderAbs, placed = null) {
   if (spec.bundled) {
     const file = path.join(__dirname, spec.bundled);
     return existsSync(file) ? { cmd: process.execPath, args: [file], via: 'bundled' } : null;
@@ -6747,6 +6752,13 @@ async function lspResolveLocal(spec, folderAbs) {
         accessSync(local, fsConstants.X_OK);
         candidates.push({ path: local, via: 'node_modules' });
       } catch {}
+      for (const dir of programFolders(placed)) {
+        const file = path.join(dir, spec.bin);
+        try {
+          accessSync(file, fsConstants.X_OK);
+          candidates.push({ path: file, via: 'node_modules' });
+        } catch {}
+      }
     } else if (where === 'path') {
       const onPathBin = findOnPath(spec.bin);
       if (onPathBin) candidates.push({ path: onPathBin, via: 'path' });
@@ -6800,10 +6812,15 @@ function lspIgnoredDirs(folderAbs) {
 // most this often, in the background, when the editor asks for locations;
 // that answer still uses the old list, the next ones the new.
 const LSP_IGNORED_TTL_MS = 30_000;
+// For an exercise kept outside its project: the folders its project ignores,
+// so a package's own files stay out of its results as they do inside.
+const lspIgnoredFor = (kind, folderAbs, workspaceAbs, placed) => (placed
+  ? ignoredBeside(placed, kind, LSP_KINDS[kind], folderAbs, workspaceAbs, ROOT, lspIgnoredDirs)
+  : lspIgnoredDirs(folderAbs));
 function lspRefreshIgnored(s) {
   // Script servers filter nothing; see lspStart.
   if (s.script || s.ignoredRefresh || Date.now() - s.ignoredAt < LSP_IGNORED_TTL_MS) return;
-  s.ignoredRefresh = lspIgnoredDirs(s.folderAbs).then((dirs) => {
+  s.ignoredRefresh = lspIgnoredFor(s.kind, s.folderAbs, s.workspaceAbs, s.placed).then((dirs) => {
     s.ignored = dirs;
     s.ignoredAt = Date.now();
     s.ignoredRefresh = null;
@@ -6866,6 +6883,8 @@ function lspEntry(s) {
     languages: LSP_KINDS[s.kind].languages,
     folder: rel.startsWith('..') ? s.folderAbs : rel,
     workspace: toClientPath(s.workspaceAbs),
+    // Serves one project's exercises, not those of a project nested in its folder.
+    exercises: !!s.placed && s.placed.shared === s.folderAbs,
     rootUri: s.rootUri,
     pid: s.pid,
     rssMB: s.rssMB ?? null,
@@ -7334,7 +7353,8 @@ function lspArmIdle(s) {
 
 async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = null) {
   const spec = LSP_KINDS[kind];
-  let resolved = await lspResolveLocal(spec, folderAbs);
+  const placed = await lspPlaced(folderAbs) ?? (kind === 'ty' ? null : await placedMirror(folderAbs, await effectiveSettings()));
+  let resolved = await lspResolveLocal(spec, folderAbs, placed);
   if (!resolved) {
     if (spec.bundled) return { error: `${spec.bundled} is missing from this install of gh-md-editor; reinstall it` };
     if (!spec.download) {
@@ -7351,10 +7371,11 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     resolved = { cmd: runner, args: spec.download.args, via: spec.download.via };
   }
   // Exercises usually sit in a gitignored folder, which would hide all of it.
-  const ignored = scope ? [] : await lspIgnoredDirs(folderAbs);
+  const ignored = scope ? [] : await lspIgnoredFor(kind, folderAbs, workspaceAbs, placed);
   const stored = await lspLoadSettings(workspaceAbs);
   const script = scope ? await lspScriptState(scope) : null;
-  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script);
+  const project = kind === 'ty' ? await projectTy(placed, script) : null;
+  const settings = lspEffectiveSettings(kind, stored, folderAbs, ignored, script, project);
   // A toolchain chosen in the picker (gopls: the go binary) reaches the
   // server as environment, not settings.
   const pickedEnv = spec.spawnEnv ? await spec.spawnEnv({ shared: stored.shared }) : null;
@@ -7407,6 +7428,9 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     ignored,
     ignoredAt: Date.now(),
     ignoredRefresh: null,
+    // The exercise kept outside its project that this server serves, or the
+    // project's folder of them; null for any other server.
+    placed,
     settings,
     // shared.schemas feeds what the JSON server is sent besides settings.
     sharedSettings: stored.shared,
@@ -7604,6 +7628,8 @@ async function apiLspList(res, params) {
     servers: all.map((s) => ({ ...lspEntry(s), custom: customView(s.custom, custom.servers[s.kind]) })),
     customProblems: custom.problems,
     kinds: lspKindsPublic(),
+    // Files of exercises kept here are the user's own, not library files.
+    exerciseHome: homeFolder(settings)?.split(path.sep).join('/') ?? null,
     // Which Python files the editor should ask a server of their own for, and
     // why one may have none: no ty opt-in anywhere (`consent`), or the user
     // stopped that folder's server (`stopped`, folders as the editor names
@@ -7639,11 +7665,14 @@ function lspWorkspaceAbs(ws) {
 // by an absolute path outside the served root (a library in the uv cache or
 // site-packages, opened from go to definition) gets none: a server started
 // for it would be rooted somewhere the user never pointed the editor at. A
-// workspace anchored outside the root still serves its own files.
-function lspServable(fileAbs, workspaceAbs) {
-  if (insideRoot(fileAbs)) return true;
+// workspace anchored outside the root still serves its own files, and an
+// exercise kept outside its project (`placed`) is the user's own file anywhere.
+function lspServable(fileAbs, workspaceAbs, placed) {
+  if (insideRoot(fileAbs) || placed) return true;
   return !!workspaceAbs && workspaceAbs !== ROOT && fileAbs.startsWith(workspaceAbs + path.sep);
 }
+
+const lspPlaced = async (abs) => placedExercise(abs, await effectiveSettings(), insideRoot);
 
 const lspStarting = new Map(); // `${kind}\0${folderAbs}\0${workspaceAbs}` -> lspStart promise
 
@@ -7875,7 +7904,8 @@ async function apiLspStart(req, res) {
   if (typeof body.workspace === 'string') {
     try {
       // One entry for all exercises, not one per exercise ever opened.
-      await lspRemember(workspaceAbs, kind, scope ? path.dirname(path.dirname(folderAbs)) : folderAbs, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx', !!scope);
+      const remembered = scope ? path.dirname(path.dirname(folderAbs)) : await rememberedFolder(r.server.placed, LSP_KINDS[kind], folderAbs, workspaceAbs, ROOT);
+      await lspRemember(workspaceAbs, kind, remembered, r.server.allowDownload || r.server.via === 'npx' || r.server.via === 'uvx', !!scope);
     } catch (e) {
       lspLog(r.server, 'bridge', `could not remember this server for the workspace: ${e.message}`);
     }
@@ -7903,7 +7933,10 @@ async function apiLspStop(res, params) {
   if (s.script) lspScriptStopped.add(lspScriptKey(s.workspaceAbs, s.folderAbs));
   await lspStop(s);
   if (params.get('forget') === '1') {
-    try { await lspForget(s.workspaceAbs, s.kind, s.folderAbs); } catch {}
+    try {
+      await lspForget(s.workspaceAbs, s.kind, s.folderAbs);
+      if (s.placed && !s.script) await lspForget(s.workspaceAbs, s.kind, await rememberedFolder(s.placed, LSP_KINDS[s.kind], s.folderAbs, s.workspaceAbs, ROOT));
+    } catch {}
   }
   res.writeHead(204);
   return res.end();
@@ -7987,7 +8020,8 @@ async function apiLspAutostart(req, res) {
   const workspaceAbs = lspWorkspaceAbs(body.workspace);
   const fileAbs = typeof body.path === 'string' && body.path ? resolveSafe(body.path) : null;
   if (!workspaceAbs || !fileAbs) return sendJson(res, 400, { error: 'workspace and path are required' });
-  if (!lspServable(fileAbs, workspaceAbs)) return sendJson(res, 200, { started: [], errors: [] });
+  const placed = await lspPlaced(fileAbs);
+  if (!lspServable(fileAbs, workspaceAbs, placed)) return sendJson(res, 200, { started: [], errors: [] });
   const settings = await lspReadSettings(workspaceAbs);
   const started = [];
   const errors = [];
@@ -8011,13 +8045,15 @@ async function apiLspAutostart(req, res) {
     if (lspExercisesEntry(a)) continue;
     const spec = LSP_KINDS[a.kind];
     if (!lspLanguageIdFor(spec, fileAbs)) continue;
-    if (fileAbs !== a.folder && !fileAbs.startsWith(a.folder + path.sep)) continue;
+    const folder = placed ? startFolder(placed, a.kind, a.folder, fileAbs)
+      : fileAbs === a.folder || fileAbs.startsWith(a.folder + path.sep) ? a.folder : null;
+    if (!folder) continue;
     try {
-      if (!(await fs.stat(a.folder)).isDirectory()) continue;
+      if (!(await fs.stat(folder)).isDirectory()) continue;
     } catch {
       continue;
     }
-    const r = await lspEnsure(a.kind, a.folder, !!a.allowDownload, workspaceAbs);
+    const r = await lspEnsure(a.kind, folder, !!a.allowDownload, workspaceAbs);
     if (r.server) started.push(lspEntry(r.server));
     else errors.push({ kind: a.kind, error: r.error ?? (r.needsDownload ? `needs download: ${r.command}` : 'unknown') });
   }
@@ -8034,14 +8070,18 @@ async function apiLspOffer(res, rel, ws) {
   // A server without a marker starts in the workspace the file is opened
   // from, not the served root, so it never reaches into sibling projects.
   const wsAbs = lspWorkspaceAbs(ws);
-  if (!lspServable(fileAbs, wsAbs)) return sendJson(res, 200, { offers: [] });
+  const placed = await lspPlaced(fileAbs);
+  if (!lspServable(fileAbs, wsAbs, placed)) return sendJson(res, 200, { offers: [] });
   const home = wsAbs && (fileAbs === wsAbs || fileAbs.startsWith(wsAbs + path.sep)) ? wsAbs : ROOT;
   const scope = await lspScriptScope(fileAbs);
   const offers = [];
   for (const [kind, spec] of Object.entries(LSP_KINDS)) {
     if (spec.explicitOnly || !lspLanguageIdFor(spec, fileAbs)) continue;
     let folderAbs = kind === 'ty' && scope?.exercise ? scope.folder : home;
-    if (spec.marker) {
+    if (placed) {
+      folderAbs = await offerFolder(placed, kind, spec, fileAbs);
+      if (!folderAbs) continue;
+    } else if (spec.marker) {
       folderAbs = null;
       for (let dir = path.dirname(fileAbs); dir === ROOT || dir.startsWith(ROOT + path.sep); dir = path.dirname(dir)) {
         try {
@@ -8054,11 +8094,12 @@ async function apiLspOffer(res, rel, ws) {
       if (!folderAbs) continue;
     }
     // A downloadable server is always available; only the others need looking up.
-    const local = spec.download ? null : await lspResolveLocal(spec, folderAbs);
+    const local = spec.download ? null : await lspResolveLocal(spec, folderAbs, placed);
     offers.push({
       kind,
       label: spec.label,
-      folder: path.relative(ROOT, folderAbs).split(path.sep).join('/'),
+      // Absolute outside the root: the start route refuses a `../` path.
+      folder: folderAbs === ROOT ? '' : toClientPath(folderAbs).split(path.sep).join('/'),
       available: !!(local || spec.download),
       install: spec.install ?? null,
     });
@@ -8173,7 +8214,7 @@ async function lspApplySettings(workspaceAbs) {
   const settings = await lspLoadSettings(workspaceAbs);
   for (const s of lspServers.values()) {
     if (s.workspaceAbs !== workspaceAbs || s.state === 'exited' || s.state === 'stopping') continue;
-    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored, s.script);
+    s.settings = lspEffectiveSettings(s.kind, settings, s.folderAbs, s.ignored, s.script, s.kind === 'ty' ? await projectTy(s.placed, s.script) : null);
     s.sharedSettings = settings.shared;
     lspPushSettings(s, 'settings changed');
   }

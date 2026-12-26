@@ -241,14 +241,14 @@ export const reopenForLater = (id: string) => change({ sessions: { [id]: { ended
 /** Undo of that: finished again, at the time it was finished before. */
 export const undoReopen = (id: string, endedAt: string) => change({ sessions: { [id]: { endedAt } } });
 /** Makes a session and leaves the active one alone. Returns its id. */
-export function saveForLater(title: string, items: string[]): string {
+export function saveForLater(title: string, items: string[], plan: Pick<FocusSession, 'purpose' | 'concepts'> = {}): string {
   const id = newId();
   const source: FocusSource = { kind: 'custom', id: null };
-  void change({ sessions: { [id]: { id, title: title.trim().slice(0, 300) || 'Focus session', source, items: [...new Set(items)] } } });
+  void change({ sessions: { [id]: { id, title: title.trim().slice(0, 300) || 'Focus session', source, items: [...new Set(items)], ...plan } } });
   return id;
 }
-/** The same exercises in the same order, without the notes. */
-export const duplicateFocus = (s: FocusSession) => saveForLater(`${s.title.slice(0, 295)} copy`, s.items);
+/** The same exercises in the same order, with the plan but without the notes. */
+export const duplicateFocus = (s: FocusSession) => saveForLater(`${s.title.slice(0, 295)} copy`, s.items, { ...(s.purpose ? { purpose: s.purpose } : {}), ...(s.concepts?.length ? { concepts: s.concepts } : {}) });
 
 // The server refuses a deleted id for good, so Undo has to come before the delete is
 // sent. A window closed before that keeps the session.

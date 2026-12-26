@@ -6212,7 +6212,7 @@ async function apiSettingsGet(res, params) {
   const c = await collectSettings(wsAbs);
   const settings = await effectiveSettings();
   const home = checkHome(settings[HOME_KEY], settings);
-  const about = { file: toClientPath(c.user), key: HOME_KEY };
+  const about = { file: c.layers.find((l) => l.scope === 'user')?.file ?? c.user, key: HOME_KEY };
   return sendJson(res, 200, {
     keys: SETTINGS_KEYS,
     scrollbar: { min: SCROLLBAR_MIN, max: SCROLLBAR_MAX, default: SCROLLBAR_DEFAULT },

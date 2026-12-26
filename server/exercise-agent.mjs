@@ -7,6 +7,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readRoot, rootFileOf } from './exercise-place.mjs';
 import { replaceFile, shellQuote } from './exercise-verdict-note.mjs';
 
 const MAX_TEXT = 40_000; // characters, all files together
@@ -97,13 +98,42 @@ async function memoryFolder(repo) {
   return known.length === 1 ? path.join(projects, known[0], 'memory') : null;
 }
 
+async function inGitRepo(folder) {
+  for (let dir = folder; ; dir = path.dirname(dir)) {
+    if (await isThere(path.join(dir, '.git'))) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
+// The folder a root file names: {repo: real path}, or {why} when an agent may
+// not have it. The file travels with the exercise, so anyone can have written
+// it: it must not open a folder such as /etc to an agent.
+async function repoFolder(root, served) {
+  if (!path.isAbsolute(root)) return { why: 'its repo is not a full path' };
+  const repo = await fs.realpath(root).catch(() => null);
+  if (!repo) return { why: 'its repo is not on this disk' };
+  if (!(await fs.stat(repo).catch(() => null))?.isDirectory()) return { why: 'its repo is not a folder' };
+  const home = await fs.realpath(os.homedir()).catch(() => os.homedir());
+  const servedReal = await fs.realpath(served).catch(() => served);
+  if ((repo !== home && under(repo, home)) || under(repo, servedReal) || await inGitRepo(repo)) return { repo };
+  return { why: 'its repo is outside the home folder and the served folder, and is no git repo' };
+}
+
 // The repo context of an exercise, or null when there is nothing to add: no
-// repo, a repo that is gone, or an exercise that still lives inside it.
+// repo, one that may not be used, or an exercise that still lives inside it.
 // `chat` is false for the grader, which does not read CLAUDE.local.md.
-export async function agentContext(place, { chat }) {
-  if (!place?.repo || place.repoMissing) return null;
-  const repo = await fs.realpath(place.repo).catch(() => null);
-  if (!repo || under(place.real, repo)) return null;
+// `served` is the folder this server serves.
+export async function agentContext(place, { chat, served }) {
+  if (!place) return null;
+  // The reasons never quote the root file: its text could be anything.
+  const without = (why) => { console.error(`exercises: no repo context for ${place.real}: ${why}`); return null; };
+  if (!place.repo) {
+    const unusable = await isThere(rootFileOf(place.real)) && !(await readRoot(place.real));
+    return unusable ? without('its root file cannot be used') : null;
+  }
+  const { repo, why } = await repoFolder(place.repo, served);
+  if (!repo) return without(why);
+  if (under(place.real, repo)) return null;
   const project = await fs.realpath(place.project).catch(() => repo);
   const folders = foldersBetween(repo, project);
   const dirs = [repo];

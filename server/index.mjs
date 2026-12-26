@@ -5145,7 +5145,7 @@ async function verdictLauncher() {
 // costs the context, never the chat or the grading.
 async function repoContext(exReal, settings, options) {
   try {
-    return await agentContext(await placeOf(exReal, settings, await loadMoves(LSP_CONFIG_HOME)), options);
+    return await agentContext(await placeOf(exReal, settings, await loadMoves(LSP_CONFIG_HOME)), { ...options, served: ROOT });
   } catch (e) {
     console.error(`exercises: no repo context for ${exReal}: ${e.message}`);
     return null;

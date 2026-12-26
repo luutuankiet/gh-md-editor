@@ -53,6 +53,7 @@
     "exercise-agent.mjs",
     "exercise-move.mjs",
     "exercise-move-cli.mjs",
+    "lsp-exercises.mjs",
     "user-settings.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",

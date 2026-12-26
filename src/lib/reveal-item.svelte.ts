@@ -4,7 +4,7 @@
 
 import { tick } from 'svelte';
 import { fleet, goPage, home, loadFleet, treeHash, type HomePage } from './exercises-home.svelte';
-import { itemHash, itemOfHash } from './learn-link';
+import { itemHash, itemOfHash, mapFocusHash } from './learn-link';
 import { landing, setPlace } from './learn-place.svelte';
 import { roadmapOf } from './leads-to.svelte';
 import type { ItemKind } from './lineage';
@@ -32,7 +32,12 @@ async function keepFocus() {
 export function goMap(at: Record<string, string>) {
   const asked = `#${new URLSearchParams(at)}`;
   const item = itemOfHash(asked);
-  const hash = item ? itemHash('map', item) : asked;
+  openMap(item ? itemHash('map', item) : asked);
+}
+/** The Map with only this focus session lit. It reads the session and changes nothing in it. */
+export const goMapFocus = (id: string) => openMap(mapFocusHash(id));
+
+function openMap(hash: string) {
   if (hash !== location.hash || history.state?.gmdExercise) history.pushState({ gmdHome: 'map' }, '', `${location.pathname}${location.search}${hash}`);
   home.page = 'map';
   window.dispatchEvent(new HashChangeEvent('hashchange'));

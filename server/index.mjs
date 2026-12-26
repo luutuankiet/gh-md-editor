@@ -195,7 +195,7 @@ import { copyPrompt } from './prompt-copy.mjs';
 import { ChatError, SCROLL_KEYS, createTmuxChats, isTmuxId } from './tmux-chats.mjs';
 import { scriptScope, scriptRoots, folderPattern, scriptEnvironment, scopeAllowed, scriptServersToStop, SCRIPT_SERVERS_MAX, forgetFailedBuild, withoutImportErrors } from './lsp-scripts.mjs';
 import { customServers, customView } from './lsp-custom.mjs';
-import { offerFolder, placedExercise, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
+import { offerFolder, placedExercise, placedMirror, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
 import { homeFolder } from './exercise-place.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
 import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
@@ -6739,6 +6739,8 @@ function lspEntry(s) {
     languages: LSP_KINDS[s.kind].languages,
     folder: rel.startsWith('..') ? s.folderAbs : rel,
     workspace: toClientPath(s.workspaceAbs),
+    // Serves one project's exercises, not those of a project nested in its folder.
+    exercises: !!s.placed && s.placed.shared === s.folderAbs,
     rootUri: s.rootUri,
     pid: s.pid,
     rssMB: s.rssMB ?? null,
@@ -7207,7 +7209,7 @@ function lspArmIdle(s) {
 
 async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = null) {
   const spec = LSP_KINDS[kind];
-  const placed = await lspPlaced(folderAbs);
+  const placed = await lspPlaced(folderAbs) ?? (kind === 'ty' ? null : await placedMirror(folderAbs, await effectiveSettings()));
   let resolved = await lspResolveLocal(spec, folderAbs, placed);
   if (!resolved) {
     if (spec.bundled) return { error: `${spec.bundled} is missing from this install of gh-md-editor; reinstall it` };
@@ -7282,7 +7284,8 @@ async function lspStart(kind, folderAbs, allowDownload, workspaceAbs, scope = nu
     ignored,
     ignoredAt: Date.now(),
     ignoredRefresh: null,
-    // The exercise kept outside its project that this server serves, or null.
+    // The exercise kept outside its project that this server serves, or the
+    // project's folder of them; null for any other server.
     placed,
     settings,
     // shared.schemas feeds what the JSON server is sent besides settings.
@@ -7898,7 +7901,7 @@ async function apiLspAutostart(req, res) {
     if (lspExercisesEntry(a)) continue;
     const spec = LSP_KINDS[a.kind];
     if (!lspLanguageIdFor(spec, fileAbs)) continue;
-    const folder = placed ? startFolder(placed, a.folder, fileAbs)
+    const folder = placed ? startFolder(placed, a.kind, a.folder, fileAbs)
       : fileAbs === a.folder || fileAbs.startsWith(a.folder + path.sep) ? a.folder : null;
     if (!folder) continue;
     try {
@@ -7932,7 +7935,7 @@ async function apiLspOffer(res, rel, ws) {
     if (spec.explicitOnly || !lspLanguageIdFor(spec, fileAbs)) continue;
     let folderAbs = kind === 'ty' && scope?.exercise ? scope.folder : home;
     if (placed) {
-      folderAbs = await offerFolder(placed, spec, fileAbs);
+      folderAbs = await offerFolder(placed, kind, spec, fileAbs);
       if (!folderAbs) continue;
     } else if (spec.marker) {
       folderAbs = null;

@@ -27,6 +27,8 @@ import { autostartFor, lspLanguageFor, lspListUrl, mayHaveOwnServer, ownServerFo
 type WorkspaceFileUpdate = ReturnType<Workspace['syncFiles']>[number];
 
 export interface ServerEntry {
+  /** Serves the exercises of one project, from the project's folder in the exercise home. */
+  exercises?: boolean;
   id: string;
   kind: string;
   language: string;
@@ -579,6 +581,7 @@ function folderConn(path: string): Conn | null {
     if (abs !== absFolder) continue;
     const f = absFolder ? c.entry.folder.replace(/\/+$/, '') : c.entry.folder.replace(/^\/+|\/+$/g, '');
     if (f && path !== f && !path.startsWith(f + '/')) continue;
+    if (c.entry.exercises && !/^\/\d{8}(-\d+)?\/teaching-exercises\//.test(path.slice(f.length))) continue;
     if (f.length > bestLen) { best = c; bestLen = f.length; }
   }
   return best;

@@ -1,6 +1,7 @@
 // Finding <anywhere>/teaching-exercises/ folders without straining the host.
 //
-// A bounded walk on demand, cached for a minute; there is no watcher and no
+// A bounded walk on demand, cached for a minute, or for the exercise home until
+// one of the folders it read changes; there is no watcher and no
 // timer. Only the places are cached, never what is in them: the caller reads
 // topics and attempts from disk each time, so a verdict is never stale.
 import { promises as fs } from 'node:fs';
@@ -20,7 +21,7 @@ export function inDemoSpace(abs) {
 }
 export const IS_DEMO = !!process.env.GH_MD_EDITOR_HOME && existsSync(path.join(process.env.GH_MD_EDITOR_HOME, '..', DEMO_MARKER));
 const DATED = /^\d{8}$/;
-const LIMITS = { depth: 10, parallel: 16, reads: 20_000, ms: 2_000, ttl: 60_000, folders: 50 };
+const LIMITS = { depth: 10, parallel: 16, reads: 20_000, ms: 2_000, ttl: 60_000, folders: 50, watched: 1_000, settle: 100 };
 
 // Run `work` over `items`, at most `n` at a time, keeping the order.
 export async function pool(items, n, work) {
@@ -37,6 +38,7 @@ export async function pool(items, n, work) {
 }
 
 const readDir = (abs) => fs.readdir(abs, { withFileTypes: true }).catch(() => []);
+const changedAt = async (abs) => (await fs.stat(abs).catch(() => null))?.mtimeMs ?? null;
 const isRealDir = async (abs) => !!(await fs.lstat(abs).catch(() => null))?.isDirectory();
 
 // tmp/ holds scratch copies, so only tmp/YYYYMMDD/teaching-exercises counts.
@@ -75,7 +77,8 @@ export function createScanner(overrides = {}) {
 
   // The start folder itself is exempt from the tmp rule, so opening a scratch
   // folder directly still finds what is in it.
-  async function walk(start) {
+  // With `seen` (a Map), the walk notes when each folder it reads last changed.
+  async function walk(start, seen = null) {
     stats.scans += 1;
     if (path.basename(start) === EX_ROOT) return { roots: [start], tmps: [], links: [], partial: false };
     const roots = [];
@@ -91,6 +94,13 @@ export function createScanner(overrides = {}) {
       await pool(level, limits.parallel, async (dir) => {
         if (reads >= limits.reads || Date.now() > deadline) { partial = true; return; }
         reads += 1;
+        // Before the read, so a change during it shows up as a later time. A
+        // folder changed just now can change again within the same clock tick:
+        // NaN equals nothing, so the next request looks again.
+        if (seen) {
+          const at = await changedAt(dir);
+          seen.set(dir, at !== null && Date.now() - at < limits.settle ? NaN : at);
+        }
         const entries = await readDir(dir);
         if (!IS_DEMO && entries.some((e) => e.name === DEMO_MARKER)) return;
         for (const e of entries) {
@@ -110,19 +120,36 @@ export function createScanner(overrides = {}) {
     return { roots, tmps, links, others, partial };
   }
 
+  // Whether a kept walk no longer matches the disk: one stat for each folder it
+  // read. A very large start (the home may be any folder) keeps the time limit.
+  async function outdated(hit) {
+    await hit.promise;
+    if (!hit.seen) return true;
+    if (hit.seen.size > limits.watched) return false;
+    const same = await pool([...hit.seen], limits.parallel, async ([dir, at]) => (await changedAt(dir)) === at);
+    return same.includes(false);
+  }
+
   // Simultaneous callers share one walk. On a warm cache the usual places are
   // looked at again (the start folder, its tmp/, and every tmp/ the walk saw):
-  // a few reads, and an exercise created a second ago is there.
-  async function find(start, fresh = false) {
+  // a few reads, and an exercise created a second ago is there. With `exact` one
+  // in a new folder anywhere below the start is there too.
+  async function find(start, fresh = false, exact = false) {
     if (!IS_DEMO && inDemoSpace(start)) return { roots: [], partial: false };
     // Inside a tree the answer comes from the path alone: no walk, no cache.
     const scope = treeScope(start);
     if (scope) return { roots: [scope.root], partial: false, only: scope.only };
     let hit = cache.get(start);
-    const warm = !!hit && (!hit.done || (!fresh && Date.now() - hit.at < limits.ttl));
+    let warm = !!hit && (!hit.done || (!fresh && Date.now() - hit.at < limits.ttl));
+    if (warm && exact && await outdated(hit)) {
+      // Another caller may have started the new walk meanwhile: share that one.
+      const newer = cache.get(start);
+      warm = !!newer?.seen && newer !== hit;
+      hit = newer;
+    }
     if (!warm) {
-      hit = { at: Date.now(), done: false, promise: null };
-      hit.promise = walk(start).finally(() => { hit.done = true; });
+      hit = { at: Date.now(), done: false, promise: null, seen: exact ? new Map() : null };
+      hit.promise = walk(start, hit.seen).finally(() => { hit.done = true; });
       cache.delete(start);
       cache.set(start, hit);
       if (cache.size > limits.folders) cache.delete(cache.keys().next().value);

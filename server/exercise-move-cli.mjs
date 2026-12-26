@@ -1,5 +1,6 @@
 // `gh-md-editor exercises ...`: the owner's commands for the exercise home.
 // The work is in exercise-move.mjs; this file reads arguments and prints.
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { folderForNew } from './exercise-place.mjs';
 import { applyMove, moveContext, moveRepoRoot, planMove, planUndo, resumeRun, setExerciseRoot, undoRun } from './exercise-move.mjs';
@@ -98,7 +99,12 @@ async function move(argv, ctx) {
   const selects = args.served !== undefined || args.only.length > 0 || args.accept.length > 0;
   if (args.resume !== undefined) {
     if (selects || args.undo !== undefined || args.apply) throw usage('--resume takes no other option');
-    return printResult(await resumeRun(ctx, args.resume), true);
+    const result = await resumeRun(ctx, args.resume);
+    if (result.moved.length === 0 && !result.stopped) {
+      console.log(`Run ${args.resume} is already finished; nothing was changed.`);
+      return 0;
+    }
+    return printResult(result, true);
   }
   if (args.undo !== undefined) {
     if (selects) throw usage('--undo takes only --apply');
@@ -115,8 +121,10 @@ async function move(argv, ctx) {
   }
   if (args.apply) {
     const result = await applyMove(ctx, args);
-    if (!result.run) console.log(`No set is ready to move. To see why: ${COMMAND} move`);
-    return printResult(result);
+    if (!result.run) console.log('No set is ready to move.');
+    const code = printResult(result);
+    for (const s of result.stayed) console.log(`stays: ${s.from}: ${s.reason}`);
+    return code;
   }
   const ready = printPlan(await planMove(ctx, args));
   console.log(`\nNothing was changed.${ready.length > 0 ? ' To move the ready sets, run the same command with --apply.' : ''}`);
@@ -126,7 +134,10 @@ async function move(argv, ctx) {
 async function where(argv, ctx) {
   const args = parse(argv, { values: ['project'], switches: ['json'] });
   if (!args.project) throw usage('--project is missing');
-  const folder = await folderForNew({ project: path.resolve(args.project), settings: ctx.settings });
+  const project = path.resolve(args.project);
+  // A mistyped project would get a folder of its own in the home.
+  if (!statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${args.project} is not a folder`);
+  const folder = await folderForNew({ project, settings: ctx.settings });
   console.log(args.json ? JSON.stringify({ folder }) : folder);
   return 0;
 }
@@ -158,7 +169,7 @@ export async function runExercises([command, ...argv]) {
   }
   try {
     if (!Object.hasOwn(commands, command)) throw usage(`unknown command ${command}`);
-    const settings = readSettings();
+    const settings = await readSettings();
     // A setting that cannot be read could name another home.
     if (settings._error) throw new Error(`the settings file cannot be read: ${settings._error}`);
     return await commands[command](argv, moveContext({ settings, configHome: configHome() }));

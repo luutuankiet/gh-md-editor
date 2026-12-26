@@ -21,7 +21,7 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { exerciseEntrypoint } from './exercises.mjs';
 import { climbingPaths } from './exercise-move-paths.mjs';
 import {
-  checkHome, idsOf, journalDir, linkPackages, loadMoves, lockFile, mirrorOf, movedFile, movesDir, placeOf,
+  checkHome, idsOf, journalDir, linkPackages, loadMoves, lockFile, mirrorOf, movedFile, movesDir, placeOf, repointPackages,
   projectFromPath, readLock, readRoot, repoOf, rootFileOf, updateMoved, writeRoot,
 } from './exercise-place.mjs';
 
@@ -215,13 +215,23 @@ async function containers() {
 }
 
 // `abs` as the docker host names it, when this runs inside a container.
+const unescaped = (s) => s.replace(/\\(\d{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+
+// Folders mounted at or below `set`. Whatever mounts them would put them back
+// at the old path. Linux only: other systems have no such table.
+function mountsIn(set) {
+  let text = '';
+  try { text = readFileSync('/proc/self/mountinfo', 'utf8'); } catch { return []; }
+  return text.split('\n').map((line) => unescaped(line.split(' ')[4] ?? '')).filter((point) => point && under(point, set));
+}
+
 function hostPath(abs) {
   if (!inContainer()) return null;
   let best = null;
   let text = '';
   try { text = readFileSync('/proc/self/mountinfo', 'utf8'); } catch { return null; }
   for (const line of text.split('\n')) {
-    const [, , , root, point] = line.split(' ').map((s) => s.replace(/\\(\d{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8))));
+    const [, , , root, point] = line.split(' ').map(unescaped);
     if (point && point !== '/' && under(abs, point) && (!best || point.length > best.point.length)) best = { root, point };
   }
   return best ? path.join(best.root, path.relative(best.point, abs)) : null;
@@ -382,6 +392,7 @@ async function planSet(ctx, from, { linked, around, taken, moves, accepted }) {
   if (compose && (around.docker.state === 'silent' || (around.docker.state === 'none' && inContainer()))) {
     refuse(`it has a compose file (${path.relative(from, compose.abs)}) and Docker cannot be asked whether its containers exist`, true);
   }
+  for (const point of mountsIn(from)) refuse(`${point} is a mounted folder`);
   if (await deviceOf(from) !== await deviceOf(set.to)) refuse(`${set.to} is on another filesystem`);
   return set;
 }
@@ -822,12 +833,14 @@ function dirUntouched(j, dir, after, now) {
 
 const newRun = () => `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomUUID().slice(0, 4)}`;
 
-// → {run, moved: [set], failed: [{from, reason}], warnings, stopped}
+// `stayed` holds the sets the plan skipped or refused.
+// → {run, moved: [set], failed: [{from, reason}], stayed: [{from, reason}], warnings, stopped}
 export async function applyMove(ctx, options) {
   const first = await planMove(ctx, options);
   if (first.blockers.length > 0) throw problem(first.blockers.join('\n'));
   const chosen = first.sets.filter((s) => !s.skip && s.refusals.length === 0);
-  const result = { run: null, moved: [], failed: [], warnings: [], stopped: null };
+  const stayed = first.sets.filter((s) => !chosen.includes(s)).map((s) => ({ from: s.from, reason: s.skip ?? s.refusals.map((r) => r.text).join('; ') }));
+  const result = { run: null, moved: [], failed: [], stayed, warnings: [], stopped: null };
   if (chosen.length === 0) return result;
   const runId = result.run = newRun();
   const release = await takeLock(ctx, chosen);
@@ -1053,6 +1066,8 @@ export async function moveRepoRoot(ctx, oldRoot, newRoot, { apply = false } = {}
   }
   if (apply && rows.length > 0) await lockedIdle(ctx, ctx.home, async () => {
     for (const r of rows) {
+      // Links first: a run stopped here still finds this exercise by its old repo.
+      await repointPackages(r.exercise, ctx.home, old, next);
       await writeRoot(r.exercise, r.data);
       await linkPackages(await placeOf(r.exercise, ctx.settings), ctx.settings);
     }

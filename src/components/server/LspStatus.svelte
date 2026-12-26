@@ -12,7 +12,7 @@
 </script>
 
 <script lang="ts">
-  import { read } from '../../lib/live';
+  import { follow, read } from '../../lib/live';
   import {
     LSP_KINDS,
     clearUnusedLspCaches,
@@ -21,6 +21,7 @@
     fetchLspOffers,
     lspLanguageFor,
     lspListUrl,
+    lspTopic,
     restartLanguageServer,
     setLspKinds,
     startLanguageServer,
@@ -63,14 +64,15 @@
   async function refresh() {
     try {
       const r = await read(lspListUrl(), { cache: 'no-store' });
-      if (r.ok) {
+      if (!r.ok) return false;
+      {
         const d = (await r.json()) as { servers?: Entry[]; kinds?: unknown; scripts?: Scripts };
         servers = d.servers ?? [];
         scripts = d.scripts ?? null;
         // Keeps the PATH checks (shellcheck, gopls) current.
         setLspKinds(d.kinds);
       }
-    } catch { /* keep the last list */ }
+    } catch { return false; /* keep the last list */ }
   }
 
   // The server serving `path`: same rule as the editor client (a kind that
@@ -157,11 +159,7 @@
     return () => window.removeEventListener('gmd:lsp-changed', on);
   });
 
-  // Fast while something is moving, slow otherwise.
-  $effect(() => {
-    const t = setInterval(() => void refresh(), busyState ? 1500 : 10000);
-    return () => clearInterval(t);
-  });
+  $effect(() => follow(lspTopic(), refresh));
 
   async function act(fn: () => Promise<string | null>) {
     menuOpen = false;

@@ -34,7 +34,7 @@ export async function answerOf(handler) {
   return { status, body };
 }
 
-// `kinds`: { [kind]: { every: ms | () => ms, check: async (rest, topic) => string } }
+// `kinds`: { [kind]: { every: ms | (topic) => ms, check: async (rest, topic) => string } }
 // `check` returns a short text that differs whenever the page should look again.
 export function createLiveWatch({ kinds }) {
   const topics = new Map(); // key -> { key, sig, pages, timer, running, again }
@@ -65,7 +65,7 @@ export function createLiveWatch({ kinds }) {
     }
     if (topic.again) { topic.again = false; return look(topic); }
     // The wait starts when the check ends, so a slow one never piles up.
-    const every = typeof kind.every === 'function' ? kind.every() : kind.every;
+    const every = typeof kind.every === 'function' ? kind.every(topic) : kind.every;
     topic.timer = setTimeout(() => void look(topic), every);
     topic.timer.unref();
   }

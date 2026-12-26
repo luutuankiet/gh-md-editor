@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { read } from '../../lib/live';
+  import { follow, read } from '../../lib/live';
   import { dbt } from '../../lib/dbt/state.svelte';
   import { currentWorkspace, LSP_KINDS, lspLabel, lspListAllUrl, missingInstall, restartLanguageServer, sameWorkspace, setLspKinds, startLanguageServer, stopLanguageServer, type LspKind } from '../../lib/lsp-control.svelte';
   import { progress } from '../../lib/toasts.svelte';
@@ -71,7 +71,7 @@
       servers = d.servers ?? [];
       customProblems = d.customProblems ?? [];
       setLspKinds(d.kinds);
-    } catch { /* keep the last list */ }
+    } catch { return false; /* keep the last list */ }
   }
 
   // Fetch once, and again whenever anything (palette, this panel) starts or
@@ -83,12 +83,11 @@
     return () => window.removeEventListener('gmd:lsp-changed', on);
   });
 
-  // Memory and state only move while a server runs, so poll only while shown.
+  // Memory and state only move while a server runs, so follow them only while shown.
   $effect(() => {
     if (!visible) return;
     void refresh();
-    const t = setInterval(() => void refresh(), 3000);
-    return () => clearInterval(t);
+    return follow('lsp-all', refresh);
   });
 
   async function run(id: string, fn: () => Promise<string | null>) {

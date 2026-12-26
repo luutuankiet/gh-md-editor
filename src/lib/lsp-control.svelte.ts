@@ -130,6 +130,7 @@ export function openProject(): string {
 }
 
 // The servers list for this window: only servers its own workspace started.
+export const lspTopic = () => `lsp:${currentWorkspace()}`;
 export const lspListUrl = () => `/api/lsp?workspace=${encodeURIComponent(currentWorkspace())}`;
 
 // Every workspace's servers, for the panel that manages them all. Never for

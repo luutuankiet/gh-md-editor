@@ -4975,6 +4975,35 @@ async function folderStamp(abs) {
   return stats.map((s) => (s ? `${s.mtimeMs}/${s.ctimeMs}` : '-')).join(' ');
 }
 
+// What a language server list shows, without its memory and its running log,
+// which move all the time. Reads no process table.
+async function lspListStamp(ws, topic) {
+  const { body } = await answerOf((res) => apiLspList(res, new URLSearchParams(ws === null ? {} : { workspace: ws }), { memory: false }));
+  const list = JSON.parse(body);
+  topic.moving = (list.servers ?? []).some((s) => ['starting', 'indexing', 'stopping', 'waiting'].includes(s.status));
+  for (const s of list.servers ?? []) { s.rssMB = null; if (s.state !== 'exited') s.stderrTail = null; }
+  return hashOf(JSON.stringify(list));
+}
+const lspEvery = (topic) => (topic.moving ? 1000 : 3000);
+
+// The panel shows memory too. It counts as changed once it moved by 2 % and
+// 2 MB, so a server at rest does not make the page ask again.
+async function lspMemoryStamp(topic) {
+  if (Date.now() - (topic.memoryAt ?? 0) < 3000) return topic.memoryTurn;
+  const running = [...lspServers.values()].filter((s) => s.pid && !['exited', 'stopping'].includes(s.state));
+  const rss = running.length ? await lspRssTree(running.map((s) => s.pid)) : new Map();
+  topic.memoryAt = Date.now();
+  topic.memoryTurn ??= 0;
+  const told = topic.memory ?? new Map();
+  const moved = running.some((s) => {
+    const now = rss.get(s.pid) ?? 0;
+    const before = told.get(s.pid) ?? 0;
+    return Math.abs(now - before) > Math.max(2048, before * 0.02);
+  });
+  if (moved) { topic.memory = rss; topic.memoryTurn++; }
+  return topic.memoryTurn;
+}
+
 // What pages show, checked here once for all of them. See live-watch.mjs.
 const live = createLiveWatch({
   kinds: {
@@ -5008,6 +5037,9 @@ const live = createLiveWatch({
       },
     },
     git: { every: 3000, check: (repo) => answerHash((res) => apiGitStatus(res, new URLSearchParams({ repo }))) },
+    // One workspace's servers (status bar), and everyone's with memory (panel).
+    lsp: { every: lspEvery, check: lspListStamp },
+    'lsp-all': { every: lspEvery, check: async (_, topic) => `${await lspListStamp(null, topic)}/${await lspMemoryStamp(topic)}` },
     // The list of running chats, not what they print: that has a socket of its own.
     chats: { every: 5000, check: () => answerHash((res) => apiChatList(res)) },
   },
@@ -7727,16 +7759,16 @@ async function lspRssTree(pids) {
   return out;
 }
 
-async function apiLspList(res, params) {
+async function apiLspList(res, params, { memory = true } = {}) {
   // A stopping server is already gone as far as the editor is concerned.
   // With ?workspace= only that workspace's servers: a window must never use
   // a server another workspace started, even one whose folder holds its files.
   const ws = params.has('workspace') ? lspWorkspaceAbs(params.get('workspace')) : null;
   const all = [...lspServers.values()].filter((s) => s.state !== 'stopping' && (!ws || s.workspaceAbs === ws));
   const live = all.filter((s) => s.state !== 'exited' && s.pid);
-  const rss = live.length ? await lspRssTree(live.map((s) => s.pid)) : new Map();
+  const rss = memory && live.length ? await lspRssTree(live.map((s) => s.pid)) : new Map();
   const custom = customServers(await readUserSettings(), LSP_KINDS, lspMergeFile);
-  for (const s of all) s.rssMB = s.state === 'exited' ? null : Math.round((rss.get(s.pid) ?? 0) / 102.4) / 10;
+  if (memory) for (const s of all) s.rssMB = s.state === 'exited' ? null : Math.round((rss.get(s.pid) ?? 0) / 102.4) / 10;
   const settings = await effectiveSettings();
   return sendJson(res, 200, {
     servers: all.map((s) => ({ ...lspEntry(s), custom: customView(s.custom, custom.servers[s.kind]) })),

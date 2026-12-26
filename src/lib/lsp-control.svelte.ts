@@ -122,6 +122,13 @@ export function currentWorkspace(): string {
   return new URLSearchParams(location.search).get('folder') ?? '';
 }
 
+// The open project for a route that treats '' as none: '.' when the window has
+// the served folder itself open (`?folder=`), '' when it has no folder.
+export function openProject(): string {
+  const folder = new URLSearchParams(location.search).get('folder');
+  return folder === null ? '' : folder || '.';
+}
+
 // The servers list for this window: only servers its own workspace started.
 export const lspListUrl = () => `/api/lsp?workspace=${encodeURIComponent(currentWorkspace())}`;
 

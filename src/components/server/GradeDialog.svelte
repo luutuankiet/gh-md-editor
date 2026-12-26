@@ -10,8 +10,9 @@
   let { folder, saveFirst, onHome, onMap, missed = $bindable(null) }: {
     folder: string;
     // The grader reads the disk: write this exercise's open edits first.
-    // Resolves to the names of the files that are still unsaved.
-    saveFirst: (dir: string) => Promise<string[]>;
+    // Resolves to the names of the files that are still unsaved, and the folder
+    // the exercise is in now: a save can find that it was moved.
+    saveFirst: (dir: string) => Promise<{ unsaved: string[]; dir: string }>;
     // After a pass: back to the exercises home, which names the next step.
     onHome: () => void;
     onMap: (dir: string) => void;
@@ -86,8 +87,9 @@
     // Read while the grader works, so a pass can name the next exercise at once.
     void loadFleet();
     const lists = Promise.allSettled([loadFocus(), loadHome(folder)]);
-    const unsaved = await saveFirst(target.path);
+    const { unsaved, dir } = await saveFirst(target.path);
     if (mine.signal.aborted || !target) return;
+    target.path = dir;
     if (unsaved.length) {
       message = `${unsaved.join(', ')} could not be saved, so the grader agent would read an older version. Save it, then check again.`;
       notSaved = true;
@@ -132,7 +134,7 @@
   }
 
   function handle(raw: string) {
-    let m: { t?: string; text?: string; err?: boolean; verdict?: 'pass' | 'retry' | null; message?: string; session_id?: string };
+    let m: { t?: string; text?: string; err?: boolean; verdict?: 'pass' | 'retry' | null; message?: string; session_id?: string; movedTo?: string };
     try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'line') {
       lines = [...lines, { text: m.text ?? '', err: m.err }];
@@ -141,6 +143,8 @@
       verdict = m.verdict ?? null;
       message = m.message ?? '';
       sessionId = m.session_id ?? null;
+      // Moved while it was graded: the chat, the map and the next check use the new place.
+      if (m.movedTo && target) target.path = m.movedTo;
     }
   }
 

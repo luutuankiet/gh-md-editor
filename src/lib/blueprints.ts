@@ -1,7 +1,8 @@
 // Blueprints: the full text copy of an exercise kept by the sync service, so an
-// exercise deleted on its host can still be read, restored into today's tmp/
-// folder of the served project, or removed from the cloud for good. Each call
-// goes through this server, which holds the sync password.
+// exercise deleted on its host can still be read, restored into the exercise
+// folder of this host, or removed from the cloud for good. Each call goes
+// through this server, which holds the sync password.
+import { currentWorkspace } from './lsp-control.svelte';
 
 export type BlueprintFile = { path: string; text: string };
 export type Blueprint = {
@@ -26,9 +27,11 @@ export function readBlueprint(host: string, id: string): Promise<Blueprint> {
 // `fresh` puts the starting files back in place, `last` keeps the learner's answer.
 export type RestoreMode = 'fresh' | 'last';
 
+// The open workspace becomes the restored exercise's project. `path` is a client
+// path: absolute when the exercise folder is outside the served folder.
 // 409 with a plain reason when the target folder already exists.
 export function restoreBlueprint(host: string, id: string, mode: RestoreMode): Promise<{ path: string }> {
-  return call<{ path: string }>('/api/sync/restore', { host, id, mode });
+  return call<{ path: string }>('/api/sync/restore', { host, id, mode, workspace: currentWorkspace() });
 }
 
 export async function forgetBlueprint(host: string, id: string): Promise<void> {

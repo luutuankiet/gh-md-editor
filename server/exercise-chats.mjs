@@ -34,20 +34,21 @@ async function firstCwd(file) {
 // The conversation file of `id` when it provably belongs to the exercise whose
 // real path is `exReal`, else null. Claude names the folder by replacing every
 // other character with "-", so two exercises can share one: the recorded cwd
-// is what tells them apart.
-export async function ownedChatFile(exReal, id) {
+// is what tells them apart. `from`: the exercise's old paths. A chat from before
+// a move lies in the new folder and still names the old one.
+export async function ownedChatFile(exReal, id, from = []) {
   if (!UUID.test(id)) return null;
   const dir = path.join(claudeHome(), 'projects', exReal.replace(/[^A-Za-z0-9]/g, '-'));
   if (!(await fs.lstat(dir).catch(() => null))?.isDirectory()) return null;
   const file = path.join(dir, `${id}.jsonl`);
   const st = await fs.lstat(file).catch(() => null);
-  if (!st?.isFile() || (await firstCwd(file)) !== exReal) return null;
+  if (!st?.isFile() || ![exReal, ...from].includes(await firstCwd(file))) return null;
   return { dir, file, bytes: (st.blocks ?? 0) * 512 };
 }
 
 // → bytes freed, or null when there was no file this exercise owns.
-export async function deleteOwnedChat(exReal, id) {
-  const own = await ownedChatFile(exReal, id);
+export async function deleteOwnedChat(exReal, id, from = []) {
+  const own = await ownedChatFile(exReal, id, from);
   if (!own) return null;
   await fs.unlink(own.file);
   const side = path.join(own.dir, id);

@@ -10,6 +10,8 @@
   import { home, fleet } from '../../lib/exercises-home.svelte';
   import { mapExercises, fillSkillMap, skillNode, skillsInOrder, nextSkillStep, skillMap, loadSkillMap, saveSkillMark, type FilledSkill, type MapExercise, type SkillState, type SkillMark, type SkillMarks } from '../../lib/skill-map.svelte';
   import { SKILLS_ROADMAP_ID } from '../../lib/roadmap';
+  import { newExerciseFolder } from '../../lib/teach.svelte';
+  import { currentWorkspace } from '../../lib/lsp-control.svelte';
   import type { Look } from '../../lib/roadmaps.svelte';
   import { emptyFilter, matches, tagCounts, isFiltering, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
@@ -21,6 +23,8 @@
 
   const exercises = $derived(mapExercises(home.items, fleet.enabled ? fleet.exercises : [], fleet.enabled ? fleet.local : []));
   let marks = $state<SkillMarks>({});
+  let newFolder = $state('teaching-exercises/');
+  void newExerciseFolder(currentWorkspace()).then((to) => { newFolder = to; });
   const fill = $derived(fillSkillMap(exercises, marks));
   const ordered = $derived(skillsInOrder(fill));
 
@@ -176,7 +180,7 @@
       {#if nextEx?.local}<ExerciseRow item={nextEx.local} primary={!picked} />
       {:else if nextEx?.remote}<ExerciseRow remote={nextEx.remote} />
       {:else}
-        <BuildPrompt emphasis={!picked} node={{ id: gid(next.skill.node.id), title: next.skill.node.title, about: next.skill.node.about, roadmap: { id: SKILLS_ROADMAP_ID, title: 'Skill map' }, folder: 'teaching-exercises/', exercises: [] }} />
+        <BuildPrompt emphasis={!picked} node={{ id: gid(next.skill.node.id), title: next.skill.node.title, about: next.skill.node.about, roadmap: { id: SKILLS_ROADMAP_ID, title: 'Skill map' }, folder: newFolder, exercises: [] }} />
       {/if}
     </section>
   {/if}

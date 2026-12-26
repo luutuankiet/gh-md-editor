@@ -16,6 +16,9 @@ export type HomeExercise = {
   dir?: string;
   path: string; name: string; topic: string; topicPath: string;
   project: string; projectName: string; inWorkspace: boolean; missing: boolean;
+  // Only on an exercise that remembers its project: the repo, the place it would have there,
+  // whether that repo is gone from this disk, and whether it sits in the exercise folder.
+  repo?: string | null; logical?: string | null; repoMissing?: boolean; inHome?: boolean;
   exFile: string | null; state: 'new' | 'attempted' | 'done' | null; opened: boolean;
   lastOpenedAt?: string | null;   // when a reader opened it; lastActivity also counts checks and changed files
   lastActivity: string | null; task: string | null; summary: string | null;
@@ -312,7 +315,7 @@ export function winLine(path: string): string | null {
 export const twinOf = (i: HomeExercise): boolean =>
   home.items.some((o) => o !== i && o.path !== i.path && o.project === i.project && o.topic === i.topic && o.name === i.name);
 export function exerciseUrl(i: HomeExercise): string {
-  return exerciseHref(i.path, { full: twinOf(i) }) ?? `${location.pathname}?${new URLSearchParams({ exercise: i.path })}`;
+  return exerciseHref(i.path, { full: twinOf(i), item: i }) ?? `${location.pathname}?${new URLSearchParams({ exercise: i.path })}`;
 }
 
 export function ago(iso: string | null): string {
@@ -393,6 +396,13 @@ export function remoteUrl(e: FleetRow): string | null {
   const dated = /^(?:(.*)\/)?tmp\/\d{8}$/.exec(holder);
   const project = dated ? (dated[1] || '/') : holder;
   const q = new URLSearchParams();
+  // In that host's exercise folder the path names no project: use the one the row
+  // carries, else open the exercise's own folder.
+  if (!dated && /\/\d{8}$/.test(holder)) {
+    q.set('folder', (e as { project?: string | null }).project || e.path);
+    q.set('exercise', e.path);
+    return `${h.openUrl.replace(/\/+$/, '')}/?${q}`;
+  }
   if (project) q.set('folder', project);
   // Named from the project on: the page that opens it drops a leading slash.
   q.set('exercise', project ? e.path.slice(project.length).replace(/^\/+/, '') : e.path);

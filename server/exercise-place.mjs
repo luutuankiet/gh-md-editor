@@ -369,3 +369,41 @@ export async function folderForNew({ project, settings }) {
   const repo = project ? await repoOf(project) : null;
   return path.join(home, mirrorOf(repo && path.join(repo.root, repo.within), home, realish(os.homedir())), today(), EX_ROOT);
 }
+
+// ---- The repo's packages ---------------------------------------------------
+
+const isDirAt = (abs) => { try { return statSync(abs).isDirectory(); } catch { return false; } };
+
+// Lets the packages of an exercise's repo resolve from the home. For the project
+// and each folder above it up to the repo root that has a node_modules, a
+// relative link at the same level of the mirror, above every exercise folder.
+// Only a link that points elsewhere is replaced, never a real folder. An
+// exercise that does not sit under that part of the mirror gets no link there.
+// → [{link, target, state: 'made' | 'kept' | 'in the way'}]
+export async function linkPackages(place, settings) {
+  const home = homeFolder(settings);
+  if (!home || !place?.repo || !under(place.real, home)) return [];
+  const out = [];
+  for (let dir = place.project; under(dir, place.repo); dir = path.dirname(dir)) {
+    const target = path.join(dir, 'node_modules');
+    const level = path.join(home, mirrorOf(dir, home, realish(os.homedir())));
+    if (path.basename(level) !== NO_REPO && under(place.real, level) && isDirAt(target)) {
+      out.push({ link: path.join(level, 'node_modules'), target, state: await linkTo(target, path.join(level, 'node_modules')) });
+    }
+    if (dir === path.dirname(dir)) break;
+  }
+  return out;
+}
+
+async function linkTo(target, link) {
+  const now = await fs.lstat(link).catch(() => null);
+  if (now && !now.isSymbolicLink()) return 'in the way';
+  const want = path.relative(path.dirname(link), target);
+  if (now && await fs.readlink(link) === want) return 'kept';
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  // Made beside it and renamed over it, so a server never finds the link gone.
+  const tmp = `${link}.${process.pid}.${randomUUID()}.tmp`;
+  await fs.symlink(want, tmp);
+  try { await fs.rename(tmp, link); } catch (e) { await fs.unlink(tmp).catch(() => {}); throw e; }
+  return 'made';
+}

@@ -57,6 +57,7 @@
     "exercise-agent.mjs",
     "lsp-exercises.mjs",
     "user-settings.mjs",
+    "live-watch.mjs",
     "path-links.mjs",
     "prompt-copy.mjs",
     "tmux-chats.mjs",

@@ -56,10 +56,11 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
     focus: async (args) => (await import('./focus-cli.mjs')).runFocus(args),
     verdict: async (args) => (await import('./verdict-cli.mjs')).runVerdict(args),
     demo: async (args) => (await import('./demo-space.mjs')).runDemo(args),
+    exercises: async (args) => (await import('./exercise-move-cli.mjs')).runExercises(args),
   };
   // These came later: a folder of that name was served before, and still is
   // unless a flag says the command is meant.
-  const FOLDER_FIRST = ['unplaced', 'focus', 'verdict'];
+  const FOLDER_FIRST = ['unplaced', 'focus', 'verdict', 'exercises'];
   const sub = process.argv[2];
   const isFolder = (name) => {
     try { return statSync(path.resolve(process.cwd(), name)).isDirectory(); } catch { return false; }
@@ -67,7 +68,8 @@ delete process.env.PAIR_PROGRAMMING_WATCH;
   // `focus list` and `focus <id or link>`: a word after it is never a server option.
   const asksFocus = sub === 'focus' && process.argv[3] !== undefined && !process.argv[3].startsWith('-');
   const givesVerdict = sub === 'verdict' && ['pass', 'retry'].includes(process.argv[3]);
-  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !givesVerdict && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
+  const movesExercises = sub === 'exercises' && ['move', 'where', 'root'].includes(process.argv[3]);
+  const servesFolder = FOLDER_FIRST.includes(sub) && isFolder(sub) && !asksFocus && !givesVerdict && !movesExercises && !process.argv.slice(3).some((a) => ['--json', '--help', '-h'].includes(a));
   if (sub !== undefined && Object.hasOwn(COMMANDS, sub) && !servesFolder) {
     process.exit(await COMMANDS[sub](process.argv.slice(3)));
   }
@@ -271,6 +273,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log('');
     console.log('  the Map:');
     console.log('    gh-md-editor unplaced [--json]           list what the Map could not place');
+    console.log('    gh-md-editor exercises move|where|root   the folder that holds your exercises (--help)');
     console.log('    gh-md-editor guesses <file>              check a file of guessed links and install it');
     console.log('    gh-md-editor guesses <file> --dry-run    show what the file would change, write nothing');
     console.log('');

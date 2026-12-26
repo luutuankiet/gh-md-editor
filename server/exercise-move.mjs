@@ -227,16 +227,22 @@ function hostPath(abs) {
   return best ? path.join(best.root, path.relative(best.point, abs)) : null;
 }
 
+// Whether a folder named by Docker is in the set, by this path or the host's.
+function isInSet(folder, set, translate = hostPath) {
+  const host = translate(set);
+  return under(folder, set) || (!!host && `${folder}/`.includes(`${host}/`));
+}
+
 // Whether a mounted folder is in the set, or holds the set and would lose it.
 export function mountConflict(source, from, to, translate = hostPath) {
-  if (under(source, from) || (under(from, source) && !under(to, source))) return true;
+  if (isInSet(source, from, translate) || (under(from, source) && !under(to, source))) return true;
   const [hostFrom, hostTo] = [translate(from), translate(to)];
   if (!hostFrom) return false;
   // The mount table gives the path inside its filesystem, which can miss the
   // front part of the host's path: compare the end of the source.
-  if (`${source}/`.includes(`${hostFrom}/`)) return true;
-  for (let dir = path.dirname(hostFrom); dir.split(path.sep).length > 3; dir = path.dirname(dir)) {
-    if (source.endsWith(dir)) return !(hostTo && under(hostTo, dir));
+  for (let dir = path.dirname(hostFrom); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    // One or two names at the end of a path say too little; the whole path does not.
+    if (source === dir || (dir.split(path.sep).length > 3 && source.endsWith(dir))) return !(hostTo && under(hostTo, dir));
   }
   return false;
 }
@@ -256,7 +262,7 @@ function usersOf(set, other, around) {
   for (const c of around.chats) if (c.places.some((p) => under(realish(p), set))) out.push(`the chat ${c.name} in tmux belongs to it`);
   for (const c of around.docker.rows) {
     if (c.sources.some((s) => mountConflict(s, set, other))) out.push(`the container ${c.name} mounts it (stopped ones count: remove it first)`);
-    else if (c.folder && mountConflict(c.folder, set, other) && (under(c.folder, set) || hostPath(set))) out.push(`the container ${c.name} was started by a compose file in it`);
+    else if (c.folder && isInSet(c.folder, set)) out.push(`the container ${c.name} was started by a compose file in it`);
   }
   return out;
 }
@@ -527,7 +533,7 @@ async function backUp(ctx, folder, set, exercises, owners) {
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   const before = await walk(set);
   const tar = path.join(folder, 'set.tar');
-  const made = await run('tar', ['--format=posix', '-cf', tar, '-C', path.dirname(set), `./${path.basename(set)}`], { timeout: 0 });
+  const made = await run('tar', ['--format=posix', '-cf', tar, '-C', path.dirname(set), `./${path.basename(set)}`], { timeout: 0, env: { ...process.env, COPYFILE_DISABLE: '1' } });
   if (made.error) throw problem(`the backup failed: ${made.stderr.trim().split('\n')[0] || made.error.message}`);
   const list = await run('tar', ['-tf', tar], { timeout: 0 });
   const count = list.stdout.split('\n').filter(Boolean).length;
@@ -838,6 +844,9 @@ async function moveOne(ctx, runId, number, set, ids, result) {
     }
     await backUp(ctx, backup, set.from, set.exercises, (name) => exercises.find((e) => e.name === name).from);
     await ctx.onStep('backup');
+    // The checks ran before the first set of the run: a chat may have started since.
+    const used = usersOf(set.from, set.to, await lookAround());
+    if (used.length > 0) throw problem(used[0]);
     j = {
       version: 1, done: false, run: runId, from: set.from, to: set.to, dated: set.dated, backup, exercises,
       ino: (await fs.lstat(set.from)).ino, before: await timesOf(foldersAbove(set)),
@@ -888,8 +897,8 @@ export async function resumeRun(ctx, runId) {
         await (data.undo ? backward : forward)(ctx, file, data, result.warnings);
         result.moved.push(data.undo ? { from: data.to, to: data.from, backup: data.backup } : { from: data.from, to: data.to, backup: data.backup });
       } catch (e) {
-        result.stopped = `${data.from}: ${e.message}`;
-        break;
+        // The sets do not depend on each other: the rest can still finish.
+        result.stopped = [result.stopped, `${data.from}: ${e.message}`].filter(Boolean).join('\n');
       }
     }
   } finally { await release(); }

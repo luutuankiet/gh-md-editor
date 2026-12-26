@@ -1,7 +1,7 @@
 ---
 title: The Map (server mode)
 covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
-verified: 2026-12-25
+verified: 2026-12-26
 ---
 
 # The Map (server mode)
@@ -241,6 +241,18 @@ facts are in `src/lib/walkthrough.svelte.ts`: a step is done when the app's own 
 `walkthrough.json` in the practice config home, behind `/api/walkthrough`, which answers null on an ordinary
 server. The strip names buttons by their visible text, so renaming one there means changing `find` and the words
 too. `Start over` ends unfinished sessions and saves the open exercise before the server rewrites it.
+
+`gh-md-editor focus suggest '<name or expression>'...` proposes exercises for the concepts a task needs, one
+group per concept. The code is `server/focus-suggest.mjs`. It only reads, and never uses meaning search.
+
+- A name matches exactly, else when all words of one name are in the other. That second kind is marked
+  `close match`. When two roadmaps use one name, the one with exercises is taken and the other is named.
+- Reach follows the "do first" links: `known`, `ready`, `one step` (what is missing is proposed before it),
+  `too far` (not proposed, the chain is named), `no exercise`, `not on the map`.
+- One pass makes a topic known. An item with parts needs every part known.
+- The learner's level and struggles are `aim` and `recentStruggles` in `GET /api/roadmaps/:id`. A server
+  from before those fields gives an answer with `complete: false` and a line that says so.
+- `--json` holds a `draft`, the input of `focus create`, which refuses it until `purpose` is filled in.
 
 `gh-md-editor focus [--json]` shows the active focus session: progress, notes, the next item and
 the state of every item, with the session's link. `focus list` shows all sessions and

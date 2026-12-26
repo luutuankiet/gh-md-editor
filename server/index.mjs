@@ -1834,7 +1834,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { terminals: [...sessions.values()].filter((s) => s.ns === ns).map(sessionInfo) });
     }
     if (url.pathname === '/api/terminals' && req.method === 'POST') {
-      if (url.searchParams.get('ns') === 'chat') return await apiChatCreate(res, url.searchParams);
+      if (url.searchParams.get('ns') === 'chat') {
+        await apiChatCreate(res, url.searchParams);
+        return live.poke('chats');
+      }
       // "Open new terminal here": optional workspace-relative cwd.
       const cwdRel = url.searchParams.get('cwd');
       const cwdAbs = cwdRel ? resolveSafe(cwdRel) : null;
@@ -1855,8 +1858,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/terminals/prompt' && req.method === 'POST') return await apiPromptCopy(res, url.searchParams);
     if (url.pathname === '/api/terminals' && req.method === 'DELETE') {
       const id = url.searchParams.get('id') ?? '';
-      if (isTmuxId(id)) return await apiChatStop(res, id, url.searchParams.get('created'));
+      if (isTmuxId(id)) {
+        await apiChatStop(res, id, url.searchParams.get('created'));
+        return live.poke('chats');
+      }
       const ok = killSession(id);
+      live.poke('chats');
       return sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'no such terminal' });
     }
     if (url.pathname === '/api/quickopen' && req.method === 'GET') return await apiQuickOpen(res, url.searchParams);
@@ -5001,6 +5008,8 @@ const live = createLiveWatch({
       },
     },
     git: { every: 3000, check: (repo) => answerHash((res) => apiGitStatus(res, new URLSearchParams({ repo }))) },
+    // The list of running chats, not what they print: that has a socket of its own.
+    chats: { every: 5000, check: () => answerHash((res) => apiChatList(res)) },
   },
 });
 

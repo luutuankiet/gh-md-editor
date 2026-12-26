@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { read } from '../../lib/live';
+  import { follow, read } from '../../lib/live';
   import { untrack } from 'svelte';
   import TerminalPanel from './TerminalPanel.svelte';
   import NewChatDialog from './NewChatDialog.svelte';
@@ -89,6 +89,7 @@
     } catch (e) {
       // One missed answer is noise; the last list stays either way.
       if (mine === pollSeq && ++failures >= 2) pollError = `The list may be out of date: ${(e as Error)?.message ?? e}`;
+      return mine !== pollSeq;
     }
   }
   const loadBoth = (fresh = false) => { void loadSessions(); void loadSaved(fresh); };
@@ -98,8 +99,7 @@
     if (!visible) return;
     void listed;
     untrack(() => loadBoth());
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') void loadSessions(); }, 5000);
-    return () => clearInterval(poll);
+    return follow('chats', loadSessions);
   });
   $effect(() => {
     const names = ['gmd:exercises', 'gmd:effect', 'focus'];

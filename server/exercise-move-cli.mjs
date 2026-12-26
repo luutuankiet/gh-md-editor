@@ -67,6 +67,7 @@ function printPlan(plan) {
     for (const b of plan.blockers) say(`  - ${b}`);
   }
   if (plan.docker === 'silent') say('\nDocker does not answer, so containers that use a set are not seen.');
+  if (!plan.seesOtherIdes) say('\nAn IDE started with another GH_MD_EDITOR_HOME cannot be seen on this system. Stop it before you move anything.');
   for (const project of [...new Set(ready.map((s) => s.project))]) {
     const rows = ready.filter((s) => s.project === project);
     say(`\n${project}: ${exercisesOf(rows)}`);

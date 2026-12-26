@@ -76,6 +76,35 @@ async function runningServers(ctx) {
   return rows.filter((r) => Number.isInteger(r?.pid) && r.pid > 0 && isAlive(r.pid));
 }
 
+// The IDEs that keep their list of moves in another folder than this command,
+// so they would never learn of a move: started with another GH_MD_EDITOR_HOME,
+// HOME or XDG_CONFIG_HOME. Only those that serve one of `places`, or a folder
+// in or above one. Linux only: elsewhere the variables of a process are hidden.
+const SEES_OTHER_IDES = existsSync('/proc/self/environ');
+async function strangeServers(ctx, places) {
+  if (!SEES_OTHER_IDES) return [];
+  const ours = [realish(ctx.registry), realish(ctx.configHome)];
+  const pidsIn = new Map(); // servers folder -> pids of the processes that use it
+  for (const pid of (await fs.readdir('/proc')).filter((n) => /^\d+$/.test(n))) {
+    const text = await fs.readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '');
+    const [own, home, xdg] = ['GH_MD_EDITOR_HOME', 'HOME', 'XDG_CONFIG_HOME'].map((name) => text.split('\0').find((v) => v.startsWith(`${name}=`))?.slice(name.length + 1));
+    if (![own || home].some((v) => v && path.isAbsolute(v))) continue;
+    const registry = realish(path.join(own || path.join(home, '.cache', 'gh-md-editor'), 'servers'));
+    const config = realish(own ? path.join(own, 'config') : path.join(xdg || path.join(home, '.config'), 'gh-md-editor'));
+    if (registry === ours[0] && config === ours[1]) continue;
+    pidsIn.set(registry, (pidsIn.get(registry) ?? new Set()).add(Number(pid)));
+  }
+  const reals = places.map(realish);
+  const out = [];
+  for (const [registry, pids] of pidsIn) {
+    for (const s of await runningServers({ registry })) {
+      const root = pids.has(s.pid) && s.root ? realish(s.root) : null;
+      if (root && reals.some((p) => under(p, root) || under(root, p))) out.push(s);
+    }
+  }
+  return out;
+}
+
 function olderThan(version, first) {
   const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')?.slice(1).map(Number);
   if (!parts) return true;
@@ -450,11 +479,17 @@ function usableRecord(text, exReal) {
 }
 
 // What stops a whole run, dry run excepted.
-async function runBlockers(ctx, moves, servers, ownRun = null) {
+async function runBlockers(ctx, moves, servers, places, ownRun = null) {
   const out = [];
   if (IS_DEMO) out.push('this is a practice space, which has no exercise home');
   if (ctx.homeError) out.push(`setting exercises.home: ${ctx.homeError}`);
   for (const s of servers) if (olderThan(s.version, FIRST_RELEASE)) out.push(`the IDE on port ${s.port} is ${s.version ?? 'an unknown version'}; it must be ${FIRST_RELEASE} or newer, so upgrade and restart it first`);
+  for (const s of await strangeServers(ctx, places)) {
+    const which = `the IDE on port ${s.port} (process ${s.pid}, serving ${s.root}) was started with another GH_MD_EDITOR_HOME, HOME or XDG_CONFIG_HOME`;
+    out.push(olderThan(s.version, FIRST_RELEASE)
+      ? `${which} and is ${s.version ?? 'an unknown version'}, which cannot follow a move; stop it first`
+      : `${which}, so it keeps its own list of moves and would not follow this one; stop it, or start it with the same ones as this command`);
+  }
   if (moves.lock.held) out.push(`another move is running (process ${moves.lock.pid}). If that is not a move command, delete ${lockFile(ctx.configHome)}`);
   if (moves.movedBroken) out.push(`${movedFile(ctx.configHome)} cannot be read`);
   for (const j of moves.journals) {
@@ -464,6 +499,7 @@ async function runBlockers(ctx, moves, servers, ownRun = null) {
   return [...new Set(out)];
 }
 
+const placesIn = (journals) => journals.flatMap((j) => [j.from, j.to]);
 const runOf = (file) => path.basename(file, '.json').replace(/-\d+$/, '');
 
 function matcher(names, given, all) {
@@ -521,7 +557,7 @@ export async function planMove(ctx, { served, only = [], accept = [], ownLock = 
   const start = served ? realish(path.resolve(served)) : roots[0];
   if (!(await fs.stat(start).catch(() => null))?.isDirectory()) throw problem(`${start} is not a folder`);
   const moves = await loadMoves(ctx.configHome);
-  const blockers = await runBlockers(ctx, ownLock ? { ...moves, lock: { held: false } } : moves, servers);
+  const blockers = await runBlockers(ctx, ownLock ? { ...moves, lock: { held: false } } : moves, servers, [start, ctx.home].filter(Boolean));
   if (!IS_DEMO && inDemoSpace(start)) blockers.push('that folder is in a practice space');
   const found = await listSets(start);
   if (found.partial) blockers.push('the search did not see every folder, so sets may be missing');
@@ -542,7 +578,7 @@ export async function planMove(ctx, { served, only = [], accept = [], ownLock = 
   const inHome = existsSync(home) ? (await listSets(home)).sets : [];
   const real = [...outside, ...inHome].filter((s) => !s.linked).map((s) => s.from);
   const ids = idsOf(await placesOf(ctx, [...new Set(real)], moves));
-  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), unread: found.unread.filter((u) => !under(u.link, home) && !under(u.target, home)), ids, docker: around.docker.state };
+  return { served: start, home, blockers, sets, loose: found.loose.filter((f) => !under(f, home)), unread: found.unread.filter((u) => !under(u.link, home) && !under(u.target, home)), ids, docker: around.docker.state, seesOtherIdes: SEES_OTHER_IDES };
 }
 
 // ---- The lock and the journal ----------------------------------------------
@@ -1136,9 +1172,9 @@ async function moveOne(ctx, runId, number, set, ids, result) {
   }
 }
 
-async function readyFor(ctx, runId) {
+async function readyFor(ctx, runId, journals) {
   const moves = await loadMoves(ctx.configHome);
-  const blockers = await runBlockers(ctx, moves, await runningServers(ctx), runId);
+  const blockers = await runBlockers(ctx, moves, await runningServers(ctx), placesIn(journals), runId);
   if (blockers.length > 0) throw problem(blockers.join('\n'));
 }
 
@@ -1148,7 +1184,7 @@ export async function resumeRun(ctx, runId) {
   const open = all.filter((j) => j.data.done !== true);
   const result = { run: runId, moved: [], failed: [], warnings: [], stopped: null };
   if (open.length === 0) return result;
-  await readyFor(ctx, runId);
+  await readyFor(ctx, runId, open.map((j) => j.data));
   const release = await takeLock(ctx, open.map((j) => j.data));
   try {
     const around = await lookAround();
@@ -1200,7 +1236,7 @@ export async function planUndo(ctx, runId) {
       for (const c of chats) if (await lstat(path.join(chatFolder(ctx, old), `${c.id}.jsonl`)) || await lstat(path.join(chatFolder(ctx, old), c.id))) set.refusals.push(`the conversation ${c.id} already exists for ${old}`);
     }
   }
-  return { run: runId, sets, blockers: await runBlockers(ctx, moves, await runningServers(ctx)) };
+  return { run: runId, sets, blockers: await runBlockers(ctx, moves, await runningServers(ctx), placesIn(done.map((j) => j.data))) };
 }
 
 export async function undoRun(ctx, runId) {

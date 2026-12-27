@@ -5,16 +5,15 @@
   // and the preview card. Only "Open exercise" leaves it. The address names the
   // item: #skill=, #roadmap=&node=, and #item= for a topic or an exercise.
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { home, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { roadmapNodeId } from '../../../lib/learning-graph';
   import { itemHash, itemOfHash, mapFocusOfHash } from '../../../lib/learn-link';
   import { SKILLS_ROADMAP_ID } from '../../../lib/roadmap';
-  import { toClipboard } from '../../../lib/clipboard';
   import { activity } from '../../../lib/activity.svelte';
   import { DEFAULT_SETTINGS } from '../../../lib/map-layout';
-  import { endInMap, inMap, itemOf, listFromMap, retry, search, typeInMap, wordsForMap, type SearchRow } from '../../../lib/learner-search.svelte';
+  import { endInMap, inMap, listFromMap, retry, search, typeInMap, wordsForMap } from '../../../lib/learner-search.svelte';
   import { PRACTICE_DAYS, practiceOf } from '../../../lib/map-practice';
-  import { localPath, MARKS, markTarget, readMark, writeMark, type Mark, type MarkEntry } from '../../../lib/map-actions';
+  import { localPath } from '../../../lib/map-actions';
   import { map } from '../../../lib/map-store.svelte';
   import type { MapFilter, MapLight } from '../../../lib/map-types';
   import { loadList, lookOf, openNode, openRoadmap, rm } from '../../../lib/roadmaps.svelte';
@@ -24,8 +23,9 @@
   import TodayPanel from '../roadmaps/TodayPanel.svelte';
   import SkillMap from '../SkillMap.svelte';
   import MapCanvas from './MapCanvas.svelte';
-  import MapCard, { type CardNote } from './MapCard.svelte';
+  import MapCard from './MapCard.svelte';
   import MapForces from './MapForces.svelte';
+  import { itemActs, nodeOfRow } from '../../../lib/item-acts.svelte';
   import MapMenu from './MapMenu.svelte';
   import { nodeOf, nodeOfPath as nodeAt, nodeOfSet, place, setPlace } from '../../../lib/learn-place.svelte';
   import PlaceBar from './PlaceBar.svelte';
@@ -38,7 +38,7 @@
   import { hideDone, liftHideDone, setHideDone } from '../../../lib/hide-setting.svelte';
   import { focus, rowsOf } from '../../../lib/focus.svelte';
   import { sessionMarks } from '../../../lib/map-session';
-  import { focusEntries, focusLine, focusScope, runFocus, type FocusAct, type FocusDone } from '../../../lib/map-focus';
+  import { focusEntries, focusLine, focusScope } from '../../../lib/map-focus';
   import MapRoute from './MapRoute.svelte';
 
   let { folder = '', onOpenExercise, onDelete }: {
@@ -57,7 +57,6 @@
   let card = $state<string | null>(null);
   let anchor = $state<{ x: number; y: number; r: number } | null>(null);
   let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener?: HTMLElement } | null>(null);
-  let problem = $state('');
   let lost = $state(false);   // the address names an item that is not here, so no other item stands in for it
   let gone = $state('');  // the exercise that was just deleted
   let canvas = $state<ReturnType<typeof MapCanvas>>();
@@ -72,96 +71,16 @@
   });
   $effect(() => { if (colours && !activity.data && !activity.days && !activity.loading && !activity.error) void activity.load(PRACTICE_DAYS); });
 
-  // ---------- marks by hand, from the card and from the menu; the card says what happened
+  // ---------- what can be done to an item, shared with the search results
 
-  let own = $state.raw<{ id: string; entry: MarkEntry | null } | null>(null);
-  let note = $state.raw<(CardNote & { id: string; step?: number }) | null>(null);   // step: the correction its Undo takes back
-  let marking = false;
-  $effect(() => {
-    const id = card, node = id ? graph?.node(id) : null, target = node && markTarget(graph!, node);
-    if (!id || !target) return;
-    let gone = false;
-    // A failed read shows no pressed button; pressing one says what is wrong.
-    readMark(target, node).then((entry) => { if (!gone && !marking) own = { id, entry }; }, () => {});
-    return () => { gone = true; };
-  });
-  // The menu may be on another item than the open card, so it reads its own mark.
-  let menuOwn = $state.raw<MarkEntry | null>(null);
-  $effect(() => {
-    const id = menu?.id, node = id ? graph?.node(id) : null, target = node && markTarget(graph!, node);
-    menuOwn = null;
-    if (!target) return;
-    let gone = false;
-    readMark(target, node!).then((entry) => { if (!gone) menuOwn = entry; }, () => {});
-    return () => { gone = true; };
-  });
-  async function setMark(id: string, entry: MarkEntry | null, undoing = false) {
-    const node = graph?.node(id), target = node && markTarget(graph!, node);
-    if (!target || marking) return;
-    marking = true;
-    try {
-      const before = await readMark(target, node);
-      await writeMark(target, entry);
-      own = { id, entry };
-      const text = undoing ? 'Undone.' : entry ? `${MARKS.find((m) => m.mark === entry.state)!.said}.` : 'Mark cleared.';
-      note = { id, text, undo: undoing ? undefined : () => void setMark(id, before, true) };
-      void map.refresh();
-      if ('roadmap' in target && rm.openId === target.roadmap) void openRoadmap(target.roadmap);
-    } catch (e) {
-      note = { id, bad: true, text: `Nothing was changed. ${(e as Error)?.message ?? e}` };
-    } finally { marking = false; }
-  }
-  const mark = (id: string, to: Mark | null) => void setMark(id, to && { state: to });
   // From the menu, the card opens too: it is where the result and Undo show.
   function openCard(id: string) { select(id); card = id; }
-  let focusing = false;
-  async function doFocus(id: string, act: FocusAct) {
-    const node = graph?.node(id), scope = node && focusScope(graph!, node);
-    if (!scope || focusing) return;
-    focusing = true;
-    openCard(id);
-    try {
-      tellFocus(id, await runFocus(act, scope, node));
-    } finally { focusing = false; }
-  }
-  function tellFocus(id: string, done: FocusDone) {
-    const unsaved = () => (focus.saveError ? ` Not saved yet: ${focus.saveError}.` : '');
-    const { back } = done;
-    note = { id, bad: !!focus.saveError, text: done.text + unsaved(),
-      undo: () => void done.undo().then(() => { note = { id, bad: !!focus.saveError, text: `Undone.${unsaved()}` }; }),
-      back: back && { label: back.label, run: () => void back.run().then((after) => tellFocus(id, after)) } };
-  }
-  async function copyPrompt(id: string, text: string, what: string) {
-    openCard(id);
-    const ok = await toClipboard(text);
-    note = { id, bad: !ok, text: ok ? `${what} copied.` : 'Could not copy. Open "Preview prompt" and copy it by hand.' };
-  }
-
-  // ---------- guesses: confirming, moving and removing one, with the result and Undo in the open card
-
-  function correct(id: string, change: () => ReturnType<typeof map.setMainParent>, text: () => string) {
-    const before = map.corrections, done = change();
-    if (card !== id) return said(done);
-    if (!done.ok) note = { id, bad: true, text: `Nothing was changed. ${done.why}` };
-    else if (map.corrections > before) note = { id, step: map.corrections, text: text(), undo: () => {
-      const undone = map.undoCorrection();
-      note = { id, bad: !undone.ok, text: undone.ok ? 'Undone.' : undone.why };
-    } };
-  }
-  const titleOf = (id?: string) => map.graph?.node(id ?? '')?.title ?? '';
-  const parentOf = (id: string) => map.graph?.links(id).find((e) => e.from === id && e.main)?.to;
-  const keepPlace = (id: string, parent: string) => correct(id, () => map.setMainParent(id, parent), () => 'Kept. It is your own link now.');
-  const moveTo = (id: string, parent: string) => (parent === parentOf(id) ? keepPlace(id, parent)
-    : correct(id, () => map.setMainParent(id, parent), () => `Moved to "${titleOf(parent)}".`));
-  const removeGuess = (link: { from: string; to: string; kind: string }) => {
-    const edge = graph?.links(link.from).find((e) => e.from === link.from && e.to === link.to && e.kind === link.kind);
-    if (edge) correct(link.from, () => map.removeGuess(edge.id), () => `Guess removed.${edge.main ? ` It is now under "${titleOf(parentOf(link.from))}".` : ''}`);
-  };
+  const acts = itemActs({ graph: () => graph, card: () => card, menu: () => menu?.id ?? null, openCard, onOpenExercise: (i) => onOpenExercise(i) });
+  const { mark, doFocus, copyPrompt, keepPlace, moveTo, removeGuess, openExercise, said } = acts;
   function menuFromCard(id: string, from: HTMLElement, start?: 'parent') {
     const box = from.getBoundingClientRect();
     menu = { id, x: box.left, y: box.bottom + 4, start, opener: from };
   }
-  const cardNote = $derived(note && note.id === card && (note.step === undefined || note.step === map.corrections) ? note : null);
 
   // Said on a Map with guesses until it is closed once in this browser.
   const HINT_KEY = 'gh-md-editor:map-guess-hint-closed';
@@ -192,16 +111,11 @@
 
   // ---------- the home's search box, answered in the Map
 
-  function nodeOfRow(row: SearchRow): string | null {
-    const o = row.open;
-    if (o.type === 'exercise') return nodeOfPath(itemOf(row)?.path ?? o.path);
-    return graph?.resolve(o.type === 'roadmap' ? roadmapNodeId(o.roadmap) : o.node) ?? null;
-  }
   const asking = $derived(inMap.on && search.words.trim() !== '');
   const answered = $derived(asking && search.answered === search.words.trim());
   // Matches by word first, then by meaning; an item both found counts once.
   const rows = $derived(asking ? [...(search.found?.results ?? []), ...(search.meaning?.results ?? [])] : []);
-  const places = $derived(new Map(rows.map((r) => [r.id, nodeOfRow(r)])));
+  const places = $derived(new Map(rows.map((r) => [r.id, nodeOfRow(graph, r)])));
   // Only what the Map can draw now: a roadmap is a route, not a place, and a filter may hide an item.
   const found = $derived([...new Set(places.values())].filter((id): id is string => !!id && (canvas?.canShow(id) ?? true)));
   const elsewhere = $derived([...places.values()].filter((id) => !id || !(found.includes(id) || behind.includes(id))).length);
@@ -314,7 +228,7 @@
     const before = viewed;
     viewed = id;
     if (!sessionIds.length) {
-      problem = session ? `None of the exercises of "${session.title}" are on the Map.` : 'This focus session is not on this host. It may have been deleted, or sync has not brought it yet.';
+      acts.problem = session ? `None of the exercises of "${session.title}" are on the Map.` : 'This focus session is not on this host. It may have been deleted, or sync has not brought it yet.';
       viewed = before;
       if (before) endFocus();
       return;
@@ -415,17 +329,17 @@
     // The mark is kept over a reload, so the first read tells a link just opened from the same page loaded again.
     const asked = !first || !history.state?.gmdLanded;
     if (at || set) history.replaceState({ ...history.state, gmdLanded: true }, '');
-    card = null; menu = null; problem = ''; lost = false;
+    card = null; menu = null; acts.problem = ''; lost = false;
     wanted = mapFocusOfHash(location.hash);
     if (wanted) { side = 'none'; return true; }
     if (viewed) endFocus(!at && !set && !roadmap);
-    const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; problem = `The Map has no ${what}. It may have been renamed or removed.`; };
+    const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; acts.problem = `The Map has no ${what}. It may have been renamed or removed.`; };
     if (roadmap && roadmap !== SKILLS_ROADMAP_ID && !graph?.node(`roadmap:${roadmap}`)) { side = 'none'; missing(`roadmap "${roadmap}"`); }
     else if (roadmap) {
       const node = at;
       if (rm.openId !== roadmap) await openRoadmap(roadmap);
       await showRoute(roadmap);
-      if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
+      if (node && rm.open.data && !rm.open.data.roadmap.nodes.some((n) => n.id === node)) acts.problem = `This roadmap has no step "${node}". It may have been renamed or removed.`;
       else if (node) { await openNode(node); await show(node, asked); }
       // A roadmap has no spot on the canvas, so its card and the path say which one is open.
       else if (graph?.node(roadmapNodeId(roadmap))) { map.select(null); card = roadmapNodeId(roadmap); setPlace(card); }
@@ -501,27 +415,6 @@
       stage?.querySelector('canvas')?.focus();
     });
   }
-  function openExercise(id: string) {
-    const copies = graph?.node(id)?.copies ?? [];
-    const row = home.items.find((i) => copies.some((c) => c.path === i.path));
-    if (row) { if (row.inWorkspace) onOpenExercise(row); else window.open(exerciseUrl(row), '_blank', 'noopener'); return; }
-    const mine = copies.find((c) => !c.host && c.path);
-    if (mine?.path) openFromHome(mine.path);
-    else openElsewhere(copies);
-  }
-  // Only on other hosts: the same as a click on its row in the Exercises list.
-  function openElsewhere(copies: { host: string | null; id: string | null }[]) {
-    const rows = fleet.exercises.filter((e) => copies.some((c) => c.host === e.host && c.id === e.id));
-    const live = rows.filter((e) => !e.localDeleted);
-    const url = live.map(remoteUrl).find(Boolean);
-    if (url) { window.open(url, '_blank', 'noopener'); return; }
-    if (!live.length && rows.length) { problem = 'This exercise is archived: its folder was deleted. Read or restore it from the Exercises page.'; return; }
-    const at = live[0];
-    const where = `This exercise is only on ${at?.host ?? 'another host'}, and that host has no address to open.`;
-    problem = where;
-    if (at) void toClipboard(at.clientPath ?? at.path).then((ok) => { if (ok && problem === where) problem = `${where} Its path is copied.`; });
-  }
-  const said = (r: { ok: boolean; why?: string }) => { problem = r.ok ? '' : r.why ?? 'That did not work.'; };
   const OPEN_AT_ONCE = 600;
   function foldInside(id: string, open: boolean) {
     // Nearest levels first. Opening stops at a size the Map can still show; closing takes everything.
@@ -538,7 +431,7 @@
     const all = new Set(branches);
     map.opened = [...map.opened.filter((x) => !all.has(x)), ...(open ? branches : [])];
     map.closed = [...map.closed.filter((x) => !all.has(x)), ...(open ? [] : branches)];
-    problem = cut ? `Only part of this branch was opened: the Map opens about ${OPEN_AT_ONCE} items at a time. Open the rest branch by branch.` : '';
+    acts.problem = cut ? `Only part of this branch was opened: the Map opens about ${OPEN_AT_ONCE} items at a time. Open the rest branch by branch.` : '';
   }
 
   // The card follows its node while the view moves.
@@ -622,9 +515,9 @@
       <button type="button" onclick={() => map.retrySave()}>Try again</button> <button type="button" onclick={() => map.discardUnsaved()}>Discard</button></p>
   {/if}
   {#if hasGuess}<p class="note hint">Dashed means a guess: an agent placed that item. Click it to tell the Map if it is right. <button type="button" onclick={closeHint}>Got it</button></p>{/if}
-  {#if map.lastCorrection && !cardNote?.step}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
+  {#if map.lastCorrection && !acts.cardNote?.step}<p class="note" role="status">{map.lastCorrection} <button type="button" onclick={() => said(map.undoCorrection())}>Undo</button></p>{/if}
   {#if gone}<p class="note" role="status">{gone} <button type="button" onclick={() => (gone = '')}>Close</button></p>{/if}
-  {#if problem}<p class="note bad" role="alert">{problem} <button type="button" onclick={() => (problem = '')}>Close</button></p>{/if}
+  {#if acts.problem}<p class="note bad" role="alert">{acts.problem} <button type="button" onclick={() => (acts.problem = '')}>Close</button></p>{/if}
 
   <div class="body">
     <div class="stage" bind:this={stage}>
@@ -634,7 +527,7 @@
           onmenu={(id, x, y) => (menu = id ? { id, x, y } : null)} onfold={(id, isOpen) => map.setFold(id, isOpen)}
           onpins={(pins) => map.setPins(pins)} onhover={(id) => (hovered = id)} />
         {#if card && graph.node(card)}
-          <MapCard {graph} id={card} left={leftOf(card)} {anchor} keepOff={pickBox} practised={activity.data ? practice : null} own={own?.id === card ? own.entry : null} said={cardNote} onmark={mark} ondelete={deleteExercise}
+          <MapCard {graph} id={card} left={leftOf(card)} {anchor} keepOff={pickBox} practised={activity.data ? practice : null} own={acts.own?.id === card ? acts.own.entry : null} said={acts.cardNote} onmark={mark} ondelete={deleteExercise}
             onkeep={keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={removeGuess} onmore={(id, from) => menuFromCard(id, from)} onselect={(id) => void show(id)} onopen={openExercise} onclose={() => (card = null)}>
             {#snippet main(node)}
               {@const scope = focusScope(graph, node)}
@@ -686,7 +579,7 @@
 
 {#if menu && graph}
   {@const id = menu.id}
-  <MapMenu {graph} {id} own={menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener ?? stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
+  <MapMenu {graph} {id} own={acts.menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener ?? stage?.querySelector('canvas') ?? null} onclose={() => (menu = null)}
     view={{ pinned: !!map.pins[id], pins: Object.keys(map.pins).length, canOpen: graph.children(id).length > 0, canFold: graph.children(id).length > 0, only: filter.only, light, pick: focus.available ? canvas?.pickOffer(id) ?? null : null }}
     actions={{
       details: openCard, openExercise, copy: (i, text, what) => void copyPrompt(i, text, what), deleteExercise,

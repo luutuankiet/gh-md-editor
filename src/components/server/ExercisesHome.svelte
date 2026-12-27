@@ -399,7 +399,7 @@
   });
   // "Do this next": the Today panel's first suggestion.
   const next = $derived(rm.today.data?.suggested[0] ?? null);
-  $effect(() => { if ((home.page === 'today' || home.page === 'progress') && !focus.loaded) untrack(() => void loadFocus()); });
+  $effect(() => { if (['today', 'progress', 'search', 'exercises'].includes(home.page) && !focus.loaded) untrack(() => void loadFocus()); });
   const activeSession = $derived(focus.active && !focus.deleting[focus.active] ? focus.sessions[focus.active] ?? null : null);
   const todaySession = $derived(home.page !== 'today' || !focus.loaded ? null : activeSession ?? (home.loaded ? pausedLast() : null));
   const todayRows = $derived(todaySession ? rowsOf(todaySession) : []);
@@ -714,7 +714,7 @@
 
     {#if home.page === 'focus'}<SessionPage id={home.focusId} {folder} />{/if}
     {#if home.page === 'sessions'}<FocusPage {folder} />{/if}
-    {#if home.page === 'search'}<SearchResults onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
+    {#if home.page === 'search'}<SearchResults {folder} onDelete={askFromMap} onLeave={() => void focusPage()} onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
       {#if todaySession}<SessionToday session={todaySession} rows={todayRows} active={!!activeSession} next={sessionNext} topic={next && inCard(nextExercise) ? nodeName(next.roadmap, next.id) : ''} />{/if}

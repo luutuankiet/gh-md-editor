@@ -2,14 +2,19 @@
   // The rows of the home's search page. Text from items is only ever text: a
   // match is marked by splitting the string, never by writing HTML.
   import { onMount } from 'svelte';
-  import { groupOf, exerciseUrl, STATE_LOOK } from '../../../lib/exercises-home.svelte';
+  import { groupOf, exerciseUrl, STATE_LOOK, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { search, groupsOf, keywordRows, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
+  import { nodeOfRow } from '../../../lib/item-acts.svelte';
+  import { map } from '../../../lib/map-store.svelte';
+  import { leavesUnder, pickId } from '../../../lib/pick.svelte';
+  import FocusFlag from './FocusFlag.svelte';
+  import ResultActions from './ResultActions.svelte';
   import Lineage from './Lineage.svelte';
   import { itemOfNode, type Item } from '../../../lib/lineage';
   import { practicePrompt } from '../../../../server/exercise-prompt.mjs';
 
-  let { onOpen, onSettings }: { onSettings: () => void; onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
+  let { folder, onOpen, onSettings, onOpenExercise, onDelete, onLeave }: { folder: string; onOpenExercise: (i: HomeExercise) => void; onLeave: () => void; onDelete: (path: string, answer: (deleted: string[]) => void) => void; onSettings: () => void; onOpen: (row: Pick<SearchRow, 'id' | 'open'>, e: MouseEvent) => void } = $props();
 
   const SHOWN = 3;
   const NEEDS_SHOWN = 3;
@@ -70,6 +75,14 @@
     return { href: row.open.type === 'exercise' ? `?${new URLSearchParams({ exercise: row.open.path })}` : hashOfRow(row), away: false };
   }
 
+  // The exercises a row stands for: itself, or those under a topic, skill or roadmap once the Map is loaded.
+  function exercisesOf(row: SearchRow): string[] {
+    const item = itemOf(row);
+    if (item) return [pickId(item)];
+    const id = nodeOfRow(map.graph, row);
+    return !id ? [] : row.open.type === 'exercise' ? [id] : leavesUnder(map.graph!, id);
+  }
+  let actions = $state<ReturnType<typeof ResultActions>>();
   let copied = $state('');
   async function copyPrompt() {
     copied = (await toClipboard(practicePrompt(search.answered ?? ''))) === false ? 'Could not copy.' : 'Copied. Paste it to your agent.';
@@ -108,10 +121,10 @@
   {@const look = stateOf(row)}
   {@const ready = readiness(row)}
   <li>
-    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)}>
+    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)} data-link-menu oncontextmenu={(e) => void actions?.open(row, e)}>
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
-      <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}</span>
+      <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}<FocusFlag ids={exercisesOf(row)} counted={row.open.type !== 'exercise'} /></span>
       {#if row.summary}<span class="summary">{#if row.why.field === 'summary'}{@render marked(row.summary, row.why)}{:else}{row.summary}{/if}</span>{/if}
       <span class="line sub"><span class="place">{row.displayPlace ?? row.place}</span><span class="why">{@render why(row)}</span></span>
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
@@ -136,6 +149,7 @@
 {/snippet}
 
 <div class="results" bind:this={el}>
+  <ResultActions bind:this={actions} {folder} {onOpenExercise} {onDelete} {onLeave} />
   <div class="sr" role="status">{#if search.answered !== null && !search.error}{capped ? `Showing the closest ${search.found?.results.length ?? 0}` : count ? `${count} ${count === 1 ? 'result' : 'results'}` : 'No results'}{#if weaker.length && !search.unfolded.weaker}, {weaker.length} weaker {weaker.length === 1 ? 'match' : 'matches'} hidden{/if}{count && !search.found?.exactMatch ? ', no exact match' : ''}{#if meaning?.state === 'ready' && meaning.results.length}, {meaning.results.length} related by meaning{/if}{/if}</div>
   <!-- One line that is always there, so the rows under it never move when its text changes. -->
   <p class="status muted" data-meaning={!search.words.trim() ? undefined : meaning?.state ?? 'looking'}>
@@ -170,7 +184,7 @@
         {#if next}
           {@const to = link(next)}
           {@const id = `next:${next.id}`}
-          <a class="next" data-id={id} href={to.href} target={to.away ? '_blank' : undefined} title={next.title} onclick={(e) => onOpen({ id, open: next.open }, e)}>Next: <b>{nameOf(next)}</b> ({stateOf(next)?.word.toLowerCase()}){#if to.away} ↗{/if}</a>
+          <a class="next" data-id={id} href={to.href} target={to.away ? '_blank' : undefined} title={next.title} onclick={(e) => onOpen({ id, open: next.open }, e)} data-link-menu oncontextmenu={(e) => void actions?.open(next, e)}>Next: <b>{nameOf(next)}</b> ({stateOf(next)?.word.toLowerCase()}){#if to.away} ↗{/if}</a>
         {/if}
       </section>
       {#each groups as g (g.key)}

@@ -27,6 +27,7 @@
   import { isRevealed } from '../../../lib/reveal-item.svelte';
   import { toClipboard } from '../../../lib/clipboard';
   import { logged, loggedText, loggedTip } from '../../../lib/logged-time.svelte';
+  import FocusFlag from './FocusFlag.svelte';
   import { pickId, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
 
@@ -89,7 +90,7 @@
   <span class="st">{#if pick && picks.showing}<PickBox id={pick} name={titleOf(name)} />{/if}<span class="look" use:tip={words.means}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{words.word}</span></span></span>
   <div class="name">
     <button type="button" class="title" onclick={open} disabled={item?.missing}
-      title={item && !item.inWorkspace ? 'Opens in its own workspace, in a new tab' : undefined}><b>{titleOf(name)}</b></button>
+      title={item && !item.inWorkspace ? 'Opens in its own workspace, in a new tab' : undefined}><b>{titleOf(name)}</b></button>{#if pickable}<FocusFlag ids={[pickId({ topic, name })]} />{/if}
     {#if summary}<small class="concept">{summary}</small>{/if}
     <small class="meta">
       {#if where}{@render where()}{:else}

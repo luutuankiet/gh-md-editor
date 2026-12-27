@@ -468,6 +468,14 @@ not being edited, and a character otherwise. State and requests are in `src/lib/
 `src/components/server/learn/SearchResults.svelte`, the start list in `SearchStart.svelte`
 beside it, and the box and its keys in `ExercisesHome.svelte`.
 
+A row says "In focus" when its exercise is in the active focus session, and "In another focus"
+when it is only in another one that is not ended; topics and skills show how many of
+their exercises are, once the Map has loaded. The rows of the Exercises list say it too
+(`src/lib/focus-flag.svelte.ts`, `FocusFlag.svelte`). A right click on a result opens the
+Map's menu and card over the page (`ResultActions.svelte`). The result links carry
+`data-link-menu`: without it `App-server.svelte` leaves every link to the browser's own
+menu, and Shift with a right click still does.
+
 The boxes inside Exercises and the Map's roadmap and skills panels (`learn/FilterBar.svelte`)
 only narrow that page by words. They are named "Filter ..." and are smaller than the search
 box on purpose. With words typed, "Search everything for ..." passes them to the search page.

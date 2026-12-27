@@ -344,7 +344,7 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 |---|---|---|
 | Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
 | Today | `#view=today` | the streak, the active or paused focus session, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
-| Exercises | `#view=exercises` | search and filters, then the exercises by topic, by state or by host; archived copies at the bottom, except by host |
+| Exercises | `#view=exercises` | search and filters, then the exercises by map, topic, state, host, created or updated date; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
 | Focus sessions | `#view=focus` | all sessions: active, paused, planned, finished; the left panel's `Switch session` opens it |
 | One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus sessions |
@@ -370,12 +370,15 @@ host has uploaded its list, about 5 seconds after it starts, its exercises can s
 `Not found on any host`.
 
 `home.page` holds the page and `home.group` the grouping of the Exercises list
-(`topic`, `state` or `host`). Change them with `goPage(page, group?)` in
+(`tree`, `topic`, `state`, `host`, `created` or `updated`). Change them with `goPage(page, group?)` in
 `src/lib/exercises-home.svelte.ts`: it adds a history entry, so Back and Forward walk
 the pages, and does nothing when nothing changes. A grouping has its own address,
-`#view=topic|state|host`; links saved before the menu existed used the same ones and
+`#view=topic|state|host|created|updated`; links saved before the menu existed used the same ones and
 still work. The menu's Exercises button writes `#view=exercises` and keeps the last
 grouping until a reload, which shows that address by topic. By host needs cloud sync; with sync off it shows the list by topic.
+The two date groupings (`dateGroups`) use calendar days on the reader's clock: `createdAt` is when the
+exercise folder was made, `lastActivity` the latest of opened, checked and code file changed. Topics,
+skills and roadmap steps carry no dates, so only exercises are listed.
 
 Opening an exercise from the home (`openFromHome`) adds a history entry too, with the
 address unchanged. The entry's state (`gmdHome`, `gmdExercise`) tells `followHistory`

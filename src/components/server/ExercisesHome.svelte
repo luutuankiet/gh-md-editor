@@ -13,7 +13,7 @@
   import { SET_MEANS, STATE_WORDS, doneKind } from '../../lib/learn-words';
   import { tip } from '../../lib/tip';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, byDate, clock, dateGroups, dateOf, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
@@ -240,6 +240,7 @@
     const onDay = dayPaths ? own.filter((i) => dayPaths.has(i.dir ?? i.path)) : own;
     if (!tools) return onDay;
     const rows = onDay.filter((i) => (!home.hereOnly || !mixed || i.inWorkspace) && matches(home.filter, learnItem(i)));
+    if (home.sort === 'created') return byDate(rows, 'created');
     return home.sort === 'name' ? rows.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic)) : rows;
   });
   const hides = $derived(doneHides());
@@ -290,8 +291,9 @@
   };
   // For a typed rule: how many of these the list does not show, and which of the two hides them.
   const keepsId = (id: string) => { const n = map.graph?.node(id); return !n || keepNode(n); };
-  // By topic and by state draw this host's exercises only, whatever the filter.
-  const ownIds = $derived(group === 'topic' || group === 'state' ? new Set(home.items.map(pickId)) : null);
+  const dated = $derived(group === 'created' || group === 'updated' ? group : null);
+  // By topic, by state and by date draw this host's exercises only, whatever the filter.
+  const ownIds = $derived(group === 'topic' || group === 'state' || dated ? new Set(home.items.map(pickId)) : null);
   const isElsewhere = (id: string) => !!ownIds && !ownIds.has(id);
   const elsewhere = (ids: readonly string[]) => ids.filter(isElsewhere).length;
   const hiddenByFilter = (ids: readonly string[]) => (filtered() || routeIds ? ids.filter((id) => !isElsewhere(id) && !keepsId(id)).length : 0);
@@ -483,7 +485,7 @@
   const isOpen = (t: Topic) => filtering || onlyPicks || (home.toggled[t.path] ?? linkedSet === t.name);
   const allOpen = $derived(topics.length > 0 && topics.every(isOpen));
   const toggleAll = () => { const on = !allOpen; for (const t of topics) home.toggled[t.path] = on; };
-  const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
+  const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : home.sort === 'created' ? byDate(rows, 'created') : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
   // task.md opens with "Concept: ..."; the label on every line says nothing.
   const concept = (i: HomeExercise) => i.task?.replace(/^Concept:\s*/i, '') ?? '';
   const facts = (i: HomeExercise) => [
@@ -614,6 +616,7 @@
   // None of the picks is in this grouping. By set and By state draw this host's exercises only.
   const noPickHere = $derived(onlyPicks && !(group === 'host' ? hostRows.length : group === 'tree' && map.graph ? map.graph.nodes.some((n) => n.kind === 'exercise' && onlyPicked(n)) : shown.length));
   const leavesOf = (key: string): string[] => {
+    if (dated) return (dateGroups(passing, dated).find((g) => g.key === key)?.rows ?? []).filter((i) => !i.missing).map(pickId);
     if (group === 'topic' || !map.graph) {
       const t = passingSets.get(key);
       const gone = filtered() ? [] : (map.graph?.nodes ?? []).filter((n) => n.archived && t && n.id.startsWith(`ex:${t.name}/`)).map((n) => n.id);
@@ -626,6 +629,7 @@
     const graph = map.graph;
     if (group === 'host') return hostGroups.flatMap(([, rows]) => rows.map(pickId));
     if (group === 'tree' && graph) return outlineOrder(graph);
+    if (dated) return byDate(home.items, dated).map(pickId);
     if (group === 'state') return GROUPS.flatMap(([key]) => home.items.filter((i) => groupOf(i) === key).map(pickId));
     return topicsOf(home.items).flatMap((t) => sorted(t.rows).map(pickId));
   };
@@ -667,7 +671,7 @@
   {@const t = topicDone.get(i.topicPath)}
   <li>
     <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable>
-      {#snippet where()}{#if withTopic}{setTitle(i.topicPath, i.topic)} <span use:tip={`${t?.[0]} of ${t?.[1]} exercises in this set are done.`}>{t?.[0]}/{t?.[1]}</span> · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
+      {#snippet where()}{#if withTopic}{setTitle(i.topicPath, i.topic)} <span use:tip={`${t?.[0]} of ${t?.[1]} exercises in this set are done.`}>{t?.[0]}/{t?.[1]}</span> · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{dated ? (dateOf(i, dated) ? `${dated} ${clock(dateOf(i, dated))}` : '') : facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
         {#if i.missing}<button type="button" class="small" aria-label="Forget {titleOf(i.name)}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${titleOf(i.name)} forgotten`))}>Forget</button>
         {:else}<ExerciseRowMenu name={titleOf(i.name)} items={actions(i)} />{/if}
@@ -757,6 +761,8 @@
           <button type="button" aria-pressed={group === 'tree'} use:tip={'Follows your Map: domain, area, skill, topic, then exercises.'} onclick={() => chooseGroup('tree')}>By map</button>
           <button type="button" aria-pressed={group === 'topic'} use:tip={SET_MEANS} onclick={() => chooseGroup('topic')}>By set</button>
           <button type="button" aria-pressed={group === 'state'} use:tip={'Splits the list by how far you got: in progress, not started, done.'} onclick={() => chooseGroup('state')}>By state</button>
+          <button type="button" aria-pressed={group === 'created'} use:tip={'Newest first, by the day each exercise was made.'} onclick={() => chooseGroup('created')}>By created</button>
+          <button type="button" aria-pressed={group === 'updated'} use:tip={'Latest first, by the day you last opened, changed or checked each exercise. A new one counts from when it was made.'} onclick={() => chooseGroup('updated')}>By updated</button>
           {#if fleet.enabled}<button type="button" aria-pressed={group === 'host'} use:tip={'Shows the exercises on all your computers, this one and the others.'} onclick={() => chooseGroup('host')}>By host</button>{/if}
         </span>
         {#if focus.available}<button type="button" class:picking={picks.on} aria-pressed={picks.on} title="{picks.on ? 'Stop picking with a plain click' : 'Pick exercises for a focus session'} ({PICK_KEY} click, Shift click and x also pick)" onclick={() => selectMode(!picks.on)}><span class="codicon codicon-checklist" aria-hidden="true"></span> Select</button>{/if}
@@ -767,7 +773,7 @@
             <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} use:tip={'Adds the story, what to do first, and the level.'} onclick={() => setCardDetail('full')}>Full</button>
           </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />{/if}
           {#if group !== 'host'}
-            {#if group !== 'tree'}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recent first</option><option value="name">Name</option></select>{/if}
+            {#if group !== 'tree' && !dated}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recently updated</option><option value="created">Recently created</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
           <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
@@ -843,6 +849,16 @@
           <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>
         </section>
       {/if}
+      {:else if dated}
+      {#each dateGroups(shown, dated) as g (g.key)}
+        <section data-group={g.key}>
+          <div class="head dated" data-pick-parent={g.key}>
+            {#if picks.showing}<PickBox leaves={() => leavesOf(g.key)} name={g.title} />{/if}
+            <h2 tabindex="-1">{g.title} ({g.rows.length})</h2>
+          </div>
+          <ul>{#each g.rows as i (i.path)}{@render row(i, true)}{/each}</ul>
+        </section>
+      {/each}
       {:else}
     {#each GROUPS as [key, title] (key)}
       {@const rows = shown.filter((i) => groupOf(i) === key)}
@@ -924,7 +940,7 @@
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   h1 { font-size: 20px; margin: 0; } h1:focus, h2:focus { outline: none; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 22px 0 4px; }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; margin: 22px 0 4px; } .head h2 { margin: 0; } .small { font-size: 12px; padding: 1px 8px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; margin: 22px 0 4px; } .head.dated { justify-content: flex-start; align-items: center; gap: 8px; } .head h2 { margin: 0; } .small { font-size: 12px; padding: 1px 8px; }
   p { margin: 8px 0; } ul { list-style: none; margin: 0; padding: 0; }
   .muted { color: var(--dim); } .big { font-size: 16px; }
   .sessions ul { list-style: none; margin: 0; padding: 0; } .sessions li { padding: 8px 0; border-top: 1px solid var(--line); } .sessions h3 { font-size: 13px; margin: 12px 0 8px; }

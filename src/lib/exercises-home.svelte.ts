@@ -22,6 +22,7 @@ export type HomeExercise = {
   exFile: string | null; state: 'new' | 'attempted' | 'done' | null; opened: boolean;
   lastOpenedAt?: string | null;   // when a reader opened it; lastActivity also counts checks and changed files
   lastActivity: string | null; task: string | null; summary: string | null;
+  createdAt?: string | null;      // when its folder was made; an older server does not send it
   doneAt: string | null; tries: number; firstTry: boolean; byHand: boolean;
   lastVerdict: string | null; lastMessage: string | null; lastSessionId: string | null;
   openFiles: string[]; chats: { sessionId: string }[];
@@ -44,7 +45,7 @@ export const home = $state<{
   items: HomeExercise[]; pastWins: Win[]; partial: boolean; grader: Grader | null;
   loaded: boolean; loading: boolean; error: string | null;
   // The Exercises page's filter, in every grouping (learn-filter.ts).
-  filter: LearnFilter; sort: 'recent' | 'name'; hereOnly: boolean;
+  filter: LearnFilter; sort: 'recent' | 'created' | 'name'; hereOnly: boolean;
   page: HomePage; group: HomeGroup; focusId: string; toggled: Record<string, boolean>;
   // Lesson cards: compact shows the essentials, full opens every `More`.
   cardDetail: 'compact' | 'full';
@@ -59,13 +60,13 @@ export const home = $state<{
 export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus' | 'sessions';
 // `focus` is one session (#focus=<id>); `sessions` is the page of all of them.
 export const viewOf = (page: HomePage) => (page === 'sessions' ? 'focus' : page);
-export type HomeGroup = 'tree' | 'topic' | 'state' | 'host';
+export type HomeGroup = 'tree' | 'topic' | 'state' | 'host' | 'created' | 'updated';
 
 // The grouping the reader chose with the buttons. One reached by a link or a jump is not kept.
 function storedGroup(): HomeGroup {
   try {
     const kept = localStorage.getItem('gmd.learn.group') ?? '';
-    return /^(topic|state|host)$/.test(kept) ? kept as HomeGroup : 'tree';
+    return /^(topic|state|host|created|updated)$/.test(kept) ? kept as HomeGroup : 'tree';
   } catch { return 'tree'; }
 }
 export function chooseGroup(group: HomeGroup) {
@@ -76,7 +77,7 @@ export function chooseGroup(group: HomeGroup) {
 const groupHash = (group: HomeGroup) => (group === 'tree' ? treeHash(place.at) : `#view=${group}`);
 
 // Each page is a history entry (#view=<page>), so Back and Forward walk them.
-// A grouping of the list has its own address (#view=topic|state|host).
+// A grouping of the list has its own address (#view=topic|state|host|created|updated).
 export function goPage(page: HomePage, group?: HomeGroup) {
   // With the home closed the address can move on by itself, so it has to agree too.
   const at = pageOfHash(location.hash);
@@ -153,7 +154,7 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
   if (mapFocusOfHash(hash) || itemOfHash(hash)?.view === 'map' || /^#view=(roadmaps|skills)$/.test(hash)) return { page: 'map' };
   if (hash === '#view=focus') return { page: 'sessions' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
-  if (/^(topic|state|host)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
+  if (/^(topic|state|host|created|updated)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
   return /^(today|exercises|map|progress|sync)$/.test(view) ? { page: view as HomePage } : null;
 }
 
@@ -327,6 +328,32 @@ export function ago(iso: string | null): string {
   const days = Math.round(min / 1440);
   return days === 1 ? 'yesterday' : days < 60 ? `${days} days ago` : new Date(iso).toLocaleDateString();
 }
+
+// The list by date: calendar days on the reader's clock, newest first; whatever has no date comes last.
+export type DateGroup = { key: string; title: string; rows: HomeExercise[] };
+export const dateOf = (i: HomeExercise, by: 'created' | 'updated') => (by === 'created' ? i.createdAt : i.lastActivity) ?? '';
+export const byDate = (rows: readonly HomeExercise[], by: 'created' | 'updated') => [...rows].sort((a, b) => dateOf(b, by).localeCompare(dateOf(a, by)) || a.path.localeCompare(b.path));
+export function dateGroups(rows: readonly HomeExercise[], by: 'created' | 'updated'): DateGroup[] {
+  const today = new Date().setHours(0, 0, 0, 0);
+  const titleFor = (iso: string) => {
+    if (!iso) return 'No date';
+    const at = new Date(iso);
+    // Rounded, because a day with a clock change is not 24 hours long.
+    const days = Math.round((today - new Date(iso).setHours(0, 0, 0, 0)) / 86400000);
+    if (days <= 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    if (days < 7) return 'Last 7 days';
+    if (days < 30) return 'Last 30 days';
+    return at.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  };
+  const groups = new Map<string, HomeExercise[]>();
+  for (const i of byDate(rows, by)) {
+    const title = titleFor(dateOf(i, by));
+    groups.set(title, [...(groups.get(title) ?? []), i]);
+  }
+  return [...groups].map(([title, rows]) => ({ key: `date:${title}`, title, rows }));
+}
+export const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export function size(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;

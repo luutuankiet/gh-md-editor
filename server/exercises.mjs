@@ -211,6 +211,7 @@ export function createExercises(deps) {
     if (!ex) return null;
     const mtime = ex.entry ? (await fs.stat(path.join(real, ex.entry)).catch(() => null))?.mtimeMs : 0;
     const activity = later(Date.parse(rec?.lastOpenedAt), Date.parse(ex.attempts.at(-1)?.ts), mtime);
+    const born = await fs.stat(real).catch(() => null);
     const openFiles = await pool(rec?.openFiles ?? [], 4, async (f) => ((await fs.stat(path.join(real, f)).catch(() => null))?.isFile() ? f : null));
     return {
       ...place(at, workspace),
@@ -220,6 +221,7 @@ export function createExercises(deps) {
       opened: !!rec,
       lastOpenedAt: rec?.lastOpenedAt ?? null,
       lastActivity: activity ? new Date(activity).toISOString() : null,
+      createdAt: born ? new Date(born.birthtimeMs > 0 ? born.birthtimeMs : born.ctimeMs).toISOString() : null,
       ...await taskText(real),
       lesson: await readLesson(real),
       ...winOf(ex.attempts),

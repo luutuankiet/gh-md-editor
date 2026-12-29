@@ -320,7 +320,7 @@ export function createStandIns(deps) {
     const { items } = await exercises.listAll('.', false);
     const item = items.find((i) => i.dir === dir);
     const [copy, log] = await Promise.all([collectBlueprint(dir, item?.exFile ? path.relative(item.path, item.exFile) : null), attemptLogOf(dir)]);
-    if (!log) throw new Error('its attempts log cannot be read now');
+    if (!log || copy.gone) throw new Error('its files cannot all be read now');
     const state = { state: item?.state ?? 'new', tries: item?.tries ?? 0, finishedAt: item?.doneAt ?? null, lastActivity: item?.lastActivity ?? null };
     return { files: copy.files, filesHash: copy.hash, attempts: log.rows, state, key: `${copy.hash}|${log.hash}|${r.finished}` };
   }

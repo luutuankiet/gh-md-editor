@@ -85,8 +85,8 @@
     const tree = placeable || kind === 'domain';
     const shared = sharedBy(graph, id);
     const first: Entry[] = [{ label: 'Show details', icon: 'info', run: () => actions.details(id) }];
-    if (kind === 'exercise') first.push({ label: 'Open exercise', hint: offMap ? undefined : 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
     const standing = kind === 'exercise' ? offerForNode(graph.node(id)) : null;
+    if (kind === 'exercise' && !standing?.main) first.push({ label: 'Open exercise', hint: offMap ? undefined : 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
     if (standing) first.push({ label: 'Do it here', hint: standing.line || undefined, icon: 'desktop-download', run: standing.run });
 
     if (offMap) first.push({ label: 'Show on Map', icon: 'map', run: () => offMap(id) });

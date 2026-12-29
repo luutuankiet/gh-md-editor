@@ -42,8 +42,6 @@
   import { finishedIds, leavesUnder, outlineOrder, pickGestures, pickId, picks, selectMode, PICK_KEY } from '../../lib/pick.svelte';
   import { doneHides, hideDone, liftHideDone, setHideDone, unliftHideDone } from '../../lib/hide-setting.svelte';
   import { map } from '../../lib/map-store.svelte';
-  import { nodeOfRow } from '../../lib/item-acts.svelte';
-  import { offerForNode } from '../../lib/stand-in.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
   import type { GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
@@ -147,11 +145,8 @@
     // Another workspace: the link itself opens the new tab.
     if (item && !item.inWorkspace) return;
     e.preventDefault();
-    if (row.open.type === 'exercise') {
-      const offer = item ? null : offerForNode(map.graph?.node(nodeOfRow(map.graph, row as SearchRow) ?? ''));
-      if (offer?.main) offer.run(); else openFromHome(item?.path ?? row.open.path);
-      return;
-    }
+    // Search lists only the exercises of this host.
+    if (row.open.type === 'exercise') { openFromHome(item?.path ?? row.open.path); return; }
     // The page that mounts reads this address.
     const hash = hashOfRow(row);
     history.pushState(null, '', `${location.pathname}${location.search}${hash}`);

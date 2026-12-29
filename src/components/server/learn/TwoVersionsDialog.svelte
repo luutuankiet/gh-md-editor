@@ -41,20 +41,25 @@
     'the file has unsaved changes in an open page': 'This file has unsaved changes in an open page. Nothing was replaced. Save or undo them there, then choose again.',
     'there is no such conflict now': 'This file was already settled in another page.',
   };
+  // The next file takes the place of a settled one: a double click must not settle that too.
+  const press = (e: MouseEvent, choice: 'mine' | 'theirs') => { if (e.detail < 2) void choose(choice); };
   async function choose(choice: 'mine' | 'theirs') {
     if (!c || busy) return;
     const was = c;
     busy = true;
     problem = done = '';
+    let said = '';
     try {
       await settle(was, choice);
-      done = choice === 'theirs' ? `${was.path} now has the version from ${was.by}.`
+      said = choice === 'theirs' ? `${was.path} now has the version from ${was.by}.`
         : gone ? `${was.path} stays deleted.` : `${was.path} keeps your version.`;
     } catch (e) {
       const text = (e as Error)?.message ?? String(e);
       problem = WORDS[text] ?? `Nothing was replaced: ${text}.`;
     }
     try { await read(); } catch (e) { problem ||= `The list could not be read again. ${(e as Error)?.message ?? e}`; }
+    // Said once the next file shows, so the words and the buttons belong together.
+    done = said;
     busy = false;
   }
 </script>
@@ -81,27 +86,27 @@
     <p>{#if gone}<b>{c.path}</b> was deleted on {me} and changed on {c.by}.{:else}<b>{c.path}</b> was changed on {me} and on {c.by}. The file now has your version.{/if}</p>
     {#if unseen}<p class="note">{unseen}</p>{/if}
     {#if c.theirs.text === null}<p class="note">The version from {c.by} cannot be read.</p>
-    {:else if unseen}
+    {:else if unseen || gone}
       <p class="side"><span class="codicon codicon-remote" aria-hidden="true"></span> From {c.by}</p>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre tabindex="0" aria-label="The version from {c.by}">{c.theirs.text}</pre>
     {:else}
-      <div class="sides"><span class="side"><i class="old"></i> {gone ? `Deleted on ${me}` : `Yours, on ${me}`}</span><span class="side"><i class="new"></i> From {c.by}</span></div>
+      <div class="sides"><span class="side"><i class="old"></i> Yours, on {me}</span><span class="side"><i class="new"></i> From {c.by}</span></div>
       <!-- `to` makes the view read only: the texts are compared here, not edited. -->
       <div class="diff">{#key `${keyOf(c)}:${c.own.hash}:${c.theirs.hash}`}
         <DiffTab to="theirs" compare={{ leftText: c.own.text ?? '', leftLabel: c.path, rightText: c.theirs.text, rightLabel: c.by }} />
       {/key}</div>
     {/if}
     <div class="acts">
-      <button type="button" disabled={busy} onclick={() => void choose('mine')}>{gone ? 'Keep it deleted' : 'Keep mine'}</button>
-      {#if canTake}<button type="button" disabled={busy} onclick={() => void choose('theirs')}>Take the version from {c.by}</button>{/if}
+      <button type="button" disabled={busy} onclick={(e) => press(e, 'mine')}>{gone ? 'Keep it deleted' : 'Keep mine'}</button>
+      {#if canTake}<button type="button" disabled={busy} onclick={(e) => press(e, 'theirs')}>Take the version from {c.by}</button>{/if}
       <small>The text you do not choose stays in a backup on {me}{#if folders[c.sid]}: <code>{folders[c.sid]}</code>{/if}</small>
     </div>
   {/if}
 </dialog>
 
 <style>
-  dialog { width: min(1100px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); box-sizing: border-box; background: #252526; color: #d0d0d0; border: 1px solid #555; border-radius: 6px; padding: 12px 14px; font-size: 13px; overflow: auto; }
+  dialog { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; width: min(1100px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); box-sizing: border-box; background: #252526; color: #d0d0d0; border: 1px solid #555; border-radius: 6px; padding: 12px 14px; font-size: 13px; overflow: auto; }
   dialog[open] { display: flex; flex-direction: column; gap: 8px; }
   dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

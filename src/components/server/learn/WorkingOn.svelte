@@ -50,7 +50,7 @@
     {:else if current && blocked?.id === current.id}<span class="said" role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener" onclick={() => (blocked = null)}>Open {current.title}</a></span>
     {:else if current && away && !away.url && !current.start?.main}<span class="now" title={current.title}>{current.title}</span><span class="dim">on {away.host}</span>
       <button type="button" class="path" use:tip={`This exercise is on ${away.host}, which has no address to open. Copies its folder path.`} onclick={() => void copyPath()}>{copied === current.id ? 'Copied' : 'Copy path'}</button>
-    {:else if current}<button type="button" title="Back to {current.title}{away ? ` on ${away.host}` : ''}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span>{#if away}{' '}<span class="host">on {away.host}</span>{/if}</button>{/if}
+    {:else if current}<button type="button" title={current.start?.main ? `${current.title}: ${current.start.line}` : `Back to ${current.title}${away ? ` on ${away.host}` : ''}`} onclick={back}><ActionIcon name="back" /><span class="txt">{current.start?.main ? (narrow ? 'Do it here' : `Do it here: ${current.title}`) : narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span>{#if away && !current.start?.main}{' '}<span class="host">on {away.host}</span>{/if}</button>{/if}
   </div>
 {/if}
 

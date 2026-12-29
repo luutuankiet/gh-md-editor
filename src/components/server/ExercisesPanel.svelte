@@ -349,7 +349,7 @@
     {:else if !loaded}
       <div class="fghost" aria-label="Loading"><i></i><i></i><i></i></div>
     {:else if !error}
-      <div class="fsec">No exercises in this folder yet. Ask your coding agent to make one.{#if onHome}<div><button type="button" class="fb" onclick={onHome}>All exercises on this server</button></div>{/if}</div>
+      <div class="fsec">{activeDir?.startsWith('/') ? 'The open exercise is in another folder, so it is not listed here. This folder has no exercises.' : 'No exercises in this folder yet. Ask your coding agent to make one.'}{#if onHome}<div><button type="button" class="fb" onclick={onHome}>All exercises on this server</button></div>{/if}</div>
     {/if}
   </div>
   {#if current}

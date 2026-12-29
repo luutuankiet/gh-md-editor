@@ -23,7 +23,7 @@
 <style>
   .stand { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; font-size: 12px; }
   .what { display: inline-flex; align-items: center; gap: 6px; }
-  .say, .at, .btns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; } .say { gap: 4px 10px; } .at { color: var(--dim, #a0a0a0); }
+  .say, .at, .btns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; } .say { gap: 4px 10px; } .at { flex-wrap: nowrap; color: var(--dim, #a0a0a0); }
   .b { display: inline-flex; align-items: center; gap: 5px; font: inherit; color: inherit; background: var(--ctl, #2a2c2e); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
   .b.lead { background: #a85500; border-color: #a85500; color: #fff; } .b:hover { border-color: var(--accent, #58a6ff); } .b:disabled { opacity: .6; cursor: default; }
   .b:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; } .codicon { font-size: 14px; }

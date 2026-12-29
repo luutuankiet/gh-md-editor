@@ -581,8 +581,10 @@ not be written. Nothing removes these.
 
 **The stand-in's folder** moves to `<config home>/stand-ins/<sid>/done/` only when it was
 finished, the original acknowledged exactly this content with no open conflict, and
-nothing here is in use or unsaved. It is removed 30 days later. It stays for good when it held
-files that no upload could carry (binary, too large, over the caps).
+nothing here is in use or unsaved. It is removed 30 days later, but never while it holds
+files that did not travel: hidden and build folders, `.env`, links, binary or large
+files. Those are named in `leftOut` (finish reply and `GET /api/sync/stand-ins`), and
+deleting such an exercise by hand is refused until they are moved or deleted.
 
 **An older service** is recognised by a fleet reply without `standIns`, never by a 404:
 the new routes also answer 404 for an unknown exercise. The feature is then off, and

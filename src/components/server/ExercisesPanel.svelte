@@ -154,6 +154,7 @@
 
   async function openRow(row: FocusRow | undefined) {
     if (row?.here?.inWorkspace) return openExercise(row.here);
+    if (row?.start?.main) return row.start.run();
     const url = row?.here ? exerciseUrl(row.here) : row?.away.find((a) => a.url)?.url;
     if (!url) return;
     // With 'noopener' the call always returns null, which would hide a blocked tab.

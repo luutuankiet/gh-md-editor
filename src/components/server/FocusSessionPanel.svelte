@@ -43,7 +43,7 @@
   const currentId = $derived(at ?? wayBack(session.id, rows));
   const current = $derived(rows.find((r) => r.id === currentId) ?? null);
   const next = $derived(panelNext(session.id, rows));
-  const nextHost = $derived(next && !next.here ? next.away.find((a) => a.url)?.host : null);
+  const nextHost = $derived(next && !next.here && !next.start?.main ? next.away.find((a) => a.url)?.host : null);
   const skipped = $derived(queue.filter((r) => r.away.length > 0 && !r.here && !canBeNext(r)));
   const doneHosts = $derived([...new Set(cleared.flatMap((r) => (r.state === 'unconfirmed' && r.doneOn ? [r.doneOn] : [])))]);
   // Made after the session started, or left out of it. Only a set can be read without the Map's data.
@@ -102,13 +102,15 @@
   {@const url = r.away.find((a) => a.url)}
   <li class="fr" class:cur={r.id === currentId}>
     <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
-      disabled={!r.here && !url} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
+      disabled={!r.here && !url && !r.start?.main} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
       <StateIcon state={r.state} />
       <span>{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>
     </button>
     {#if r.id === currentId && r.here?.inWorkspace && !session.endedAt}
       <button type="button" class="fb" disabled={offline} aria-label="Check solution" use:tip={'The grader agent reads your saved work in this exercise and answers with a pass or a hint.'} onclick={() => onCheck(r)}>Check</button>
+    {:else if r.start?.main}
+      <button type="button" class="fb" disabled={offline} use:tip={r.start.line} onclick={() => onOpen(r)}>Do it here</button>
     {:else if far && url}
       <button type="button" class="fb" use:tip={'This exercise is on another host. It opens there, in a new tab.'} onclick={() => onOpen(r)}>Open on {url.host}</button>
     {:else if far}
@@ -184,7 +186,7 @@
       {:else if next}
         <div class="fline">
           <span class="fgrow">{openRow && isCleared(openRow) ? `${wordOf(openRow)}. ` : ''}Next{nextHost ? ` on ${nextHost}` : ''}: {next.title}</span>
-          <button type="button" class="fb go" disabled={offline || !!focus.error} use:tip={'Opens the next exercise that is not done. It does not mark this one.'} onclick={() => onOpen(next)}>Next</button>
+          <button type="button" class="fb go" disabled={offline || !!focus.error} use:tip={next.start?.main ? `${next.start.line} This makes it on this computer and opens it.` : 'Opens the next exercise that is not done. It does not mark this one.'} onclick={() => onOpen(next)}>Next</button>
         </div>
       {/if}
     </div>

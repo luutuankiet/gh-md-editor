@@ -1,7 +1,7 @@
 ---
 title: Keyboard shortcuts (server mode)
 covers: the gh-md-editor.keybindings setting and its entry shape, the cross-OS mod key and the mac field, how entries from several settings files add up, the when-clause subset, where the resolver lives and who reads it, live rebinding of editor keys, the Keyboard Shortcuts tab, and which keys stay fixed and why
-verified: 2026-12-12
+verified: 2026-12-29
 ---
 
 # Keyboard shortcuts (server mode)
@@ -64,6 +64,19 @@ For checking how a synced entry resolves on the other OS, set `localStorage['gmd
 - `src/components/App-server.svelte`: the window capture-phase key handler (`onKey`) and the runners for workbench commands (`registerCommands`).
 - `src/components/server/KeybindingsTab.svelte`: the table, the recorder, conflict and reserved-chord warnings.
 - Editor keys: `CodeTab.svelte` (definition, peek, references, format, next and previous change), `src/lib/lsp/features.ts` (quick fix, rename, problems, server format) and `src/lib/editor-core.ts` (expand and shrink selection, select all occurrences) build their keymaps with `rebindableKeymap(handlers, precedence)`. It sits in a CodeMirror compartment that rebuilds on `gmd:settings-changed`, so a rebinding reaches open editors without a reload. A command with no rule left binds no key.
+
+## Grow and shrink selection
+
+| platform | grow / shrink | left to CodeMirror |
+|---|---|---|
+| macOS | Ctrl+Cmd+Shift+Right / Left | Cmd+Shift+Right / Left to the line end / start, Option+Shift+Right / Left by word |
+| Linux, ChromeOS, Windows | Ctrl+Alt+Shift+Right / Left, also Alt+Shift+Right / Left | Ctrl+Shift+Right / Left by word |
+
+- **The second pair is the way out on GNOME.** Its default settings bind Ctrl+Alt+Shift+Left / Right to moving the window one workspace over (`move-to-workspace-left` and `-right` in `org.gnome.desktop.wm.keybindings`), so the browser may never see those keys. ChromeOS has no arrow key in its own shortcut table (Chromium's `ash/public/cpp/accelerators.h`).
+- **The second pair covers CodeMirror's** select-by-syntax keys, so `shrinkSelection` always takes the key, even with nothing to shrink.
+- **Every caret grows** (`growSelection` in `src/lib/expand-selection.ts`). A caret whose next step would swallow another one waits while any other can grow. Shrink restores whole selections, and does nothing once the selection was changed by hand.
+- **Cmd/Ctrl+Shift+End** selects to the end of the document from the main caret only; one selection is CodeMirror's design there.
+- The Markdown editor binds the same keys itself, in `src/components/Editor.svelte`; change both places together.
 
 ## What stays fixed, and why
 

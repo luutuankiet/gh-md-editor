@@ -15,7 +15,7 @@
 import { promises as fs, realpathSync, constants } from 'node:fs';
 import path from 'node:path';
 import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
-import { attemptLog, newEid, parseAttempts } from './exercise-attempts.mjs';
+import { attemptLog, byTime, newEid, parseAttempts } from './exercise-attempts.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
@@ -48,7 +48,7 @@ export function exerciseDirOf(abs) {
 const attemptsFile = (exAbs) => path.join(exAbs, '.grade', 'attempts.jsonl');
 
 async function readAttempts(exAbs) {
-  const rows = parseAttempts(await fs.readFile(attemptsFile(exAbs), 'utf8').catch(() => ''));
+  const rows = byTime(parseAttempts(await fs.readFile(attemptsFile(exAbs), 'utf8').catch(() => '')));
   // `reopened` takes back every completion by hand before it; a passed check stays.
   const undo = rows.findLastIndex((r) => r.event === 'reopened');
   return rows.filter((r, i) => r.event !== 'reopened' && !(i < undo && r.event === 'manual-complete'));
@@ -58,7 +58,7 @@ async function readAttempts(exAbs) {
 // an exercise that is there and has no log file counts as one without attempts.
 export async function attemptLogOf(exAbs) {
   const text = await fs.readFile(attemptsFile(exAbs), 'utf8').catch(async (e) => (e.code === 'ENOENT' && await isDir(exAbs) ? '' : null));
-  return text === null ? null : attemptLog(parseAttempts(text));
+  return text === null ? null : attemptLog(byTime(parseAttempts(text)));
 }
 
 function exerciseState(attempts) {

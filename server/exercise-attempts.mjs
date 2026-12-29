@@ -33,6 +33,15 @@ export function parseAttempts(text) {
   return rows;
 }
 
+// Rows by time. One done on another computer is appended when it comes home, so
+// it can stand below newer ones. Equal times keep their order, and a row
+// without a time keeps its place.
+export function byTime(rows) {
+  const timed = rows.filter((r) => Number.isFinite(Date.parse(r.ts))).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  let next = 0;
+  return rows.map((r) => (Number.isFinite(Date.parse(r.ts)) ? timed[next++] : r));
+}
+
 // → {hash, rows} for the service. Chats stay on this host, so their ids and
 // the rows that only say a chat was deleted are left out.
 export function attemptLog(rows) {

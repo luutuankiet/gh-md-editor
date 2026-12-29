@@ -15,23 +15,27 @@
 // logged once per change of state and tried again on the next timer.
 // After each snapshot, the full text copy (blueprint) of every exercise whose
 // copy changed is uploaded on its own (PUT /v1/blueprints/{host}/{id}).
+// Then the attempts log of every exercise whose log changed goes the same way
+// (PUT /v1/attempt-logs/{host}/{id}), so another host can take the work over.
 // index.mjs passes in what it owns; this file never imports it.
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
+import { attemptLogOf } from './exercises.mjs';
 import { createHostData } from './exercise-host-data.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
+const SAVE_DELAY = 60_000;       // after the last save of a file inside an exercise
 const FIRST_PUSH = 5_000;        // after start
 const EVERY = 15 * 60_000;
 const FLEET_TTL = 30_000;
 const TIMEOUT = 10_000;
 const REMOVE_TIMEOUT = 60_000;    // one request deletes every row of the host
 const REMOVE_CHECK_DELAY = 1_500;
-const BLUEPRINT_UPLOADS = 4;     // at a time
+const UPLOADS = 4;               // copies or attempts logs at a time
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
 const ID_RE = /^[a-f0-9]{16}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
@@ -106,30 +110,32 @@ function configProblem(c) {
 export function createProgressSync(deps) {
   const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent, onFleet } = deps;
   let pushTimer = null;
+  let saveTimer = null;
   let pushing = null;
   let again = false;
-  let lastState = '';
   let lastPush = null; // { at, ok, error, upserted, markedDeleted }
   let fleetCache = null; // { key, at, value }
-  // Blueprints the service holds, id → hash, for one endpoint/user/host. The
-  // first push of the process asks the service; later ones compare here.
-  let uploaded = { key: '', asked: false, hashes: new Map() };
+  // What the service holds for one endpoint/user/host, id → hash: `copies` are
+  // the blueprints, `logs` the attempts logs. The first push of the process
+  // asks the service; later ones compare here.
+  const nothingUploaded = (key) => ({ key, copies: { asked: false, hashes: new Map() }, logs: { asked: false, hashes: new Map() } });
+  let uploaded = nothingUploaded('');
   let epoch = null; // the last removal of this host's data that `uploaded` knows of
   let cleaned = ''; // the ignored rows already looked for in the service
   let blueprintsOff = false; // the service has no blueprint routes; until restart
-  let lastBlueprintState = '';
-  function noteBlueprints(state, line) {
-    if (state === lastBlueprintState) return;
-    lastBlueprintState = state;
-    console.log(`[progress-sync] ${line}`);
-  }
 
   // One line in the server log each time the outcome changes, never one per try.
-  function note(state, line) {
-    if (state === lastState) return;
-    lastState = state;
-    console.log(`[progress-sync] ${line}`);
+  function noter() {
+    let last = '';
+    return (state, line) => {
+      if (state === last) return;
+      last = state;
+      console.log(`[progress-sync] ${line}`);
+    };
   }
+  const note = noter();
+  const noteBlueprints = noter();
+  const noteLogs = noter();
 
   // `heard` gets the Date header of any answer, also of a refusal.
   async function call(c, method, route, body, auth = true, timeout = TIMEOUT, heard) {
@@ -259,7 +265,10 @@ export function createProgressSync(deps) {
     }
     await takeBack(c, removedBefore);
     await cleanIgnored(c).catch((e) => note(`clean:${e?.message}`, `could not remove the rows of ignored folders: ${e?.message ?? e}`));
+    if (items.length === 0) return;
+    await checkUploaded(c);
     await pushBlueprints(c, items).catch((e) => noteBlueprints(`fail:${e?.message}`, `blueprint upload failed: ${e?.message ?? e}`));
+    await pushLogs(c, items).catch((e) => noteLogs(`fail:${e?.message}`, `attempts log upload failed: ${e?.message ?? e}`));
   }
 
   // Rows of ignored folders leave the service once the snapshot has marked them
@@ -277,17 +286,43 @@ export function createProgressSync(deps) {
     }
   }
 
+  // Forgets what was uploaded when it went to another service, user or host
+  // name, or when this host's data was removed from the service since.
+  async function checkUploaded(c) {
+    const key = `${c.endpoint}|${c.username}|${c.host}`;
+    const seen = await hostData.epoch();
+    if (uploaded.key !== key || seen !== epoch) uploaded = nothingUploaded(key);
+    epoch = seen;
+  }
+
+  // Sends each of `todo` with `put`; → the error of each one that failed.
+  async function uploadAll(c, todo, held, put) {
+    const failed = [];
+    await limited(todo, UPLOADS, async (b) => {
+      try {
+        if (!await stillOn(c)) return;
+        await put(b);
+        held.hashes.set(b.id, b.hash);
+      } catch (e) {
+        failed.push(String(e?.message ?? e));
+      }
+    });
+    return failed;
+  }
+
+  function forgetUploaded(id) {
+    uploaded.copies.hashes.delete(id);
+    uploaded.logs.hashes.delete(id);
+  }
+
   // Uploads the copy of every exercise whose copy the service lacks. A hash
   // is recorded only after its PUT succeeds, so a failure is retried on the
   // next push. Runs after the snapshot: the service needs the exercise first.
   async function pushBlueprints(c, items) {
-    if (blueprintsOff || items.length === 0) return;
-    const key = `${c.endpoint}|${c.username}|${c.host}`;
-    const seen = await hostData.epoch();
-    if (uploaded.key !== key || seen !== epoch) uploaded = { key, asked: false, hashes: new Map() };
-    epoch = seen;
-    const copies = await limited(items, BLUEPRINT_UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }));
-    if (!uploaded.asked) {
+    if (blueprintsOff) return;
+    const held = uploaded.copies;
+    const copies = await limited(items, UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }));
+    if (!held.asked) {
       let reply;
       try {
         reply = await call(c, 'POST', `/v1/hosts/${encodeURIComponent(c.host)}/blueprints/status`, { items: copies.map(({ id, hash }) => ({ id, hash })) });
@@ -300,23 +335,42 @@ export function createProgressSync(deps) {
         throw e;
       }
       const need = new Set(Array.isArray(reply?.need) ? reply.need : []);
-      for (const b of copies) if (!need.has(b.id)) uploaded.hashes.set(b.id, b.hash);
-      uploaded.asked = true;
+      for (const b of copies) if (!need.has(b.id)) held.hashes.set(b.id, b.hash);
+      held.asked = true;
     }
-    const todo = copies.filter((b) => uploaded.hashes.get(b.id) !== b.hash);
-    const failed = [];
-    await limited(todo, BLUEPRINT_UPLOADS, async (b) => {
-      try {
-        if (!await stillOn(c)) return;
-        await call(c, 'PUT', `/v1/blueprints/${encodeURIComponent(c.host)}/${b.id}`, { hash: b.hash, files: b.files, skipped: b.skipped });
-        uploaded.hashes.set(b.id, b.hash);
-      } catch (e) {
-        failed.push(String(e?.message ?? e));
-      }
-    });
+    const todo = copies.filter((b) => held.hashes.get(b.id) !== b.hash);
+    const failed = await uploadAll(c, todo, held, (b) => call(c, 'PUT', `/v1/blueprints/${encodeURIComponent(c.host)}/${b.id}`, { hash: b.hash, files: b.files, skipped: b.skipped }));
     if (lastPush) lastPush = { ...lastPush, blueprints: { uploaded: todo.length - failed.length, failed: failed.length } };
     if (failed.length > 0) noteBlueprints(`fail:${failed[0]}`, `${failed.length} of ${todo.length} exercise copies failed to upload: ${failed[0]}`);
     else if (todo.length > 0) noteBlueprints('ok', `uploaded ${todo.length} exercise copies`);
+  }
+
+  // The same for the attempts logs. An exercise never tried sends an empty log,
+  // so a host that takes it over can tell that from a log that never arrived.
+  async function pushLogs(c, items) {
+    const held = uploaded.logs;
+    // An older service has no `standIns` in the fleet. Not told from a 404: the
+    // log routes also answer that for an exercise the service does not know.
+    // Asked again on each push, so a service updated later needs no restart here.
+    if (!held.asked && !Array.isArray((await fleet(c))?.standIns)) {
+      noteLogs('off', 'the sync service has no attempts log routes (older version); attempts logs are not uploaded until it is updated');
+      return;
+    }
+    const logs = (await limited(items, UPLOADS, async (i) => {
+      const log = await attemptLogOf(i.path);
+      return log && { id: i.id, ...log };
+    })).filter(Boolean);
+    if (!held.asked) {
+      const reply = await call(c, 'POST', '/v1/attempt-logs/lacks', { host: c.host, hashes: Object.fromEntries(logs.map((l) => [l.id, l.hash])) });
+      const lacks = new Set(Array.isArray(reply?.lacks) ? reply.lacks : []);
+      for (const l of logs) if (!lacks.has(l.id)) held.hashes.set(l.id, l.hash);
+      held.asked = true;
+    }
+    const todo = logs.filter((l) => held.hashes.get(l.id) !== l.hash);
+    const failed = await uploadAll(c, todo, held, (l) => call(c, 'PUT', `/v1/attempt-logs/${encodeURIComponent(c.host)}/${l.id}`, { hash: l.hash, rows: l.rows }));
+    if (lastPush) lastPush = { ...lastPush, attemptLogs: { uploaded: todo.length - failed.length, failed: failed.length } };
+    if (failed.length > 0) noteLogs(`fail:${failed[0]}`, `${failed.length} of ${todo.length} attempts logs failed to upload: ${failed[0]}`);
+    else if (todo.length > 0) noteLogs('ok', `uploaded ${todo.length} attempts logs`);
   }
 
   // Pushes never overlap; a change during a push sends one more after it.
@@ -333,6 +387,14 @@ export function createProgressSync(deps) {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => void pushNow(), PUSH_DELAY);
     pushTimer.unref?.();
+  }
+
+  // A file inside an exercise was saved. The learner may still be typing, so it
+  // waits for a pause; without this a save waits for the 15 minute timer.
+  function saved() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void pushNow(), SAVE_DELAY);
+    saveTimer.unref?.();
   }
 
   function start() {
@@ -549,7 +611,7 @@ export function createProgressSync(deps) {
       throw relay(e);
     }
     fleetCache = null;
-    if (host === c.host) uploaded.hashes.delete(id);
+    if (host === c.host) forgetUploaded(id);
     return { ok: true };
   }
 
@@ -574,12 +636,13 @@ export function createProgressSync(deps) {
           if (e?.status !== 404) throw e;
         }
         fleetCache = null;
-        uploaded.hashes.delete(id);
+        forgetUploaded(id);
         return true;
       },
       // Returns once no push of this process is running or waiting.
       async stop() {
         clearTimeout(pushTimer);
+        clearTimeout(saveTimer);
         again = false;
         while (pushing) { await pushing; again = false; }
       },
@@ -629,5 +692,5 @@ export function createProgressSync(deps) {
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, start, pushNow, snapshotItems, loadItems, service };
+  return { route, changed, saved, start, pushNow, snapshotItems, loadItems, service };
 }

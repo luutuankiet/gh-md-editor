@@ -911,6 +911,7 @@ async function apiFilePut(req, res) {
     for (const m of dbtManagers.values()) m.fileSaved(abs); // reparse dbt on save when its engine is running
     const st2 = await fs.stat(abs);
     sendJson(res, 200, { mtimeMs: st2.mtimeMs, size: st2.size });
+    if (exerciseDirOf(abs)) progressSync.saved();
     lspSettingsFileSaved(abs);
     void lspScriptFileSaved(abs).catch((e) => console.error(`script environment: ${e.message}`));
     if (abs === settingsFile()) broadcastEvent({ t: 'settings' });

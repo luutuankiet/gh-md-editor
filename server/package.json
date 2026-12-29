@@ -21,6 +21,7 @@
     "demo-check.mjs",
     "demo",
     "exercise-records.mjs",
+    "exercise-attempts.mjs",
     "exercise-chats.mjs",
     "exercise-delete.mjs",
     "exercise-ignore.mjs",

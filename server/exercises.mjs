@@ -15,6 +15,7 @@
 import { promises as fs, realpathSync, constants } from 'node:fs';
 import path from 'node:path';
 import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
+import { attemptLog, newEid, parseAttempts } from './exercise-attempts.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
@@ -44,19 +45,20 @@ export function exerciseDirOf(abs) {
   return parts.slice(0, i + 3).join(path.sep) || null;
 }
 
+const attemptsFile = (exAbs) => path.join(exAbs, '.grade', 'attempts.jsonl');
+
 async function readAttempts(exAbs) {
-  const text = await fs.readFile(path.join(exAbs, '.grade', 'attempts.jsonl'), 'utf8').catch(() => '');
-  const rows = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const row = JSON.parse(line);
-      if (row && typeof row === 'object') rows.push(row);
-    } catch { /* a torn line is skipped, not fatal */ }
-  }
+  const rows = parseAttempts(await fs.readFile(attemptsFile(exAbs), 'utf8').catch(() => ''));
   // `reopened` takes back every completion by hand before it; a passed check stays.
   const undo = rows.findLastIndex((r) => r.event === 'reopened');
   return rows.filter((r, i) => r.event !== 'reopened' && !(i < undo && r.event === 'manual-complete'));
+}
+
+// The whole log for the sync service, or null when it cannot be read now: only
+// an exercise that is there and has no log file counts as one without attempts.
+export async function attemptLogOf(exAbs) {
+  const text = await fs.readFile(attemptsFile(exAbs), 'utf8').catch(async (e) => (e.code === 'ENOENT' && await isDir(exAbs) ? '' : null));
+  return text === null ? null : attemptLog(parseAttempts(text));
 }
 
 function exerciseState(attempts) {
@@ -613,7 +615,7 @@ export function createExercises(deps) {
   // was deleted must not bring its folder back.
   async function append(exAbs, row) {
     await fs.mkdir(path.join(exAbs, '.grade')).catch((e) => { if (e.code !== 'EEXIST') throw e; });
-    await fs.appendFile(path.join(exAbs, '.grade', 'attempts.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...row }) + '\n');
+    await fs.appendFile(attemptsFile(exAbs), JSON.stringify({ ts: new Date().toISOString(), eid: newEid(), ...row }) + '\n');
     broadcast({ t: 'exercises' });
   }
 

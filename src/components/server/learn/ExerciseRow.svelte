@@ -30,6 +30,8 @@
   import FocusFlag from './FocusFlag.svelte';
   import { pickId, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
+  import StandInActs from './StandInActs.svelte';
+  import { isBusy, offerFor, startHere } from '../../../lib/stand-in.svelte';
 
   let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false, pickable = false }: {
     item?: HomeExercise; remote?: FleetRow; menu?: Snippet; where?: Snippet; children?: Snippet; here?: boolean;
@@ -49,6 +51,8 @@
   const words = $derived(STATE_WORDS[archived ? 'archived' : st === 'done' ? doneKind(item ? item.byHand : remote?.byHand) : st]);
   const isLocal = $derived(local ?? (!!remote && (!remote.host || remote.host === fleet.host)));
   const otherHost = $derived(!!remote && !archived && !isLocal);
+  const doing = $derived(item?.origin ?? (remote?.standIn?.here && remote.host ? { host: remote.host, id: remote.id, sid: remote.standIn.sid } : null));
+  const offer = $derived(offerFor(remote));
   const hostUrl = $derived(remote ? remoteUrl(remote) : null);
   const me = $derived(exerciseItem(item, remote));
   // A topic on another host has no box of its own: its rows stand for it.
@@ -66,7 +70,9 @@
       if (item.missing) return;
       if (item.inWorkspace) openFromHome(item.path);
       else window.open(exerciseUrl(item), '_blank', 'noopener');
-    } else if (archived) showArchived = !showArchived;
+    } else if (remote?.standIn?.here && remote.standIn.clientPath) openFromHome(remote.standIn.clientPath);
+    else if (archived) showArchived = !showArchived;
+    else if (offer?.main) void startHere(remote!);
     else if (isLocal && remote?.clientPath) openFromHome(remote.clientPath);
     else if (hostUrl) window.open(hostUrl, '_blank', 'noopener');
     else void copyPath();
@@ -107,8 +113,10 @@
   </div>
   {#if diff}<span class="diff" title={DIFFICULTY[diff]}>Level: {diff}</span>{/if}
   <span class="acts">
-    {#if otherHost}
-      {#if hostUrl}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
+    {#if doing}<!-- its own line below has the buttons -->
+    {:else if otherHost}
+      {#if offer}<button type="button" class="act" class:go={offer.main} disabled={isBusy({ host: remote!.host!, id: remote!.id })} onclick={() => void startHere(remote!)}><span class="codicon codicon-desktop-download"></span> Do it here</button>{/if}
+      {#if hostUrl && !offer?.main}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
       <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
     {:else if archived}
       <button type="button" class="act" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'Hide' : 'Open its saved copy'}</button>
@@ -119,6 +127,7 @@
     {/if}
     {#if menu}{@render menu()}{/if}
   </span>
+  {#if doing}<StandInActs {...doing} onopen={open} />{:else if offer?.line}<p class="down"><span class="codicon codicon-debug-disconnect"></span> {offer.line}</p>{/if}
   {#if archived && showArchived && remote}
     <div class="archived-box"><p>Deleted on its host; the sync service keeps a copy you can read or restore.</p><ArchivedExercises row={remote} /></div>
   {/if}
@@ -143,6 +152,7 @@
   .go { background: #a85500; border-color: #a85500; color: #fff; }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge, #757a80); border-radius: 8px; font-size: 11px; } .hbadge.archived { border-style: dashed; }
   .archived-box { grid-column: 1 / -1; cursor: auto; } .archived-box p { margin: 4px 0; font-size: 12px; color: var(--dim, #a0a0a0); }
+  .down { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--warm, #e58520); }
   .body { cursor: auto; }
   .codicon { font-size: 14px; } small .codicon { font-size: 11px; vertical-align: -1px; }
   @container (max-width: 640px) {

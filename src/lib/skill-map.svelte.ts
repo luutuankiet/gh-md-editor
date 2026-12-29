@@ -78,7 +78,7 @@ export function mapExercises(items: HomeExercise[], remote: FleetRow[], local: F
   }
   for (const r of remote) {
     const key = `${r.host ?? ''}~${r.id}`;
-    if (restored.has(key)) continue;
+    if (restored.has(key) || items.some((i) => i.origin?.host === r.host && i.origin?.id === r.id)) continue;
     out.push({
       key, name: r.name, topic: r.topic, state: r.state,
       skills: skillsOf(r), host: r.host ?? null, archived: !!r.localDeleted, local: null, remote: r,

@@ -33,6 +33,7 @@
 </script>
 
 <script lang="ts">
+  import { offerForNode } from '../../../lib/stand-in.svelte';
   // The Map's menu for one item, at a point of the window. It lists only what
   // applies to that item. Roadmaps and "wrong place" open as pages inside it:
   // Esc or the left arrow goes back one page, and Esc on the first page closes.
@@ -85,6 +86,8 @@
     const shared = sharedBy(graph, id);
     const first: Entry[] = [{ label: 'Show details', icon: 'info', run: () => actions.details(id) }];
     if (kind === 'exercise') first.push({ label: 'Open exercise', hint: offMap ? undefined : 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
+    const standing = kind === 'exercise' ? offerForNode(graph.node(id)) : null;
+    if (standing) first.push({ label: 'Do it here', hint: standing.line || undefined, icon: 'desktop-download', run: standing.run });
 
     if (offMap) first.push({ label: 'Show on Map', icon: 'map', run: () => offMap(id) });
 

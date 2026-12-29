@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { offerForNode } from '../../../lib/stand-in.svelte';
   // The Map's preview card: read an item without leaving the Map. It floats
   // beside its node inside the nearest positioned parent, which should be the
   // canvas box. Clicking any item in it only selects that item. The bar at
@@ -311,8 +312,10 @@
     <footer>
       <!-- Main actions have their own row, so more of them never push the state buttons off the card. -->
       {#if node.kind === 'exercise' || main}
+        {@const standing = node.kind === 'exercise' ? offerForNode(node) : null}
         <div class="acts">
-          {#if node.kind === 'exercise'}<button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>{/if}
+          {#if standing}<button type="button" class="open" title={standing.line || undefined} onclick={standing.run}><i class="codicon codicon-desktop-download" aria-hidden="true"></i>Do it here</button>{/if}
+          {#if node.kind === 'exercise' && !standing?.main}<button type="button" class="open" onclick={() => onopen(id)}><i class="codicon codicon-go-to-file" aria-hidden="true"></i>Open exercise</button>{/if}
           {@render main?.(node)}
         </div>
       {/if}

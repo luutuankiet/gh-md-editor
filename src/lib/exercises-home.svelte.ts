@@ -30,6 +30,8 @@ export type HomeExercise = {
   lesson: Lesson | null;
   // From <topic>/topic.json when the server sends it per item.
   topicMeta?: TopicMeta | null;
+  // Only on work done here for another host: the exercise it belongs to.
+  origin?: { host: string; id: string; sid: string };
 };
 export type Grader = { ok: boolean; command: string; reason: string | null };
 export type PreviewItem = {
@@ -208,7 +210,7 @@ async function load(folder: string, fresh: boolean) {
     const q = `workspace=${encodeURIComponent(folder || '.')}${fresh ? '&fresh=1' : ''}&load=${loadId}`;
     const body = await call<{ items: HomeExercise[]; pastWins?: Win[]; partial: boolean; grader: Grader; topicMeta?: unknown }>(`/api/exercises/home?${q}`);
     if (mine !== seq) return;
-    const items = body.items.map(withLesson);
+    const items = body.items.map(withOrigin).map(withLesson);
     Object.assign(home, { items, topicMeta: topicMetaOf(items, body.topicMeta), pastWins: body.pastWins ?? [], partial: body.partial, grader: body.grader, error: null });
   } catch (e) {
     if (mine === seq) home.error = String((e as Error)?.message ?? e);
@@ -217,6 +219,12 @@ async function load(folder: string, fresh: boolean) {
   }
 }
 
+// The server names the original as `host` and `id`. Here `host` means "not on this
+// computer" to the Map, so they move to `origin`.
+function withOrigin(i: HomeExercise & { host?: string; id?: string; standIn?: string }): HomeExercise {
+  const { host, id, standIn, ...rest } = i;
+  return host && id && standIn ? { ...rest, origin: { host, id, sid: standIn } } : i;
+}
 // An older server sends no `lesson`; a bad one is dropped field by field.
 const withLesson = <T extends { lesson?: Lesson | null }>(i: T): T => ({ ...i, lesson: asLesson(i.lesson) });
 
@@ -368,7 +376,9 @@ export type FleetRow = {
   finishedDates: string[]; attempts: number;
   host?: string; localDeleted?: boolean; clientPath?: string; firstTry?: boolean;
   lesson?: Lesson | null; restoredFrom?: string | null;
-  blueprintFiles?: number; blueprintBytes?: number;
+  blueprintFiles?: number; blueprintBytes?: number; blueprintSavedAt?: string | null;
+  // The work done for it on another host while its own was down.
+  standIn?: { sid: string; by: string; here: boolean; finished: boolean; acknowledged: boolean; conflicts: string[]; clientPath?: string };
   // Missing when the host or the sync service is too old to say who marked it done.
   byHand?: boolean;
 };
@@ -400,6 +410,7 @@ export async function loadFleet() {
     fleet.failed = true;
   } finally {
     fleet.loaded = true;
+    window.dispatchEvent(new Event('gmd:fleet'));
   }
 }
 export const saveSync = (body: Record<string, unknown>) => call<SyncSettings>('/api/sync/settings', body);
@@ -408,10 +419,10 @@ export const testSync = () => call<{ ok: boolean; health: unknown; auth: unknown
 // Remote exercises count toward the stats. An archived one still counts its wins.
 export function remoteWins(): Win[] {
   if (!fleet.enabled) return [];
-  return fleet.exercises.flatMap((e) => e.finishedDates.map((d) => ({ ts: `${d}T12:00:00`, name: e.name, topic: e.topic, firstTry: false })));
+  return fleet.exercises.filter((e) => !e.standIn?.here).flatMap((e) => e.finishedDates.map((d) => ({ ts: `${d}T12:00:00`, name: e.name, topic: e.topic, firstTry: false })));
 }
 export function remoteCounts() {
-  const live = fleet.enabled ? fleet.exercises.filter((e) => !e.localDeleted) : [];
+  const live = fleet.enabled ? fleet.exercises.filter((e) => !e.localDeleted && !e.standIn?.here) : [];
   return { done: live.filter((e) => e.state === 'done').length, total: live.length };
 }
 

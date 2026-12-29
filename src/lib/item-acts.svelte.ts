@@ -4,6 +4,7 @@
 import { toClipboard } from './clipboard';
 import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from './exercises-home.svelte';
 import { focus } from './focus.svelte';
+import { offerFor, startHere } from './stand-in.svelte';
 import { nodeOfPath } from './learn-place.svelte';
 import { itemOf, type SearchRow } from './learner-search.svelte';
 import { roadmapNodeId, type LearningGraph } from './learning-graph';
@@ -119,6 +120,8 @@ export function itemActs({ graph, card, menu, openCard, onOpenExercise }: {
   function openElsewhere(copies: { host: string | null; id: string | null }[]) {
     const rows = fleet.exercises.filter((e) => copies.some((c) => c.host === e.host && c.id === e.id));
     const live = rows.filter((e) => !e.localDeleted);
+    const down = live.find((e) => offerFor(e)?.main);
+    if (down) { void startHere(down); return; }
     const url = live.map(remoteUrl).find(Boolean);
     if (url) { window.open(url, '_blank', 'noopener'); return; }
     if (!live.length && rows.length) { problem = 'This exercise is archived: its folder was deleted. Read or restore it from the Exercises page.'; return; }

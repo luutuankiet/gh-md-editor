@@ -916,6 +916,9 @@ async function apiFilePut(req, res) {
     void lspScriptFileSaved(abs).catch((e) => console.error(`script environment: ${e.message}`));
     if (abs === settingsFile()) broadcastEvent({ t: 'settings' });
   } catch (e) {
+    if (e.code === 'ENOENT' && !existsSync(path.dirname(abs))) {
+      return sendJson(res, 404, { error: `its folder is no longer there (${toClientPath(path.dirname(abs))}). Your text is still in this tab, not on disk. Copy it, or use Save As to put it somewhere else.` });
+    }
     sendJson(res, 500, { error: String(e.message ?? e) });
   }
 }

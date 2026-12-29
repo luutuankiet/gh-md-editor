@@ -6,6 +6,7 @@ import { exerciseUrl, goPage, home, openFromHome, remoteUrl, showHome, titleOf }
 import { copiesOf, fleetRowOf, nodeOf, nodeOfSet, place, rowOf, sameFolder } from './learn-place.svelte';
 import { itemHash, itemOfHash } from './learn-link';
 import { map } from './map-store.svelte';
+import { offerFor, startHere } from './stand-in.svelte';
 import { goMap, goTree, revealItem } from './reveal-item.svelte';
 
 /** The home leaves the page whenever another tab is shown. */
@@ -59,6 +60,7 @@ export function openMove(id: string | null): { off?: boolean; title: string; run
   if (away) {
     const row = fleetRowOf(away);
     const url = row ? remoteUrl(row) : null;
+    if (row && offerFor(row)?.main) return { title: `Do it here: ${away.host} is not answering`, run: () => void startHere(row) };
     return url
       ? { title: `Open exercise on ${away.host}`, run: () => window.open(url, '_blank') }
       : { off: true, title: `Only on ${away.host}`, run: () => {} };

@@ -31,6 +31,7 @@
   }
   function back() {
     if (current?.here?.inWorkspace) return openFromHome(current.here.path);
+    if (current?.start?.main) return current.start.run();
     const url = current && urlOfRow(current);
     if (!url) return;
     // With 'noopener' the call always returns null, which would hide a blocked tab.
@@ -47,7 +48,7 @@
     <span class="dim" title="Exercises in this session that are not done yet.">· {amount}</span>
     {#if isOpen}{#if !sameName && !narrow}<span class="now" title={current!.title}>{current!.title}</span>{/if}{#if !narrow}<span class="dim">(open now)</span>{/if}
     {:else if current && blocked?.id === current.id}<span class="said" role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener" onclick={() => (blocked = null)}>Open {current.title}</a></span>
-    {:else if current && away && !away.url}<span class="now" title={current.title}>{current.title}</span><span class="dim">on {away.host}</span>
+    {:else if current && away && !away.url && !current.start?.main}<span class="now" title={current.title}>{current.title}</span><span class="dim">on {away.host}</span>
       <button type="button" class="path" use:tip={`This exercise is on ${away.host}, which has no address to open. Copies its folder path.`} onclick={() => void copyPath()}>{copied === current.id ? 'Copied' : 'Copy path'}</button>
     {:else if current}<button type="button" title="Back to {current.title}{away ? ` on ${away.host}` : ''}" onclick={back}><ActionIcon name="back" /><span class="txt">{narrow ? 'Back' : sameName ? 'Back to exercise' : `Back to ${current.title}`}</span>{#if away}{' '}<span class="host">on {away.host}</span>{/if}</button>{/if}
   </div>

@@ -31,7 +31,7 @@
   import { pickId, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
   import StandInActs from './StandInActs.svelte';
-  import { isBusy, offerFor, startHere } from '../../../lib/stand-in.svelte';
+  import { elsewhereLine, isBusy, offerFor, startHere } from '../../../lib/stand-in.svelte';
 
   let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false, pickable = false }: {
     item?: HomeExercise; remote?: FleetRow; menu?: Snippet; where?: Snippet; children?: Snippet; here?: boolean;
@@ -53,6 +53,8 @@
   const otherHost = $derived(!!remote && !archived && !isLocal);
   const doing = $derived(item?.origin ?? (remote?.standIn?.here && remote.host ? { host: remote.host, id: remote.id, sid: remote.standIn.sid } : null));
   const offer = $derived(offerFor(remote));
+  const elsewhere = $derived(doing ? null : otherHost ? elsewhereLine(remote!.host, remote!.id)
+    : elsewhereLine(fleet.host, remote?.id ?? fleet.local.find((e) => e.path === path || e.clientPath === path)?.id));
   const hostUrl = $derived(remote ? remoteUrl(remote) : null);
   const me = $derived(exerciseItem(item, remote));
   // A topic on another host has no box of its own: its rows stand for it.
@@ -128,6 +130,7 @@
     {#if menu}{@render menu()}{/if}
   </span>
   {#if doing}<StandInActs {...doing} onopen={open} />{:else if offer?.line}<p class="down"><span class="codicon codicon-debug-disconnect"></span> {offer.line}</p>{/if}
+  {#if elsewhere}<p class="down elsewhere"><span class="codicon codicon-{elsewhere.icon}"></span> {elsewhere.text}</p>{/if}
   {#if archived && showArchived && remote}
     <div class="archived-box"><p>Deleted on its host; the sync service keeps a copy you can read or restore.</p><ArchivedExercises row={remote} /></div>
   {/if}
@@ -153,6 +156,7 @@
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge, #757a80); border-radius: 8px; font-size: 11px; } .hbadge.archived { border-style: dashed; }
   .archived-box { grid-column: 1 / -1; cursor: auto; } .archived-box p { margin: 4px 0; font-size: 12px; color: var(--dim, #a0a0a0); }
   .down { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--warm, #e58520); }
+  .elsewhere { color: var(--dim, #a0a0a0); }
   .body { cursor: auto; }
   .codicon { font-size: 14px; } small .codicon { font-size: 11px; vertical-align: -1px; }
   @container (max-width: 640px) {

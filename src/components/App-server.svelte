@@ -1170,7 +1170,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import { follow, read } from '../lib/live';
   import { teach, loadSettings, startEvents, confetti, movedPath, settingsReady, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
-  import { enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
+  import { reportUnsaved } from '../lib/stand-in.svelte';
+  import { fleet, enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';
@@ -2536,6 +2537,16 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   const activeExerciseDir = $derived(
     teach.settings['exercises.enabled'] && activeTab && !activeTab.path.includes(':') ? exerciseDirOf(activeTab.path) : null,
   );
+  // Work done on another computer is not merged over text that is unsaved here.
+  const unsavedExerciseFiles = $derived(!fleet.enabled ? [] : [...new Set(groups.flatMap((g) => g.tabs.filter(isDirty).map((t) => t.path)))]
+    .filter((p) => /(^|\/)teaching-exercises\/[^/]+\/[^/]+\//.test(p)));
+  $effect(() => {
+    const paths = unsavedExerciseFiles;
+    reportUnsaved(paths);
+    if (!paths.length) return;
+    const again = setInterval(() => reportUnsaved(paths), 31_000);
+    return () => clearInterval(again);
+  });
   // Working on and Looking at show in one place: the Exercises tab, else the left
   // panel, else beside the breadcrumbs of an exercise file. A project file shows neither.
   const homeShown = $derived(groups.some((g) => g.activePath === EXERCISES_TAB));

@@ -197,11 +197,13 @@
           <StateIcon state={r.state} />
           <div class="what" class:cleared={isCleared(r)}>
           {#if r.here?.inWorkspace}<button type="button" class="open" onclick={() => openFromHome(r.here!.path)}>{r.title}</button>
+          {:else if r.start?.main}<button type="button" class="open" onclick={r.start.run}>{r.title}</button>
           {:else if url}<a href={url} target="_blank" rel="noopener">{r.title}</a>
           {:else}<span>{r.title}</span>{/if}
-          <small class="dim">{r.setTitle}. {wordOf(r)}{far ? `. Only on ${far.host}${far.url ? '' : ', which has no address'}` : ''}</small>
+          <small class="dim">{r.setTitle}. {wordOf(r)}{r.start?.main ? `. ${r.start.line}` : far ? `. Only on ${far.host}${far.url ? '' : ', which has no address'}` : ''}</small>
           {#if conceptsOf(r.id)}<small class="dim">Teaches: {conceptsOf(r.id)}</small>{/if}
           </div>
+          {#if r.start}<button type="button" class="do" class:main={r.start.main} onclick={r.start.run}><i class="codicon codicon-desktop-download" aria-hidden="true"></i> Do it here</button>{/if}
           {#if r.id === nextUp}<span class="next"><i class="codicon codicon-arrow-left" aria-hidden="true"></i> Next</span>{/if}
           {#if editable}<ExerciseRowMenu name={r.title} items={rowActions(r, at)} />{/if}
         </li>
@@ -231,6 +233,7 @@
 {:else}<p class="dim">Loading...</p>{/if}
 
 <style>
+  .do { flex: none; white-space: nowrap; } .do.main { background: #a85500; border-color: #a85500; color: #fff; }
   .dim { color: var(--dim); }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   button { font: inherit; padding: 4px 12px; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer; }

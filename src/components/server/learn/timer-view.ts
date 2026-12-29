@@ -10,6 +10,7 @@ export const LONGEST_MS = 180 * 60_000;
 export type TimerPlace =
   | { at: 'here'; href: string }
   | { at: 'host'; href: string; host: string }  // on another host, which may be switched off
+  | { at: 'down'; href: string; host: string }  // on another host that does not answer; its row here offers to do it
   | { at: 'no-address'; host: string }          // on another host that has no address to link to
   | { at: 'coming' }                            // known, but not synced to this host yet
   | { at: 'gone' }                              // on no host any more
@@ -51,6 +52,7 @@ export const hostName = (host: string) => host || 'another host';
 export function openLink(t: TimerView): { href: string; label: string; away: boolean } | null {
   const place = t.item?.place;
   if (place?.at === 'here') return { href: place.href, label: `Open ${itemName(t)}`, away: false };
+  if (place?.at === 'down') return { href: place.href, label: `${hostName(place.host)} is not answering. Do it here`, away: false };
   if (place?.at === 'host') return { href: place.href, label: `Open on ${hostName(place.host)}`, away: true };
   return null;
 }

@@ -46,6 +46,7 @@
 
   function openNextRow(row: FocusRow) {
     if (row.here?.inWorkspace) { close(false); openFromHome(row.here.path); return; }
+    if (row.start?.main) { close(false); row.start.run(); return; }
     const url = row.here ? exerciseUrl(row.here) : urlOfRow(row);
     if (!url) return;
     const tab = window.open(url, '_blank');

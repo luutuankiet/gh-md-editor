@@ -5,6 +5,8 @@ import { STEP_MS, LONGEST_MS, type TimerPlace, type TimerView } from '../compone
 import { fleet, home, loadFleet, loadHome, remoteUrl, titleOf } from './exercises-home.svelte';
 import { exerciseNodeId } from './learning-graph';
 import { exerciseHref } from './exercise-link';
+import { offerFor } from './stand-in.svelte';
+import { itemHash } from './learn-link';
 import { toClipboard } from './clipboard';
 import { error, info } from './toasts.svelte';
 import { doneTitle, leftTitle, nudgeFor, readerActed, readerTyping, showFor, takesText, FRESH_MS, NUDGE_LATE_MS, SHOW_MS, type TimerNews } from './timer-ping';
@@ -137,6 +139,7 @@ class Pomodoro {
     const live = copies.filter((e) => !e.localDeleted);
     const best = live.find((e) => e.host === startedOn) ?? live[0];
     if (best) {
+      if (offerFor(best)?.main) return { at: 'down', href: itemHash('tree', { at: exerciseNodeId(best.topic, best.name) }), host: best.host ?? '' };
       const url = remoteUrl(best);
       return url ? { at: 'host', href: url, host: best.host ?? '' } : { at: 'no-address', host: best.host ?? '' };
     }

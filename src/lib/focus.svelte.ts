@@ -4,6 +4,7 @@
 
 import { exerciseUrl, fleet, home, loadFleet, openFromHome, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
 import { place, setWork } from './learn-place.svelte';
+import { offerFor, startHere } from './stand-in.svelte';
 import { info } from './toasts.svelte';
 
 export type FocusSource = { kind: 'node' | 'roadmap' | 'set' | 'custom'; id: string | null };
@@ -35,6 +36,7 @@ export type FocusRow = {
   others: HomeExercise[];
   /** Live copies on other hosts; `url` is null when the host has no address. */
   away: { host: string; path: string; url: string | null }[];
+  start: { main: boolean; line: string; host: string; run: () => void } | null;   // Do it here; main: its host does not answer
   /** Where it was done, for a state no grader pass confirms. */
   doneOn: string | null;
   /** When it was opened or cleared, on any host: full times, or a bare day where only that is known. */
@@ -224,6 +226,7 @@ export async function openNext(id: string, still: () => boolean, pick?: typeof t
   const row = next();
   if (!row || !still()) return null;
   if (row.here?.inWorkspace) { openFromHome(row.here.path); return null; }
+  if (row.start?.main) { row.start.run(); return null; }
   const url = urlOfRow(row);
   if (!url) return null;
   const tab = window.open(url, '_blank');
@@ -328,6 +331,12 @@ export function rowsOfAll(all: Pick<FocusSession, 'id' | 'items'>[]): Map<string
   const rows = new Map([...wanted].map((id) => [id, rowOf(id, local.get(id) ?? [], remote.get(id) ?? [], allKnown)]));
   return new Map(all.map((s) => [s.id, s.items.map((id) => rows.get(id)!)]));
 }
+function startOf(live: FleetRow[]): FocusRow['start'] {
+  const all = live.flatMap((e) => { const offer = offerFor(e); return offer ? [{ ...offer, host: e.host!, run: () => void startHere(e) }] : []; });
+  // A copy on a host that answers is the better one to open.
+  const down = all.length === live.length && all.every((o) => o.main);
+  return all[0] ? { ...all[0], main: down, line: down ? all[0].line : '' } : null;
+}
 function rowOf(id: string, local: HomeExercise[], remote: FleetRow[], allKnown: boolean): FocusRow {
   const [set, name = ''] = id.slice(3).split(/\/(.*)/s);
   const here = [...local].sort((a, b) => Number(b.inWorkspace) - Number(a.inWorkspace));
@@ -347,6 +356,7 @@ function rowOf(id: string, local: HomeExercise[], remote: FleetRow[], allKnown: 
     id, set, state, title: titleOf(name), setTitle: here.find((i) => i.topicMeta?.title)?.topicMeta?.title ?? home.topicMeta[here[0]?.topicPath]?.title ?? titleOf(set),
     here: here[0] ?? null, others: here.slice(1),
     away: live.map((e) => ({ host: e.host ?? '', path: e.path, url: remoteUrl(e) })),
+    start: here.length ? null : startOf(live),
     doneOn: state === 'unconfirmed' ? unsure!.host : null,
     worked: [...local.flatMap((i) => [i.lastOpenedAt, i.doneAt]), ...remote.flatMap((e) => [e.lastOpenedAt, ...e.finishedDates])].filter((t): t is string => !!t),
     finished: [...local.map((i) => i.doneAt), ...remote.flatMap((e) => e.finishedDates)].filter((t): t is string => !!t),
@@ -384,7 +394,7 @@ export function pausedLast(): FocusSession | null {
   const at = new Map(all.map((s) => [s.id, Math.max(Date.parse(s.updatedAt), ...rows.get(s.id)!.map((r) => latest.get(r)!))]));
   return all.sort((a, b) => at.get(b.id)! - at.get(a.id)!).find((s) => workedSince(s, rows.get(s.id)!)) ?? null;
 }
-export const canBeNext = (r: FocusRow) => (r.state === 'progress' || r.state === 'new') && (!!r.here || r.away.some((a) => a.url));
+export const canBeNext = (r: FocusRow) => (r.state === 'progress' || r.state === 'new') && (!!r.here || !!r.start || r.away.some((a) => a.url));
 
 export function countOf(rows: FocusRow[]): { total: number; passed: number; selfMarked: number; unconfirmed: number; left: number } {
   const n = (state: RowState) => rows.filter((r) => r.state === state).length;

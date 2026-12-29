@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { offerForNode } from '../../../lib/stand-in.svelte';
   import { copyItemLink } from '../../../lib/item-link.svelte';
   // The Exercises page as an outline of the tree the Map draws. Only open
   // branches become rows. Folding never changes the current item.
@@ -136,12 +137,12 @@
   const whereIs = (n: GraphNode) => {
     const { here, away } = copiesOf(n);
     const row = !here && away ? fleetRowOf(away) : undefined;
-    return { here, host: here ? null : away?.host ?? null, url: row ? remoteUrl(row) : null };
+    return { here, host: here ? null : away?.host ?? null, url: row ? remoteUrl(row) : null, offer: offerForNode(n) };
   };
   function act(r: Row) {
     if (r.more) { all[r.node.id] = true; return; }
     if (r.node.kind !== 'exercise') { toggle(r); return; }
-    const { here, url } = whereIs(r.node);
+    const { here, url, offer } = whereIs(r.node);
     const row = here ? rowOf(here) : undefined;
     if (row && !row.inWorkspace) window.open(exerciseUrl(row), '_blank', 'noopener');
     else if (here) {
@@ -149,7 +150,8 @@
       markEntry(r.node.id);
       shown.id = r.node.id;
       openFromHome(here);
-    } else if (url) window.open(url, '_blank', 'noopener');
+    } else if (offer?.main) offer.run();
+    else if (url) window.open(url, '_blank', 'noopener');
   }
   function keys(e: KeyboardEvent, i: number) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target !== e.currentTarget) return;
@@ -196,7 +198,8 @@
         <span class="title" {title}>{title}</span>
         {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em use:tip={'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.'}>Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
-        {#if at?.host}<span class="dim" title={at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url ? 'on' : 'Only on'} {at.host}</span>{/if}
+        {#if at?.host}<span class="dim" title={at.offer?.main ? at.offer.line : at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url || at.offer?.main ? 'on' : 'Only on'} {at.host}</span>{/if}
+        {#if at?.offer}{@const offer = at.offer}<button type="button" class="tomap do" class:main={offer.main} tabindex="-1" aria-label="Do {title} here" use:tip={offer.line || `Do ${at.host}'s exercise on this computer.`} onclick={(e) => { e.stopPropagation(); offer.run(); }}><i class="codicon codicon-desktop-download" aria-hidden="true"></i>{offer.main ? ' Do it here' : ''}</button>{/if}
         {#if sum}{#if hides && (filled.has(n.id) || inside?.has(n.id))}{@const left = availableIn(graph, n.id)}{@const held = inside?.get(n.id)}<span class="dim count" title={held ? `${left} left, ${held} picked` : `${left} left to do`}>{left} left</span>{:else if filled.has(n.id)}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet: ask your coding agent for one</span>{/if}{/if}
         <button type="button" class="tomap" tabindex="-1" aria-label="Copy link to {title}" use:tip={'Copy link'} onclick={(e) => { e.stopPropagation(); void copyItemLink('tree', n.id, title); }}><i class="codicon codicon-link" aria-hidden="true"></i></button><button type="button" class="tomap next" tabindex="-1" aria-label="Show {title} on Map" use:tip={'Go to this item on the Map, to see what is around it.'} onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
       </div>
@@ -221,7 +224,8 @@
   em { padding: 0 5px; border: 1px dashed currentColor; border-radius: 4px; }
   .count { font-variant-numeric: tabular-nums; }
   .tomap { margin-left: auto; padding: 2px 5px; color: inherit; background: none; border: 0; opacity: 0; cursor: pointer; }
-  .tomap.next { margin-left: 0; }
+  .tomap.next, .do ~ .tomap { margin-left: 0; }
   .tr:hover .tomap, .tr:focus-within .tomap { opacity: 1; }
   .more { padding: 3px 9px; font-size: 12px; }
+  .tr .do.main { width: auto; padding: 1px 8px; font-size: 12px; white-space: nowrap; opacity: 1; visibility: visible; background: #a85500; color: #fff; border-radius: 4px; }
 </style>

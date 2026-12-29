@@ -8,7 +8,7 @@ import type { GraphNode } from './learning-graph';
 import { error, info } from './toasts.svelte';
 
 type Origin = { host: string; id: string };
-export type StandInRow = { sid: string; origin: Origin; by: string; finished: boolean; here: boolean; acknowledged: boolean; uploaded?: boolean };
+export type StandInRow = { sid: string; origin: Origin; by: string; finished: boolean; here: boolean; acknowledged: boolean; uploaded?: boolean; updatedAt?: string; ack?: { conflicts?: string[] } | null };
 type HostState = { host: string; up: boolean; probed: boolean; lastSeenAt?: string };
 type NotBrought = { repo?: boolean; grader?: boolean; attempts?: boolean; paths?: string[]; files?: unknown[] };
 export type Conflict = {
@@ -87,11 +87,28 @@ export const keepHere = (o: Origin, sid: string) => change(o, 'Nothing was chang
   await loadFleet();
 });
 
+const DAY = 86_400_000;
+/** An exercise whose work was done on another computer than its own and is not a folder here: where that work is. */
+export function elsewhereLine(host: string | null | undefined, id: string | undefined): { text: string; icon: string } | null {
+  if (!standIn.supported || !host || !id) return null;
+  const s = standIn.rows.filter((r) => !r.here && r.origin.host === host && r.origin.id === id)
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0];
+  if (!s) return null;
+  const by = s.by === fleet.host ? 'here' : `on ${s.by}`, mine = host === fleet.host;
+  if (!s.finished) return { text: `Being done ${by}`, icon: 'remote' };
+  if (!s.acknowledged) return { text: `Done ${by}, ${mine ? 'not merged here yet' : `waiting for ${host}`}`, icon: 'watch' };
+  // News for a day, then the row is an ordinary one again.
+  if (!s.updatedAt || Date.now() - Date.parse(s.updatedAt) > DAY) return null;
+  return { text: mine ? `Back from ${s.by}` : `Back on ${host}, done ${by}`, icon: 'pass' };
+}
+
 /** Where the work done here stands, in words. */
 export function progressLine(o: Origin, sid: string): { text: string; icon: string; finished: boolean; back: boolean } {
   const s = standIn.rows.find((r) => r.sid === sid);
   const finished = !!s?.finished, back = finished && !!s?.acknowledged;
   if (back) return { text: `Back on ${o.host}`, icon: 'pass', finished, back };
+  const twice = s?.ack?.conflicts?.length ?? 0;
+  if (finished && s?.uploaded && twice) return { text: `Back on ${o.host}, where ${twice === 1 ? '1 file has' : `${twice} files have`} two versions to choose from`, icon: 'warning', finished, back };
   if (!s?.uploaded) return { text: finished ? 'Finished, not uploaded yet' : 'Not uploaded yet', icon: 'cloud', finished, back };
   return { text: finished ? `Finished, waiting for ${o.host}` : 'Uploaded', icon: finished ? 'watch' : 'cloud-upload', finished, back };
 }
@@ -99,10 +116,13 @@ export function progressLine(o: Origin, sid: string): { text: string; icon: stri
 // Files with unsaved text, for the server that brings work home. It forgets a
 // report after 90 seconds, so a report is repeated while it lasts.
 const page = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
-let reported = '[]';
+let reported = '[]', told = 0, refused = false;
+const REPEAT_MS = 30_000;
 export function reportUnsaved(paths: string[]) {
   const now = JSON.stringify([...paths].sort());
-  if (now === '[]' && reported === '[]') return;
+  if (!fleet.enabled || refused || (now === reported && (now === '[]' || Date.now() - told < REPEAT_MS))) return;
   reported = now;
-  void call('/api/sync/unsaved', { page, paths }).catch(() => {});
+  told = Date.now();
+  void fetch('/api/sync/unsaved', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page, paths }) })
+    .then((r) => { if (r.status === 404) refused = true; else if (!r.ok) told = 0; }, () => { told = 0; });
 }

@@ -278,11 +278,6 @@
     activeId = pool[Math.min(idx, pool.length - 1)]?.id ?? null;
   }
 
-  // A deleted conversation: its killed shell would otherwise stay as a dead tab.
-  export function forget(resume: string) {
-    for (const t of terms.filter((x) => x.resume === resume)) drop(t.id);
-  }
-
   // A stopped chat, by its session id.
   export function gone(id: string) { drop(id); }
   // A chat the form just started.

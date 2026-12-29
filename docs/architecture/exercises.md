@@ -17,7 +17,7 @@ record per exercise for what was open.
 | `README.md` | the author | a line `Entrypoint: <path>` names the file to open; without it `ex.*`, then the first visible file |
 | `.grade/task.md` | the author | the challenge; a heading `# <exercise>: <summary>` gives the summary on the home tab, and the first plain line the concept under it |
 | `.grade/prompt.md` | the author, optional | the grading prompt for this exercise only |
-| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` |
+| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` (old files only: nothing writes it since the panel stopped deleting chats) |
 
 The state is computed from the attempts on every read and never stored: no lines
 is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted`.
@@ -70,8 +70,8 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
 | `src/components/server/GradeDialog.svelte` | `run`, `trouble`, `openNextRow`, `startChat` | the Check solution dialog: Passed, Not yet or No result, with one main button. After a pass that button is the next exercise of the active session (`nextAfter` in `src/lib/focus.svelte.ts`), `Finish session`, or `See what is next`. No result is never recorded as a try |
-| `src/components/server/ChatPanel.svelte` | | the Chat view: Sessions list above, running chats below. The list follows the `chats` topic; what a chat prints has a socket of its own |
-| `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `forget` | the running chats; the same component as the Terminal tab |
+| `src/components/server/ChatPanel.svelte` | | the Chat view: the list of live chats above, the one on screen below. The list follows the `chats` topic; what a chat prints has a socket of its own |
+| `src/components/server/TerminalPanel.svelte` | `ns="chat"`, `gone` | the running chats; the same component as the Terminal tab |
 | `src/components/App-server.svelte` | `rightView`, `showChat`, `openExercisesHome`, `closeTabsUnder` | which panel shows what, the home tab, closing tabs of deleted files |
 | `src/components/App-server.svelte` | `EXERCISE_COMMANDS` | the palette commands: open the home, one per page, copy link, reveal the current exercise; the same list is registered for key bindings |
 
@@ -662,11 +662,13 @@ Chat is a view of the **right panel**, beside Source Control. It is not in the b
 panel; a saved layout from when it was is moved over on load. `showChat` widens a
 narrow panel to about 480 px once only, so a width the user picks later is kept.
 
-- **Sessions list.** Built from session ids in the attempts files, open workspace
-  first, then newest. So it shows conversations that began as a grading; a chat
-  started with New Chat appears only among the running chats.
-- **Running chats.** Each is a tmux session on the user's default tmux socket, so it
+- **The list holds live chats only.** `From grading` and `Other chats` differ by who
+  started them. Each is a tmux session on the user's default tmux socket, so it
   outlives this server and other tools on the host can open it. See the next section.
+  `/api/chats` (session ids in the attempts files) only adds the verdict to a row.
+- **Stop leaves no row and deletes no file.** The conversation stays in Claude Code's own
+  folder and `claude --resume` finds it. Only deleting the exercise removes it, see
+  [Deleting](#deleting).
 - **Opening one.** `gmd:new-chat` carries `terminalId`, `resume`, `cwd` and `label`.
   `src/components/server/TerminalPanel.svelte` asks the server what is running
   first and shows that terminal instead of resuming the conversation twice.
@@ -715,8 +717,6 @@ too when a pane runs the chat program. The id is `tmux:<session name>`.
 
 - **Closing a view ends nothing.** Each open view is one attached tmux client. Only
   `DELETE /api/terminals?id=&created=` stops a chat; `created` guards a reused name.
-  The panel calls it only for a chat with no saved conversation in its lists. For the others its
-  stop button calls `POST /api/chats/delete`, which stops the chat and deletes the conversation.
 - **One conversation, one chat.** A resume of a conversation that already runs returns
   that chat with `attached: true`. If it runs outside tmux, the answer is 409.
 - **Errors the form can place.** 400 with `field` for a missing folder or a bad name;
@@ -793,7 +793,7 @@ stay open, except in the window where the user confirmed.
 | Running chats are stopped before their file is deleted | a live one writes the file again on its way out |
 | Grading and deleting exclude each other, through `beginGrade` and the `deleting` set | the grader works in that folder |
 | `append` may create `.grade/` and nothing above it, and a record is saved only if the folder still exists | a late verdict or a second browser must not bring back a deleted exercise |
-| Attempts are appended, never rewritten; deleting a chat appends `chat-deleted` | two writers cannot lose each other's line, and the history of verdicts stays |
+| Attempts are appended, never rewritten | two writers cannot lose each other's line, and the history of verdicts stays |
 | `server/index.mjs` deletes `PAIR_PROGRAMMING_WATCH` from its own environment before it starts anything, and only a chat about an exercise sets it again | every child copies the server's environment, and an upgrade hands the old one on; a grader or a terminal that inherits it would start pair programming |
 | The scan stays bounded, on demand, and without a watcher or timer | the served folder can be a whole home directory |
 | `.grade/` stays hidden in the exercise's file list, through `arrangeExercise` | it can hold the reference solution |

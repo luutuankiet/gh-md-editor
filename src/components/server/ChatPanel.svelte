@@ -8,13 +8,12 @@
 
   // Chat view of the right panel: the lists of chats above, the one on screen
   // below. The rows are the switcher. `startDir` prefills the New chat form.
+  // Only what the server can show now is listed: a stopped chat leaves no row,
+  // and its conversation file stays where Claude keeps it.
   let { visible = true, folder = '', startDir = '' }: { visible?: boolean; folder?: string; startDir?: string } = $props();
 
-  // A conversation file on disk, running or not.
-  type Saved = {
-    sessionId: string; ts: string; verdict: string | null;
-    cwd: string; exercise: string; topic: string; inWorkspace: boolean;
-  };
+  // What a grading said, for the row of the chat that continues it.
+  type Graded = { sessionId: string; verdict: string | null };
   // A chat the server can show now. `created` is unix seconds.
   type Session = {
     id: string; mode: 'tmux' | 'direct'; name: string; title: string; pid: number; created: number;
@@ -23,26 +22,23 @@
     state: 'running' | 'idle' | 'ended'; ended: { status: number | null; text: string } | null;
     viewers?: number; ours?: number;
   };
-  type Row = { key: string; title: string; sub: string; tip: string; at: number; here: boolean; session: Session | null; saved: Saved | null };
+  type Row = { key: string; title: string; sub: string; tip: string; at: number; here: boolean; session: Session };
 
-  let saved = $state<Saved[]>([]);
+  let graded = $state<Graded[]>([]);
   let sessions = $state<Session[]>([]);
   let hidden = $state(0);
   let noTmux = $state(false);
   let ready = $state(false);
-  let savedError = $state('');
   let pollError = $state('');
   let actionError = $state('');
   let loading = $state(false);
   let forming = $state(false);
-  let showAll = $state(false);
   let expanded = $state<string | null>(null);
   let activeId = $state<string | null>(null);
   let panel: ReturnType<typeof TerminalPanel> | undefined = $state();
   const listed = $derived(teach.settings['exercises.enabled']);
 
   const FOLD_KEY = 'ghmd.chat.fold';
-  const SAVED_SHOWN = 5;
   function storedFold(): { grading: boolean; other: boolean } {
     try { return { grading: false, other: false, ...JSON.parse(localStorage.getItem(FOLD_KEY) ?? '{}') }; }
     catch { return { grading: false, other: false }; }
@@ -53,21 +49,18 @@
     try { localStorage.setItem(FOLD_KEY, JSON.stringify(fold)); } catch { /* private mode */ }
   }
 
-  let savedSeq = 0;
+  let gradedSeq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  async function loadSaved(fresh = false) {
+  async function loadGraded(fresh = false) {
     if (!listed) return;
-    const mine = ++savedSeq;
+    const mine = ++gradedSeq;
     loading = true;
     try {
       const res = await fetch(`/api/chats?${new URLSearchParams({ workspace: folder, fresh: fresh ? '1' : '0' })}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
-      if (mine === savedSeq) { saved = body.chats; savedError = body.partial ? 'Some folders were not searched.' : ''; }
-    } catch (e) {
-      if (mine === savedSeq) savedError = String((e as Error)?.message ?? e);
+      if (res.ok && mine === gradedSeq) graded = (await res.json()).chats;
+    } catch { /* the rows only lack their verdict */
     } finally {
-      if (mine === savedSeq) loading = false;
+      if (mine === gradedSeq) loading = false;
     }
   }
 
@@ -92,7 +85,7 @@
       return mine !== pollSeq;
     }
   }
-  const loadBoth = (fresh = false) => { void loadSessions(); void loadSaved(fresh); };
+  const loadBoth = (fresh = false) => { void loadSessions(); void loadGraded(fresh); };
   // Several events can report one change, so they share one request.
   const soon = () => { clearTimeout(timer); if (visible) timer = setTimeout(() => loadBoth(), 150); };
   $effect(() => {
@@ -120,51 +113,34 @@
   });
 
   const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const verdictOf = (c: Saved) => (c.verdict === 'pass' ? 'passed' : 'not yet');
+  const verdictOf = (c: Graded) => (c.verdict === 'pass' ? 'passed' : 'not yet');
   const elsewhere = (s: Session) => ((s.viewers ?? 0) > (s.ours ?? 0) ? 'also open elsewhere' : '');
   const line = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
 
   function sessionRow(s: Session): Row {
-    const chat = saved.find((c) => c.sessionId === s.resume) ?? null;
+    const chat = graded.find((c) => c.sessionId === s.resume);
     const at = s.created * 1000;
     const exercise = s.exercise ? titleOf(s.exercise.name) : '';
     const grading = s.origin === 'grading';
     const sub = grading
       ? line(s.exercise?.topic, chat ? verdictOf(chat) : '', when(at), elsewhere(s))
       : line(exercise || s.cwdLabel || s.cwd, s.origin === 'panel' ? 'started here' : 'started in cc-web or a terminal', when(at), elsewhere(s));
-    return { key: s.id, title: (grading && exercise) || s.name, sub, tip: `${s.name}\n${s.cwd}`, at, here: s.inWorkspace, session: s, saved: chat };
+    return { key: s.id, title: (grading && exercise) || s.name, sub, tip: `${s.name}\n${s.cwd}`, at, here: s.inWorkspace, session: s };
   }
-  function savedRow(c: Saved): Row {
-    const at = Date.parse(c.ts);
-    return { key: c.cwd + c.sessionId, title: titleOf(c.exercise), sub: line(c.topic, verdictOf(c), `saved, ${when(at)}`), tip: `Resume this chat\n${c.cwd}`, at, here: c.inWorkspace, session: null, saved: c };
-  }
-  const isOpen = $derived(new Set(sessions.map((s) => s.resume).filter(Boolean)));
-  const grading = $derived([
-    ...sessions.filter((s) => s.origin === 'grading').map(sessionRow),
-    ...saved.filter((c) => !isOpen.has(c.sessionId)).map(savedRow),
-  ].sort((a, b) => Number(b.here) - Number(a.here) || Number(!!b.session) - Number(!!a.session) || b.at - a.at));
-  const savedCount = $derived(grading.filter((r) => !r.session).length);
-  const gradingShown = $derived.by(() => {
-    if (showAll) return grading;
-    const first = new Set(grading.filter((r) => !r.session).slice(0, SAVED_SHOWN));
-    return grading.filter((r) => r.session || first.has(r));
-  });
+  const grading = $derived(sessions.filter((s) => s.origin === 'grading').map(sessionRow)
+    .sort((a, b) => Number(b.here) - Number(a.here) || b.at - a.at));
   const other = $derived(sessions.filter((s) => s.origin !== 'grading').map(sessionRow).sort((a, b) => b.at - a.at));
 
   const startChat = (detail: object) => window.dispatchEvent(new CustomEvent('gmd:new-chat', { detail }));
   function openRow(r: Row) {
     actionError = '';
-    if (r.session?.state === 'ended') expanded = expanded === r.key ? null : r.key;
-    else if (r.session) startChat({ terminalId: r.session.id });
-    else if (r.saved) startChat({ resume: r.saved.sessionId, cwd: r.saved.cwd, label: `chat: ${r.saved.exercise}`, origin: 'grading' });
+    if (r.session.state === 'ended') expanded = expanded === r.key ? null : r.key;
+    else startChat({ terminalId: r.session.id });
   }
 
   async function stop(r: Row) {
     const s = r.session;
-    if (!s) return;
-    // The delete stops the chat first. Stopping alone would leave it here as a saved row.
-    if (r.saved) return remove(r);
-    const question = `Stop ${s.name}? Everything running in it ends, in cc-web too. It leaves this list.${s.resume ? ` A Claude conversation can still be resumed from a terminal in ${s.cwdLabel ?? s.cwd}.` : ''}`;
+    const question = `Stop ${r.title}? Everything running in it ends, in cc-web too, and it leaves this list.${s.resume ? ` Claude keeps the conversation: claude --resume in ${s.cwdLabel ?? s.cwd} opens it again.` : ''}`;
     if (s.state !== 'ended' && !confirm(question)) return;
     actionError = '';
     try {
@@ -178,39 +154,19 @@
     loadBoth();
   }
 
-  async function remove(r: Row) {
-    const c = r.saved;
-    const what = r.session && r.session.state !== 'ended'
-      ? `Stop and delete the chat about ${r.title}? It also ends in cc-web.`
-      : `Delete the saved chat about ${r.title} from ${when(r.at)}?`;
-    if (!c || !confirm(`${what} The conversation file is removed. This cannot be undone. Your exercise and its results stay.`)) return;
-    actionError = '';
-    const res = await fetch('/api/chats/delete', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: c.cwd, sessionId: c.sessionId }),
-    }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    if (res?.ok) panel?.forget(c.sessionId);
-    loadBoth();
-    if (!res?.ok) actionError = body?.error ?? 'The chat could not be deleted.';
-    else if (!body?.fileDeleted) actionError = 'Removed from the list. No chat file of this exercise was found to delete.';
-  }
 </script>
 
 {#snippet rows(list: Row[])}
   {#each list as r (r.key)}
-    {@const state = r.session?.state}
-    <li class:on={!!r.session && r.key === activeId}>
-      <button type="button" class="crow" aria-current={!!r.session && r.key === activeId} aria-expanded={state === 'ended' ? expanded === r.key : undefined} title={r.tip} onclick={() => openRow(r)}>
-        <span class="cname">{r.title}{#if state === 'running'}<b>running</b>{:else if state === 'idle'}<b class="quiet">claude has exited</b>{:else if state === 'ended'}<b class="bad">{r.session?.ended?.status === 0 ? 'ended' : 'failed'}</b>{/if}</span>
+    {@const state = r.session.state}
+    <li class:on={r.key === activeId}>
+      <button type="button" class="crow" aria-current={r.key === activeId} aria-expanded={state === 'ended' ? expanded === r.key : undefined} title={r.tip} onclick={() => openRow(r)}>
+        <span class="cname">{r.title}{#if state === 'running'}<b>running</b>{:else if state === 'idle'}<b class="quiet">claude has exited</b>{:else if state === 'ended'}<b class="bad">{r.session.ended?.status === 0 ? 'ended' : 'failed'}</b>{/if}</span>
         <span class="cwhen">{r.sub}</span>
       </button>
-      {#if r.session}
-        <button type="button" class="cact" title={state === 'ended' ? 'Remove' : r.saved ? 'Stop and delete this chat' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
-      {:else}
-        <button type="button" class="cact" title="Delete this saved chat" aria-label={`Delete the saved chat about ${r.title}`} onclick={() => remove(r)}><i class="codicon codicon-trash" aria-hidden="true"></i></button>
-      {/if}
+      <button type="button" class="cact" title={state === 'ended' ? 'Remove' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
     </li>
-    {#if state === 'ended' && expanded === r.key}<li class="cended"><pre>{r.session?.ended?.text || 'It printed nothing.'}</pre></li>{/if}
+    {#if state === 'ended' && expanded === r.key}<li class="cended"><pre>{r.session.ended?.text || 'It printed nothing.'}</pre></li>{/if}
   {/each}
 {/snippet}
 
@@ -229,9 +185,8 @@
         {@render heading('grading', 'From grading', grading.length)}
         {#if !fold.grading}
           <ul>
-            {@render rows(gradingShown)}
-            {#if savedCount > SAVED_SHOWN}<li><button type="button" class="cmore" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${grading.length}`}</button></li>{/if}
-            {#if grading.length === 0 && !loading}<li class="cnote">Check an exercise, then choose Start a chat.</li>{/if}
+            {@render rows(grading)}
+            {#if grading.length === 0}<li class="cnote">None is running. Check an exercise, then choose Start a chat.</li>{/if}
           </ul>
         {/if}
       {/if}
@@ -245,7 +200,7 @@
       {/if}
     </div>
   {/if}
-  {#each [actionError, savedError, pollError].filter(Boolean) as text (text)}<div class="cnote bad" role="alert">{text}</div>{/each}
+  {#each [actionError, pollError].filter(Boolean) as text (text)}<div class="cnote bad" role="alert">{text}</div>{/each}
   <TerminalPanel bind:this={panel} bind:activeId {visible} ns="chat" autoSpawn={false} label="Chat" onnew={() => (forming = true)} onchange={soon} />
 </div>
 
@@ -273,7 +228,6 @@
   .cwhen { font-size: 10px; color: #949494; }
   .cact { flex: 0 0 auto; padding: 3px 5px; color: #949494; }
   .cact:hover { color: #c5c8c6; }
-  .cmore { padding: 3px 10px; font-size: 11px; color: #949494; }
   .cended pre { flex: 1; min-width: 0; max-height: 160px; margin: 0; padding: 4px 10px; overflow: auto; font-size: 11px; white-space: pre-wrap; color: #949494; }
   .cnote { padding: 4px 10px; font-size: 11px; color: #949494; }
 </style>

@@ -753,7 +753,7 @@ export const SETTINGS: SettingDef[] = [
     title: 'Chat Resume Command',
     type: 'string',
     default: 'claude --resume {sessionId}',
-    desc: 'User setting. The command that resumes a saved chat. `{sessionId}` is filled in.',
+    desc: 'User setting. The command that continues a grading as a chat. `{sessionId}` is filled in.',
   },
   {
     key: 'chat.pairProgramming',

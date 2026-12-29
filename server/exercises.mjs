@@ -9,7 +9,6 @@
 //   POST /api/exercises/delete-preview  {paths} | {topicPath} | {allDone, workspace?}
 //   POST /api/exercises/delete          {items: [{path, token}], onlyDone?}
 //   GET  /api/chats?workspace=&fresh=         → every exercise's chats
-//   POST /api/chats/delete              {path, sessionId}
 //
 // index.mjs passes in what it owns; this file never imports it.
 import { promises as fs, realpathSync, constants } from 'node:fs';
@@ -610,18 +609,6 @@ export function createExercises(deps) {
     return { partial, chats };
   }
 
-  async function apiChatDelete(body) {
-    if (typeof body.sessionId !== 'string') throw new HttpError(400, 'sessionId is required');
-    const { real } = await checkPath(body.path);
-    if (!chatsOf(await readAttempts(real)).some((c) => c.sessionId === body.sessionId)) throw new HttpError(404, 'this exercise has no such chat');
-    await refreshChats();
-    const survivors = await stopChats(chatTerminals().filter((s) => s.resume === body.sessionId));
-    if (survivors.length > 0) throw new HttpError(409, 'the chat did not stop');
-    const freed = await deleteOwnedChat(real, body.sessionId, (await placeAt(real)).from);
-    await append(real, { event: 'chat-deleted', session_id: body.sessionId });
-    return { ok: true, fileDeleted: freed !== null, freed: freed ?? 0 };
-  }
-
   // One appended line, so two writers cannot lose each other's attempt. Only
   // .grade itself may be created: a verdict that arrives after the exercise
   // was deleted must not bring its folder back.
@@ -680,7 +667,6 @@ export function createExercises(deps) {
     'POST /api/exercises/delete-preview': [EX, apiPreview],
     'POST /api/exercises/delete': [EX, apiDelete],
     'GET /api/chats': [CHAT, apiChats],
-    'POST /api/chats/delete': [CHAT, apiChatDelete],
   };
 
   async function jsonBody(req) {

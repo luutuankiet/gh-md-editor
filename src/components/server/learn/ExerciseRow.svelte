@@ -78,7 +78,7 @@
     else if (archived) showArchived = !showArchived;
     else if (offer?.main) void startHere(remote!);
     else if (isLocal && remote?.clientPath) openFromHome(remote.clientPath);
-    else if (hostUrl) window.open(hostUrl, '_blank', 'noopener');
+    else if (hostUrl && !offer?.down) window.open(hostUrl, '_blank', 'noopener');
     else void copyPath();
   }
   async function copyPath() {
@@ -120,7 +120,7 @@
     {#if doing}<!-- its own line below has the buttons -->
     {:else if otherHost}
       {#if offer}<button type="button" class="act" class:go={offer.main} disabled={isBusy({ host: remote!.host!, id: remote!.id })} onclick={() => void startHere(remote!)}><span class="codicon codicon-desktop-download"></span> Do it here</button>{/if}
-      {#if hostUrl && !offer?.main}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
+      {#if hostUrl && !offer?.down}<a class="btn act" href={hostUrl} target="_blank" rel="noopener">Open on {remote?.host}</a>{/if}
       <button type="button" class="act" onclick={copyPath}><span class="codicon codicon-copy"></span> {copied ? 'Copied' : 'Copy path'}</button>
     {:else if archived}
       <button type="button" class="act" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>{showArchived ? 'Hide' : 'Open its saved copy'}</button>

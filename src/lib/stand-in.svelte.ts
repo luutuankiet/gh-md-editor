@@ -48,11 +48,13 @@ export const isBusy = (o: Origin) => standIn.busy === keyOf(o);
 const isDown = (host: string) => standIn.hosts.find((h) => h.host === host)?.up === false;
 
 /** What "Do it here" can offer for a row of another host; null when there is nothing to offer. */
-export function offerFor(row: FleetRow | null | undefined): { main: boolean; line: string } | null {
+export function offerFor(row: FleetRow | null | undefined): { main: boolean; down: boolean; line: string } | null {
   if (!standIn.supported || !row?.host || row.host === fleet.host || row.localDeleted || row.standIn?.here || !row.blueprintFiles) return null;
   const down = isDown(row.host);
   const saved = row.blueprintSavedAt ? ` Copy saved ${clock(row.blueprintSavedAt)}.` : ' A copy of it is saved.';
-  return { main: down, line: down ? `${row.host} is not answering.${saved}` : '' };
+  // Another computer is at it or has finished it: a second copy is possible, but not the thing to suggest.
+  const taken = standIn.rows.some((r) => !r.here && !r.acknowledged && r.by !== fleet.host && r.origin.host === row.host && r.origin.id === row.id);
+  return { main: down && !taken, down, line: down ? `${row.host} is not answering.${saved}` : '' };
 }
 /** The same for an item of the Map: only when no copy is on this host. */
 export function offerForNode(node: GraphNode | null | undefined) {

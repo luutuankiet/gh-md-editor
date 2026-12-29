@@ -1,6 +1,8 @@
 <script lang="ts">
   // The state and the buttons of an exercise done here for another host.
-  import { finishHere, isBusy, keepHere, progressLine } from '../../../lib/stand-in.svelte';
+  import { finishHere, isBusy, keepHere, leftOutOf, progressLine } from '../../../lib/stand-in.svelte';
+
+  import LeftOut from './LeftOut.svelte';
 
   let { host, id, sid, onopen }: { host: string; id: string; sid: string; onopen?: () => void } = $props();
   const line = $derived(progressLine({ host, id }, sid));
@@ -18,6 +20,7 @@
       <button type="button" class="b" disabled={busy} title="Make it an exercise of this computer. It no longer counts as {host}'s." onclick={() => void keepHere({ host, id }, sid)}><span class="codicon codicon-pinned" aria-hidden="true"></span> Keep it here</button>
     {/if}
   </span>
+  {#each leftOutOf(host, id) as left (left.folder)}<LeftOut {left} />{/each}
 </div>
 
 <style>

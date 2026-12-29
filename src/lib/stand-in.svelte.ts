@@ -8,7 +8,9 @@ import type { GraphNode } from './learning-graph';
 import { error, info } from './toasts.svelte';
 
 type Origin = { host: string; id: string };
-export type StandInRow = { sid: string; origin: Origin; by: string; finished: boolean; here: boolean; acknowledged: boolean; uploaded?: boolean; updatedAt?: string; ack?: { conflicts?: string[] } | null };
+/** Files that were never uploaded; `files` holds at most 20 of them. */
+export type LeftOut = { total: number; atLeast?: boolean; files: string[]; folder: string };
+export type StandInRow = { sid: string; origin: Origin; by: string; finished: boolean; here: boolean; acknowledged: boolean; uploaded?: boolean; updatedAt?: string; ack?: { conflicts?: string[] } | null; leftOut?: LeftOut };
 type HostState = { host: string; up: boolean; probed: boolean; lastSeenAt?: string };
 type NotBrought = { repo?: boolean; grader?: boolean; attempts?: boolean; paths?: string[]; files?: unknown[] };
 export type Conflict = {
@@ -100,6 +102,16 @@ export function elsewhereLine(host: string | null | undefined, id: string | unde
   // News for a day, then the row is an ordinary one again.
   if (!s.updatedAt || Date.now() - Date.parse(s.updatedAt) > DAY) return null;
   return { text: mine ? `Back from ${s.by}` : `Back on ${host}, done ${by}`, icon: 'pass' };
+}
+
+/** Files of this exercise that exist only on this computer, also after the work went home and its folder moved away. */
+export const leftOutOf = (host: string | null | undefined, id: string | undefined): LeftOut[] =>
+  !host || !id ? [] : standIn.rows.flatMap((r) => (r.leftOut && r.origin.host === host && r.origin.id === id ? [r.leftOut] : []));
+const NAMED = 3;
+export function leftOutLine({ total, atLeast, files }: LeftOut): string {
+  const named = files.slice(0, NAMED), more = total - named.length;
+  const rest = atLeast ? ' and more' : more > 0 ? ` and ${more} more` : '';
+  return `${atLeast ? 'At least ' : ''}${total} ${total === 1 ? 'file stays' : 'files stay'} on this computer: ${named.join(', ')}${rest}`;
 }
 
 /** Where the work done here stands, in words. */

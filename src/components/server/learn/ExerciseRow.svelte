@@ -31,7 +31,8 @@
   import { pickId, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
   import StandInActs from './StandInActs.svelte';
-  import { elsewhereLine, isBusy, offerFor, startHere } from '../../../lib/stand-in.svelte';
+  import LeftOut from './LeftOut.svelte';
+  import { elsewhereLine, isBusy, leftOutOf, offerFor, startHere } from '../../../lib/stand-in.svelte';
   import TwoVersions from './TwoVersions.svelte';
 
   let { item = undefined, remote = undefined, menu = undefined, where = undefined, children = undefined, here = false, local = undefined, oncontextmenu = undefined, primary = false, pickable = false }: {
@@ -132,6 +133,7 @@
   </span>
   {#if doing}<StandInActs {...doing} onopen={open} />{:else if offer?.line}<p class="down"><span class="codicon codicon-debug-disconnect"></span> {offer.line}</p>{/if}
   {#if elsewhere}<p class="down elsewhere"><span class="codicon codicon-{elsewhere.icon}"></span> {elsewhere.text}</p>{/if}
+  {#if !doing && otherHost}{#each leftOutOf(remote!.host, remote!.id) as left (left.folder)}<LeftOut {left} />{/each}{/if}
   {#if !archived && !otherHost}<TwoVersions id={remote?.id} {path} title={titleOf(name)} />{/if}
   {#if archived && showArchived && remote}
     <div class="archived-box"><p>Deleted on its host; the sync service keeps a copy you can read or restore.</p><ArchivedExercises row={remote} /></div>

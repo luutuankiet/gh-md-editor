@@ -197,6 +197,13 @@ export function createExercises(deps) {
     }));
     return chatTerminals().filter((_, i) => hit[i]);
   }
+  // Why the files of an exercise are in use here, or null.
+  async function busyIn(real) {
+    if (grading.has(real)) return 'a check is running';
+    await refreshChats();
+    const live = new Set(runningChats().map((s) => s.id));
+    return (await chatsIn(real, [], (await placeAt(real)).from)).some((s) => live.has(s.id)) ? 'a chat is running in it' : null;
+  }
   const checkPath = async (p) => checkDeletable(p, { toAbs, exerciseDirOf, root: rootReal, exerciseHome: homeFolder(await settings()), isGrading: (real) => grading.has(real) });
 
   async function exercisesIn(exRoot) {
@@ -697,5 +704,5 @@ export function createExercises(deps) {
 
   const newFolder = async (project) => folderForNew({ project, settings: await settings() });
   const blocked = async (abs) => blockedWrite(abs, await movesNow());
-  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, folderOfSession, exerciseForChat, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
+  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, busyIn, folderOfSession, exerciseForChat, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
 }

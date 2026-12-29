@@ -26,6 +26,7 @@ import { attemptLogOf } from './exercises.mjs';
 import { createHostData } from './exercise-host-data.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
+import { createStandInReturn } from './stand-in-return.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const SAVE_DELAY = 60_000;       // after the last save of a file inside an exercise
@@ -243,6 +244,7 @@ export function createProgressSync(deps) {
       note(`config:${problem}`, `not syncing: ${problem}`);
       return;
     }
+    await standInReturn.bringAllHome(c);
     let items;
     const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
@@ -664,7 +666,13 @@ export function createProgressSync(deps) {
     },
   });
 
+  const standInReturn = createStandInReturn({
+    root, configHome, exercises, snapshotItems, call, fleet, config: () => service.config(), stillOn, changed, broadcast: broadcastEvent,
+    fail: (code, message) => { throw new HttpError(code, message); },
+  });
+
   const routes = {
+    ...standInReturn.routes,
     'GET /api/sync/settings': apiSettingsGet,
     'POST /api/sync/settings': apiSettingsSave,
     'POST /api/sync/test': apiTest,

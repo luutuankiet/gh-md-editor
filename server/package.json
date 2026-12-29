@@ -23,6 +23,7 @@
     "exercise-records.mjs",
     "exercise-attempts.mjs",
     "stand-in-merge.mjs",
+    "stand-in-return.mjs",
     "exercise-chats.mjs",
     "exercise-delete.mjs",
     "exercise-ignore.mjs",

@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
-covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; and the rules a change must not break
-verified: 2026-12-25
+covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; how an exercise is done on another computer while its own is down, and how that work is merged back; and the rules a change must not break
+verified: 2026-12-29
 ---
 
 # Exercises, grading and chat (server mode)
@@ -524,6 +524,70 @@ box on purpose. With words typed, "Search everything for ..." passes them to the
   Escape clears the words and a second Escape returns to the page before. If typing made
   the entry (`history.state.gmdSearch` names the page before) that is a Back, not a new entry.
 - Item text is only ever drawn as text; matches are marked by splitting the string.
+
+## Work done while a computer is down
+
+Any synced host can do another host's exercise. The folder made for that is a
+*stand-in*: it counts as the original everywhere, its work goes to the service, and
+the original's host merges it. The page offers `Do it here` on every row of another
+host with a saved copy, and makes it the main button when that host does not answer.
+
+| part | file | what it does |
+|---|---|---|
+| the computer you use meanwhile | `server/stand-ins.mjs` | start, upload, finish, keep, move the folder away; also decides which host is down |
+| the original's host | `server/stand-in-return.mjs` | fetch, back up, merge, add attempts, acknowledge, settle conflicts |
+| the decision per file | `server/stand-in-merge.mjs` | `decideFile`, `mergeFiles`: pure functions, no disk |
+| the service, from 1.6.0 | `cloud/progress-sync/stand-ins.mjs` | the `/v1/stand-ins` and `/v1/attempt-logs` routes, see its [README](../../cloud/progress-sync/README.md) |
+| the page | `src/lib/stand-in.svelte.ts`, `src/components/server/learn/StandInActs.svelte` | when to offer it, the words, the buttons |
+| two versions of a file | `src/lib/two-versions.svelte.ts`, `src/components/server/learn/TwoVersionsDialog.svelte` | the comparison and the choice |
+
+**Identity.** `.grade/stand-in.json` marks the folder, and counts only while
+`<config home>/stand-ins/<sid>/local.json` knows it. A copy of the folder is an
+ordinary exercise. A stand-in is left out of its host's own snapshot.
+
+**Down** means that the host's `openUrl` gives no answer in 2 s, or a 5xx (a proxy in
+front of a dead host answers 502). The server asks, not the browser. A host with no
+address to ask counts as down when it was not seen for 20 minutes.
+
+**How the merge decides.** Each file is compared by hash with the version both sides
+started from:
+
+| changed on | result |
+|---|---|
+| the stand-in only | taken, after a backup |
+| the original only | kept |
+| both, to different texts | the original's text stays in place, the other is kept beside it until the learner chooses |
+| deleted on the stand-in | kept, and listed in the acknowledgement; a merge never deletes a file |
+
+Attempts are added by `eid`, so a repeated merge adds nothing twice. An added row has
+`doneOn` with the host it was done on. The log is appended to, so rows can be out of
+time order in the file: read them through `byTime`.
+
+A merge does not wait for `Finish`: every upload is brought home at the next push of
+the original's host, 5 s after its start and every 15 min. It runs before the snapshot,
+so the same push carries the result.
+
+**What holds a merge back:** a running check, a running chat in the exercise, unsaved
+text in an open page, an exercise that is being deleted or is not on the host, and an
+earlier stand-in of the same exercise that still waits. It is tried again every 60 s.
+A page reports unsaved files to `POST /api/sync/unsaved` and repeats that; a report
+ends after 90 s, so a closed laptop cannot block a merge for ever.
+
+**Backups** are on the original's host in `<config home>/stand-ins/<sid>/`:
+`backup/<hash>/<path>` has each file as it was before it was replaced, and the attempts
+log before rows were added. `theirs/` has the other version of each conflict, `base/` the
+text both sides started from when it could be had, and `refused.json` files that may
+not be written. Nothing removes these.
+
+**The stand-in's folder** moves to `<config home>/stand-ins/<sid>/done/` only when it was
+finished, the original acknowledged exactly this content with no open conflict, and
+nothing here is in use or unsaved. It is removed 30 days later. It stays for good when it held
+files that no upload could carry (binary, too large, over the caps).
+
+**An older service** is recognised by a fleet reply without `standIns`, never by a 404:
+the new routes also answer 404 for an unknown exercise. The feature is then off, and
+attempts logs are not uploaded. It is asked again on every push, so an update of the
+service needs no restart here.
 
 ## Archived copies, restore and forget
 

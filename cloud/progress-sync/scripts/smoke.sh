@@ -163,6 +163,7 @@ check_has get-not-legacy '"legacy":false'
 
 call GET "/v1/fleet"
 check_has fleet-blueprint-files '"blueprintFiles":2'
+check_has fleet-copy-time '"blueprintSavedAt":"20'
 check_lacks fleet-omits-file-text 'Entrypoint: ex.py'
 
 # ---------- blueprint validation ----------

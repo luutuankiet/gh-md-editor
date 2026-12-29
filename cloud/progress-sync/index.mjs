@@ -306,7 +306,7 @@ function cleanBlueprint(body) {
 // Timestamps leave as ISO strings; Firestore Timestamp objects are not JSON friendly.
 function plain(data) {
   const out = { ...data };
-  for (const key of ['seenAt', 'lastSeenAt']) {
+  for (const key of ['seenAt', 'lastSeenAt', 'blueprintSavedAt']) {
     if (out[key]?.toDate) out[key] = out[key].toDate().toISOString();
   }
   return out;
@@ -462,7 +462,7 @@ async function putSnapshot(user, host, body) {
   const writes = [];
   // mergeFields: each sent field is replaced whole (a lesson that lost its tags loses them here
   // too, where merge: true would keep them), and fields not sent are kept: the old inline
-  // blueprint, and blueprintHash/Bytes/Files set by the blueprint route.
+  // blueprint, and blueprintHash/Bytes/Files/SavedAt set by the blueprint route.
   for (const doc of toWrite) {
     writes.push(writer.set(user$.collection('exercises').doc(exerciseKey(host, doc.id)), doc, { mergeFields: Object.keys(doc) }));
   }
@@ -498,7 +498,7 @@ async function loadFleet(user) {
       .collection('exercises')
       .select('host', 'id', 'path', 'topic', 'name', 'summary', 'state', 'createdAt', 'updatedAt',
         'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted',
-        'lesson', 'restoredFrom', 'byHand', 'blueprintBytes', 'blueprintFiles')
+        'lesson', 'restoredFrom', 'byHand', 'blueprintBytes', 'blueprintFiles', 'blueprintSavedAt')
       .get(),
     standIns.list(user),
   ]);
@@ -566,6 +566,7 @@ async function putBlueprint(user, host, id, body) {
   });
   batch.set(exerciseRef, {
     blueprintHash: blueprint.hash, blueprintBytes: blueprint.bytes, blueprintFiles: blueprint.files.length,
+    blueprintSavedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
   await batch.commit();
   await charge(user, 2);

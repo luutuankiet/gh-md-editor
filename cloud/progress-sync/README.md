@@ -10,7 +10,7 @@ HTTP Basic auth. Not part of the npm package.
 |---|---|
 | `GET /v1/health` | `{ ok, version }`, no auth |
 | `PUT /v1/hosts/{host}/snapshot` | full current picture of one host; reply `{ ok, upserted, markedDeleted }` (plus `unchanged: true` when nothing differed) |
-| `GET /v1/fleet` | all hosts, exercises and stand-ins (`standIns`, light rows, since v1.6.0); no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes` |
+| `GET /v1/fleet` | all hosts, exercises and stand-ins (`standIns`, light rows, since v1.6.0); no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes`, `blueprintSavedAt` (when the copy was stored, since v1.6.0; absent for a copy stored before that) |
 | `GET /v1/exercises/{host}/{id}` | one exercise. With a stored blueprint it adds `files: [{path, text}]`, `skipped: [{path, reason}]`, `blueprintHash`, `blueprintSavedAt` (when this copy was stored, since v1.6.0), `legacy: false`; without one, `legacy` is `true` when only the old inline `blueprint: {readme, task}` exists, else `false` |
 | `POST /v1/hosts/{host}/blueprints/status` | `{ items: [{id, hash}] }` → `{ need: [id] }`: ids whose stored blueprint hash differs or is missing |
 | `PUT /v1/blueprints/{host}/{id}` | `{ hash, files, skipped }` → `{ ok, bytes, files }`. 404 until the snapshot holding the exercise has been pushed |
@@ -137,7 +137,7 @@ Kept until the exercise is removed with `DELETE /v1/exercises/...` or its host i
 
 Data layout: `users/{user}/hosts/{host}`, `users/{user}/exercises/{host}~{exerciseId}` and
 `users/{user}/blueprints/{host}~{exerciseId}` = `{ host, id, hash, files, skipped, bytes, savedAt }`.
-A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles` on its exercise row.
+A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles`, `blueprintSavedAt` on its exercise row.
 Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/maps/skills` (the skill map), `users/{user}/progress/{rid}`,
 `users/{user}/links/{nodeId}~{host}~{exerciseId}`, `users/{user}/checkins/{YYYY-MM-DD}` and the
 write counter `users/{user}/usage/{YYYY-MM-DD}`. Stand-in data, gzipped: `users/{user}/attemptLogs/{host}~{exerciseId}`

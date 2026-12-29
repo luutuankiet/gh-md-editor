@@ -10,6 +10,7 @@
 //   <sid>/home.json               what was merged, and what the next merge starts from
 //   <sid>/backup/<hash>/<path>    each file as it was before it was replaced
 //   <sid>/theirs/<hash>/<path>    the other version of each conflict
+//   <sid>/base/<hash>/<path>      the text both sides started from, when it could be had
 //   <sid>/refused.json            files that may not be written here, with their text
 //
 // Order: backups, files, attempts, home.json, answer. Every step can be done
@@ -27,6 +28,7 @@ const LOCK_STALE = 10 * 60_000;  // far longer than one merge takes
 const MAX_NOTE = 2000;           // what the service takes
 const MAX_TEXT = 1024 * 1024;
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const HASH_RE = /^[0-9a-f]{40}$/;
 const PAGE_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const HOST_FILE_RE = /^\.grade\/(attempts\.jsonl|root\.json|restored\.json|stand-in\.json)$/i;
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
@@ -168,6 +170,7 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
   const folderOf = (sid) => path.join(home(), sid);
   const stateFile = (sid) => path.join(folderOf(sid), 'home.json');
   const kept = (sid, kind, hash, rel) => path.join(folderOf(sid), kind, hash, ...rel.split('/'));
+  const askedBase = new Set(); // base texts the service was already asked for
   let supported = ''; // the service and user known to have the routes
   let waiting = new Map(); // sid → {sid, by, id, reason, real?}
   let retry = null;
@@ -268,6 +271,49 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
       .filter(([p, hash]) => [at(own, p), at(parent?.base, p), at(parent?.seen, p)].includes(hash)));
   }
 
+  // The text with this hash at `rel`, from what is kept of the stand-in, or null.
+  // Never a guess: the hash of what was read has to be the one asked for.
+  async function keptText(sid, rel, hash) {
+    if (!HASH_RE.test(hash)) return null; // it becomes a part of the path
+    for (const kind of ['base', 'theirs', 'backup']) {
+      const bytes = await fs.readFile(kept(sid, kind, hash, rel)).catch(() => null);
+      if (bytes && fileHash(bytes) === hash) return asText(bytes);
+    }
+    return null;
+  }
+  async function keepBase(sid, rel, hash, text) {
+    if (await keptText(sid, rel, hash) === null) await writeWhole(kept(sid, 'base', hash, rel), text);
+  }
+
+  // Keeps the starting text of each file that both sides changed. The service's
+  // copy of the exercise still has it, but only until the next push from here
+  // replaces it, so this runs before the merge, also when the merge has to wait.
+  // It only helps the learner compare: a failure never holds the merge up.
+  async function saveBase(c, record, real, state) {
+    const { sid, parent } = record;
+    const base = state?.base ?? record.base ?? {};
+    const wanted = [];
+    for (const f of record.files) {
+      const hash = at(base, f?.path);
+      if (!HASH_RE.test(hash) || HOST_FILE_RE.test(f.path) || refusal(f)) continue;
+      const theirs = fileHash(f.text);
+      const own = (await look(real, f.path)).hash;
+      if (theirs === hash || own === hash || own === theirs || await keptText(sid, f.path, hash) !== null) continue;
+      const older = parent && SID_RE.test(parent) ? await keptText(parent, f.path, hash) : null;
+      if (older !== null) await keepBase(sid, f.path, hash, older);
+      else if (!askedBase.has(`${sid} ${hash} ${f.path}`)) wanted.push({ path: f.path, hash });
+    }
+    if (wanted.length === 0) return;
+    const copy = await call(c, 'GET', `/v1/exercises/${encodeURIComponent(c.host)}/${record.origin.id}`);
+    const texts = new Map((Array.isArray(copy?.files) ? copy.files : []).map((f) => [f?.path, f?.text]));
+    for (const w of wanted) {
+      askedBase.add(`${sid} ${w.hash} ${w.path}`);
+      const text = texts.get(w.path);
+      if (typeof text === 'string' && fileHash(text) === w.hash) await keepBase(sid, w.path, w.hash, text);
+    }
+  }
+  const trySaveBase = (...args) => saveBase(...args).catch((e) => note(`${args[1].sid}: no starting text kept: ${e?.message ?? e}`));
+
   async function backUp(sid, rel, now) {
     if (now.bytes) await writeWhole(kept(sid, 'backup', now.hash, rel), now.bytes);
   }
@@ -305,6 +351,11 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
     for (const x of merged.conflicts) if (x.isNew) await writeWhole(kept(sid, 'theirs', x.hash, x.path), x.text);
     if (refused.length > 0) await writeWhole(path.join(folderOf(sid), 'refused.json'), JSON.stringify(refused, null, 2));
     for (const t of merged.take) await replaceFile(real, t.path, t.text, t.replaces, keeper(sid, t.path));
+    // What both sides have now is what a later conflict starts from.
+    for (const f of files) {
+      const hash = at(merged.base, f.path);
+      if (hash === fileHash(f.text)) await keepBase(sid, f.path, hash, f.text).catch(() => {});
+    }
     return { merged, refused: refused.map(({ text, ...r }) => r) };
   }
 
@@ -339,6 +390,7 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
         } catch (e) {
           if (!(e instanceof Changed)) throw e;
           if (i === 4) throw new Wait(`${e.message} keeps changing`);
+          await trySaveBase(c, record, real, state);
         }
       }
       const attempts = await addAttempts(record, real);
@@ -408,6 +460,7 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
             const state = await readJson(stateFile(record.sid));
             if (state?.version === record.version) { await acknowledge(c, state); continue; }
             if (!real) throw new Wait('the exercise is not on this host now');
+            if (Array.isArray(record.files)) await trySaveBase(c, record, real, state);
             if (held.has(real)) throw new Wait('an earlier one waits');
             const reason = await busy(real);
             if (reason) throw new Wait(reason);
@@ -465,11 +518,14 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
       const item = items.get(s.origin.id);
       for (const [rel, hash] of Object.entries(s.seen)) {
         const now = item ? await look(item.path, rel) : { hash: null, problem: 'the exercise is not on this host now' };
+        const baseHash = at(s.base, rel);
+        const baseText = baseHash === null ? null : await keptText(s.sid, rel, baseHash);
         conflicts.push({
           sid: s.sid, by: s.by, version: s.version, mergedAt: s.mergedAt, exercise: exerciseOf(s.origin.id), path: rel,
           file: item ? path.join(item.clientPath, rel) : null,
           own: { hash: now.hash, text: now.bytes ? asText(now.bytes) : null, problem: now.problem ?? null },
           theirs: { hash, text: await fs.readFile(kept(s.sid, 'theirs', hash, rel), 'utf8').catch(() => null) },
+          base: baseText === null ? null : { hash: baseHash, text: baseText },
         });
       }
     }

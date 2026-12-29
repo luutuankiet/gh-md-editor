@@ -10,12 +10,12 @@ HTTP Basic auth. Not part of the npm package.
 |---|---|
 | `GET /v1/health` | `{ ok, version }`, no auth |
 | `PUT /v1/hosts/{host}/snapshot` | full current picture of one host; reply `{ ok, upserted, markedDeleted }` (plus `unchanged: true` when nothing differed) |
-| `GET /v1/fleet` | all hosts and exercises; no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes` |
+| `GET /v1/fleet` | all hosts, exercises and stand-ins (`standIns`, light rows, since v1.6.0); no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes` |
 | `GET /v1/exercises/{host}/{id}` | one exercise. With a stored blueprint it adds `files: [{path, text}]`, `skipped: [{path, reason}]`, `blueprintHash`, `legacy: false`; without one, `legacy` is `true` when only the old inline `blueprint: {readme, task}` exists, else `false` |
 | `POST /v1/hosts/{host}/blueprints/status` | `{ items: [{id, hash}] }` → `{ need: [id] }`: ids whose stored blueprint hash differs or is missing |
 | `PUT /v1/blueprints/{host}/{id}` | `{ hash, files, skipped }` → `{ ok, bytes, files }`. 404 until the snapshot holding the exercise has been pushed |
-| `DELETE /v1/exercises/{host}/{id}` | removes an archived exercise, its blueprint and its links; 409 unless `localDeleted` is true (a live one would come back with the next snapshot) |
-| `DELETE /v1/hosts/{host}` | removes a host, its exercises, blueprints and links; reply `{ ok, deletedExercises, deletedBlueprints, deletedLinks }` |
+| `DELETE /v1/exercises/{host}/{id}` | removes an archived exercise, its blueprint, attempt log and links; 409 unless `localDeleted` is true (a live one would come back with the next snapshot) |
+| `DELETE /v1/hosts/{host}` | removes a host, its exercises, blueprints, attempt logs and links; reply `{ ok, deletedExercises, deletedBlueprints, deletedLinks }` |
 | `GET /v1/usage` | `{ day, writes, cap, resetsInSeconds }`: document writes counted today (Pacific day) against the daily cap |
 | `GET /v1/roadmaps` | `{ roadmaps: [{ id, title, summary, version, updatedAt, source, nodeCount }] }`, no nodes |
 | `GET /v1/roadmaps/{rid}` | one roadmap with its nodes; 404 when absent |
@@ -30,16 +30,25 @@ HTTP Basic auth. Not part of the npm package.
 | `GET /v1/learner` | `{ docs: [{ name, version, updatedAt }] }` (since v1.5.0) |
 | `GET /v1/learner/{name}` | `{ name, version, updatedAt, entries }`; `version` 0 when never saved |
 | `PUT /v1/learner/{name}` | `{ version, entries }`, whole document; 409 when `version` is not the stored one |
+| `PUT /v1/attempt-logs/{host}/{id}` | `{ hash, rows }` → `{ ok, hash }`: the attempt log of one exercise (since v1.6.0, as are the routes below). 404 until the snapshot holding the exercise has been pushed |
+| `POST /v1/attempt-logs/lacks` | `{ host, hashes: {id: hash} }` → `{ lacks: [id] }`: ids whose stored log is missing or has another hash |
+| `GET /v1/attempt-logs/{host}/{id}` | `{ hash, rows }`, or 404 |
+| `POST /v1/stand-ins` | `{ sid, origin: {host, id}, by, baseHash, base: {path: hash}, parent? }` → `{ sid, version }`; safe to repeat with the same `sid`; 409 when the `sid` names another stand-in |
+| `PUT /v1/stand-ins/{sid}` | `{ by, version, files, filesHash, attempts, state, finished }` → `{ version }`; 409 `{ error, version }` when stale, 403 when `by` did not start it |
+| `GET /v1/stand-ins/{sid}` | the full record; `files` is null until the first upload |
+| `GET /v1/stand-ins?host=` | `{ standIns: [{ sid, origin, by, version, filesHash, state, finished, updatedAt, ack }] }`, those the host owns or works on; all without `host` |
+| `POST /v1/stand-ins/{sid}/ack` | `{ host, version, mergedHash, conflicts: [path], note? }` → `{ ok }`; 403 when `host` is not the origin, 409 when `version` is older than the last one acknowledged or was never uploaded |
+| `DELETE /v1/stand-ins/{sid}` | `{ by }` → `{ ok }`; 403 when `by` did not start it |
 | `GET /v1/links?node=` or `?roadmap=` or `?exercise={host}~{id}` | `{ links, next }`; `limit` (500 default, 1000 max) and `after` page through |
 | `POST /v1/links` | `{ nodes, host, exId, result, tries?, at? }`: upserts one link per node (20 max); the exercise is not checked to exist; `result` is `pass`, `fail` or `open` |
 | `DELETE /v1/links/{node}~{host}~{exId}` | removes one link |
 | `GET /v1/checkins?from&to` | `YYYY-MM-DD` bounds, default the last 90 days, newest first |
 | `GET` and `PUT /v1/checkins/{YYYY-MM-DD}` | one day: `{ energy 1-5, minutesPlanned, minutesDone, note, plan: [nodeId], summary }` |
 
-Host names match `[a-z0-9-]{1,40}`, exercise ids are 16 hex chars, body cap 5 MB (2 MB on the
-blueprint upload). `openUrl` must be a plain http(s) URL with no credentials, query or fragment.
+Host names match `[a-z0-9-]{1,40}`, exercise ids are 16 hex chars, body cap 5 MB (2 MB on
+blueprints, attempt logs and stand-ins). `openUrl` must be a plain http(s) URL with no credentials, query or fragment.
 Exercises missing from a snapshot are kept and flagged `localDeleted: true`, blueprint kept.
-Errors are `401` with `WWW-Authenticate: Basic`, `400`/`404`/`409`/`413`/`429` with `{ "error": "..." }`, never a stack.
+Errors are `401` with `WWW-Authenticate: Basic`, `400`/`403`/`404`/`409`/`413`/`429` with `{ "error": "..." }`, never a stack.
 
 ### Roadmaps
 
@@ -85,6 +94,31 @@ Exercises carry `byHand`: `true` when marked done by hand, `false` when not, `nu
 With `keepNewer: true` a progress item is dropped when the node was set or cleared after its `at`.
 Hosts use it for marks made while they could not reach the service.
 
+### Stand-ins (since v1.6.0)
+
+A stand-in is an exercise done on another computer (`by`, the substitute) while its own host
+(`origin.host`) is down. Only the substitute uploads to it and only the original acknowledges it.
+All hosts share one login, so the service checks the host a request names; it cannot prove it.
+
+- `sid` matches `[A-Za-z0-9_-]{8,64}` and is made by the substitute. Registering gives version 1,
+  each upload adds one, and an upload carries the version it read.
+- `files` and `filesHash` follow the rules and caps of `files` and `hash` under "Blueprints".
+- `state` is `{ state, tries, finishedAt, lastActivity }`, so a page can show the up-to-date row.
+- Attempt rows are stored as sent, grader messages included, except `session_id`, which is
+  dropped. Each needs an `eid`. The log's `hash` is made by the host; the service only compares it.
+  A log is at most 256 KB compressed (413).
+- `ack` is null or `{ version, mergedHash, conflicts, note, at }`. `mergedHash` is the `filesHash`
+  of the upload that was merged. A second ack for the same version replaces the first.
+- An upload counts as acknowledged when the ack names the newest version and `conflicts` is empty.
+  Until then `DELETE /v1/exercises/...` and `DELETE /v1/hosts/...` for the origin answer 409 with
+  `code: "stand-in-active"`. A stand-in with no upload blocks nothing.
+- A record goes 30 days after it was both finished and acknowledged, when a list or the fleet is
+  next read. An unacknowledged one is never removed by the service.
+- A 404 for an unknown stand-in or log says so in `error`; an older service answers `not found`.
+  To tell whether a service has these routes, look for `standIns` in the fleet reply.
+
+No composite index is needed: every query filters on one field.
+
 ### Blueprints
 
 A full text copy of an exercise folder, stored apart from the exercise row so the fleet list
@@ -106,7 +140,8 @@ Data layout: `users/{user}/hosts/{host}`, `users/{user}/exercises/{host}~{exerci
 A stored blueprint also sets `blueprintHash`, `blueprintBytes`, `blueprintFiles` on its exercise row.
 Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/maps/skills` (the skill map), `users/{user}/progress/{rid}`,
 `users/{user}/links/{nodeId}~{host}~{exerciseId}`, `users/{user}/checkins/{YYYY-MM-DD}` and the
-write counter `users/{user}/usage/{YYYY-MM-DD}`.
+write counter `users/{user}/usage/{YYYY-MM-DD}`. Stand-in data, gzipped: `users/{user}/attemptLogs/{host}~{exerciseId}`
+and `users/{user}/standIns/{sid}`.
 
 ## Cost controls
 
@@ -164,7 +199,7 @@ SYNC_ENDPOINT=... SYNC_USERNAME=... SYNC_PASSWORD=... bash scripts/smoke.sh
 ```
 
 curl and coreutils only. It writes under a throwaway host `smoke-<random>`, checks lessons,
-blueprints, validation and both deletes, removes the host on exit and exits 0 when every check
+blueprints, stand-ins, validation and both deletes, removes what it wrote on exit and exits 0 when every check
 passed. To test a release before live hosts see it, deploy with `--no-traffic --tag <name>`, run
 the smoke test against the tagged URL, then `gcloud run services update-traffic --to-latest`.
 

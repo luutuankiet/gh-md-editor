@@ -8,7 +8,7 @@
 //
 // On disk, under `<config home>/stand-ins/`:
 //   <sid>/home.json               what was merged, and what the next merge starts from
-//   <sid>/backup/<hash>/<path>    each file as it was before it was replaced
+//   <sid>/backup/<hash>/<path>    each file as it was before it was replaced, and older texts that were not used
 //   <sid>/theirs/<hash>/<path>    the other version of each conflict
 //   <sid>/base/<hash>/<path>      the text both sides started from, when it could be had
 //   <sid>/refused.json            files that may not be written here, with their text
@@ -264,11 +264,16 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
   // What both sides started from. One that continued another stand-in may start
   // from texts this host never had: those count as unknown, so that they show
   // up as a conflict and are not taken for this host's own older text.
+  // Except when a later upload of the parent is home, one made after this
+  // stand-in began: it grew out of that text, so where both still have the file
+  // the text is only an older one, and a copy left as it was brings nothing new.
   async function startingBase(record, own) {
     if (!record.parent) return record.base ?? {};
     const parent = SID_RE.test(record.parent) ? await readJson(stateFile(record.parent)) : null;
+    const wentOn = Date.parse(parent?.uploadedAt) > Date.parse(record.createdAt); // both by the clock of the service
+    const outdated = (p) => wentOn && at(own, p) !== null && parent.paths.includes(p);
     return Object.fromEntries(Object.entries(record.base ?? {})
-      .filter(([p, hash]) => [at(own, p), at(parent?.base, p), at(parent?.seen, p)].includes(hash)));
+      .filter(([p, hash]) => [at(own, p), at(parent?.base, p), at(parent?.seen, p)].includes(hash) || outdated(p)));
   }
 
   // The text with this hash at `rel`, from what is kept of the stand-in, or null.
@@ -348,6 +353,14 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
     const merged = mergeFiles({ base, own, files, seen: state?.seen ?? {} });
 
     for (const t of merged.take) await backUp(sid, t.path, disk.get(t.path));
+    // A text of the parent that never was on this host: not used, but kept.
+    if (!state && record.parent) {
+      for (const f of files) {
+        const bytes = Buffer.from(f.text);
+        const hash = fileHash(bytes);
+        if (at(base, f.path) === hash && at(own, f.path) !== hash) await backUp(sid, f.path, { bytes, hash });
+      }
+    }
     for (const x of merged.conflicts) if (x.isNew) await writeWhole(kept(sid, 'theirs', x.hash, x.path), x.text);
     if (refused.length > 0) await writeWhole(path.join(folderOf(sid), 'refused.json'), JSON.stringify(refused, null, 2));
     for (const t of merged.take) await replaceFile(real, t.path, t.text, t.replaces, keeper(sid, t.path));
@@ -356,7 +369,7 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
       const hash = at(merged.base, f.path);
       if (hash === fileHash(f.text)) await keepBase(sid, f.path, hash, f.text).catch(() => {});
     }
-    return { merged, refused: refused.map(({ text, ...r }) => r) };
+    return { merged, refused: refused.map(({ text, ...r }) => r), paths: files.map((f) => f.path) };
   }
 
   async function addAttempts(record, real) {
@@ -394,9 +407,10 @@ export function createStandInReturn({ root, configHome, exercises, snapshotItems
         }
       }
       const attempts = await addAttempts(record, real);
-      const { merged, refused } = result;
+      const { merged, refused, paths } = result;
       const next = {
         sid, by: record.by, origin: record.origin, version: record.version, mergedHash: record.filesHash, needsAck: true, mergedAt: new Date().toISOString(),
+        uploadedAt: record.updatedAt, paths, // for one that continued this one
         base: merged.base, seen: merged.seen, deleted: merged.deleted, refused,
         taken: [...new Set([...(state?.taken ?? []), ...merged.take.map((t) => t.path)])], attempts: (state?.attempts ?? 0) + attempts,
       };

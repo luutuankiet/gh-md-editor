@@ -6,7 +6,6 @@
 //   POST /api/sync/stand-in          {host, id, mode?: 'copy'} → {sid, path, existing, ...}
 //   POST /api/sync/stand-in/finish   {sid, finished?: false} → {ok, uploaded, error}
 //   POST /api/sync/stand-in/keep     {sid} → {ok, path}
-//   POST /api/sync/unsaved           {page, paths} → {ok}: files with unsaved text, renewed within 90 s
 //
 // `.grade/stand-in.json` marks the folder, and counts only while
 // `<config home>/stand-ins/<sid>/local.json` knows it: a copy of the folder is
@@ -25,7 +24,6 @@ const PROBE_TIMEOUT = 2_000;
 const PROBE_KEPT = 20_000;
 const SEEN_RECENTLY = 20 * 60_000; // hosts push every 15 minutes
 const RETRY = 120_000;             // while work or an answer is outstanding
-const UNSAVED_KEPT = 90_000;
 const DONE_KEPT = 30 * 86_400_000;
 const LOCK_STALE = 5 * 60_000;
 const SID_RE = /^[A-Za-z0-9-]{8,64}$/;
@@ -33,7 +31,6 @@ const OPEN = ['active', 'returned'];
 
 const readJson = async (file) => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } };
 const exists = async (p) => !!(await fs.lstat(p).catch(() => null));
-const under = (p, dir) => p === dir || p.startsWith(dir + path.sep);
 const plainName = (n) => n !== '' && n.length <= 200 && !n.startsWith('.') && !/[/\\\u0000-\u001f]/.test(n);
 const isCurrent = (row) => !!row.ack && row.ack.version === row.version && (row.ack.conflicts ?? []).length === 0;
 const newest = (rows) => [...rows].sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))[0];
@@ -69,14 +66,14 @@ async function canRun(command) {
 
 // deps, from progress-sync.mjs: root, configHome(), exercises, settings, config()
 // (the sync settings, `problem` when unusable), ready(), call, fleet(c, fresh?),
-// copyOf(c, host, id), target(get), relay(e), HttpError, changed(), broadcastEvent.
+// copyOf(c, host, id), target(get), relay(e), HttpError, changed(), broadcastEvent, and
+// unsavedIn(dir) → truthy while an open page holds unsaved text for a file in it.
 export function createStandIns(deps) {
-  const { root, configHome, exercises, settings, call, fleet, HttpError, broadcastEvent } = deps;
+  const { root, configHome, exercises, settings, call, fleet, HttpError, broadcastEvent, unsavedIn = async () => false } = deps;
   const base = () => path.join(configHome(), 'stand-ins');
   const recordFile = (sid) => path.join(base(), sid, 'local.json');
   const save = (r) => writeJson(recordFile(r.sid), r);
   const route = (sid) => `/v1/stand-ins/${encodeURIComponent(sid)}`;
-  const unsaved = new Map(); // page → {paths, until}
   const probes = new Map();  // openUrl → {at, up, running}
   let lightRows = [];        // the last ones the service gave
   let queue = Promise.resolve();
@@ -134,6 +131,23 @@ export function createStandIns(deps) {
   async function identify(row, dir) {
     const r = await of(dir);
     return r ? Object.assign(row, { id: r.origin.id, host: r.origin.host, restoredFrom: null, standIn: r.sid }) : row;
+  }
+
+  // The same three fields for a row that has no id of its own; {} when ordinary.
+  async function marksOf(dir) {
+    const r = await of(dir);
+    return r ? { host: r.origin.host, id: r.origin.id, standIn: r.sid } : {};
+  }
+
+  // The original's {host, id} for an exercise id seen here, which is the id of
+  // the folder on this host or already the original's. Null for an ordinary one.
+  async function originOf(id) {
+    const open = (await records()).filter((r) => OPEN.includes(r.state));
+    if (open.length === 0) return null;
+    const { ids } = await exercises.listAll('.', false);
+    const dirs = [...ids].filter(([, i]) => i === id).map(([dir]) => dir);
+    if (dirs.length > 0) return (await of(dirs[0]))?.origin ?? null;
+    return open.find((r) => r.origin.id === id)?.origin ?? null;
   }
 
   // Extra fields of a new attempts row.
@@ -273,18 +287,13 @@ export function createStandIns(deps) {
     return now;
   }
 
-  function hasUnsaved(dir) {
-    for (const [page, u] of unsaved) if (u.until < Date.now()) unsaved.delete(page);
-    return [...unsaved.values()].some((u) => u.paths.some((p) => under(p, dir)));
-  }
-
   async function moveAway(r, dir, now) {
     const done = path.join(base(), r.sid, 'done');
     const target = path.join(done, r.name);
     await fs.mkdir(done, { recursive: true });
     if (await exists(target)) return false;
     // Work in the last moment changes the key, and the folder then stays.
-    if ((await contentOf(r, dir)).key !== now.key || hasUnsaved(dir) || await exercises.inUse(dir)) return false;
+    if ((await contentOf(r, dir)).key !== now.key || await unsavedIn(dir) || await exercises.inUse(dir)) return false;
     try { await fs.rename(dir, target); } catch (e) {
       if (e.code !== 'EXDEV') throw e;
       const temp = `${target}.part`;
@@ -334,7 +343,7 @@ export function createStandIns(deps) {
           if (!r.finished) continue;
           const row = rows.find((s) => s.sid === r.sid);
           const home = row && row.version === r.version && isCurrent(row) && row.ack.mergedHash === now.filesHash;
-          if (home && !hasUnsaved(dir) && !await exercises.inUse(dir) && await moveAway(r, dir, now)) announce();
+          if (home && !await unsavedIn(dir) && !await exercises.inUse(dir) && await moveAway(r, dir, now)) announce();
           else again = true;
         }
       });
@@ -441,15 +450,6 @@ export function createStandIns(deps) {
     return { enabled: true, supported: Array.isArray(f.standIns), host: c.host, standIns: [...own, ...others], hosts, error: f.error ?? lastError };
   }
 
-  async function apiUnsaved(body) {
-    if (typeof body.page !== 'string' || !/^[\w-]{1,64}$/.test(body.page)) throw new HttpError(400, 'page must be an id');
-    if (!Array.isArray(body.paths) || body.paths.length > 500 || !body.paths.every((p) => typeof p === 'string')) throw new HttpError(400, 'paths must be a list of files');
-    const paths = await Promise.all(body.paths.map(async (p) => { const abs = path.resolve(root, p); return fs.realpath(abs).catch(() => abs); }));
-    if (paths.length > 0) unsaved.set(body.page, { paths, until: Date.now() + UNSAVED_KEPT });
-    else unsaved.delete(body.page);
-    return { ok: true };
-  }
-
   // The fleet reply with one row per exercise. `local` holds this host's rows,
   // stand-ins included; those leave it and show on the original's row instead.
   function overlay(answer, standIns) {
@@ -485,7 +485,6 @@ export function createStandIns(deps) {
     'POST /api/sync/stand-in': apiStart,
     'POST /api/sync/stand-in/finish': apiFinish,
     'POST /api/sync/stand-in/keep': apiKeep,
-    'POST /api/sync/unsaved': apiUnsaved,
   };
-  return { routes, identify, of, stamp, sync, overlay, beforeDelete };
+  return { routes, identify, marksOf, originOf, of, stamp, sync, overlay, beforeDelete };
 }

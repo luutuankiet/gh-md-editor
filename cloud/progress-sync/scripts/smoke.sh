@@ -157,6 +157,7 @@ call GET "/v1/exercises/$HOST/$A"
 check_has get-returns-files '"path":"README.md"'
 check_has get-returns-grade-file '"path":".grade/task.md"'
 check_has get-returns-skipped '"reason":"excluded"'
+check_has get-returns-copy-time "\"blueprintSavedAt\":\"20"
 check_has get-returns-hash "\"blueprintHash\":\"$HASH\""
 check_has get-not-legacy '"legacy":false'
 

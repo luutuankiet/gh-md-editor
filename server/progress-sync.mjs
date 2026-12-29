@@ -378,8 +378,9 @@ export function createProgressSync(deps) {
   // Pushes never overlap; a change during a push sends one more after it.
   function pushNow() {
     if (pushing) { again = true; return pushing; }
-    pushing = push().catch(() => {}).then(() => standIns.sync()).finally(() => {
+    pushing = push().catch(() => {}).finally(() => {
       pushing = null;
+      void standIns.sync(); // not waited for: a slow service must not hold the next push
       if (again) { again = false; void pushNow(); }
     });
     return pushing;
@@ -540,7 +541,8 @@ export function createProgressSync(deps) {
       host, id,
       name: String(ex?.name ?? id), topic: String(ex?.topic ?? ''), path: String(ex?.path ?? ''),
       files, skipped, legacy, partial: isPartial(skipped, legacy),
-      savedAt: ex?.savedAt ?? ex?.blueprintAt ?? ex?.updatedAt ?? null, hash: ex?.hash ?? ex?.blueprintHash ?? null,
+      // An older service does not say when the copy was saved; the last activity is the nearest it has.
+      savedAt: ex?.blueprintSavedAt ?? ex?.updatedAt ?? null, hash: ex?.blueprintHash ?? null,
     };
   }
 

@@ -957,18 +957,21 @@ export function createRoadmaps(deps) {
   async function apiLink({ store, host: ownHost }, body) {
     const nodes = Array.isArray(body?.nodes) ? body.nodes : typeof body?.node === 'string' ? [body.node] : [];
     need(nodes.length > 0 && nodes.length <= 20 && nodes.every((n) => typeof n === 'string' && ID_RE.test(n)), 'nodes must be 1 to 20 node ids');
-    const host = body.host ?? ownHost;
+    const own = (body.host ?? ownHost) === ownHost;
+    const origin = own && typeof body.exId === 'string' ? await deps.originOf?.(body.exId) : null; // work done for another host
+    const host = origin?.host ?? body.host ?? ownHost;
     need(HOST_RE.test(host), 'host must be lowercase letters, digits and dashes, at most 40');
     need(typeof body.exId === 'string' && EX_ID_RE.test(body.exId), 'exId must be 16 lowercase hex characters');
+    const exId = origin?.id ?? body.exId;
     const result = body.result ?? 'open';
     need(RESULTS.includes(result), 'result must be pass, fail or open');
     const tries = body.tries ?? 0;
     need(Number.isInteger(tries) && tries >= 0, 'tries must be a whole number');
     const at = new Date().toISOString();
     // Tries never go down; one value for every node so the cloud takes it in one call.
-    const prev = await store.listLinks({ exercise: `${host}~${body.exId}` });
+    const prev = await store.listLinks({ exercise: `${host}~${exId}` });
     const most = Math.max(tries, ...prev.map((l) => l.tries ?? 0));
-    const links = [...new Set(nodes)].map((node) => ({ node, host, exId: body.exId, blueprint: `${host}~${body.exId}`, result, tries: most, at }));
+    const links = [...new Set(nodes)].map((node) => ({ node, host, exId, blueprint: `${host}~${exId}`, result, tries: most, at }));
     await store.upsertLinks(links);
     // A link only associates an exercise with nodes; it never marks a node done.
     // Mastery comes from grader passes in the learner view.
@@ -1063,12 +1066,12 @@ export function createRoadmaps(deps) {
     }
     const snap = await snapshotItems().catch(() => []);
     const cards = await Promise.all(snap.map(async (i) => ({
-      id: i.id, ref: `${i.topic}/${i.name ?? path.basename(i.path)}`, topic: i.topic, lesson: i.lesson ?? null,
+      id: i.id, owner: i.host ?? host, ref: `${i.topic}/${i.name ?? path.basename(i.path)}`, topic: i.topic, lesson: i.lesson ?? null,
       dir: i.path, host, readme: await readmeOf(i.path, i.entry), archived: false,
     })));
     const checkins = await store.listCheckins().catch(() => ({}));
     const activity = await buildActivity({
-      exercises: cards.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
+      exercises: cards.map((k) => ({ key: `${k.owner}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
       checkins, days: args.days,
     });
     const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };

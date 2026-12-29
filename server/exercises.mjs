@@ -366,6 +366,7 @@ export function createExercises(deps) {
       const real = await fs.realpath(exAbs).catch(() => exAbs);
       seen.add(real);
       return {
+        ...await deps.standIns?.().marksOf(real),
         name: path.basename(exAbs),
         path: client(exAbs),
         exFile: ex.entry ? client(path.join(exAbs, ex.entry)) : null,
@@ -416,11 +417,14 @@ export function createExercises(deps) {
     return Object.fromEntries(read.filter(([, meta]) => meta));
   }
 
+  // Work done for a host that is down is the original's row: `host`, `id`, `standIn`.
+  const withMarks = (items) => pool(items, 8, async (i) => ({ ...i, ...(i.missing ? {} : await deps.standIns?.().marksOf(i.dir)) }));
+
   async function apiHome(params) {
     const read = listAll(params.get('workspace'), params.get('fresh') === '1');
     keepLoad(params.get('load'), read);
     const [list, conf] = await Promise.all([read, settings()]);
-    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: list.items, topicMeta: await topicMetaOf(list.items), pastWins: await pastWins() };
+    return { partial: list.partial, grader: await graderStatus(conf['exercises.graderCommand']), items: await withMarks(list.items), topicMeta: await topicMetaOf(list.items), pastWins: await pastWins() };
   }
 
   async function exerciseAt(p) {

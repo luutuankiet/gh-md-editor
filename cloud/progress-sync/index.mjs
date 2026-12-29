@@ -530,6 +530,7 @@ async function getExercise(user, host, id) {
     out.files = blueprint.get('files') ?? [];
     out.skipped = blueprint.get('skipped') ?? [];
     out.blueprintHash = blueprint.get('hash');
+    out.blueprintSavedAt = blueprint.get('savedAt')?.toDate().toISOString() ?? null;
     out.legacy = false;
   } else {
     // Only the old inline { readme, task } (or nothing) was ever saved for this one.

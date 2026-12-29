@@ -2,7 +2,7 @@
   // One line on the Exercises page, the Map and the left panel: a switch that
   // shows the current item in another view, and its main path on the Map.
   import { untrack } from 'svelte';
-  import { copiesOf, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
+  import { copiesOf, nodeOf, place, rowOf, sameFolder } from '../../../lib/learn-place.svelte';
   import { map } from '../../../lib/map-store.svelte';
   import { labelSuffix } from '../../../lib/keybindings.svelte';
   import { openMove, titleAt, toList, toMap } from '../../../lib/place-moves.svelte';
@@ -11,6 +11,8 @@
   import LinkField from './LinkField.svelte';
   import MapPath from './MapPath.svelte';
   import WorkingOn from './WorkingOn.svelte';
+  import StandInActs from './StandInActs.svelte';
+  import { fleet } from '../../../lib/exercises-home.svelte';
 
   let { view, folder = '', compact = false, on = true, front = true, working = true, id: shown, onselect }: {
     view: 'list' | 'map' | 'exercise' | 'page'; folder?: string;  // 'page': another page of the Exercises tab
@@ -23,6 +25,8 @@
   } = $props();
 
   const inExercise = $derived(view === 'exercise' && front);
+  // The open exercise belongs to another host that is down: say so where the work is done.
+  const doing = $derived(inExercise && !compact && place.at ? fleet.exercises.find((e) => e.host && e.standIn?.here && e.standIn.clientPath && sameFolder(e.standIn.clientPath, place.at!)) : undefined);
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 600);
   const graph = $derived(map.graph);
@@ -57,6 +61,7 @@
   </div>
 {:else}
 {#if working}<WorkingOn {on} {inExercise} {narrow} />{/if}
+{#if doing?.standIn}<div class="doing"><StandInActs host={doing.host!} id={doing.id} sid={doing.standIn.sid} /></div>{/if}
 <div class="place" class:narrow bind:clientWidth={width}>
   <div class="switch" role="group" aria-label="Show the current item in">
     <button type="button" aria-label="Show in Exercises" title={`Show in Exercises${labelSuffix('gmd.exercises.showInList')}`} aria-pressed={view === 'list'} onclick={() => view !== 'list' && toList(id)}>Exercises</button>
@@ -81,6 +86,7 @@
 {/if}
 
 <style>
+  .doing { padding: 8px; border-bottom: 1px solid var(--line, #333); }
   .place { display: flex; align-items: center; flex: none; gap: 4px 10px; min-width: 0; font-size: 12px; line-height: 18px; }
   .compact { display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
   .look { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }

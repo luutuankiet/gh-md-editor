@@ -124,12 +124,15 @@ export const DEFAULTS: KeybindingEntry[] = [
   { key: 'alt+m', command: 'gmd.exercises.showOnMap', when: '!isMac || !textFieldFocus' },
   { key: 'alt+o', command: 'gmd.exercises.openCurrent', when: '!isMac || !textFieldFocus' },
   // Editor (CodeMirror) bindings.
-  // macOS: Cmd+Shift+Right expands too, instead of selecting to the line end.
-  // Cmd+Shift+Left keeps its macOS meaning, select to the line start.
-  { key: 'ctrl+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
-  { key: 'alt+shift+right', mac: 'cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
-  { key: 'ctrl+shift+left', mac: 'ctrl+cmd+shift+left', command: 'editor.action.smartSelect.shrink', when: E },
-  { key: 'alt+shift+left', mac: 'ctrl+cmd+shift+left', command: 'editor.action.smartSelect.shrink', when: E },
+  // Grow and shrink never take the keys that select to the line end (Cmd+Shift+
+  // Arrow on macOS) or by word (Ctrl+Shift+Arrow elsewhere, Alt on macOS).
+  // GNOME takes Ctrl+Alt+Shift+Left/Right to move a window between workspaces,
+  // so VS Code's own Alt+Shift+Arrow stays as a second pair off macOS. It comes
+  // first because the last entry is the one shown in menus.
+  { key: 'alt+shift+right', command: 'editor.action.smartSelect.expand', when: `${E} && !isMac` },
+  { key: 'alt+shift+left', command: 'editor.action.smartSelect.shrink', when: `${E} && !isMac` },
+  { key: 'ctrl+alt+shift+right', mac: 'ctrl+cmd+shift+right', command: 'editor.action.smartSelect.expand', when: E },
+  { key: 'ctrl+alt+shift+left', mac: 'ctrl+cmd+shift+left', command: 'editor.action.smartSelect.shrink', when: E },
   { key: 'mod+shift+l', command: 'editor.action.selectHighlights', when: E },
   { key: 'mod+shift+d', command: 'editor.action.selectHighlights', when: E },
   { key: 'alt+f3', command: 'editor.action.dirtydiff.next', when: E },

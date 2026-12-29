@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/71694022-c26e-4ef5-9ecc-28074059191a
 - **VS Code-style sticky-header stack** at the top of the editor, showing the heading breadcrumb for the current scroll position
 - **GitHub-flavored alerts**: `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`
 - **Mermaid diagrams** and **starry-night syntax highlighting** in fenced code blocks (both lazy-loaded)
-- **Markdown auto-pairs**: select text and type `` ` `` / `*` / `_` / `~` / `(` / `[` / `{` / `"` / `'` to wrap; `Cmd/Ctrl+Shift+→` expands the selection to the enclosing syntax node
+- **Markdown auto-pairs**: select text and type `` ` `` / `*` / `_` / `~` / `(` / `[` / `{` / `"` / `'` to wrap; `Ctrl+Alt+Shift+→` (Mac: `Ctrl+Cmd+Shift+→`) expands the selection to the enclosing syntax node, at every caret
 - **In-pane search** (`Cmd/Ctrl+F`) and **soft-wrap toggle** (`Alt+Z`, persisted)
 - **Keyboard shortcuts dialog** (press `?` with the outline focused, or click the `?` in the outline header)
 - **localStorage persistence** — documents survive reloads

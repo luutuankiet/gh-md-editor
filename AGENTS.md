@@ -22,7 +22,9 @@ Both modes plus a VS Code extension build from one source tree.
   user model, no multi-tenancy.
 - **No Electron, no Tauri;** the client is a browser and the host runs plain node.
   Content never leaves the host, except two opt-ins, both off by default:
-  exercise sync, to a service you deploy yourself from `cloud/progress-sync/`,
+  exercise sync, to a service you deploy yourself from `cloud/progress-sync/`
+  (progress and learning data, a text copy of each exercise, its attempts with
+  the grader's messages, and work done here for an exercise of another computer),
   and meaning search, which sends item text and the typed query to the
   embeddings endpoint you set. No telemetry.
 - **Three deliverables, three independent version numbers** — web app (root

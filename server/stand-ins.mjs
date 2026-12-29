@@ -4,7 +4,7 @@
 //
 //   GET  /api/sync/stand-ins         → {enabled, supported, host, standIns, hosts}
 //   POST /api/sync/stand-in          {host, id, mode?: 'copy'} → {sid, path, existing, ...}
-//   POST /api/sync/stand-in/finish   {sid, finished?: false} → {ok, uploaded, error}
+//   POST /api/sync/stand-in/finish   {sid, finished?: false} → {ok, uploaded, error, leftOut?}
 //   POST /api/sync/stand-in/keep     {sid} → {ok, path}
 //
 // `.grade/stand-in.json` marks the folder, and counts only while
@@ -28,6 +28,13 @@ const DONE_KEPT = 30 * 86_400_000;
 const LOCK_STALE = 5 * 60_000;
 const SID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const OPEN = ['active', 'returned'];
+// Tools make these again, so they never hold a folder. Anything not named here
+// counts as work, build/ and dist/ too.
+const TOOL_MADE = new Set(['node_modules', '__pycache__', '.venv', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nox', '.cache', '.DS_Store']);
+const VENV_PARTS = new Set(['bin', 'include', 'lib', 'lib64', 'share', 'Scripts', 'Include', 'Lib', 'pyvenv.cfg', '.gitignore', '.lock']);
+const OWN_FILES = new Set(['.grade/attempts.jsonl', '.grade/root.json', '.grade/stand-in.json']); // the attempts travel as rows
+const LEFT_WALK = 5000; // entries looked at in one scan
+const LEFT_NAMED = 20;
 
 const readJson = async (file) => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } };
 const exists = async (p) => !!(await fs.lstat(p).catch(() => null));
@@ -42,6 +49,56 @@ async function writeJson(file, data) {
   await fs.writeFile(temp, JSON.stringify(data, null, 2) + '\n');
   await fs.rename(temp, file);
 }
+
+// Every `git add`, commit and stash writes an object; a bare `git init` has none.
+async function gitHasWork(dir) {
+  const names = await fs.readdir(path.join(dir, 'objects')).catch(() => null);
+  if (!names) return true;
+  if (names.some((n) => n !== 'info' && n !== 'pack')) return true;
+  const inside = await Promise.all(['info', 'pack'].map((n) => fs.readdir(path.join(dir, 'objects', n)).catch(() => [])));
+  return inside.flat().length > 0;
+}
+
+// What is in the folder and not among the uploaded files. The folder was made
+// from uploaded text only, so all of it was made here since the start.
+// → {total, files, atLeast, stamp}: `files` are the first names, `atLeast` is
+// true when the scan stopped early, `stamp` changes when one of them does.
+async function scanLeftOut(root, uploaded) {
+  const home = new Set(uploaded.map((f) => f.path));
+  const found = [];
+  const stamps = [];
+  let seen = 0;
+  let atLeast = false;
+  async function add(rel, abs) {
+    const st = await fs.lstat(abs).catch(() => null);
+    found.push(rel);
+    stamps.push(`${rel} ${st?.size} ${st?.mtimeMs}`);
+  }
+  async function visit(abs, rel) {
+    let entries;
+    try { entries = await fs.readdir(abs, { withFileTypes: true }); } catch { return add(rel || '.', abs); } // unreadable: unsure
+    const names = new Set(entries.map((e) => e.name));
+    if (rel && names.has('CACHEDIR.TAG') && !names.has('pyvenv.cfg')) return;
+    const isVenv = rel !== '' && names.has('pyvenv.cfg');
+    entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const e of entries) {
+      if (atLeast) return;
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      const at = path.join(abs, e.name);
+      // The entry it stops at is named, so an unfinished scan never says "nothing".
+      if (++seen > LEFT_WALK) { atLeast = true; await add(p, at); return; }
+      if (TOOL_MADE.has(e.name) || (isVenv && (VENV_PARTS.has(e.name) || e.name === 'CACHEDIR.TAG')) || OWN_FILES.has(p) || home.has(p)) continue;
+      if (!e.isDirectory()) await add(p, at);
+      else if (e.name !== '.git') await visit(at, p);
+      else if (await gitHasWork(at)) await add(p, at);
+    }
+  }
+  await visit(root, '');
+  return { total: found.length, files: found.slice(0, LEFT_NAMED), atLeast, stamp: stamps.join('\n') };
+}
+
+// The field of a reply; no field when nothing was left out.
+const leftField = (left, folder) => (left?.total > 0 ? { leftOut: { total: left.total, atLeast: left.atLeast === true, files: left.files, folder } } : {});
 
 // Paths in someone's home folder that the text names and this host lacks.
 async function missingPaths(files) {
@@ -263,9 +320,9 @@ export function createStandIns(deps) {
     const { items } = await exercises.listAll('.', false);
     const item = items.find((i) => i.dir === dir);
     const [copy, log] = await Promise.all([collectBlueprint(dir, item?.exFile ? path.relative(item.path, item.exFile) : null), attemptLogOf(dir)]);
-    if (!log) throw new Error('its attempts log cannot be read now');
+    if (!log || copy.gone) throw new Error('its files cannot all be read now');
     const state = { state: item?.state ?? 'new', tries: item?.tries ?? 0, finishedAt: item?.doneAt ?? null, lastActivity: item?.lastActivity ?? null };
-    return { files: copy.files, filesHash: copy.hash, attempts: log.rows, state, left: copy.skipped.filter((s) => s.reason !== 'excluded'), key: `${copy.hash}|${log.hash}|${r.finished}` };
+    return { files: copy.files, filesHash: copy.hash, attempts: log.rows, state, key: `${copy.hash}|${log.hash}|${r.finished}` };
   }
 
   // → the content as it is now in the service.
@@ -294,17 +351,20 @@ export function createStandIns(deps) {
     if (await exists(target)) return false;
     // Work in the last moment changes the key, and the folder then stays.
     if ((await contentOf(r, dir)).key !== now.key || await unsavedIn(dir) || await exercises.inUse(dir)) return false;
+    let left = null;
     try { await fs.rename(dir, target); } catch (e) {
       if (e.code !== 'EXDEV') throw e;
       const temp = `${target}.part`;
       await fs.rm(temp, { recursive: true, force: true });
+      left = await scanLeftOut(dir, now.files);
       await fs.cp(dir, temp, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-      if ((await contentOf(r, dir)).key !== now.key) return false;
+      if ((await contentOf(r, dir)).key !== now.key || (await scanLeftOut(dir, now.files)).stamp !== left.stamp) return false;
       await fs.rename(temp, target);
       await fs.rm(dir, { recursive: true, force: true });
     }
-    // Files no upload could carry exist only here, so this copy is never removed.
-    await save({ ...r, state: 'done', doneAt: new Date().toISOString(), keepFor: now.left.map((s) => s.path) });
+    left ??= await scanLeftOut(target, now.files);
+    // These files exist only here, so this copy is never removed.
+    await save({ ...r, state: 'done', doneAt: new Date().toISOString(), keepFor: left.files, keepTotal: left.total, keepAtLeast: left.atLeast });
     await exercises.records.remove(dir);
     for (let p = path.dirname(dir), n = 0; n < 4; n += 1, p = path.dirname(p)) if (!await fs.rmdir(p).then(() => true, () => false)) break;
     return true;
@@ -384,7 +444,8 @@ export function createStandIns(deps) {
       try { await upload(c, r, dir); } catch (e) { error = String(e.message); }
       schedule(RETRY);
       announce();
-      return { ok: true, finished: r.finished, uploaded: error === null, error };
+      const now = await contentOf(r, dir).catch(() => null);
+      return { ok: true, finished: r.finished, uploaded: error === null, error, ...(now ? leftField(await scanLeftOut(dir, now.files), dir) : {}) };
     });
   }
 
@@ -402,13 +463,18 @@ export function createStandIns(deps) {
     });
   }
 
-  // Before a stand-in's folder is deleted: its last work must be in the service.
+  // Before a stand-in's folder is deleted: its last work must be in the service,
+  // and nothing in it may exist only here.
   async function beforeDelete(dir) {
     const r = await of(dir);
     if (!r) return;
     const c = await deps.config();
     if (!c.enabled || c.problem) throw new Error('its work is not uploaded, because sync is off');
-    await locked(() => upload(c, r, dir)).catch((e) => { throw new Error(`its last work could not be uploaded: ${e.message}`); });
+    const now = await locked(() => upload(c, r, dir)).catch((e) => { throw new Error(`its last work could not be uploaded: ${e.message}`); });
+    const left = await scanLeftOut(dir, now.files);
+    if (left.total === 0) return;
+    const more = left.total > 3 ? ` and ${left.atLeast ? 'at least ' : ''}${left.total - 3} more` : '';
+    throw new Error(`some files in it were never uploaded and exist only here: ${left.files.slice(0, 3).join(', ')}${more}. Move or delete them first`);
   }
 
   // ── what the page shows ───────────────────────────────────────────────────
@@ -436,15 +502,24 @@ export function createStandIns(deps) {
     if (!c.enabled || c.problem) return { enabled: false, supported: false, host: c.host, standIns: [], hosts: [], error: c.problem ?? null };
     const f = await fleet(c).catch((e) => ({ error: e.message }));
     const mine = new Map();
+    const moved = new Map(); // finished and moved away, with files that exist only here
     for (const r of await records()) {
+      if (r.state === 'done' && r.keepFor?.length > 0) {
+        const left = { total: r.keepTotal ?? r.keepFor.length, atLeast: r.keepAtLeast, files: r.keepFor };
+        moved.set(r.sid, { sid: r.sid, origin: r.origin, by: r.by, finished: true, version: r.version, updatedAt: r.doneAt, acknowledged: true, ...leftField(left, path.join(base(), r.sid, 'done', r.name)) });
+      }
       const dir = OPEN.includes(r.state) ? await folderOf(r) : null;
       if (!dir) continue;
       const row = { ...await reply(r, dir, true), by: r.by, finished: r.finished, version: r.version, uploadedAt: r.uploadedAt ?? null, here: true };
-      row.uploaded = r.uploaded === (await contentOf(r, dir).catch(() => ({}))).key;
+      const now = await contentOf(r, dir).catch(() => null);
+      row.uploaded = !!now && r.uploaded === now.key;
+      if (now) Object.assign(row, leftField(await scanLeftOut(dir, now.files), dir));
       mine.set(r.sid, row);
     }
     if (Array.isArray(f.standIns)) lightRows = f.standIns;
-    const others = lightRows.filter((s) => !mine.has(s.sid)).map((s) => ({ ...s, here: false, acknowledged: isCurrent(s) }));
+    const others = lightRows.filter((s) => !mine.has(s.sid)).map((s) => ({ ...s, here: false, acknowledged: isCurrent(s), ...(moved.has(s.sid) ? { leftOut: moved.get(s.sid).leftOut } : {}) }));
+    // The service forgets old rows; the files are still here.
+    for (const m of moved.values()) if (!lightRows.some((s) => s.sid === m.sid)) others.push({ ...m, here: false });
     const own = [...mine.values()].map((m) => { const s = lightRows.find((x) => x.sid === m.sid); return { ...s, ...m, acknowledged: !!s && isCurrent(s) }; });
     const hosts = await Promise.all((f.hosts ?? []).filter((h) => h?.host && h.host !== c.host).map(reach));
     return { enabled: true, supported: Array.isArray(f.standIns), host: c.host, standIns: [...own, ...others], hosts, error: f.error ?? lastError };

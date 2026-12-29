@@ -325,7 +325,7 @@ export function createProgressSync(deps) {
   async function pushBlueprints(c, items) {
     if (blueprintsOff) return;
     const held = uploaded.copies;
-    const copies = await limited(items, UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }));
+    const copies = (await limited(items, UPLOADS, async (i) => ({ id: i.id, ...await collectBlueprint(i.path, i.entry) }))).filter((b) => !b.gone);
     if (!held.asked) {
       let reply;
       try {

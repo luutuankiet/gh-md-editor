@@ -128,7 +128,10 @@ export async function collectBlueprint(exAbs, entry) {
     files.push({ path: f.path, text: r.text });
     bytes += r.bytes;
   }
-  return { hash: blueprintHash(files), files, skipped: skipped.slice(0, MAX_SKIPPED), bytes };
+  // A delete or a move renames the folder away, also in the middle of this: what
+  // was read then is not the exercise, and must not replace a good copy.
+  const gone = !(await fs.stat(exAbs).catch(() => null))?.isDirectory();
+  return { hash: blueprintHash(files), files, skipped: skipped.slice(0, MAX_SKIPPED), bytes, gone };
 }
 
 // Whether a copy lacks something useful. The attempts file is left out of every

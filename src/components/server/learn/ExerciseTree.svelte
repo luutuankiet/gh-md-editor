@@ -198,7 +198,7 @@
         <span class="title" {title}>{title}</span>
         {#if n.kind !== 'unplaced' && graph.pathUp(n.id).steps[1]?.by === 'suggested'}<em use:tip={'Guess: an agent proposed this link and you have not confirmed it. Click the item to see why.'}>Guess</em>{/if}
         {#if leaf && n.setTitle}<span class="dim set" title="Exercise set: {n.setTitle}">{n.setTitle}</span>{/if}
-        {#if at?.host}<span class="dim" title={at.offer?.main ? at.offer.line : at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url || at.offer?.main ? 'on' : 'Only on'} {at.host}</span>{/if}
+        {#if at?.host}<span class="dim" class:spare={at.offer?.main} title={at.offer?.main ? at.offer.line : at.url ? `Opens on ${at.host} in a new tab` : `Only on ${at.host}`}>{at.url || at.offer?.main ? 'on' : 'Only on'} {at.host}</span>{/if}
         {#if at?.offer}{@const offer = at.offer}<button type="button" class="tomap do" class:main={offer.main} tabindex="-1" aria-label="Do {title} here" use:tip={offer.line || `Do ${at.host}'s exercise on this computer.`} onclick={(e) => { e.stopPropagation(); offer.run(); }}><i class="codicon codicon-desktop-download" aria-hidden="true"></i>{offer.main ? ' Do it here' : ''}</button>{/if}
         {#if sum}{#if hides && (filled.has(n.id) || inside?.has(n.id))}{@const left = availableIn(graph, n.id)}{@const held = inside?.get(n.id)}<span class="dim count" title={held ? `${left} left, ${held} picked` : `${left} left to do`}>{left} left</span>{:else if filled.has(n.id)}<span class="dim count" title="{sum.passed + sum.selfDone} of {sum.total} done: {sum.passed} passed, {sum.selfDone} marked done">{sum.passed + sum.selfDone}/{sum.total}</span>{:else}<span class="dim">No exercises yet: ask your coding agent for one</span>{/if}{/if}
         <button type="button" class="tomap" tabindex="-1" aria-label="Copy link to {title}" use:tip={'Copy link'} onclick={(e) => { e.stopPropagation(); void copyItemLink('tree', n.id, title); }}><i class="codicon codicon-link" aria-hidden="true"></i></button><button type="button" class="tomap next" tabindex="-1" aria-label="Show {title} on Map" use:tip={'Go to this item on the Map, to see what is around it.'} onclick={(e) => { e.stopPropagation(); goMap({ item: n.id }); }}><i class="codicon codicon-type-hierarchy-sub" aria-hidden="true"></i></button>
@@ -228,4 +228,6 @@
   .tr:hover .tomap, .tr:focus-within .tomap { opacity: 1; }
   .more { padding: 3px 9px; font-size: 12px; }
   .tr .do.main { width: auto; padding: 1px 8px; font-size: 12px; white-space: nowrap; opacity: 1; visibility: visible; background: #a85500; color: #fff; border-radius: 4px; }
+  /* The button needs the room; its tip and the line above the list still name the host. */
+  @container (max-width: 480px) { .spare { display: none; } }
 </style>

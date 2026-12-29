@@ -6,6 +6,7 @@ import { Firestore, FieldValue } from '@google-cloud/firestore';
 import { authenticate } from './auth.mjs';
 import { roadmapRoutes, linksFor } from './roadmaps.mjs';
 import { learnerRoutes } from './learner.mjs';
+import { standInRoutes } from './stand-ins.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 5 * 1024 * 1024;
@@ -44,10 +45,12 @@ const USAGE_FLUSH_MS = 60 * 1000;
 const db = new Firestore();
 
 class HttpError extends Error {
-  constructor(status, message, headers = {}) {
+  // `extra` joins `error` in the reply.
+  constructor(status, message, headers = {}, extra = {}) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.extra = extra;
   }
 }
 const bad = (message) => new HttpError(400, message);
@@ -399,6 +402,10 @@ process.on('SIGTERM', async () => {
 
 const handleRoadmaps = roadmapRoutes({ db, HttpError, readJson, send, userRef, charge });
 const handleLearner = learnerRoutes({ db, HttpError, readJson, send, userRef, charge });
+const standIns = standInRoutes({
+  db, HttpError, readJson, send, userRef, charge, cleanBlueprint, pathHost, pathId,
+  checkPath: checkBlueprintPath, changed: (user) => fleetCache.delete(user),
+});
 
 async function putSnapshot(user, host, body) {
   if (!body || typeof body !== 'object') throw bad('body must be an object');
@@ -485,7 +492,7 @@ async function getFleet(user) {
 
 async function loadFleet(user) {
   const user$ = userRef(user);
-  const [hosts, exercises] = await Promise.all([
+  const [hosts, exercises, standInRows] = await Promise.all([
     user$.collection('hosts').get(),
     user$
       .collection('exercises')
@@ -493,6 +500,7 @@ async function loadFleet(user) {
         'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted',
         'lesson', 'restoredFrom', 'byHand', 'blueprintBytes', 'blueprintFiles')
       .get(),
+    standIns.list(user),
   ]);
   return {
     hosts: hosts.docs.map((d) => {
@@ -500,6 +508,7 @@ async function loadFleet(user) {
       return { host, openUrl, serverVersion, lastSeenAt };
     }),
     exercises: exercises.docs.map((d) => plain(d.data())),
+    standIns: standInRows,
   };
 }
 
@@ -569,34 +578,39 @@ async function deleteExercise(user, host, id) {
   const exerciseRef = user$.collection('exercises').doc(key);
   const snap = await exerciseRef.get();
   if (!snap.exists) throw new HttpError(404, 'exercise not found');
+  await standIns.refuseWhileWaiting(user, host, id);
   // A live exercise would come straight back with the next snapshot.
   if (snap.get('localDeleted') !== true) throw new HttpError(409, 'exercise still exists on its host; delete it there first');
   const batch = db.batch();
   batch.delete(exerciseRef);
   batch.delete(user$.collection('blueprints').doc(key));
+  batch.delete(standIns.logs(user).doc(key));
   // Links to this exercise would point at nothing.
   const links = await linksFor(userRef, user, { blueprint: key });
   for (const link of links) batch.delete(link.ref);
   await batch.commit();
-  await charge(user, 2 + links.length);
+  await charge(user, 3 + links.length);
   fleetCache.delete(user);
   return { ok: true };
 }
 
 async function deleteHost(user, host) {
+  await standIns.refuseWhileWaiting(user, host);
   const user$ = userRef(user);
-  const [exercises, blueprints, links] = await Promise.all([
+  const [exercises, blueprints, logs, links] = await Promise.all([
     user$.collection('exercises').where('host', '==', host).select().get(),
     user$.collection('blueprints').where('host', '==', host).select().get(),
+    standIns.logs(user).where('host', '==', host).select().get(),
     linksFor(userRef, user, { host }),
   ]);
   const writer = db.bulkWriter();
   for (const snap of exercises.docs) writer.delete(snap.ref);
   for (const snap of blueprints.docs) writer.delete(snap.ref);
+  for (const snap of logs.docs) writer.delete(snap.ref);
   for (const snap of links) writer.delete(snap.ref);
   writer.delete(user$.collection('hosts').doc(host));
   await writer.close();
-  await charge(user, 1 + exercises.size + blueprints.size + links.length);
+  await charge(user, 1 + exercises.size + blueprints.size + logs.size + links.length);
   fleetCache.delete(user);
   return { ok: true, deletedExercises: exercises.size, deletedBlueprints: blueprints.size, deletedLinks: links.length };
 }
@@ -616,6 +630,7 @@ async function route(req, res) {
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'usage') return send(res, 200, await getUsage(user));
   if (await handleRoadmaps(req, res, parts, url, user)) return;
   if (await handleLearner(req, res, parts, user)) return;
+  if (await standIns.handle(req, res, parts, url, user)) return;
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'fleet') return send(res, 200, await getFleet(user));
   if (req.method === 'GET' && parts.length === 4 && parts[1] === 'exercises') {
     return send(res, 200, await getExercise(user, pathHost(parts[2]), pathId(parts[3])));
@@ -644,7 +659,7 @@ async function route(req, res) {
 
 createServer((req, res) => {
   route(req, res).catch((err) => {
-    if (err instanceof HttpError) return send(res, err.status, { error: err.message }, err.headers);
+    if (err instanceof HttpError) return send(res, err.status, { error: err.message, ...err.extra }, err.headers);
     console.error('unhandled error:', err); // stack stays in the logs, never in the reply
     send(res, 500, { error: 'internal error' });
   });

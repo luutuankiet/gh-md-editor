@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does a deployed progress-sync service hold its API contract (lessons, blueprints, deletes, roadmaps, progress, links, usage)?
+# Does a deployed progress-sync service hold its API contract (lessons, blueprints, stand-ins, deletes, roadmaps, progress, links, usage)?
 #   SYNC_ENDPOINT=https://... SYNC_USERNAME=... SYNC_PASSWORD=... bash scripts/smoke.sh
 # Uses curl and coreutils only. Writes under a throwaway host and roadmap smoke-<random> and deletes both at the
 # end, even on failure. Never prints the password. Exit 0 = every check passed.
@@ -11,6 +11,8 @@ HOST="smoke-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 RID="$HOST" # roadmap id; node ids start with "$RID."
 A=aaaaaaaaaaaaaaaa # new-client exercise: lesson, blueprint collection
 B=bbbbbbbbbbbbbbbb # old-client exercise: inline blueprint, no lesson
+SUB="$HOST-sub" # the computer that stands in for $HOST
+SID="$HOST"
 MARK="smoke principle $HOST"
 WORK="$(mktemp -d)"
 FAIL=0
@@ -18,6 +20,9 @@ FAIL=0
 # ---------- helpers ----------
 
 cleanup() {
+  echo "--- cleanup: DELETE /v1/stand-ins/$SID"
+  curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE -H 'content-type: application/json' -d "{\"by\":\"$SUB\"}" "$BASE/v1/stand-ins/$SID"
+  echo
   echo "--- cleanup: DELETE /v1/hosts/$HOST"
   curl -s -u "$SYNC_USERNAME:$SYNC_PASSWORD" -X DELETE "$BASE/v1/hosts/$HOST"
   echo
@@ -252,6 +257,47 @@ check_code gone-after-delete 404
 
 call POST "/v1/hosts/$HOST/blueprints/status" "$(body "{\"items\":[{\"id\":\"$A\",\"hash\":\"$HASH\"}]}")"
 check_has blueprint-deleted-too "\"need\":[\"$A\"]"
+
+# ---------- attempt log, and a stand-in that blocks the deletes until it is acknowledged ----------
+
+call PUT "/v1/attempt-logs/$HOST/$B" "$(body '{"hash":"log1","rows":[{"eid":"e1","event":"graded","verdict":"fail","session_id":"smoke-chat"}]}')"
+check_code attempt-log-put 200
+call GET "/v1/attempt-logs/$HOST/$B"
+check_has attempt-log-round-trip '"eid":"e1"'
+check_lacks attempt-log-drops-chat-id 'smoke-chat'
+call POST "/v1/attempt-logs/lacks" "$(body "{\"host\":\"$HOST\",\"hashes\":{\"$B\":\"log1\"}}")"
+check_has attempt-log-lacks-nothing '"lacks":[]'
+
+standin_upload() { # version
+  printf '{"by":"%s","version":%s,"filesHash":"%s","files":[{"path":"ex.py","text":"x = 1"}],"attempts":[],"state":{"state":"attempted","tries":1,"finishedAt":null,"lastActivity":null},"finished":false}' \
+    "$SUB" "$1" "$(bp_hash ex.py 'x = 1')"
+}
+standin_ack() { # host
+  printf '{"host":"%s","version":2,"mergedHash":"%s","conflicts":[]}' "$1" "$(bp_hash ex.py 'x = 1')"
+}
+printf '{"sid":"%s","origin":{"host":"%s","id":"%s"},"by":"%s","baseHash":"b1","base":{"ex.py":"h1"}}' "$SID" "$HOST" "$B" "$SUB" > "$WORK/standin.json"
+call POST "/v1/stand-ins" "$WORK/standin.json"
+check_has standin-register '"version":1'
+call POST "/v1/stand-ins" "$WORK/standin.json"
+check_has standin-register-twice '"version":1'
+call PUT "/v1/stand-ins/$SID" "$(body "$(standin_upload 1)")"
+check_has standin-upload '"version":2'
+call PUT "/v1/stand-ins/$SID" "$(body "$(standin_upload 1)")"
+check_code standin-stale-409 409
+call GET "/v1/stand-ins/$SID"
+check_has standin-round-trip '"text":"x = 1"'
+call GET "/v1/stand-ins?host=$HOST"
+check_has standin-listed "\"sid\":\"$SID\""
+check_lacks standin-list-omits-files 'x = 1'
+call GET "/v1/fleet"
+check_has fleet-lists-standin "\"sid\":\"$SID\""
+call DELETE "/v1/hosts/$HOST"
+check_code standin-blocks-host-delete-409 409
+check_has standin-blocks-with-code '"code":"stand-in-active"'
+call POST "/v1/stand-ins/$SID/ack" "$(body "$(standin_ack "$SUB")")"
+check_code standin-ack-wrong-host-403 403
+call POST "/v1/stand-ins/$SID/ack" "$(body "$(standin_ack "$HOST")")"
+check_code standin-ack 200
 
 # ---------- delete the host: exercises and blueprints go with it ----------
 

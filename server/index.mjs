@@ -5169,6 +5169,7 @@ const exercises = createExercises({
   chatTerminals: () => [...directChats(), ...tmuxChats.cachedChats()],
   refreshChats: () => tmuxChats.refresh(),
   killTerminal: async (s) => (isTmuxId(s.id) ? tmuxChats.kill(s.id, s.created) : killSession(s.id)),
+  standIns: () => progressSync.standIns,
 });
 
 // Secrets stay on this host: the page only learns whether each one is set.

@@ -789,7 +789,7 @@ export function createRoadmaps(deps) {
   async function localEvidence(host, load = null) {
     const items = await ((load && deps.loadItems?.(load)) || readItems()).catch(() => []);
     return items.map((i) => ({
-      key: `${host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
+      key: `${i.host ?? host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
       finishedDates: i.finishedDates ?? [],
       passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
     }));

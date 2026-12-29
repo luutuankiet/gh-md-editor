@@ -527,6 +527,7 @@ export function createExercises(deps) {
     const { real } = checked;
     if (checked.token !== token) throw new Refusal('the folder is not the one that was previewed');
     if (onlyDone && exerciseState(await readAttempts(real)) !== 'done') throw new Refusal('it is no longer done');
+    await deps.standIns?.().beforeDelete(real).catch((e) => { throw new Refusal(e.message); });
     const moves = await movesNow();
     const { id: exId, from } = await placeAt(real, moves);
     const isMoved = [...moves.moved.values()].some((m) => m.id === exId);
@@ -615,7 +616,7 @@ export function createExercises(deps) {
   // was deleted must not bring its folder back.
   async function append(exAbs, row) {
     await fs.mkdir(path.join(exAbs, '.grade')).catch((e) => { if (e.code !== 'EEXIST') throw e; });
-    await fs.appendFile(attemptsFile(exAbs), JSON.stringify({ ts: new Date().toISOString(), eid: newEid(), ...row }) + '\n');
+    await fs.appendFile(attemptsFile(exAbs), JSON.stringify({ ts: new Date().toISOString(), eid: newEid(), ...await deps.standIns?.().stamp(exAbs), ...row }) + '\n');
     broadcast({ t: 'exercises' });
   }
 
@@ -695,7 +696,15 @@ export function createExercises(deps) {
     return true;
   }
 
+  // Whether a grade or a chat uses this exercise now, so its folder must stay.
+  async function inUse(real) {
+    if (grading.has(real) || deleting.has(real)) return true;
+    await refreshChats();
+    const ids = chatsOf(await readAttempts(real)).map((c) => c.sessionId);
+    return (await chatsIn(real, ids)).some((s) => s.state !== 'ended');
+  }
+
   const newFolder = async (project) => folderForNew({ project, settings: await settings() });
   const blocked = async (abs) => blockedWrite(abs, await movesNow());
-  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, folderOfSession, exerciseForChat, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
+  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, folderOfSession, exerciseForChat, inUse, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
 }

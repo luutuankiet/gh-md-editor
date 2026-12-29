@@ -134,7 +134,7 @@ export function createActivity({ settings, offReason, sendJson, snapshotItems, l
         if (!roadmap) return sendJson(res, 404, { error: `no roadmap ${rid}` }), true;
       }
       const [items, checkins] = await Promise.all([snapshotItems().catch(() => []), store.listCheckins().catch(() => ({}))]);
-      const exercises = await Promise.all(items.map(async (i) => ({ key: `${host}~${i.id}`, topic: i.topic, lesson: i.lesson ?? null, dir: i.path, host, readme: await readmeOf(i.path, i.entry) })));
+      const exercises = await Promise.all(items.map(async (i) => ({ key: `${i.host ?? host}~${i.id}`, topic: i.topic, lesson: i.lesson ?? null, dir: i.path, host, readme: await readmeOf(i.path, i.entry) })));
       sendJson(res, 200, await buildActivity({ exercises, checkins, days, roadmap }));
     } catch (e) {
       sendJson(res, 500, { error: String(e?.message ?? e) });

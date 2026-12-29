@@ -24,6 +24,7 @@ import path from 'node:path';
 import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { attemptLogOf } from './exercises.mjs';
 import { createHostData } from './exercise-host-data.mjs';
+import { createStandIns } from './stand-ins.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 
@@ -200,6 +201,7 @@ export function createProgressSync(deps) {
       };
       // For the search scrubber. Not enumerable, so no copy of the row and no
       // JSON made from it carries these names off this host.
+      await standIns.identify(row, real);
       return Object.defineProperty(row, 'projectNames', { value: namesOf(places.get(i.dir)) });
     });
     return out.filter(Boolean);
@@ -216,11 +218,11 @@ export function createProgressSync(deps) {
       const stat = i.lastActivity ? null : await fs.stat(real).catch(() => null);
       const created = stat ? new Date(stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs).toISOString() : null;
       const day = i.doneAt ? dayOf(i.doneAt) : null;
-      return {
+      return standIns.identify({
         id: ids.get(i.dir), topic: i.topic, name: i.name, state: i.state ?? 'new',
         updatedAt: i.lastActivity ?? created, finishedDates: day ? [day] : [], attempts: i.tries ?? 0, lesson: i.lesson ?? null,
         firstTry: i.firstTry === true, byHand: i.byHand === true, passes: Array.isArray(i.passes) ? i.passes : [],
-      };
+      }, real);
     })).filter(Boolean));
     return load.evidence;
   }
@@ -246,7 +248,7 @@ export function createProgressSync(deps) {
     let items;
     const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
-      items = await snapshotItems();
+      items = (await snapshotItems()).filter((i) => !i.standIn); // work done for another host goes to its own record
       const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => (
         // null, not left out: the service merges, so a reset exercise must clear the old answer.
         { ...e, byHand: e.state === 'done' ? byHand : null }));
@@ -376,7 +378,7 @@ export function createProgressSync(deps) {
   // Pushes never overlap; a change during a push sends one more after it.
   function pushNow() {
     if (pushing) { again = true; return pushing; }
-    pushing = push().catch(() => {}).finally(() => {
+    pushing = push().catch(() => {}).then(() => standIns.sync()).finally(() => {
       pushing = null;
       if (again) { again = false; void pushNow(); }
     });
@@ -418,7 +420,7 @@ export function createProgressSync(deps) {
     const local = await snapshotItems().catch(() => []);
     const leaving = await hostData.cleanupIds().catch(() => new Set());
     const base = { enabled: true, host: c.host, local, lastPush, hosts: [], exercises: [] };
-    if (problem) return { ...base, error: problem };
+    if (problem) return standIns.overlay({ ...base, error: problem });
     try {
       const f = await fleet(c);
       // This host's own rows come back from the cloud too; the local ones are
@@ -427,9 +429,9 @@ export function createProgressSync(deps) {
       const hosts = (Array.isArray(f?.hosts) ? f.hosts : []).filter((h) => h?.host !== c.host);
       const rows = (Array.isArray(f?.exercises) ? f.exercises : []).filter((e) => e?.host && (e.host !== c.host || (e.localDeleted === true && !leaving.has(e.id))))
         .map(({ byHand, ...e }) => (typeof byHand === 'boolean' ? { ...e, byHand } : e)); // unknown stays missing, never false
-      return { ...base, hosts, exercises: rows, error: null };
+      return standIns.overlay({ ...base, hosts, exercises: rows, error: null }, f?.standIns ?? []);
     } catch (e) {
-      return { ...base, error: String(e?.message ?? e) };
+      return standIns.overlay({ ...base, error: String(e?.message ?? e) });
     }
   }
 
@@ -538,6 +540,7 @@ export function createProgressSync(deps) {
       host, id,
       name: String(ex?.name ?? id), topic: String(ex?.topic ?? ''), path: String(ex?.path ?? ''),
       files, skipped, legacy, partial: isPartial(skipped, legacy),
+      savedAt: ex?.savedAt ?? ex?.blueprintAt ?? ex?.updatedAt ?? null, hash: ex?.hash ?? ex?.blueprintHash ?? null,
     };
   }
 
@@ -664,7 +667,13 @@ export function createProgressSync(deps) {
     },
   });
 
+  const standIns = createStandIns({
+    root, configHome, exercises, settings, call, fleet, ready, target, relay, HttpError, dayOf, changed, broadcastEvent, copyOf: blueprintOf,
+    config: () => service.config(),
+  });
+
   const routes = {
+    ...standIns.routes,
     'GET /api/sync/settings': apiSettingsGet,
     'POST /api/sync/settings': apiSettingsSave,
     'POST /api/sync/test': apiTest,
@@ -692,5 +701,5 @@ export function createProgressSync(deps) {
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, saved, start, pushNow, snapshotItems, loadItems, service };
+  return { route, changed, saved, start, pushNow, snapshotItems, loadItems, service, standIns };
 }

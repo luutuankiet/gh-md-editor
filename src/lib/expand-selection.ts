@@ -3,18 +3,10 @@ import type { EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
 
-// Shrink is only meaningful as the inverse of expand, so each view keeps the
-// ladder it climbed. Keyed weakly: a closed tab's view is garbage either way.
-const history = new WeakMap<EditorView, { from: number; to: number }[]>();
-
-// Push a rung onto a view's ladder. Exported so a pane with its own expand
-// command (the markdown pane, whose heading-section logic is not reusable
-// here) can still feed the shared shrink command.
-export function recordExpansion(view: EditorView, before: { from: number; to: number }) {
-  const stack = history.get(view) ?? [];
-  stack.push({ from: before.from, to: before.to });
-  history.set(view, stack);
-}
+// Shrink is only meaningful as the inverse of grow, so each view keeps the
+// ladder it climbed: the whole selection, every caret, before and after each
+// step. Keyed weakly: a closed tab's view is garbage either way.
+const history = new WeakMap<EditorView, { before: EditorSelection; after: EditorSelection }[]>();
 
 // The block that starts on this line and runs while indentation stays deeper.
 // The fallback for StreamLanguage grammars (shell, ini, dotenv, the whole
@@ -220,40 +212,55 @@ export function nextExpansion(state: EditorState, sel: Span): Span | null {
   return best;
 }
 
-// Grow the selection by one structural step: the smallest candidate above,
-// then the indentation block (for grammars with flat trees), then the whole
-// document.
-export function expandSelection(view: EditorView): boolean {
-  const before = view.state.selection.main;
-  const doc = view.state.doc;
-
-  const push = (next: Span) => {
-    recordExpansion(view, before);
-    view.dispatch({ selection: EditorSelection.single(next.from, next.to), scrollIntoView: true });
-    return true;
-  };
-
-  const next = nextExpansion(view.state, before);
-  if (next) return push(next);
-
-  const block = indentBlock(view.state, before);
-  if (block) return push(block);
-
-  if (before.from > 0 || before.to < doc.length) return push({ from: 0, to: doc.length });
-  return false;
+// One structural step for one range: the smallest candidate above, then the
+// indentation block (for grammars with flat trees), then the whole document.
+function nextStep(state: EditorState, range: SelectionRange): Span | null {
+  const next = nextExpansion(state, range) ?? indentBlock(state, range);
+  if (next) return next;
+  const whole = { from: 0, to: state.doc.length };
+  return range.from > whole.from || range.to < whole.to ? whole : null;
 }
 
-// Step back down the ladder this view climbed. No history means nothing to
-// shrink to — returning false lets the key fall through to anything else bound.
-export function shrinkSelection(view: EditorView): boolean {
-  const stack = history.get(view);
-  if (!stack || !stack.length) return false;
-  const prev = stack.pop()!;
-  const len = view.state.doc.length;
-  view.dispatch({
-    selection: EditorSelection.single(Math.min(prev.from, len), Math.min(prev.to, len)),
-    scrollIntoView: true,
+// Grow every range by one step. The markdown pane passes its own step, which
+// also climbs heading sections. A step that would swallow another caret waits
+// while any other caret can still grow, so carets only merge when nothing else
+// is left to select; the ladder still brings them all back.
+export function growSelection(view: EditorView, step: (state: EditorState, range: SelectionRange) => Span | null): boolean {
+  const before = view.state.selection;
+  const steps = before.ranges.map((range) => step(view.state, range));
+  if (!steps.some(Boolean)) return false;
+
+  const swallows = (span: Span, own: number) =>
+    before.ranges.some((other, i) => i !== own && other.from >= span.from && other.to <= span.to);
+  const apart = steps.map((span, i) => (span && swallows(span, i) ? null : span));
+  const taken = apart.some(Boolean) ? apart : steps;
+
+  const ranges = before.ranges.map((range, i) => {
+    const span = taken[i];
+    return span ? EditorSelection.range(span.from, span.to) : range;
   });
+  view.dispatch({ selection: EditorSelection.create(ranges, before.mainIndex), scrollIntoView: true });
+  const ladder = history.get(view) ?? [];
+  ladder.push({ before, after: view.state.selection });
+  history.set(view, ladder);
+  return true;
+}
+
+export const expandSelection = (view: EditorView): boolean => growSelection(view, nextStep);
+
+// Step back down the ladder this view climbed. A selection changed by hand since
+// the last step has no ladder: going back would drop carets added after it, or
+// jump to where the caret used to be. The key is always taken, or Alt+Shift+Left
+// would fall through to CodeMirror's select-syntax-left.
+export function shrinkSelection(view: EditorView): boolean {
+  const ladder = history.get(view);
+  const last = ladder?.pop();
+  if (!last) return true;
+  if (!last.after.eq(view.state.selection)) {
+    history.delete(view);
+    return true;
+  }
+  view.dispatch({ selection: last.before, scrollIntoView: true });
   return true;
 }
 

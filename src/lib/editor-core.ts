@@ -125,9 +125,9 @@ export function editingKeymap(): Extension {
   return [acceptOnTab, rebindableEditingKeys(), keymap.of(editingKeys as KeyBinding[])];
 }
 
-// Defaults live in keybindings.svelte.ts: Ctrl+Shift+Arrow and Alt+Shift+Arrow
-// expand or shrink (Cmd+Ctrl+Shift+Arrow on macOS, where the window server
-// swallows Ctrl+Shift+Arrow and Alt+Shift+Arrow is native word selection), and
+// Defaults live in keybindings.svelte.ts: Ctrl+Alt+Shift+Arrow expands or
+// shrinks (also Alt+Shift+Arrow; Ctrl+Cmd+Shift+Arrow alone on macOS), clear of
+// the stock keys that select to the line end and by word, and
 // Mod+Shift+L / Mod+Shift+D select every occurrence (some browsers keep
 // Shift+D for "bookmark all tabs").
 function rebindableEditingKeys(): Extension {

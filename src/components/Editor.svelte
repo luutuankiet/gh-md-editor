@@ -1,14 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { EditorView, lineNumbers, drawSelection, highlightActiveLine, keymap } from '@codemirror/view';
-  import { EditorState, EditorSelection, Compartment, type Extension } from '@codemirror/state';
+  import { EditorState, Compartment, type Extension, type SelectionRange } from '@codemirror/state';
   import { history, historyKeymap, defaultKeymap, indentWithTab, selectParentSyntax } from '@codemirror/commands';
   import { indentOnInput, bracketMatching, syntaxTree } from '@codemirror/language';
   import { searchKeymap, search, getSearchQuery, searchPanelOpen } from '@codemirror/search';
   import { matchCountBadge } from '../lib/search-count';
   import { selectAllOccurrences } from '../lib/select-occurrences';
   import { multiCursorMouse } from '../lib/cm-multi-cursor';
-  import { recordExpansion, shrinkSelection, resetSelectionHistory, nextExpansion } from '../lib/expand-selection';
+  import { growSelection, shrinkSelection, resetSelectionHistory, nextExpansion } from '../lib/expand-selection';
   import { cursorWordOccurrences, wordHighlight, wordMatchRanges } from '../lib/word-highlight';
   import { markdown as markdownLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { languages as codeLanguages } from '@codemirror/language-data';
@@ -249,62 +249,41 @@
   // Same chord as the code editor, so the two panes agree: Right grows the
   // selection, Left walks it back. This pane grows by heading section rather
   // than by syntax node, but it feeds the shared ladder so Left still works.
-  function expandHere(vw: EditorView): boolean {
-    const before = vw.state.selection.main;
+  const expandHere = (vw: EditorView): boolean => growSelection(vw, nextStep);
+
+  function nextStep(state: EditorState, range: SelectionRange): { from: number; to: number } | null {
     // Inside a section, take the same fine steps as the code editor (word,
     // inside brackets or quotes, list item, line, syntax node) while they stay
     // within the section; the section rungs take over once they would not.
-    const bounds = findSectionBounds(vw.state, before.head);
-    const next = nextExpansion(vw.state, before);
-    if (next && (!bounds || (next.from >= bounds.from && next.to <= bounds.to))) {
-      recordExpansion(vw, { from: before.from, to: before.to });
-      vw.dispatch({ selection: EditorSelection.single(next.from, next.to), scrollIntoView: true });
-      return true;
-    }
-    const grew = selectParentOrSection(vw);
-    if (grew) recordExpansion(vw, { from: before.from, to: before.to });
-    return grew;
+    // The section the range starts in: one that ends where the next heading begins
+    // has its head in that next section, and would jump sideways to it.
+    const bounds = findSectionBounds(state, range.from);
+    const next = nextExpansion(state, range);
+    if (next && (!bounds || (next.from >= bounds.from && next.to <= bounds.to))) return next;
+    return parentOrSection(state, range, bounds);
   }
 
-  function selectParentOrSection(vw: EditorView): boolean {
-    const state = vw.state;
-    const before = state.selection.main;
-    const bounds = findSectionBounds(state, before.head);
-
+  function parentOrSection(state: EditorState, range: SelectionRange, bounds: { from: number; to: number } | null) {
     // Selection already exactly equals the current section bounds:
     // ASCEND to the enclosing shallower-level section.
-    if (bounds && before.from === bounds.from && before.to === bounds.to) {
+    if (bounds && range.from === bounds.from && range.to === bounds.to) {
       const parent = findEnclosingSectionBounds(state, bounds);
-      if (parent) {
-        vw.dispatch({
-          selection: EditorSelection.single(parent.from, parent.to),
-          scrollIntoView: true,
-        });
-        return true;
-      }
-      // No shallower heading → expand to whole document.
-      if (before.from > 0 || before.to < state.doc.length) {
-        vw.dispatch({
-          selection: EditorSelection.single(0, state.doc.length),
-          scrollIntoView: true,
-        });
-        return true;
-      }
-      return false;
+      if (parent) return parent;
+      // No shallower heading: the whole document.
+      const whole = { from: 0, to: state.doc.length };
+      return range.from > whole.from || range.to < whole.to ? whole : null;
     }
 
-    selectParentSyntax(vw);
-    const after = vw.state.selection.main;
-    const grew = after.from !== before.from || after.to !== before.to;
+    // Run the stock command on this range alone, without touching the view.
+    let after = range;
+    selectParentSyntax({
+      state: state.update({ selection: { anchor: range.anchor, head: range.head } }).state,
+      dispatch: (tr) => { after = tr.newSelection.main; },
+    });
+    const grew = after.from !== range.from || after.to !== range.to;
     const overshoot = bounds && (after.from < bounds.from || after.to > bounds.to);
-    if (bounds && (overshoot || !grew)) {
-      vw.dispatch({
-        selection: EditorSelection.single(bounds.from, bounds.to),
-        scrollIntoView: true,
-      });
-      return true;
-    }
-    return grew;
+    if (bounds && (overshoot || !grew)) return bounds;
+    return grew ? { from: after.from, to: after.to } : null;
   }
 
   // --- Scrollbar tick computation (v0.5.0) ---
@@ -468,19 +447,14 @@
           { key: 'Mod--', preventDefault: true, run: (vw) => { bumpFontSize(vw, -1); return true; } },
           { key: 'Mod-Minus', preventDefault: true, run: (vw) => { bumpFontSize(vw, -1); return true; } },
           { key: 'Mod-0', preventDefault: true, run: (vw) => { resetFontSize(vw); return true; } },
-          // Not bound to Mod-: on macOS Cmd+Shift+Left stays select-to-line-start.
-          { key: 'Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
-          { key: 'Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-          // VS Code's own chord for the same pair on Windows/Linux. Left off
-          // macOS, where Alt+Shift+Arrow is native select-word-left/right.
+          // Grow and shrink keep to chords of their own, so selecting to the
+          // line end (Cmd+Shift+Arrow on macOS) and by word (Ctrl+Shift+Arrow
+          // elsewhere) stay CodeMirror's. Same keys as keybindings.svelte.ts.
+          { key: 'Ctrl-Alt-Shift-ArrowRight', mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
+          { key: 'Ctrl-Alt-Shift-ArrowLeft', mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
+          // The second pair, off macOS only: there Alt+Shift+Arrow selects by word.
           { win: 'Alt-Shift-ArrowRight', linux: 'Alt-Shift-ArrowRight', preventDefault: true, run: expandHere },
           { win: 'Alt-Shift-ArrowLeft', linux: 'Alt-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
-          // macOS swallows Ctrl+Shift+Arrow at the window-server level; adding
-          // Cmd clears it while keeping right = expand on every platform.
-          { mac: 'Cmd-Ctrl-Shift-ArrowRight', preventDefault: true, run: expandHere },
-          // Cmd+Shift+Right expands too, in place of select-to-line-end.
-          { mac: 'Cmd-Shift-ArrowRight', preventDefault: true, run: expandHere },
-          { mac: 'Cmd-Ctrl-Shift-ArrowLeft', preventDefault: true, run: shrinkSelection },
           // Select all occurrences — see the note in CodeTab for why this is
           // bound to both Shift+D and Shift+L.
           { key: 'Mod-Shift-d', preventDefault: true, run: selectAllOccurrences },

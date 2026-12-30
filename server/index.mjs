@@ -5223,7 +5223,7 @@ async function ownRoute(route) {
 }
 const openFocus = async () => ({ get: ownRoute, focus: await ownRoute('/api/focus'), root: ROOT, from: 'server', elsewhere: false });
 const roadmaps = createRoadmaps({ originOf: (id) => progressSync.standIns.originOf(id), configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, resolveSafe, snapshotItems: () => progressSync.snapshotItems(), loadItems: (id) => progressSync.loadItems(id), openFocus });
-const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody });
+const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, sync: () => learnerSync });
 const learnerSync = createLearnerSync({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, service: progressSync.service, broadcastEvent });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
 const searchKey = createKeyPin(() => path.join(LSP_CONFIG_HOME, 'learner-search-key.json'));

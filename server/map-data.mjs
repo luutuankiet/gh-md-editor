@@ -219,7 +219,7 @@ function merged(base, changes) {
   };
 }
 
-export function createMapData({ configHome, settings, offReason, sendJson, readBody }) {
+export function createMapData({ configHome, settings, offReason, sendJson, readBody, sync = null }) {
   const guessesFile = () => path.join(configHome(), 'map', 'guesses.json');
   const stateFile = () => path.join(configHome(), 'map', 'state.json');
   let queue = Promise.resolve(); // this process's own saves wait here, not on the lock file
@@ -236,14 +236,15 @@ export function createMapData({ configHome, settings, offReason, sendJson, readB
     try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'the body is not JSON'); }
     const changes = checkPatch(body);
     const file = stateFile();
-    const run = queue.then(() => locked(file, async (save) => {
+    const run = queue.then(() => sync?.().restoreMissing('map-state')).then(() => locked(file, async (save) => {
+      await sync?.().tellOutside('map-state');
       const { value, problem } = await readChecked(file, stateProblemOf);
       if (problem) throw new HttpError(409, `${problem}. Nothing was saved; repair or move the file.`);
       const base = value ?? emptyState();
       const state = merged(base, changes);
       const { pins, overrides } = state;
       if ([pins, overrides.main, overrides.remove].some((all) => Object.keys(all).length > MAX_ENTRIES)) throw new HttpError(413, `the Map keeps at most ${MAX_ENTRIES} pins and corrections`);
-      if (JSON.stringify(state) !== JSON.stringify(base)) await save(file, JSON.stringify(state, null, 2) + '\n');
+      if (JSON.stringify(state) !== JSON.stringify(base)) { await save(file, JSON.stringify(state, null, 2) + '\n'); await sync?.().markOwn('map-state'); }
       return { state };
     }));
     queue = run.catch(() => {});
@@ -260,7 +261,7 @@ export function createMapData({ configHome, settings, offReason, sendJson, readB
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));
       sendJson(res, 200, await handler());
     } catch (e) {
-      sendJson(res, e instanceof HttpError ? e.code : 500, { error: String(e?.message ?? e) });
+      sendJson(res, Number.isInteger(e?.code) ? e.code : 500, { error: String(e?.message ?? e) });
     }
     return true;
   }

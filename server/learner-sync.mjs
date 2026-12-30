@@ -23,6 +23,7 @@ import path from 'node:path';
 import { guessesProblemOf, locked, readChecked, stateProblemOf } from './map-data.mjs';
 
 const AFTER_SAVE_MS = 1500;
+const TELL_EVERY_MS = 3000;     // open pages hear of another program's change this soon
 const LOOK_EVERY_MS = 60_000;   // for changes made by the CLI or another server
 const FRESH_MS = 20_000;        // a page that reads asks the service at most this often
 const PUT_TRIES = 5;
@@ -304,6 +305,40 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     return work(ledger, () => save(ledgerFile(), JSON.stringify(ledger)));
   });
 
+  // The time of each file as open pages know it: after this server's own save, or after an event.
+  const told = {};
+  const timeOf = (name) => fs.stat(at(DOCS[name].file)).then((s) => s.mtimeMs, () => 0);
+  const markOwn = async (name) => { told[name] = await timeOf(name); };
+
+  const tell = (name) => broadcastEvent?.({ t: name === 'focus' ? 'focus' : 'map' });
+
+  // Call with the file locked. A missing file is not told: pages keep what they show until it is back.
+  async function tellOutside(name) {
+    const time = await timeOf(name);
+    if (time === 0 || time === told[name]) return;
+    const first = told[name] === undefined;
+    told[name] = time;
+    if (!first) tell(name);
+  }
+
+  // The lock is taken only when a time differs, and keeps out this server's own half-done save.
+  async function tellPages() {
+    for (const name of Object.keys(DOCS)) {
+      const time = await timeOf(name);
+      if (time !== 0 && time !== told[name]) await locked(at(DOCS[name].file), () => tellOutside(name));
+    }
+  }
+
+  // Call before a save. Without this, a new file with one entry would read as the removal of
+  // all others, on every host. The ledger is on this host, so it works offline too.
+  async function restoreMissing(name) {
+    const file = at(DOCS[name].file);
+    if (await fs.stat(file).then(() => true, (e) => e?.code !== 'ENOENT')) return;
+    try { if ((await absorb(name)).changed) tell(name); } catch (e) {
+      throw new HttpError(503, `${file} is missing and could not be put back from the synced copy (${String(e?.message ?? e)}). Nothing was saved; try again`);
+    }
+  }
+
   const saveCopy = (name, value) => fs.writeFile(at(name), JSON.stringify(value), { mode: 0o600 });
 
   // Takes this host's changes of one file into the ledger and `theirs` into both.
@@ -314,6 +349,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     const doc = DOCS[name];
     const file = at(doc.file);
     return locked(file, async (save) => {
+      await tellOutside(name);
       const { value, problem } = await readChecked(file, doc.problemOf);
       if (problem) throw new Error(problem);
       const known = ledger.docs[name];
@@ -339,7 +375,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
       if (problemAfter) throw new Error(`the merged ${doc.file} ${problemAfter}`);
       const changed = recordOnly ? false : value ? canon(next) !== canon(value) : shown.length > 0;
       // The file first: a ledger ahead of its file would read as deletions.
-      if (changed) await save(file, JSON.stringify(next, null, 2) + '\n');
+      if (changed) { await save(file, JSON.stringify(next, null, 2) + '\n'); await markOwn(name); }
       const seenNow = changed ? (await fs.stat(file)).mtimeMs : seen;
       const sameKeys = Object.keys(before).length === Object.keys(entries).length;
       if (!known || joining || seenNow !== known.seen || !sameKeys || !covers(before, entries)) {
@@ -374,7 +410,10 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     const on = conf['exercises.enabled'] && c.enabled && !c.problem;
     // Before anything can stop the pass: a change made while sync is off, wrongly set up or
     // offline must keep the time it was made.
-    for (const name of Object.keys(DOCS)) await absorb(name, { recordOnly: !on }).catch(() => {}); // syncDoc reports it
+    for (const name of Object.keys(DOCS)) {
+      const { changed } = await absorb(name, { recordOnly: !on }).catch(() => ({ changed: false })); // syncDoc reports it
+      if (changed) tell(name); // a missing file was put back
+    }
     if (!conf['exercises.enabled']) return;
     if (!c.enabled) return setStatus('off');
     if (c.problem) return setStatus('error', c.problem);
@@ -387,7 +426,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     const failed = [];
     for (const name of Object.keys(DOCS)) {
       try {
-        if (await syncDoc(c, name)) broadcastEvent?.({ t: name === 'focus' ? 'focus' : 'map' });
+        if (await syncDoc(c, name)) tell(name);
       } catch (e) { failed.push(String(e?.message ?? e)); }
     }
     setStatus(failed.length > 0 ? 'error' : 'ok', failed[0] ?? null);
@@ -422,6 +461,8 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
   }
 
   function start() {
+    for (const name of Object.keys(DOCS)) void markOwn(name); // 0 for no file, so its first one is told
+    setInterval(() => void tellPages().catch(() => {}), TELL_EVERY_MS).unref();
     setTimeout(() => void look().catch(() => {}), 3000).unref();
     setInterval(() => void look().catch(() => {}), LOOK_EVERY_MS).unref();
   }
@@ -469,6 +510,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     for (const id of Object.keys(sessions)) if (!SESSION_ID.test(id)) throw new HttpError(400, `session ${id.slice(0, 80)}: has a bad id`);
     if (!isObject(expect) || !Object.entries(expect).every(([id, at]) => SESSION_ID.test(id) && isTime(at))) throw new HttpError(400, '`expect` must be {<session id>: <the updatedAt you read>}');
     const file = at('focus.json');
+    await restoreMissing('focus');
     // The ledger must have seen a session to know later that it was removed. With sync off no
     // pass ever shows it one. A ledger that cannot be written must not stop the removal.
     if (Object.values(sessions).includes(null)) await absorb('focus', { recordOnly: true }).catch(() => {});
@@ -495,6 +537,7 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
       const chosen = active !== undefined ? active : sessions[base.active] === null ? null : base.active;
       const focus = { ...base, sessions: all, active: chosen };
       if (canon(focus) !== canon(base)) await save(file, JSON.stringify(focus, null, 2) + '\n');
+      await markOwn('focus'); // the event below tells of an outside change too
       return focus;
     });
     changed();
@@ -516,5 +559,5 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
     return true;
   }
 
-  return { route, changed, refresh, start, syncNow, status: () => status };
+  return { route, changed, restoreMissing, tellOutside, markOwn, refresh, start, syncNow, status: () => status };
 }

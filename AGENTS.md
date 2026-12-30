@@ -70,6 +70,15 @@ version then takes **30 minutes to an hour** to show on the npm registry (the
 package is large), so a missing version right after a green run is expected:
 don't poll npm or re-run the publish. The owner checks npm themselves.
 
+## Sister project: keep the extension in step
+
+[teach-ide](https://github.com/luutuankiet/teach-ide), a VS Code extension in its
+own repo, copied its exercises, grading and chat from server mode here, and reads
+the same files on disk. Nothing checks that the two agree. **When you change
+exercises, grading, chat, roadmaps or anything under `.grade/`, open
+[the list of shared parts](docs/reference/teach-ide-extension.md) and update
+teach-ide too, or open an issue there.**
+
 <!-- The appendable seam. Everything ABOVE this comment belongs to the project and
      is never touched on a re-run; everything below is the standard block. Append
      it to whatever AGENTS.md already says. Never replace. The literal string

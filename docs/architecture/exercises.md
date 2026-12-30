@@ -182,7 +182,8 @@ browser code that writes it, through `PATCH /api/focus`. `node server/index.mjs 
 the active session with its notes.
 
 - **Queue changes and notes are saved apart.** A failed queue change waits in the store behind
-  `Retry`. Failed notes stay with their text box.
+  `Retry`. Failed notes stay with their text box. A queue change to a session that was changed
+  elsewhere in the meantime is refused and dropped, not retried: the page shows the current version.
 - **Typed text is in browser storage from the first key** (`gmd:focus-notes:<id>`), and is
   removed only when the server has confirmed that same text. A page closed before the save sends
   it at the next open.

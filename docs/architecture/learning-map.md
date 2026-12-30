@@ -1,7 +1,7 @@
 ---
 title: The Map (server mode)
 covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
-verified: 2026-12-26
+verified: 2026-12-30
 ---
 
 # The Map (server mode)
@@ -188,6 +188,15 @@ host). Settings stay on the host. Why it works entry by entry:
 
 - `GET /api/map` answers `{guesses, guessesProblem, state, stateProblem}`. A missing file
   is normal. Both routes answer 403 while `exercises.enabled` is off.
+- When `state.json` or `focus.json` is missing at a save, the server first writes it again from
+  `sync.json` (`restoreMissing`), offline and with sync off too. Without that, a new file with one
+  entry would read as the removal of all others, on every host. When it cannot be put back, the PATCH
+  answers 503 and nothing is saved. So deleting a file does not empty it; remove the entries instead.
+  Map settings are not in `sync.json`, so they start again from the defaults.
+- Every 3 seconds the server compares the time of each file, without reading it. A change made by
+  another program or server is sent to open pages as a `focus` or `map` event (`tellPages`).
+  A server's own saves do not count as such a change (`markOwn`). A write that keeps the old file
+  time is not noticed.
 - A state mark made while the service is away is kept in `pending-marks.json`, shown once
   roadmaps load again, and sent within 30 seconds of the service being back, unless the
   node was changed later elsewhere (`server/pending-marks.mjs`).
@@ -210,6 +219,10 @@ host). Settings stay on the host. Why it works entry by entry:
 - `expect: {<id>: <updatedAt>}` in that PATCH saves only if each named session still has the
   `updatedAt` the sender read. Otherwise it answers 409 and the file stays as it was. A change of the
   notes alone does not count, because it leaves `updatedAt` alone. Versions up to 0.190.0 answer 400 to `expect`.
+- The pages send `expect` too, for every session they change or delete, but not for notes. A title or
+  purpose is checked against the version from when its box was opened (`beginTyping` in
+  `src/lib/focus.svelte.ts`). After a refusal the page shows the current version, and typed text is
+  kept in `focus.unsavedText`, to use again.
 - `GET /api/focus?was=<id>` adds `was`: `removed` when the ledger holds the removal of that session, here
   or on another host, else `unknown`. It means something only for an id that is not in `sessions`.
   A PATCH that removes a session first notes it in the ledger, so this also works with sync off.
@@ -228,7 +241,7 @@ host). Settings stay on the host. Why it works entry by entry:
 `gh-md-editor guesses <file>` checks the whole file first and changes nothing when an
 entry is wrong. With `--dry-run` it writes nothing and prints what the file would place,
 move, add or leave out, next to the installed one. An install keeps the valid file that was there as `guesses.previous.json`, and a
-broken one as `guesses.broken-<time>.json`. An open Map shows new guesses on its next load.
+broken one as `guesses.broken-<time>.json`. An open Map shows new guesses within a few seconds.
 
 `gh-md-editor unplaced [--json]` lists what the Map shows under "Not placed yet". A folder
 named `unplaced` is served instead, unless `--json` or `--help` is given.

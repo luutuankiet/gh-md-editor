@@ -61,31 +61,33 @@ export function focusLine(scope: FocusScope | null, node: GraphNode): string {
   return node.kind === 'exercise' ? 'In your focus session' : `${scope.queued.length} of ${scope.left.length} left are in your focus session`;
 }
 
-export type FocusDone = { text: string; undo: () => Promise<void>;
+export type FocusDone = { text: string; /** Answers why it failed, or an empty text. */ undo: () => Promise<string>;
+  /** Why it is not saved, instead of `text`; empty when it is. */
+  unsaved: string;
   /** After a start over another session: makes that one active again and keeps the new one. */
   back?: { label: string; run: () => Promise<FocusDone> } };
 
 /** After a start over another session: the earlier one is active again, and the new one is kept. */
 export const backTo = (old: FocusSession, session: FocusSession): FocusDone['back'] => ({ label: `Go back to ${old.title}`, run: async () => {
-  await resumeFocus(old.id);
-  return { text: `Working on "${old.title}" again. "${session.title}" is kept.`, undo: () => undoStart(old.id, session.id, false) };
+  const { unsaved } = await resumeFocus(old.id);
+  return { unsaved, text: `Working on "${old.title}" again. "${session.title}" is kept.`, undo: () => undoStart(old.id, session.id, false) };
 } });
 
 /** Does it, and answers with what to say and how to undo it. */
 export async function runFocus(act: FocusAct, scope: FocusScope, node: GraphNode): Promise<FocusDone> {
   if (act === 'start') {
     const before = focus.active, made = !scope.waiting;
-    const { session } = await startFocus(sourceOf(node), node.title, scope.left);
+    const { session, unsaved } = await startFocus(sourceOf(node), node.title, scope.left);
     const old = made ? scope.active : null;
-    return { text: made ? `Focus started with ${count(scope.left.length)}.${leftOut(scope)}${old ? ` "${old.title}" is kept.` : ''}` : `Working on "${session.title}" again.`, undo: () => undoStart(session.id, before, made),
+    return { unsaved, text: made ? `Focus started with ${count(scope.left.length)}.${leftOut(scope)}${old ? ` "${old.title}" is kept.` : ''}` : `Working on "${session.title}" again.`, undo: () => undoStart(session.id, before, made),
       back: old ? backTo(old, session) : undefined };
   }
   const { id, items } = scope.active!;
   const chosen = new Set(act === 'add' ? scope.add : scope.queued);
   if (act === 'add') {
-    await setFocusItems(id, [...items, ...scope.add]);
-    return { text: `${chosen.size} added to "${scope.active!.title}".${leftOut(scope)}`, undo: async () => { await setFocusItems(id, (focus.sessions[id]?.items ?? []).filter((x) => !chosen.has(x))); } };
+    const unsaved = await setFocusItems(id, [...items, ...scope.add]);
+    return { unsaved, text: `${chosen.size} added to "${scope.active!.title}".${leftOut(scope)}`, undo: () => setFocusItems(id, (focus.sessions[id]?.items ?? []).filter((x) => !chosen.has(x))) };
   }
-  await setFocusItems(id, items.filter((x) => !chosen.has(x)));
-  return { text: `Took ${count(chosen.size)} out of "${scope.active!.title}".`, undo: () => putBack(id, items, chosen) };
+  const unsaved = await setFocusItems(id, items.filter((x) => !chosen.has(x)));
+  return { unsaved, text: `Took ${count(chosen.size)} out of "${scope.active!.title}".`, undo: () => putBack(id, items, chosen) };
 }

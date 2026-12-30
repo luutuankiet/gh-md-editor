@@ -2,7 +2,7 @@
   // The picked exercises, grouped by topic, bottom right of the list and of the Map. Makes a focus
   // session of them, or adds them to an unfinished one. The reader stays on the list.
   import { onMount, tick, type ComponentProps } from 'svelte';
-  import { focus, loadFocus, rowsOfAll, saveForLater, setFocusItems, startFocus, undoStart, unfinished, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
+  import { focus, loadFocus, rowsOfAll, saveForLater, setFocusItems, startFocus, whyNotMade, undoStart, unfinished, type FocusRow, type FocusSession } from '../../../lib/focus.svelte';
   import { backTo, count, type FocusDone } from '../../../lib/map-focus';
   import { clearPicks, finishPicks, includeLeft, namePicks, oldDraft, orderPicks, PICK_KEY, pickId, picks, resetOrder, restore, selectMode, snapshot, takeOutPicks, undoPicks } from '../../../lib/pick.svelte';
   import { PICK_LIMIT } from '../../../lib/pick-set';
@@ -133,10 +133,15 @@
   let busy = $state(false);
   let undoButton = $state<HTMLButtonElement>();
   // Undo of a session also brings the picks back.
-  async function finish(text: string, undo: () => void, back?: Said['back']) {
+  // A change that was refused keeps the picks, to try again.
+  let notSaved = $state('');
+  $effect(() => { void n; notSaved = ''; });
+  async function finish(why: string, text: string, undo: () => void, back?: Said['back']) {
+    // With a `saveError` the change is kept and can be sent again, so picking again would double it.
+    if (why && !focus.saveError) { notSaved = `Not saved: ${why}. Your picks are still here.`; return; }
     const kept = snapshot();
     finishPicks();
-    await say({ text: focus.saveError ? `${text} Not saved yet: ${focus.saveError}` : text, undo: () => { undo(); restore(kept); said = null; }, back });
+    await say({ text: why ? `Not saved yet: ${why}. The change is kept in this window.` : text, undo: () => { undo(); restore(kept); said = null; }, back });
   }
   // The buttons go away with the picks, so the keyboard moves on: to the rule line while Select is on, else to Undo.
   // The panel stands on its bottom edge, so it keeps its height: else the rule line would drop from under the pointer.
@@ -151,20 +156,24 @@
     if (!goes.length || busy) return;
     const was = active;
     busy = true;
-    const { session } = await startFocus({ kind: 'custom', id: null }, named(), goes);
+    const { session, unsaved } = await startFocus({ kind: 'custom', id: null }, named(), goes);
     busy = false;
-    await finish(`Focus started with ${count(session.items.length)}.${was ? ` "${was.title}" is kept.` : ''}`,
+    await finish(unsaved, `Focus started with ${count(session.items.length)}.${was ? ` "${was.title}" is kept.` : ''}`,
       () => void undoStart(session.id, was?.id ?? null, true),
       was ? backTo(was, session) : undefined);
   }
   async function goBack(back: NonNullable<Said['back']>) {
     const done = await back.run();
-    said = { text: done.text, undo: () => { void done.undo(); said = null; } };
+    said = { text: done.unsaved ? `Not saved: ${done.unsaved}.` : done.text, undo: () => { void done.undo(); said = null; } };
   }
-  function save() {
+  async function save() {
+    if (busy) return;
     const [name, items] = [named(), goes];
+    busy = true;
     const id = saveForLater(name, items);
-    void finish(`Saved "${name}" for later with ${count(items.length)}. It is in Focus sessions.`, () => void undoStart(id, null, true));
+    const why = await whyNotMade(id);
+    busy = false;
+    await finish(why, `Saved "${name}" for later with ${count(items.length)}. It is in Focus sessions.`, () => void undoStart(id, null, true));
   }
   function clear() {
     clearPicks();
@@ -175,12 +184,15 @@
   const freshFor = (s: FocusSession) => { const has = new Set(s.items); return goes.filter((id) => !has.has(id)); };
   /** Why the picks cannot go into this session; empty when they can. */
   const fullFor = (s: FocusSession) => (s.items.length + freshFor(s).length > PICK_LIMIT ? `A focus session holds ${PICK_LIMIT.toLocaleString('en')} exercises. These would not all fit.` : '');
-  function addTo(to: FocusSession) {
+  async function addTo(to: FocusSession) {
     menu = false;
+    if (busy) return;
     const fresh = freshFor(to);
     const already = goes.length - fresh.length;
-    if (fresh.length) void setFocusItems(to.id, [...to.items, ...fresh]);
-    void finish(`${fresh.length} added to "${to.title}".${already ? ` ${already} already in it.` : ''}`, () => {
+    busy = true;
+    const why = fresh.length ? await setFocusItems(to.id, [...to.items, ...fresh]) : '';
+    busy = false;
+    await finish(why, `${fresh.length} added to "${to.title}".${already ? ` ${already} already in it.` : ''}`, () => {
       const items = focus.sessions[to.id]?.items;
       const mine = new Set(fresh);
       if (items && fresh.length) void setFocusItems(to.id, items.filter((id) => !mine.has(id)));
@@ -419,6 +431,7 @@
 {#if picks.showing || said || told}
   <div class="pickpanel" class:onmap={onMap} role="region" aria-label="Picked exercises" bind:this={panel} bind:offsetWidth={wide} bind:offsetHeight={high} onpointerover={row} onpointerleave={() => onrow?.(null)} onfocusin={row} onfocusout={() => onrow?.(null)} style:width={n && folded && !said ? 'max-content' : `${look.width}px`} style:max-height={n && !folded && look.height ? `min(60${onMap ? '%' : 'vh'}, ${look.height}px)` : undefined} style:min-height={said && picks.on && held ? `min(60${onMap ? '%' : 'vh'}, ${held}px)` : undefined}>
     {#if told}<p class="line told">{told}</p>{/if}
+    {#if notSaved}<p class="line told" role="alert">{notSaved}</p>{/if}
     {#if (picks.on || !said && (left || n)) && !(n && folded)}<RuleLine {filterOn} messageBelow={!!said} {hiddenByFilter} {elsewhere} {hideDone} />{/if}
     {#if said}
       <p class="line">{said.text}</p>

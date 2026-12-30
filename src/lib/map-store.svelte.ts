@@ -300,6 +300,12 @@ class MapStore {
         });
       });
     });
+    // Another program or host changed the Map files.
+    window.addEventListener('gmd:map', () => {
+      if (!this.loaded || this.loading) return;
+      const mine = this.#seq;
+      void this.#load(mine, ['guesses', 'state'], () => this.#loadMap()).then(() => { if (mine === this.#seq) this.#accept(); });
+    });
     window.addEventListener('online', () => { if (this.saveError?.retrying) void this.#save(); });
     window.addEventListener('pagehide', () => void this.#save(true));
     // Changes that could not be saved: let the browser ask before they are lost.

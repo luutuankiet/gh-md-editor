@@ -1,8 +1,9 @@
 <script lang="ts">
+  import UnsavedText from './UnsavedText.svelte';
   // Every focus session (#view=focus): find, start, rename, copy, finish, delete.
   // Its groups are read from `active` and `endedAt`; no status is stored.
   import { onMount, tick } from 'svelte';
-  import { countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, undoReopen, workedSince, type FocusSession } from '../../../lib/focus.svelte';
+  import { beginTyping, countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, undoReopen, workedSince, type FocusSession } from '../../../lib/focus.svelte';
   import { ago, goFocus, home, loadFleet, loadHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink, focusHash } from '../../../lib/learn-link';
   import { places } from '../../../lib/reveal-item.svelte';
@@ -107,7 +108,7 @@
     const at = shown.indexOf(id);
     return shown[at + 1] ?? shown[at - 1];
   }
-  function rename(s: FocusSession) { draft = s.title; renaming = s.id; }
+  function rename(s: FocusSession) { beginTyping(s.id, 'title'); draft = s.title; renaming = s.id; }
   function endRename(s: FocusSession, save: boolean, refocus: boolean) {
     if (renaming !== s.id) return;
     renaming = null;
@@ -161,6 +162,7 @@
 {:else if !focus.loaded}<p class="dim">Loading...</p>
 {:else}
   {#if focus.error}<p role="alert">Could not load the sessions: {focus.error} <button type="button" onclick={() => void loadFocus()}>Try again</button></p>{/if}
+  <UnsavedText />
   {#if focus.saveError}<p role="alert">Not saved: {focus.saveError}. <button type="button" onclick={() => void saveWaiting()}>Retry</button> <button type="button" onclick={dropUnsaved}>Discard</button></p>{/if}
   {#if !all.length && !focus.error}
     <p>A focus session is a named list of exercises to work through, with your own notes. Press New session and choose an exercise set to make one.</p>
@@ -191,7 +193,7 @@
                     <div class="what">
                       {#if renaming === s.id}
                         <input aria-label="Session name" maxlength="300" bind:value={draft} use:selectAll onblur={() => endRename(s, true, false)}
-                          onkeydown={(e) => { if (e.key === 'Enter') endRename(s, true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
+                          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(s, true, true); } else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
                       {:else}<a class="open" href={focusHash(s.id)} onclick={(e) => show(e, s.id)}>{s.title}</a>{/if}
                       {#if s.purpose}<small class="note" title={s.purpose}>For: {s.purpose}</small>{/if}
                       <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}{s.by ? ` · made by ${s.by.name}` : ''}</small>

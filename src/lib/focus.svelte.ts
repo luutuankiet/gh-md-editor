@@ -46,7 +46,9 @@ export type FocusRow = {
 };
 
 type Change = { /** null deletes a session. */
-  sessions?: Record<string, Partial<FocusSession> | null>; active?: string | null };
+  sessions?: Record<string, Partial<FocusSession> | null>; active?: string | null;
+  /** The `updatedAt` each changed session was read at. */
+  expect?: Record<string, string> };
 type Answer = { sessions: Record<string, FocusSession>; active: string | null; sync: unknown };
 
 export const focus = $state<{
@@ -61,7 +63,9 @@ export const focus = $state<{
   deleting: Record<string, true>;
   /** The session that Continue on a page put aside, named in the panel. */
   replaced: { by: string; title: string } | null;
-}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0, deleting: {}, replaced: null });
+  /** By session id: typed text that was not saved, because the session was changed elsewhere meanwhile. */
+  unsavedText: Record<string, { title: string; typed: { title?: string; purpose?: string } }>;
+}>({ sessions: {}, active: null, loaded: false, error: null, sync: null, available: true, saveError: null, shown: 0, deleting: {}, replaced: null, unsavedText: {} });
 
 class FocusError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -82,6 +86,37 @@ let server: Answer = { sessions: {}, active: null, sync: null };
 let sending: Change | null = null;
 let waiting: Change | null = null;
 let answers = 0;
+// The `updatedAt` each unsaved change was made on. A change that waits behind another one of
+// this page moves on to the time that one's answer gives.
+let basis: Record<string, string> = {};
+// The version each open title or purpose box was filled from. The page's own saves move it on;
+// another program's change does not, so the text typed over that change is refused, not lost.
+const typing: Record<string, { at: string | undefined; text: string }> = {};
+type Typed = 'title' | 'purpose';
+/** Call when a title or purpose box opens. */
+export function beginTyping(id: string, field: Typed) {
+  typing[`${id}|${field}`] = { at: server.sessions[id]?.updatedAt, text: focus.sessions[id]?.[field] ?? '' };
+}
+function ownSave(id: string, from: string | undefined, to: string) {
+  for (const field of ['title', 'purpose']) {
+    const begun = typing[`${id}|${field}`];
+    if (begun && begun.at === from) begun.at = to;
+  }
+}
+function saveTyped(id: string, field: Typed, text: string): Promise<string> {
+  const begun = typing[`${id}|${field}`];
+  delete typing[`${id}|${field}`];
+  if (begun?.text === text) return Promise.resolve('');
+  const base = basis[id] ?? server.sessions[id]?.updatedAt;
+  if (begun?.at && base && Date.parse(begun.at) < Date.parse(base)) basis[id] = begun.at;
+  return change({ sessions: { [id]: { [field]: text || null } } });
+}
+// Each change being saved, and why the server's version won over it.
+const asked = new Set<{ keys: string[]; why: string }>();
+function lost(key: string, why: string) {
+  for (const one of asked) if (one.keys.includes(key)) one.why = why;
+}
+const expected = (c: Change) => Object.fromEntries(Object.keys(c.sessions ?? {}).flatMap((id) => (basis[id] ? [[id, basis[id]]] : [])));
 
 function joined(a: Change | null, b: Change | null): Change | null {
   if (!a || !b) return a ?? b;
@@ -132,14 +167,23 @@ export function saveWaiting(): Promise<void> {
       sending = waiting;
       waiting = null;
       try {
-        const answer = await request(sending);
+        const sent = expected(sending);
+        const answer = await request({ ...sending, expect: sent });
+        for (const id of Object.keys(sending.sessions ?? {})) {
+          const next = (waiting as Change | null)?.sessions;
+          const saved = answer.sessions[id]?.updatedAt;
+          if (saved) ownSave(id, sent[id], saved);
+          if (!next || !(id in next) || !saved) delete basis[id];
+          else if (basis[id] === sent[id]) basis[id] = saved;
+        }
         sending = null;
         focus.saveError = null;
         accept(answer);
       } catch (e) {
         waiting = joined(sending, waiting);
         sending = null;
-        if (await dropGone(e)) continue;
+        // Else an earlier failure would still say that this change waits.
+        if (await dropRefused(e)) { focus.saveError = null; continue; }
         focus.saveError = reasonOf(e);
         break;
       }
@@ -147,36 +191,85 @@ export function saveWaiting(): Promise<void> {
   })().finally(() => { running = null; });
   return running;
 }
+const TYPED = ['title', 'purpose'] as const;
+/** Takes out the changes to sessions that were changed elsewhere. Typed text is kept to use again. */
+function dropOutdated(): boolean {
+  const outdated = Object.keys(waiting?.sessions ?? {}).filter((id) => basis[id] && server.sessions[id]?.updatedAt !== basis[id]);
+  for (const id of outdated) {
+    const fields = waiting!.sessions![id];
+    const now = server.sessions[id];
+    // Deleted there while text was typed here: the check for deleted sessions tells it.
+    if (!now && fields) continue;
+    delete waiting!.sessions![id];
+    delete basis[id];
+    // An answer that got lost on the way: the change is there already.
+    const there = !now || (!!fields && Object.entries(fields).every(([key, v]) => JSON.stringify(now[key as keyof FocusSession] ?? null) === JSON.stringify(v ?? null)));
+    if (there) continue;
+    if (waiting!.active === null || waiting!.active === id) delete waiting!.active;
+    const typed = Object.fromEntries(TYPED.filter((key) => fields && typeof fields[key] === 'string').map((key) => [key, fields![key]]));
+    if (Object.keys(typed).length) focus.unsavedText[id] = { title: now.title, typed: { ...focus.unsavedText[id]?.typed, ...typed } };
+    lost(id, 'it was changed elsewhere');
+    info(`"${now.title}" was changed elsewhere, so your change was not saved. You now see the current version.`, { key: 'focus-changed', timeout: 10_000 });
+  }
+  if (waiting && !Object.keys(waiting.sessions ?? {}).length && waiting.active === undefined) waiting = null;
+  return outdated.some((id) => !basis[id]);
+}
+/** Saves the kept text on top of the current version. */
+export function useUnsavedText(id: string) {
+  const { typed } = focus.unsavedText[id];
+  delete focus.unsavedText[id];
+  return change({ sessions: { [id]: typed } });
+}
 /**
- * A session deleted on another host refuses every change (409, or 400 for its missing
+ * A session changed or deleted elsewhere refuses every change (409, or 400 for its missing
  * fields). Drops those changes, so they cannot block the ones to other sessions.
  */
-async function dropGone(e: unknown): Promise<boolean> {
+async function dropRefused(e: unknown): Promise<boolean> {
   if (![400, 409].includes((e as FocusError).status) || !waiting) return false;
   try { accept(await request()); } catch { return false; }
+  if (dropOutdated()) { show(); return true; }
   const all = Object.entries(waiting.sessions ?? {});
   const kept = all.filter(([id, fields]) => !fields || fields.id || server.sessions[id]);
   const active = waiting.active;
   const lostActive = !!active && !server.sessions[active] && !kept.some(([id, fields]) => id === active && fields);
   if (kept.length === all.length && !lostActive) return false;
+  for (const [id] of all) if (!server.sessions[id]) delete basis[id];
+  for (const [id] of all) if (!kept.some(([other]) => other === id)) lost(id, 'it was deleted elsewhere');
+  if (lostActive) lost('active', 'it was deleted elsewhere');
   const rest: Change = { ...waiting, sessions: Object.fromEntries(kept) };
   if (lostActive) delete rest.active;
   waiting = kept.length || rest.active !== undefined ? rest : null;
   show();
-  info('This session was deleted on another host, so the change was not saved.', { key: 'focus-gone' });
+  info('This session was deleted elsewhere, so the change was not saved.', { key: 'focus-gone' });
   return true;
 }
 /** Give up on changes the server keeps refusing, and show what it has. */
 export function dropUnsaved() {
   waiting = null;
+  basis = {};
   focus.saveError = null;
   show();
 }
-function change(c: Change): Promise<void> {
+/** Answers why the change is not saved, or an empty text once it is. */
+async function change(c: Change): Promise<string> {
+  for (const id of Object.keys(c.sessions ?? {})) if (!basis[id] && server.sessions[id]) basis[id] = server.sessions[id].updatedAt;
   waiting = joined(waiting, c);
   show();
-  return saveWaiting();
+  return whyUnsaved(c);
 }
+async function whyUnsaved(c: Change): Promise<string> {
+  const ids = Object.keys(c.sessions ?? {});
+  const one = { keys: [...ids, ...(c.active ? ['active'] : [])], why: '' };
+  asked.add(one);
+  await saveWaiting();
+  asked.delete(one);
+  if (one.why) return one.why;
+  const left = waiting as Change | null;
+  const still = ids.some((id) => id in (left?.sessions ?? {})) || (c.active !== undefined && left?.active !== undefined);
+  return still ? focus.saveError ?? 'the server did not answer' : '';
+}
+/** For a session just made with `saveForLater`: why it is not saved, or an empty text. */
+export const whyNotMade = (id: string) => whyUnsaved({ sessions: { [id]: {} } });
 
 // ---------- the actions
 
@@ -192,22 +285,21 @@ const byChange = (all: FocusSession[]) => all.sort((a, b) => b.updatedAt.localeC
 // crypto.randomUUID is missing on a plain http address, which is how most hosts are opened.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-export async function startFocus(source: FocusSource, title: string, items: string[]): Promise<{ session: FocusSession; next: string | null }> {
+type Opened = { session: FocusSession; next: string | null; /** Why it is not saved; empty when it is. */ unsaved: string };
+export async function startFocus(source: FocusSource, title: string, items: string[]): Promise<Opened> {
   const same = sessionFor(source);
   if (same) return resumeFocus(same.id);
   const id = newId();
-  await change({ sessions: { [id]: { id, title: title.slice(0, 300) || 'Focus session', source, items: [...new Set(items)] } }, active: id });
-  return opened(id);
+  return opened(id, await change({ sessions: { [id]: { id, title: title.slice(0, 300) || 'Focus session', source, items: [...new Set(items)] } }, active: id }));
 }
-export async function resumeFocus(id: string): Promise<{ session: FocusSession; next: string | null }> {
+export async function resumeFocus(id: string): Promise<Opened> {
   undoDelete(id);
-  if (focus.active !== id) await change({ active: id });
-  return opened(id);
+  return opened(id, focus.active === id ? '' : await change({ active: id }));
 }
-function opened(id: string) {
+function opened(id: string, unsaved: string): Opened {
   focus.shown += 1;
   const session = focus.sessions[id];
-  return { session, next: wayBack(id, rowsOf(session)) };
+  return { session, next: wayBack(id, rowsOf(session)), unsaved };
 }
 export const urlOfRow = (r: FocusRow) => (r.here ? exerciseUrl(r.here) : r.away.find((a) => a.url)?.url ?? null);
 /**
@@ -267,21 +359,21 @@ export function undoDelete(id: string) {
   timers.delete(id);
   delete focus.deleting[id];
 }
-export const renameFocus = (id: string, title: string) => change({ sessions: { [id]: { title: title.trim().slice(0, 300) } } });
+export const renameFocus = (id: string, title: string) => saveTyped(id, 'title', title.trim().slice(0, 300));
 /** An empty text takes the purpose off. */
-export const setPurpose = (id: string, text: string) => change({ sessions: { [id]: { purpose: text.trim().slice(0, 1000) || null } } });
+export const setPurpose = (id: string, text: string) => saveTyped(id, 'purpose', text.trim().slice(0, 1000));
 export const setFocusItems = (id: string, items: string[]) => change({ sessions: { [id]: { items: [...new Set(items)] } } });
 
 /** Undo of a start: the earlier session is active again, and one made by that start goes. */
-export async function undoStart(id: string, before: string | null, made: boolean): Promise<void> {
+export async function undoStart(id: string, before: string | null, made: boolean): Promise<string> {
   const earlier = before && focus.sessions[before] && !focus.sessions[before].endedAt ? before : null;
-  await change({ ...(made && focus.sessions[id] ? { sessions: { [id]: null } } : {}), ...(focus.active === id ? { active: earlier } : {}) });
+  return change({ ...(made && focus.sessions[id] ? { sessions: { [id]: null } } : {}), ...(focus.active === id ? { active: earlier } : {}) });
 }
 /** Undo of taking out: back at their old places; what was added since stays at the end. */
-export async function putBack(id: string, before: string[], taken: Set<string>): Promise<void> {
+export async function putBack(id: string, before: string[], taken: Set<string>): Promise<string> {
   const now = focus.sessions[id]?.items;
-  if (!now) return;
-  await setFocusItems(id, [...before.filter((x) => taken.has(x) || now.includes(x)), ...now]);
+  if (!now) return 'it was deleted elsewhere';
+  return setFocusItems(id, [...before.filter((x) => taken.has(x) || now.includes(x)), ...now]);
 }
 
 // ---------- notes
@@ -303,6 +395,7 @@ export async function saveNotes(id: string, text: string, from: string | null): 
     if (saved.notes === text) return { ok: true, at: saved.notesAt };
     if ((saved.notesAt ?? '') > (from ?? '')) return { ok: false, theirs: saved.notes, at: saved.notesAt };
     const answer = await request({ sessions: { [id]: { notes: text } } });
+    ownSave(id, saved.updatedAt, answer.sessions[id].updatedAt);
     accept(answer);
     return { ok: true, at: answer.sessions[id].notesAt };
   } catch (e) {

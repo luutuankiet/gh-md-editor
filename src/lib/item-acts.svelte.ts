@@ -74,10 +74,10 @@ export function itemActs({ graph, card, menu, openCard, onOpenExercise }: {
     } finally { focusing = false; }
   }
   function tellFocus(id: string, done: FocusDone) {
-    const unsaved = () => (focus.saveError ? ` Not saved yet: ${focus.saveError}.` : '');
-    const { back } = done;
-    note = { id, bad: !!focus.saveError, text: done.text + unsaved(),
-      undo: () => void done.undo().then(() => { note = { id, bad: !!focus.saveError, text: `Undone.${unsaved()}` }; }),
+    if (done.unsaved && !focus.saveError) { note = { id, bad: true, text: `Not saved: ${done.unsaved}.` }; return; }
+    const { back, unsaved } = done;
+    note = { id, bad: !!unsaved, text: unsaved ? `Not saved yet: ${unsaved}. The change is kept in this window.` : done.text,
+      undo: () => void done.undo().then((why) => { note = { id, bad: !!why, text: why ? `Not undone: ${why}.` : 'Undone.' }; }),
       back: back && { label: back.label, run: () => void back.run().then((after) => tellFocus(id, after)) } };
   }
   async function copyPrompt(id: string, text: string, what: string) {

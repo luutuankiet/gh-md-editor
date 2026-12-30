@@ -1,8 +1,9 @@
 <script lang="ts">
+  import UnsavedText from './UnsavedText.svelte';
   // The page of one focus session (#focus=<id>). Opening it only shows the session:
   // the active one is shared by every host, so it changes on a click here, never on load.
   import { onMount, tick } from 'svelte';
-  import { canBeNext, countOf, deleteFocus, duplicateFocus, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenForLater, rowsOf, setFocusItems, setPurpose, todayNext, undoDelete, undoReopen, urlOfRow, workedSince, type FocusRow } from '../../../lib/focus.svelte';
+  import { beginTyping, canBeNext, countOf, deleteFocus, duplicateFocus, finishFocus, focus, isCleared, loadFocus, openNext, renameFocus, reopenForLater, rowsOf, setFocusItems, setPurpose, todayNext, undoDelete, undoReopen, urlOfRow, workedSince, type FocusRow } from '../../../lib/focus.svelte';
   import { fleet, goFocus, goPage, home, loadFleet, loadHome, openFromHome } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink } from '../../../lib/learn-link';
   import ExerciseRowMenu from '../ExerciseRowMenu.svelte';
@@ -135,8 +136,8 @@
     move(item, e.key === 'ArrowUp' ? -1 : 1);
   }
   const actions = $derived([
-    { label: 'Rename', run: () => { draft = session!.title; renaming = true; } },
-    ...(planned && editable ? [{ label: 'Change purpose', run: () => { purposeDraft = session!.purpose ?? ''; } }] : []),
+    { label: 'Rename', run: () => { beginTyping(id, 'title'); draft = session!.title; renaming = true; } },
+    ...(planned && editable ? [{ label: 'Change purpose', run: () => { beginTyping(id, 'purpose'); purposeDraft = session!.purpose ?? ''; } }] : []),
     { label: 'Duplicate', run: () => goFocus(duplicateFocus(session!)) },
     ...(editable ? [{ label: 'Finish session', run: () => void finishFocus(id) }] : []),
     { label: 'Delete', danger: true, run: () => { deleteFocus(id); goPage('sessions'); } },
@@ -153,7 +154,7 @@
   {#if focus.deleting[id]}<p role="status">Deleted. <button type="button" onclick={() => undoDelete(id)}>Undo</button></p>{/if}
   {#if renaming}
     <input class="name" aria-label="Session name" maxlength="300" bind:value={draft} use:selectAll onblur={() => endRename(true, false)}
-      onkeydown={(e) => { if (e.key === 'Enter') endRename(true, true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(false, true); } }} />
+      onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(true, true); } else if (e.key === 'Escape') { e.stopPropagation(); endRename(false, true); } }} />
   {/if}
   {#if purposeDraft !== null}
     <div class="purpose"><textarea aria-label="What this session is for" maxlength="1000" rows="3" bind:value={purposeDraft} use:selectAll
@@ -174,6 +175,7 @@
   {#if reopened?.id === id}<ReopenedLine {session} paused={workedSince(session, rows)} busy={busy || !home.loaded} onUndo={finishAgain} onContinue={() => void start()} />{/if}
   {#if refused?.id === id}<LinkField link={refused.link} />{/if}
   {#if blocked?.id === id}<p role="alert">The browser blocked the new tab. <a href={blocked.url} target="_blank" rel="noopener">Open {blocked.title}</a></p>{/if}
+  <UnsavedText />
   {#if focus.saveError}<p role="alert">Not saved yet: {focus.saveError}</p>{/if}
 
   {#if session.concepts?.length}{#key id}<SessionGaps {session} {rows} {folder} />{/key}{/if}

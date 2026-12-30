@@ -2,7 +2,7 @@
   // The left panel while a focus session is shown: its queue only, what comes
   // next, and leaving or finishing it. Opening is always the reader's click.
   import { tick, untrack } from 'svelte';
-  import { canBeNext, countOf, focus, isCleared, panelNext, renameFocus, rowsOf, setFocusItems, wayBack, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
+  import { beginTyping, canBeNext, countOf, focus, isCleared, panelNext, renameFocus, rowsOf, setFocusItems, wayBack, type FocusRow, type FocusSession } from '../../lib/focus.svelte';
   import { place } from '../../lib/learn-place.svelte';
   import { ago, fleet, home } from '../../lib/exercises-home.svelte';
   import { toClipboard } from '../../lib/clipboard';
@@ -59,7 +59,7 @@
   let refused = $state<string | null>(null);
   let root: HTMLElement;
 
-  function rename() { menuOpen = false; draft = session.title; renaming = true; }
+  function rename() { menuOpen = false; beginTyping(session.id, 'title'); draft = session.title; renaming = true; }
   function endRename(save: boolean) {
     if (!renaming) return;
     renaming = false;
@@ -129,7 +129,7 @@
     <div class="fline">
       {#if renaming}
         <input class="ftext" aria-label="Session title" maxlength="300" bind:value={draft} use:focusField onblur={() => endRename(true)}
-          onkeydown={(e) => { if (e.key === 'Enter') endRename(true); else if (e.key === 'Escape') { e.stopPropagation(); endRename(false); } }} />
+          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(true); } else if (e.key === 'Escape') { e.stopPropagation(); endRename(false); } }} />
       {:else}
         <button type="button" class="ftitle" title="Rename" onclick={rename} onkeydown={(e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } }}>{session.title}</button>
       {/if}

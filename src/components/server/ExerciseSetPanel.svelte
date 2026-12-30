@@ -11,7 +11,7 @@
   // The left panel without a focus session: the exercise set of the open
   // exercise, with a filter and a list that reach every other set.
   import { tick } from 'svelte';
-  import { countOf, focus, rowsOf, saveForLater, sessionFor, unfinished } from '../../lib/focus.svelte';
+  import { countOf, focus, rowsOf, saveForLater, sessionFor, unfinished, whyNotMade } from '../../lib/focus.svelte';
   import { info } from '../../lib/toasts.svelte';
   import { tip } from '../../lib/tip';
   import { SET_MEANS, STATE_WORDS, doneKind } from '../../lib/learn-words';
@@ -76,8 +76,8 @@
     const name = title.trim() || titleOfSet(s);
     const ids = (how === 'first' ? left.slice(0, FIRST) : left).map((e) => `ex:${s.name}/${e.name}`);
     if (how !== 'later') { onStart(s, name, ids); return; }
-    saveForLater(name, ids);
-    info(`Saved for later: ${name}. It is on the Focus sessions page.`);
+    void whyNotMade(saveForLater(name, ids)).then((why) =>
+      info(why ? `Not saved yet: ${name}. ${why}. The change is kept in this window.` : `Saved for later: ${name}. It is on the Focus sessions page.`));
   }
   const stateOf = (e: PanelExercise) => STATE_WORDS[e.state === 'attempted' || (e.state === 'new' && e.opened) ? 'progress' : e.state === 'new' ? 'new'
     : doneKind(home.items.find((i) => i.path === e.path)?.byHand)];

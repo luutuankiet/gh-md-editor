@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UnsavedText from './learn/UnsavedText.svelte';
   // Exercises activity view: the focus session, or the set of the open exercise,
   // and below it a file tree rooted at the current exercise.
   import { onMount, tick, untrack } from 'svelte';
@@ -322,6 +323,7 @@
     {#if onHome}<button type="button" class="xbar-btn" title="All exercises on this server" aria-label="Open exercises home" onclick={onHome}><i class="codicon codicon-home" aria-hidden="true"></i></button>{/if}
     <button type="button" class="xbar-btn" title="Refresh" aria-label="Refresh exercises" onclick={() => { void refresh(true); void loadSessions(); }}><i class="codicon codicon-refresh" aria-hidden="true"></i></button>
   </div>
+  <UnsavedText />
   {#if focus.saveError}
     <div class="fnote" role="status">Not saved: {focus.saveError}. <button type="button" class="fb" onclick={() => void saveWaiting()}>Retry</button> <button type="button" class="fb" onclick={discard}>Discard</button></div>
   {/if}

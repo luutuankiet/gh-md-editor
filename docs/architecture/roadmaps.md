@@ -1,7 +1,7 @@
 ---
 title: Personal roadmaps (server mode)
-covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; skill map marks (the `skills` progress route, null to clear, reading them back); the local folder store versus the sync service store; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and route, its flags and its offline limit; the activity route; topic.json; the shared agent prompts and which skill each names; known gaps
-verified: 2026-12-22
+covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; skill map marks (the `skills` progress route, null to clear, reading them back); the local folder store versus the sync service store; the copy of cloud roadmaps kept on this computer and where edits are set aside; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and route, its flags and its offline limit; the activity route; topic.json; the shared agent prompts and which skill each names; known gaps
+verified: 2026-12-30
 ---
 
 # Personal roadmaps (server mode)
@@ -20,11 +20,12 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `server/skill-map.json` | the starter skill map, shown until the learner saves their own |
 | `src/lib/roadmap-fill.ts` | the learner view: `aliasIndex`, `nodesOfLesson`, `evidenceByNode`, `treeOrder`, `fillRoadmap`, `nearNodes`, `streak` |
 | `server/roadmaps.mjs` | the routes, both stores, and a JS twin of the validator and of every function in `roadmap-fill.ts` |
+| `server/roadmap-copy.mjs` | the copy of the cloud store's answers in the local folder, and the folder for files it sets aside |
 | `server/index.mjs` | imports `createRoadmaps`, mounts its `route()` on the `/api/(roadmaps|nodes|links|checkins|today|learner)` prefix, passes the config home as a getter |
 | `server/learner-cli.mjs` | `gh-md-editor search` ([learner search](learner-search.md)) and `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
 | `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
 | `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `practicePrompt(topic)`, `reviewPrompt()`, `ASKS`; plain JS with no imports, shared by the page, the brief route and the CLI |
-| `server/package.json` | lists `roadmaps.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
+| `server/package.json` | lists `roadmaps.mjs`, `roadmap-copy.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
 
 **The fill exists twice.** `server/index.mjs` and its siblings ship to npm
 unbundled and cannot import TypeScript, so `server/roadmaps.mjs` carries a hand
@@ -107,12 +108,45 @@ marks go into `fillSkillMap(exercises, marks)`, so the area counters move too.
   `<config home>/roadmaps/` (`$GH_MD_EDITOR_HOME/config/roadmaps/`, else
   `~/.config/gh-md-editor/roadmaps/`) holding `roadmap-<id>.json`,
   `progress-<id>.json`, `skill-map.json` (once saved), `links.json` (key `node~host~exId`) and
-  `checkins.json` (date to check-in). Writes go through one queue and land by
-  rename.
+  `checkins.json` (date to check-in). Writes go through one queue, under the lock
+  `.writing.lock` in that folder, and land by rename.
 - **Cloud** when sync is on: the sync service's `/v1/roadmaps`,
   `/v1/roadmaps/:id`, `/v1/skill-map`, `/v1/progress/:rid`, `/v1/links`, `/v1/checkins[/:date]`.
   The first request probes `GET /v1/roadmaps`; a 404 there means an older
   service without roadmap routes, and the local store serves until restart.
+
+### The copy on this computer
+
+With sync on, `server/roadmap-copy.mjs` also writes what the service answers into
+the local folder, in the local store's format, so programs that read those files
+(the [teach-ide extension](../reference/teach-ide-extension.md)) see the same
+roadmaps. It goes one way: nothing in the folder is ever sent to the service.
+
+- **When.** After every good answer and every save. Two seconds after a list, a
+  catch-up fetches roadmaps that are missing, changed or edited here, and the
+  marks, links and check-ins never fetched so far. Links added on another computer
+  arrive when that roadmap is opened or changes; check-ins, when Today is opened.
+- **Never in the way.** No request waits for these writes. A failure gives one log
+  line until a write works again.
+- **What it wrote.** `<config home>/roadmaps-copy/state.json` holds the account and
+  the hash of each file. A file with another hash is somebody's own work and goes to
+  `<config home>/roadmaps-copy/kept/<time>/` before it is replaced or removed.
+- **Removal.** A roadmap goes, with its marks, only when a whole, well-formed list
+  lacks it and the service answers 404 for it by name. Its links stay. An outage or
+  a partial list removes nothing.
+- **Another account.** The first good answer for a new account removes everything the
+  copy wrote for the old one. Until then the old files stay, and the offline brief
+  can still read them. A roadmap the copy did not write stays.
+
+**With sync off** the page shows this copy and the learner can edit it. When sync
+comes back the cloud wins: each edited file moves to `kept/`. It is not merged or
+sent, so to use such an edit, make it again with sync on. The same happens to files
+from before sync was first turned on, and turning sync off does not put them back. A
+roadmap the cloud does not have stays in the folder; the page shows it only while
+sync is off. Nothing deletes `kept/`.
+
+A program that writes these files without the lock is covered by a second look right
+before the swap; a write in the instant between the two can still be replaced.
 
 Exercise evidence is always local: `snapshotItems()` from the progress sync
 module, which sees only exercises under a folder named `teaching-exercises`

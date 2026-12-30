@@ -22,7 +22,8 @@
 // Local store: <config>/roadmaps/ with roadmap-<id>.json, progress-<id>.json,
 // links.json (key `node~host~exId` → link) and checkins.json (date → check-in).
 // Cloud: GET /v1/roadmaps first; a 404 there means an older service with no
-// roadmap routes, and the local store serves until restart.
+// roadmap routes, and the local store serves until restart. Every good cloud
+// answer is also copied into the local folder, one way: roadmap-copy.mjs.
 //
 // The computation below is a twin of src/lib/roadmap-fill.ts (the server
 // ships unbundled and cannot import TypeScript): change both.
@@ -31,6 +32,8 @@ import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createPendingMarks } from './pending-marks.mjs';
+import { locked } from './map-data.mjs';
+import { createRoadmapCopy, roadmapsLock } from './roadmap-copy.mjs';
 
 const TIMEOUT = 10_000;
 const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
@@ -518,10 +521,12 @@ function shapeSkillMap(r) {
 // ---------- stores ----------
 
 // A folder of JSON files. Writes go through one queue and land by rename, so
-// a reader never sees half a file and two writes never interleave.
+// a reader never sees half a file and two writes never interleave. The lock
+// keeps the copy of cloud roadmaps (roadmap-copy.mjs) out of a change here.
 function localStore(dir) {
   let queue = Promise.resolve();
-  const serial = (fn) => { const run = queue.then(fn, fn); queue = run.catch(() => {}); return run; };
+  const underLock = (fn) => () => locked(roadmapsLock(dir), fn);
+  const serial = (fn) => { const run = queue.then(underLock(fn), underLock(fn)); queue = run.catch(() => {}); return run; };
   const file = (name) => path.join(dir, name);
   const read = async (name, fallback) => {
     try { return JSON.parse(await fs.readFile(file(name), 'utf8')); } catch (e) {
@@ -623,9 +628,10 @@ function cloudStore(c) {
     for (let page = 0; page < 20; page++) {
       const d = await call('GET', `/v1/links?${q}`);
       out.push(...(d?.links ?? []));
-      if (!d?.next) break;
+      if (!d?.next) return out;
       q.set('after', d.next);
     }
+    out.partial = true; // more pages than we read
     return out;
   }
   return {
@@ -700,6 +706,17 @@ export function createRoadmaps(deps) {
   const note = (line) => { if (line !== lastNote) { lastNote = line; console.log(`[roadmaps] ${line}`); } };
 
   const pending = createPendingMarks(() => path.join(configHome(), 'map', 'pending-marks.json'));
+  const copy = createRoadmapCopy({
+    configHome,
+    localDay,
+    stillOn: async ([endpoint, username]) => { const c = syncConfig(await settings()); return usesCloud(c) && c.endpoint === endpoint && c.username === username; },
+  });
+  const clouds = new Map(); // one store per login, so its delayed work is shared
+  function cloudFor(c) {
+    const key = JSON.stringify([c.endpoint, c.username, c.password]);
+    if (!clouds.has(key)) clouds.set(key, copy.over(cloudStore(c), [c.endpoint, c.username]));
+    return clouds.get(key);
+  }
   // The service is away, refuses for now, or its daily limit is reached: the mark can go later.
   const canWait = (e) => [429, 502].includes(e?.code);
 
@@ -750,7 +767,7 @@ export function createRoadmaps(deps) {
     const c = syncConfig(conf);
     if (!usesCloud(c)) return { store: withSkills(local()), host: HOST_RE.test(c.host) ? c.host : defaultHost() };
     const key = `${c.endpoint}|${c.username}`;
-    const cloud = cloudStore(c);
+    const cloud = cloudFor(c);
     if (!probed.has(key)) {
       try {
         await cloud.call('GET', '/v1/roadmaps');
@@ -759,6 +776,7 @@ export function createRoadmaps(deps) {
       } catch (e) {
         if (canWait(e) && mayBeAway) return { store: withSkills(withPending(cloud, [c.endpoint, c.username])), host: c.host };
         if (e?.code !== 404) throw e;
+        await copy.leaveOthers([c.endpoint, c.username]); // the local folder must not show another account's copy
         probed.set(key, 'off');
         note('the sync service has no roadmap routes (older version); the local store serves roadmaps until restart');
       }

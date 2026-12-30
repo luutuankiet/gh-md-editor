@@ -54,7 +54,15 @@ diff server/skill-map.json ../teach-ide/plugin/skills/teach-ide/scripts/skill-ma
 | `roadmaps/skill-map.json` in the config folder | `server/roadmaps.mjs` | `plugin/skills/teach-ide/scripts/learner-core.mjs` |
 | the settings `exercises.home` and `exercises.ignoredFolders` | `server/exercise-place.mjs`, `server/exercise-ignore.mjs` | `plugin/skills/teach-ide/scripts/exercise-place.mjs` |
 | `roadmap-<id>.json` and `progress-<id>.json` in the config folder | `server/roadmaps.mjs` | `extension/src/exercises.ts`, `plugin/skills/teach-ide/scripts/teach.mjs`, `plugin/skills/teach-ide/scripts/learner-core.mjs` |
+| `links.json` and `checkins.json` in `roadmaps/` in the config folder | `server/roadmaps.mjs`, `server/roadmap-copy.mjs` | not used yet |
 | `GMD_GRADING` and `GMD_EXERCISE_CONTEXT`, which keep a hook from acting twice | `server/index.mjs` | `extension/src/grade.ts`, `extension/src/claude-args.ts` |
+
+**With sync on, the files in `roadmaps/` are a copy.** `server/roadmap-copy.mjs`
+writes them from the sync service's answers, so the extension can read cloud roadmaps
+from disk. A change the extension writes there is not sent: it is set aside under
+`roadmaps-copy/kept/` in the config folder and the cloud version returns
+([how the copy works](../architecture/roadmaps.md)). Ignore names that start with a dot
+in `roadmaps/`: they are locks and half-written files.
 
 ## Counterparts: same feature, separate code
 

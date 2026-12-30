@@ -31,6 +31,7 @@ changed only here can break the extension without an error.
 |---|---|
 | `server/exercise-scan.mjs` | `extension/src/lib/exercise-scan.mjs` |
 | `server/exercise-attempts.mjs` | `extension/src/lib/exercise-attempts.mjs` |
+| `server/skill-map.json` | `plugin/skills/teach-ide/scripts/skill-map.json` |
 
 With both repos cloned side by side, no output means they match:
 
@@ -38,6 +39,7 @@ With both repos cloned side by side, no output means they match:
 for f in exercise-scan exercise-attempts; do
   diff server/$f.mjs ../teach-ide/extension/src/lib/$f.mjs
 done
+diff server/skill-map.json ../teach-ide/plugin/skills/teach-ide/scripts/skill-map.json
 ```
 
 ## Formats: both programs use these
@@ -45,10 +47,13 @@ done
 | what | owned here by | used in teach-ide by |
 |---|---|---|
 | exercise folder layout | `server/exercise-scan.mjs` | `extension/src/exercises.ts`, `plugin/skills/teach-ide/` |
-| `.grade/attempts.jsonl` | `server/exercise-attempts.mjs`, `server/exercises.mjs` | `extension/src/exercises.ts` |
+| `.grade/attempts.jsonl` | `server/exercise-attempts.mjs`, `server/exercises.mjs` | `extension/src/exercises.ts`, `plugin/skills/teach-ide/scripts/learner-core.mjs` |
 | `.grade/prompt.md`, and the grader's last JSON line with `verdict` and `message` | `server/index.mjs` | `extension/src/grade.ts`, `extension/src/claude-args.ts` |
-| `.grade/root.json` and `exercise-moves/moved.json` | `server/exercise-place.mjs` | `plugin/hooks/exercise-root.mjs` |
-| `roadmap-<id>.json` and `progress-<id>.json` in the config folder | `server/roadmaps.mjs` | `extension/src/exercises.ts`, `plugin/skills/teach-ide/scripts/teach.mjs` |
+| `.grade/root.json` and `exercise-moves/moved.json` | `server/exercise-place.mjs` | `plugin/hooks/exercise-root.mjs`, `plugin/skills/teach-ide/scripts/exercise-place.mjs`, `plugin/skills/teach-ide/scripts/learner-core.mjs` |
+| `exercises/<hash>.json` in the config folder | `server/exercise-records.mjs` | `plugin/skills/teach-ide/scripts/learner-core.mjs` |
+| `roadmaps/skill-map.json` in the config folder | `server/roadmaps.mjs` | `plugin/skills/teach-ide/scripts/learner-core.mjs` |
+| the settings `exercises.home` and `exercises.ignoredFolders` | `server/exercise-place.mjs`, `server/exercise-ignore.mjs` | `plugin/skills/teach-ide/scripts/exercise-place.mjs` |
+| `roadmap-<id>.json` and `progress-<id>.json` in the config folder | `server/roadmaps.mjs` | `extension/src/exercises.ts`, `plugin/skills/teach-ide/scripts/teach.mjs`, `plugin/skills/teach-ide/scripts/learner-core.mjs` |
 | `GMD_GRADING` and `GMD_EXERCISE_CONTEXT`, which keep a hook from acting twice | `server/index.mjs` | `extension/src/grade.ts`, `extension/src/claude-args.ts` |
 
 ## Counterparts: same feature, separate code
@@ -57,9 +62,10 @@ done
 |---|---|---|
 | chat pane and its buttons | `src/components/server/ChatPanel.svelte`, `TerminalPanel.svelte`, `TerminalView.svelte` | `extension/src/pane.ts`, `extension/webview/` |
 | chats that outlive the window | `server/tmux-chats.mjs` | `extension/src/tmux.ts`, `extension/src/chats.ts` |
-| grading and its result | `server/index.mjs`, `src/components/server/GradeDialog.svelte` | `extension/src/grade.ts`, `extension/src/register-exercises.ts` |
-| exercise list | `src/components/server/ExercisesPanel.svelte` | `extension/src/tree.ts` |
-| learner brief for the agent that writes an exercise | `server/learner-cli.mjs` | `plugin/skills/teach-ide/scripts/teach.mjs` |
+| grading and its result | `server/index.mjs`, `src/components/server/GradeDialog.svelte` | `extension/src/grade.ts`, `extension/src/result.ts` |
+| exercise list | `src/components/server/ExercisesPanel.svelte` | `extension/src/tree.ts`, `extension/src/shared-exercises.ts` |
+| learner brief for the agent that writes an exercise | `server/learner-cli.mjs` | `plugin/skills/teach-ide/scripts/teach.mjs`, `learner-core.mjs` |
+| which folder a new exercise goes to | `server/exercise-place.mjs` | `plugin/skills/teach-ide/scripts/exercise-place.mjs` |
 
 Not in the extension: the progress map view, sync between computers, and search
 by meaning.

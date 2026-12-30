@@ -141,7 +141,7 @@ async function graderStatus(cmd) {
 }
 
 export function createExercises(deps) {
-  const { root, configHome, resolveSafe, toClientPath, sendJson, readBody, settings, offReason, broadcast, chatTerminals, refreshChats, killTerminal } = deps;
+  const { root, configHome, resolveSafe, toClientPath, sendJson, readBody, settings, offReason, broadcast, chatTerminals, refreshChats, killTerminal, openConversations } = deps;
   const rootReal = realpathSync(root);
   const scanner = createScanner(deps.limits);
   const records = createRecords(() => path.join(configHome(), 'exercises'));
@@ -523,11 +523,41 @@ export function createExercises(deps) {
   async function stopChats(hit) {
     // A failure here is one that is gone already, or shows as a survivor below.
     await Promise.all(hit.map((s) => killTerminal(s).catch(() => {})));
+    return await stillAlive(hit);
+  }
+
+  // → those of the stopped chats that still run after 3 seconds.
+  async function stillAlive(hit) {
     // The whole group: the login shell can be gone before the chat it ran.
     const alive = (pid) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
     const survivors = () => hit.filter((s) => (s.pids ?? [s.pid]).some(alive));
     for (let i = 0; i < 60 && survivors().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
     return survivors();
+  }
+
+  // Stops a chat that continues a grading and deletes its conversation, and the
+  // one a /clear in it began. A conversation picked there with /resume is older
+  // than the chat and stays. → {deleted, kept: why a file stayed, or null}
+  async function stopGradingChat(chat) {
+    await killTerminal(chat);
+    const kept = (why) => ({ deleted: 0, kept: why });
+    if ((await stillAlive([chat])).length > 0) return kept('the chat is still shutting down');
+    const real = chat.exercise || exerciseDirOf(await fs.realpath(chat.cwd).catch(() => chat.cwd));
+    if (!real) return kept('it does not belong to an exercise');
+    const moves = await movesNow();
+    if (isMoving(real, moves)) return kept('its exercise is being moved');
+    const { from } = await placeAt(real, moves);
+    const startedOn = chat.startedOn ?? chat.resume;
+    const ids = [startedOn];
+    if (chat.resume !== startedOn && (await ownedChatFile(real, chat.resume, from))?.bornMs >= chat.created * 1000) ids.push(chat.resume);
+    const open = await openConversations();
+    if (ids.some((id) => open.has(id))) return kept('it is open in another program');
+
+    const freed = await pool(ids, 1, (id) => deleteOwnedChat(real, id, from));
+    // The exercise must not offer a conversation that is gone.
+    const known = new Set(chatsOf(await readAttempts(real)).map((c) => c.sessionId));
+    for (const id of ids.filter((x) => known.has(x))) await append(real, { event: 'chat-deleted', session_id: id });
+    return { deleted: freed.filter((bytes) => bytes !== null).length, kept: freed[0] === null ? 'no file of this exercise was found for it' : null };
   }
 
   // The rename comes first: until it has proven to hold the previewed folder,
@@ -703,5 +733,5 @@ export function createExercises(deps) {
 
   const newFolder = async (project) => folderForNew({ project, settings: await settings() });
   const blocked = async (abs) => blockedWrite(abs, await movesNow());
-  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, busyIn, folderOfSession, exerciseForChat, inUse, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
+  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, busyIn, folderOfSession, exerciseForChat, stopGradingChat, inUse, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
 }

@@ -1862,8 +1862,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/terminals/prompt' && req.method === 'POST') return await apiPromptCopy(res, url.searchParams);
     if (url.pathname === '/api/terminals' && req.method === 'DELETE') {
       const id = url.searchParams.get('id') ?? '';
-      if (isTmuxId(id)) {
-        await apiChatStop(res, id, url.searchParams.get('created'));
+      if (isTmuxId(id) || url.searchParams.get('conversation') === 'delete') {
+        await apiChatStop(res, url.searchParams);
         return live.poke('chats');
       }
       const ok = killSession(id);
@@ -4503,9 +4503,21 @@ async function apiChatCreate(res, params) {
   }
 }
 
-async function apiChatStop(res, id, created) {
+// DELETE /api/terminals?id=&created=&conversation=delete -> {ok, deleted?, kept?}
+// `conversation=delete` is only honoured for a chat that continues a grading;
+// a page from before it existed promised to keep the file, so it must ask.
+async function apiChatStop(res, params) {
   if (!(await chatSettings(res))) return;
+  const id = params.get('id');
+  const created = params.get('created');
   try {
+    if (params.get('conversation') === 'delete') {
+      const chat = isTmuxId(id) ? await tmuxChats.find(id) : directChats().find((s) => s.id === id);
+      if (!chat) throw new ChatError(404, 'no such chat');
+      if (created && Number(created) !== chat.created) throw new ChatError(409, 'another session has this name now', { code: 'changed' });
+      if (chat.origin !== 'grading') throw new ChatError(400, 'only a chat from a grading is deleted with its conversation');
+      return sendJson(res, 200, { ok: true, ...await exercises.stopGradingChat(chat) });
+    }
     await tmuxChats.kill(id, created);
     sendJson(res, 200, { ok: true });
   } catch (e) {
@@ -5172,6 +5184,7 @@ const exercises = createExercises({
   chatTerminals: () => [...directChats(), ...tmuxChats.cachedChats()],
   refreshChats: () => tmuxChats.refresh(),
   killTerminal: async (s) => (isTmuxId(s.id) ? tmuxChats.kill(s.id, s.created) : killSession(s.id)),
+  openConversations: async () => new Set((await tmuxChats.refresh()).records.map((r) => r.sessionId)),
   standIns: () => progressSync.standIns,
 });
 

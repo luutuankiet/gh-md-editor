@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; how an exercise is done on another computer while its own is down, and how that work is merged back; and the rules a change must not break
-verified: 2026-12-29
+verified: 2026-12-30
 ---
 
 # Exercises, grading and chat (server mode)
@@ -17,7 +17,7 @@ record per exercise for what was open.
 | `README.md` | the author | a line `Entrypoint: <path>` names the file to open; without it `ex.*`, then the first visible file |
 | `.grade/task.md` | the author | the challenge; a heading `# <exercise>: <summary>` gives the summary on the home tab, and the first plain line the concept under it |
 | `.grade/prompt.md` | the author, optional | the grading prompt for this exercise only |
-| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` (old files only: nothing writes it since the panel stopped deleting chats) |
+| `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` (its conversation is gone, so it is no longer offered) |
 
 The state is computed from the attempts on every read and never stored: no lines
 is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted`.
@@ -666,9 +666,13 @@ narrow panel to about 480 px once only, so a width the user picks later is kept.
   started them. Each is a tmux session on the user's default tmux socket, so it
   outlives this server and other tools on the host can open it. See the next section.
   `/api/chats` (session ids in the attempts files) only adds the verdict to a row.
-- **Stop leaves no row and deletes no file.** The conversation stays in Claude Code's own
-  folder and `claude --resume` finds it. Only deleting the exercise removes it, see
-  [Deleting](#deleting).
+- **Stop leaves no row.** For a chat from a grading it also deletes the conversation:
+  the page adds `conversation=delete`, and `stopGradingChat` in `server/exercises.mjs`
+  stops the chat, waits for it to be gone, deletes what `ownedChatFile` proves, and appends
+  `chat-deleted`. A conversation begun by `/clear` in that chat goes too; one picked with
+  `/resume` is older than the chat and stays. Every other chat keeps its conversation, and
+  `claude --resume` finds it. A chat that ends by itself, or is stopped in another tool,
+  deletes nothing.
 - **Opening one.** `gmd:new-chat` carries `terminalId`, `resume`, `cwd` and `label`.
   `src/components/server/TerminalPanel.svelte` asks the server what is running
   first and shows that terminal instead of resuming the conversation twice.
@@ -717,6 +721,7 @@ too when a pane runs the chat program. The id is `tmux:<session name>`.
 
 - **Closing a view ends nothing.** Each open view is one attached tmux client. Only
   `DELETE /api/terminals?id=&created=` stops a chat; `created` guards a reused name.
+  `&conversation=delete` is refused with 400 unless `origin` is `grading`.
 - **One conversation, one chat.** A resume of a conversation that already runs returns
   that chat with `attached: true`. If it runs outside tmux, the answer is 409.
 - **Errors the form can place.** 400 with `field` for a missing folder or a bad name;

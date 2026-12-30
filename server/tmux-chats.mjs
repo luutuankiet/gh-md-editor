@@ -166,6 +166,7 @@ export function createTmuxChats({ pty, chatEnv, programs, serverPids, broadcast,
       viewers: Number(first.attached), panes: panes.length, pane: pane.pane, pid: Number(pane.pid),
       pids: panes.map((p) => Number(p.pid)), cwd: first.cwd, exercise: first.exercise || null,
       resume: (withRecord && sessionIdOf(withRecord)) || first.claude || null,
+      startedOn: first.claude || null, // `resume` differs after a /clear or a /resume in it
       origin: ['grading', 'panel'].includes(first.origin) ? first.origin : 'elsewhere',
       state, ended: state === 'ended' ? { status: pane.deadStatus === '' ? null : Number(pane.deadStatus), text: await lastLines(pane.pane) } : null,
       isChat: isOurs || !!chatPane,

@@ -43,7 +43,7 @@ export async function ownedChatFile(exReal, id, from = []) {
   const file = path.join(dir, `${id}.jsonl`);
   const st = await fs.lstat(file).catch(() => null);
   if (!st?.isFile() || ![exReal, ...from].includes(await firstCwd(file))) return null;
-  return { dir, file, bytes: (st.blocks ?? 0) * 512 };
+  return { dir, file, bytes: (st.blocks ?? 0) * 512, bornMs: st.birthtimeMs };
 }
 
 // → bytes freed, or null when there was no file this exercise owns.

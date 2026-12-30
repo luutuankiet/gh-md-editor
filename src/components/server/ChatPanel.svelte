@@ -8,8 +8,8 @@
 
   // Chat view of the right panel: the lists of chats above, the one on screen
   // below. The rows are the switcher. `startDir` prefills the New chat form.
-  // Only what the server can show now is listed: a stopped chat leaves no row,
-  // and its conversation file stays where Claude keeps it.
+  // Only what the server can show now is listed: a stopped chat leaves no row.
+  // Its conversation goes too when it came from a grading; any other one stays.
   let { visible = true, folder = '', startDir = '' }: { visible?: boolean; folder?: string; startDir?: string } = $props();
 
   // What a grading said, for the row of the chat that continues it.
@@ -140,17 +140,27 @@
 
   async function stop(r: Row) {
     const s = r.session;
-    const question = `Stop ${r.title}? Everything running in it ends, in cc-web too, and it leaves this list.${s.resume ? ` Claude keeps the conversation: claude --resume in ${s.cwdLabel ?? s.cwd} opens it again.` : ''}`;
-    if (s.state !== 'ended' && !confirm(question)) return;
+    const ended = s.state === 'ended';
+    const forGood = s.origin === 'grading' && !!s.resume;
+    const stops = ended ? `Remove ${r.title}?` : `Stop ${r.title}? Everything running in it ends, in cc-web too, and it leaves this list.`;
+    const then = forGood ? ' Its conversation is deleted and cannot be brought back. Your exercise and its results stay.'
+      : s.resume ? ` Claude keeps the conversation: claude --resume in ${s.cwdLabel ?? s.cwd} opens it again.` : '';
+    if ((forGood || !ended) && !confirm(stops + then)) return;
     actionError = '';
+    let problem = '';
     try {
-      const res = await fetch(`/api/terminals?${new URLSearchParams({ id: s.id, created: String(s.created) })}`, { method: 'DELETE' });
-      // 404: it ended on its own meanwhile, which is what was asked for.
+      const query = new URLSearchParams({ id: s.id, created: String(s.created), ...(forGood ? { conversation: 'delete' } : {}) });
+      const res = await fetch(`/api/terminals?${query}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => null);
+      // 404: it ended on its own meanwhile, before its conversation could be deleted.
       if (res.ok || res.status === 404) panel?.gone(s.id);
-      else actionError = (await res.json().catch(() => null))?.error ?? 'The chat could not be stopped.';
+      else problem = body?.error ?? 'The chat could not be stopped.';
+      if (forGood && res.status === 404) problem = `${r.title} had already ended, so its conversation was not deleted.`;
+      else if (body?.kept) problem = `${r.title} is stopped, but its conversation was not deleted: ${body.kept}.`;
     } catch (e) {
-      actionError = `The chat could not be stopped: ${(e as Error)?.message ?? e}`;
+      problem = `The chat could not be stopped: ${(e as Error)?.message ?? e}`;
     }
+    actionError = problem;
     loadBoth();
   }
 
@@ -164,7 +174,7 @@
         <span class="cname">{r.title}{#if state === 'running'}<b>running</b>{:else if state === 'idle'}<b class="quiet">claude has exited</b>{:else if state === 'ended'}<b class="bad">{r.session.ended?.status === 0 ? 'ended' : 'failed'}</b>{/if}</span>
         <span class="cwhen">{r.sub}</span>
       </button>
-      <button type="button" class="cact" title={state === 'ended' ? 'Remove' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
+      <button type="button" class="cact" title={r.session.origin === 'grading' && r.session.resume ? 'Stop and delete this chat' : state === 'ended' ? 'Remove' : 'Stop this chat'} aria-label={`${state === 'ended' ? 'Remove' : 'Stop'} ${r.title}`} onclick={() => stop(r)}><i class="codicon codicon-{state === 'ended' ? 'close' : 'debug-stop'}" aria-hidden="true"></i></button>
     </li>
     {#if state === 'ended' && expanded === r.key}<li class="cended"><pre>{r.session.ended?.text || 'It printed nothing.'}</pre></li>{/if}
   {/each}

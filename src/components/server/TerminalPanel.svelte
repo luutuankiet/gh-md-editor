@@ -4,6 +4,7 @@
   import ScreenTextDialog from './ScreenTextDialog.svelte';
   import { note, offerCopy } from '../../lib/clip-card';
   import { labelSuffix } from '../../lib/keybindings.svelte';
+  import { termWraps, toggleTermWrap } from '../../lib/term-wrap.svelte';
   import { setting, writeUserSetting } from '../../lib/settings-schema.svelte';
 
   // Multi-terminal container, VS Code integrated-terminal model: the server
@@ -223,6 +224,7 @@
   }
   let reading = $state(false);
   let copyingPrompt = $state(false);
+  const kind = $derived(ns === 'chat' ? 'chat' as const : 'terminal' as const);
   // A press on these must not take the keyboard from the prompt.
   const keepFocus = (e: MouseEvent) => e.preventDefault();
 
@@ -352,6 +354,9 @@
       <button type="button" class="tbar-name" title="Copy the session name, to find it in cc-web or tmux" onmousedown={keepFocus} onclick={copyName}>{current.name ?? current.title}</button>
     {/if}
     <span class="tbar-gap"></span>
+    {#if activeId}
+      <button type="button" class="tbar-btn" class:on={termWraps(kind)} title={`Word wrap: ${termWraps(kind) ? 'on' : 'off, long lines scroll sideways'}${labelSuffix('editor.action.toggleWordWrap')}`} aria-label="Word wrap" aria-pressed={termWraps(kind)} onmousedown={keepFocus} onclick={() => toggleTermWrap(kind)}><i class="codicon codicon-word-wrap" aria-hidden="true"></i></button>
+    {/if}
     {#if ns === 'chat' && activeId}
       <button type="button" class="tbar-btn" title="Show screen text, to select and copy" aria-label="Show screen text" onclick={() => (reading = true)}><i class="codicon codicon-output" aria-hidden="true"></i></button>
       <button type="button" class="tbar-btn" title="Copy my prompt (opens it in vim and comes back)" aria-label="Copy my prompt" disabled={copyingPrompt} onmousedown={keepFocus} onclick={copyPrompt}><i class="codicon codicon-copy" aria-hidden="true"></i></button>
@@ -511,6 +516,10 @@
   .tbar-btn:hover:not(:disabled) {
     background: #353535;
     color: #c5c8c6;
+  }
+  .tbar-btn.on {
+    background: #353535;
+    color: #e58520;
   }
   .tbar-btn:disabled {
     opacity: 0.35;

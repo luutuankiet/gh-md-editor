@@ -11,6 +11,8 @@
   import { offerCopy } from '../../lib/clip-card';
   import { toClipboard } from '../../lib/clipboard';
   import { openExternal } from '../../lib/open-external';
+  import { NO_WRAP_COLS, termWraps, toggleTermWrap } from '../../lib/term-wrap.svelte';
+  import { matches as matchesKey } from '../../lib/keybindings.svelte';
   import { IS_MAC, MOD_NAME, fileFromWorkspace, ideFileUrl, isMenuPress, linkGesture, offerLinkMenu } from '../../lib/link-gestures';
 
   const TERM_FONT = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
@@ -62,6 +64,10 @@
   } = $props();
 
   let root = $state<HTMLDivElement | null>(null);
+  // Scrolls sideways while word wrap is off and the terminal is wider than the panel.
+  let scroller = $state<HTMLDivElement | null>(null);
+  const kind = $derived(chat ? 'chat' as const : 'terminal' as const);
+  const wrap = $derived(termWraps(kind));
   // The live socket's send, set by the effect that owns the socket.
   let sendMsg: ((msg: object) => void) | null = null;
   // Raised to attach again after tmux detached this view.
@@ -153,6 +159,62 @@
     !findQuery ? 'No results' : findResult.count === 0 ? 'No results' : findResult.index < 0 ? `? of ${findResult.count}` : `${findResult.index + 1} of ${findResult.count}`,
   );
 
+  const cellWidth = (t: Terminal): number => (t as any)._core._renderService.dimensions.css.cell.width;
+
+  // Size the grid: to the panel, or to NO_WRAP_COLS when word wrap is off and
+  // the panel holds fewer.
+  function refit() {
+    if (!term || !fit || !root || !scroller) return;
+    const left = scroller.scrollLeft;
+    root.style.width = '';
+    const own = fit.proposeDimensions();
+    if (termWraps(kind) || !own || own.cols >= NO_WRAP_COLS) fit.fit();
+    else {
+      const strip = term.options.overviewRuler?.width ?? 0;
+      root.style.width = `${Math.ceil(NO_WRAP_COLS * cellWidth(term)) + strip}px`;
+      // Asked again: the sideways scrollbar is there now and takes some height.
+      const rows = fit.proposeDimensions()?.rows ?? own.rows;
+      if (term.cols !== NO_WRAP_COLS || term.rows !== rows) term.resize(NO_WRAP_COLS, rows);
+      scroller.scrollLeft = left;
+    }
+    pinScrollbar();
+  }
+
+  // The vertical scrollbar sits at the far right of the wide terminal; keep it
+  // at the right edge of what is on screen.
+  function pinScrollbar() {
+    if (!scroller || !root) return;
+    root.style.setProperty('--bar-shift', `${Math.min(0, scroller.scrollLeft + scroller.clientWidth - root.offsetWidth)}px`);
+  }
+
+  // Typing past the edge brings the cursor back into view, as an editor does.
+  function revealCursor() {
+    if (!term || !scroller || !root || root.offsetWidth <= scroller.clientWidth) return;
+    const cell = cellWidth(term);
+    const x = term.buffer.active.cursorX * cell;
+    const margin = Math.min(cell * 5, scroller.clientWidth / 4);
+    if (x < scroller.scrollLeft + margin) scroller.scrollLeft = x - margin;
+    else if (x + cell + margin > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x + cell + margin - scroller.clientWidth;
+  }
+
+  // Sideways wheel moves the view. Taken before xterm, which hands every wheel
+  // event to a program that uses the mouse.
+  function onWheel(e: WheelEvent) {
+    if (!scroller || !root || root.offsetWidth <= scroller.clientWidth || e.ctrlKey) return;
+    const dx = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+    if (!dx || (!e.shiftKey && Math.abs(e.deltaY) >= Math.abs(dx))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scroller.scrollLeft += e.deltaMode === 1 ? dx * 16 : dx;
+  }
+  $effect(() => {
+    const el = scroller;
+    el?.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    return () => el?.removeEventListener('wheel', onWheel, true);
+  });
+
+  $effect(() => { void wrap; untrack(() => { if (visible) refit(); }); });
+
   // A settings change restyles open terminals and refits them to the new cell size.
   $effect(() => {
     const look = termLook();
@@ -162,7 +224,7 @@
     for (const [k, v] of Object.entries(look)) {
       if ((t.options as Record<string, unknown>)[k] !== v) { (t.options as Record<string, unknown>)[k] = v; changed = true; }
     }
-    if (changed) untrack(() => fit)?.fit();
+    if (changed) untrack(refit);
   });
 
   export function focus() {
@@ -420,9 +482,9 @@
       ev.preventDefault();
       ev.stopPropagation();
     });
-    f.fit();
     term = t;
     fit = f;
+    untrack(refit);
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const url = `${proto}://${location.host}/api/pty?id=${encodeURIComponent(sessionId)}`;
@@ -512,6 +574,9 @@
       };
     };
     connect();
+    let revealTimer: ReturnType<typeof setTimeout> | undefined;
+    // Later, not now: the cursor moves when the program answers the key.
+    t.onKey(() => { clearTimeout(revealTimer); revealTimer = setTimeout(revealCursor, 80); });
     t.onData((d) => {
       lastInputAt = Date.now();
       send({ t: 'd', d });
@@ -540,6 +605,13 @@
       // The handler also sees keyup and keypress. Acting on all three would
       // send the bytes three times for one press.
       if (ev.type !== 'keydown') return true;
+      // Alt+Z, as in the editor (and in VS Code's terminal).
+      if (matchesKey(ev, 'editor.action.toggleWordWrap')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleTermWrap(chat ? 'chat' : 'terminal');
+        return false;
+      }
       // Cmd+F (mac) or Ctrl+F (elsewhere) opens find here. Cancelled before
       // xterm or the page sees it, otherwise the browser's own find bar opens.
       if ((mac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.code === 'KeyF') {
@@ -585,14 +657,15 @@
     // Any geometry change (panel drag, hotkey nudge, reveal) → refit; the
     // onResize above tells the pty so full-screen TUIs redraw correctly.
     const ro = new ResizeObserver(() => {
-      if (!root || root.clientHeight === 0) return; // hidden — refit on reveal
-      f.fit();
+      if (!scroller || scroller.clientHeight === 0) return; // hidden: refit on reveal
+      refit();
     });
-    ro.observe(root);
+    if (root.parentElement) ro.observe(root.parentElement);
 
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
+      clearTimeout(revealTimer);
       ro.disconnect();
       root?.removeEventListener('mousedown', onPress, true);
       ws?.close();
@@ -607,7 +680,7 @@
   $effect(() => {
     if (visible && term && fit) {
       requestAnimationFrame(() => {
-        fit?.fit();
+        refit();
         term?.focus();
       });
     }
@@ -623,7 +696,9 @@
 </script>
 
 <div class="term-wrap" class:hidden={!visible}>
-  <div class="term" bind:this={root} style:zoom={appZoom === 1 ? null : String(1 / appZoom)}></div>
+  <div class="term-scroll" class:wide={!wrap} bind:this={scroller} onscroll={pinScrollbar} style:zoom={appZoom === 1 ? null : String(1 / appZoom)}>
+    <div class="term" bind:this={root}></div>
+  </div>
   {#if findOpen}
     <div class="term-find" role="search">
       <div class="find-box">
@@ -670,9 +745,21 @@
   .term-wrap.hidden {
     display: none;
   }
-  .term {
+  .term-scroll {
     position: absolute;
     inset: 0 0 0 8px;
+    overflow: hidden;
+  }
+  .term-scroll.wide {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .term {
+    height: 100%;
+  }
+  .term :global(.xterm-scrollable-element > .scrollbar.vertical),
+  .term :global(.xterm-decoration-overview-ruler) {
+    transform: translateX(var(--bar-shift, 0));
   }
   .term :global(.xterm) {
     height: 100%;

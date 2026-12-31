@@ -300,7 +300,7 @@
   function openMenu(e: MouseEvent, ex: MenuTarget | null, row?: FocusRow) {
     const extra: MenuExtra[] = ex ? [
       { label: 'Check solution', icon: 'beaker', run: () => check(ex) },
-      { label: 'Mark done', icon: 'check', hint: 'Not checked', run: () => void markComplete(ex) },
+      { label: 'Mark done', icon: 'check', hint: 'Not checked', loose: true, run: () => void markComplete(ex) },
       { label: 'Copy link', icon: 'link', loose: true, run: () => void copyExerciseLink(ex.path) },
       ...(row?.others ?? []).map((o) => ({ label: `Open the copy in ${o.projectName}`, icon: 'link-external', run: () => void openCopy(o) })),
       ...(row?.away ?? []).filter((a) => a.url).map((a) => ({ label: `Open the copy on ${a.host}`, icon: 'link-external', run: () => void window.open(a.url!, '_blank', 'noopener') })),

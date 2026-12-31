@@ -566,10 +566,11 @@
   // Right-click any exercise row: the Map's menu, with what this page's ⋯ button adds.
   let itemMenu = $state<ReturnType<typeof ResultActions>>();
   const openItem = (i: HomeExercise) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'));
+  const MENU_HAS = /^(Copy link|Delete…|Undo marked done|Mark done without checking)$/;   // the menu has its own entry for an item on the Map
   const ROW_ICONS: Record<string, string> = { 'Open in this window': 'window', 'Copy link': 'link', 'Undo marked done': 'discard', 'Mark done without checking': 'check' };
   const rowMenu: RowMenu = (e, { item, remote, node }) => {
     const own = item ?? (remote ? home.items.find((i) => remote.host === fleet.host && (i.path === remote.path || i.path === remote.clientPath)) : undefined);
-    const extra = own ? actions(own).filter((a) => a.label !== 'Show on Map').map((a) => ({ ...a, icon: ROW_ICONS[a.label] ?? 'trash', loose: a.label === 'Copy link' || a.label === 'Delete…' })) : [];
+    const extra = own ? actions(own).filter((a) => a.label !== 'Show on Map').map((a) => ({ ...a, icon: ROW_ICONS[a.label] ?? 'trash', loose: MENU_HAS.test(a.label) })) : [];
     const id = node ?? pickId(own ?? remote!);
     void itemMenu?.openFor((g) => g?.resolve(id) ?? null, e, () => (own ? looseItem(own, openItem) : remote ? looseRemote(remote) : { title: id, open: null, newTab: null, path: null }), extra);
   };

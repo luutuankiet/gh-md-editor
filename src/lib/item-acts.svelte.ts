@@ -5,9 +5,11 @@ import { toClipboard } from './clipboard';
 import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from './exercises-home.svelte';
 import { focus } from './focus.svelte';
 import { offerFor, startHere } from './stand-in.svelte';
-import { nodeOfPath } from './learn-place.svelte';
+import { copiesOf, fleetRowOf, nodeOfPath } from './learn-place.svelte';
+import { pickId } from './pick.svelte';
 import { itemOf, type SearchRow } from './learner-search.svelte';
-import { roadmapNodeId, type LearningGraph } from './learning-graph';
+import { itemHash } from './learn-link';
+import { roadmapNodeId, type GraphNode, type LearningGraph } from './learning-graph';
 import { MARKS, markTarget, readMark, writeMark, type Mark, type MarkEntry } from './map-actions';
 import { focusScope, runFocus, type FocusAct, type FocusDone } from './map-focus';
 import { map } from './map-store.svelte';
@@ -138,10 +140,27 @@ export function itemActs({ graph, card, menu, openCard, onOpenExercise }: {
   };
 }
 
+/** Where one item can be opened from, outside the Map. `open` is null when nothing can open it. */
+export type ItemWays = { open: string | null; newTab: string | null; path: string | null };
+export function waysOf(node: GraphNode): ItemWays {
+  const page = `${location.pathname}${location.search}`;
+  if (node.kind !== 'exercise') {
+    const at = node.kind === 'roadmap' ? { roadmap: node.id.replace(/^roadmap:/, '') } : { at: node.id };
+    return { open: null, newTab: page + itemHash('map', at), path: null };
+  }
+  const { here, away } = copiesOf(node);
+  const row = here ? home.items.find((i) => i.path === here) : undefined;
+  // A row of another workspace opens in a new tab anyway, so it needs no second entry.
+  if (here) return { open: 'Open exercise', newTab: row?.inWorkspace ? exerciseUrl(row) : null, path: here };
+  const far = away && fleetRowOf(away);
+  return { open: far && remoteUrl(far) ? `Open on ${away.host}` : null, newTab: null, path: far ? far.clientPath ?? far.path : null };
+}
+
 // The Map item behind a search row, or null when the Map has none.
-export function nodeOfRow(graph: LearningGraph | null, row: SearchRow): string | null {
+export type ActRow = Pick<SearchRow, 'open' | 'title'> & Partial<Pick<SearchRow, 'place'>>;
+export function nodeOfRow(graph: LearningGraph | null, row: ActRow): string | null {
   const o = row.open;
-  if (o.type === 'remote') return null;
+  if (o.type === 'remote') return graph?.resolve(pickId({ topic: row.place ?? '', name: row.title })) ?? null;
   if (o.type === 'exercise') return nodeOfPath(graph, itemOf(row)?.path ?? o.path);
   return graph?.resolve(o.type === 'roadmap' ? roadmapNodeId(o.roadmap) : o.node) ?? null;
 }

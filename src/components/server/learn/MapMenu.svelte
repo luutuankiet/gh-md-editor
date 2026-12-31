@@ -11,6 +11,7 @@
     only: string | null; light: MapLight;
     pick: PickEntry | null;                  // null: picking is not offered
   };
+  export type MenuExtra = { label: string; icon: string; hint?: string; run: () => void };
   export type MapMenuActions = {
     details: (id: string) => void;
     openExercise: (id: string) => void;
@@ -42,16 +43,18 @@
   import type { LearningGraph } from '../../../lib/learning-graph';
   import { deleteBlocked, markTarget, marksFor, passed, promptsFor, type MarkEntry } from '../../../lib/map-actions';
   import { focusEntries, focusScope } from '../../../lib/map-focus';
+  import { waysOf } from '../../../lib/item-acts.svelte';
   import ActionIcon, { type ActionIconName } from './ActionIcon.svelte';
   import { mainEdge, parentChoices, roadmapsThrough, sharedBy } from '../../../lib/map-menu';
 
-  let { graph, id, x, y, view, actions, onclose, own = null, opener = null, start = 'main', offMap }: {
+  let { graph, id, x, y, view, actions, onclose, own = null, opener = null, start = 'main', offMap, extra = [] }: {
     graph: LearningGraph; id: string; x: number; y: number;
     view: MapMenuView; actions: MapMenuActions; onclose: () => void;
     own?: MarkEntry | null;                  // the mark stored on this item itself
     start?: 'main' | 'parent';               // the page it opens on; going back from there closes it
     opener?: HTMLElement | null;             // gets the focus back; else whatever had it
     offMap?: (id: string) => void;           // set outside the Map: shows the item there, and what only the Map can do is left out
+    extra?: MenuExtra[];                     // what only the place it was opened from can do
   } = $props();
 
   // `off` is why it cannot run now: it stays in the list, says so, and does nothing.
@@ -86,10 +89,12 @@
     const shared = sharedBy(graph, id);
     const first: Entry[] = [{ label: 'Show details', icon: 'info', run: () => actions.details(id) }];
     const standing = kind === 'exercise' ? offerForNode(graph.node(id)) : null;
-    if (kind === 'exercise' && !standing?.main) first.push({ label: 'Open exercise', hint: offMap ? undefined : 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
+    const ways = offMap ? waysOf(node) : null;
+    if (kind === 'exercise' && !standing?.main && (!ways || ways.open)) first.push({ label: ways?.open ?? 'Open exercise', hint: offMap ? undefined : 'Leaves the map', icon: 'go-to-file', run: () => actions.openExercise(id) });
     if (standing) first.push({ label: 'Do it here', hint: standing.line || undefined, icon: 'desktop-download', run: standing.run });
 
     if (offMap) first.push({ label: 'Show on Map', icon: 'map', run: () => offMap(id) });
+    if (ways?.newTab) first.push({ label: 'Open in new tab', icon: 'link-external', run: () => void window.open(ways.newTab!, '_blank', 'noopener') });
 
     // The card's buttons, from the same shared list.
     const does: Entry[] = focusEntries(focusScope(graph, node), node).map((f) => ({
@@ -103,6 +108,7 @@
     if (practice) does.push({ label: 'Copy practice prompt', svg: 'beaker', run: () => actions.copy(id, practice, 'Practice prompt') });
     if (plan) does.push({ label: 'Copy planning prompt', svg: 'plan', run: () => actions.copy(id, plan, 'Planning prompt') });
     does.push({ label: 'Copy link', icon: 'link', run: () => actions.link(id) });
+    if (ways?.path) does.push({ label: 'Copy path', icon: 'copy', run: () => actions.copy(id, ways.path!, 'Path') });
     if (kind === 'exercise') does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
 
     const light: Entry[] = [];
@@ -133,7 +139,7 @@
     if (placeable) place.push(unplaced
       ? { label: 'Choose where it belongs', icon: 'type-hierarchy', more: true, run: () => void go('parent') }
       : { label: 'This is in the wrong place', hint: guess ? 'Guess' : undefined, icon: 'type-hierarchy', more: true, run: () => void go(guess ? 'place' : 'parent') });
-    return (offMap ? [first, does, place] : [first, does, light, branch, place]).filter((g) => g.length);
+    return (offMap ? [first, extra, does, place] : [first, does, light, branch, place]).filter((g) => g.length);
   });
 
   const choices = $derived(page === 'parent' ? parentChoices(graph, id) : []);

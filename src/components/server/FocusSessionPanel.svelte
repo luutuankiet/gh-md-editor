@@ -102,7 +102,7 @@
   {@const url = r.away.find((a) => a.url)}
   {@const off = !r.here && !url && !r.start?.main}
   <li class="fr" class:cur={r.id === currentId} oncontextmenu={(e) => onMenu(e, r)}>
-    <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${r.title}\n${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
+    <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} use:tip={`${r.title}. ${meansOf(r)} Folder: ${r.id.slice(3)}`}
       aria-disabled={off} onclick={() => { if (!off) onOpen(r); }}>
       <StateIcon state={r.state} />
       <span>{r.title}</span>
@@ -115,7 +115,7 @@
     {:else if far && url}
       <button type="button" class="fb" use:tip={'This exercise is on another host. It opens there, in a new tab.'} onclick={() => onOpen(r)}>Open on {url.host}</button>
     {:else if far}
-      <button type="button" class="fb" use:tip={`This exercise is on ${r.away[0].host}, which has no address to open. Copies its folder path.`} onclick={() => copyPath(r)}>{copied === r.id ? 'Copied' : 'Copy path'}</button>
+      <button type="button" class="fb" use:tip={`${r.title}. This exercise is on ${r.away[0].host}, which has no address to open. Copies its folder path.`} onclick={() => copyPath(r)}>{copied === r.id ? 'Copied' : 'Copy path'}</button>
     {:else if r.state === 'archived'}
       <button type="button" class="fb" use:tip={'Its folder was deleted. Sync kept a copy you can read or restore.'} onclick={onArchived}>Read or restore</button>
     {:else if r.state === 'missing'}
@@ -176,7 +176,7 @@
         <div class="fline"><span class="fgrow">{more.length} new in this exercise set.</span>
           <button type="button" class="fb" onclick={() => void setFocusItems(session.id, [...session.items, ...more.slice(0, 20)])}>{more.length > 20 ? 'Add the next 20' : 'Add'}</button></div>
       {/if}
-      {#each skipped as r (r.id)}<small>{r.title} is only on {r.away[0].host}, which has no address, so Next skips it.</small>{/each}
+      {#each skipped as r (r.id)}<small class="ftwo" title={r.title}>Next skips one that is only on {r.away[0].host}, which has no address: {r.title}</small>{/each}
       {#if count.total === 0 || count.left === 0}
         <div class="fline">
           <span class="fgrow">{count.total === 0 ? (session.items.length ? 'Nothing left in this session.' : 'No exercises yet. An agent can build one.')
@@ -186,8 +186,8 @@
         </div>
       {:else if next}
         <div class="fline">
-          <span class="fgrow">{openRow && isCleared(openRow) ? `${wordOf(openRow)}. ` : ''}Next{nextHost ? ` on ${nextHost}` : ''}: {next.title}</span>
-          <button type="button" class="fb go" disabled={offline || !!focus.error} use:tip={next.start?.main ? `${next.start.line} This makes it on this computer and opens it.` : 'Opens the next exercise that is not done. It does not mark this one.'} onclick={() => onOpen(next)}>Next</button>
+          <span class="fgrow ftwo" title={next.title}>{openRow && isCleared(openRow) ? `${wordOf(openRow)}. ` : ''}Next{nextHost ? ` on ${nextHost}` : ''}: {next.title}</span>
+          <button type="button" class="fb go" disabled={offline || !!focus.error} use:tip={next.start?.main ? `${next.title}. ${next.start.line} This makes it on this computer and opens it.` : `${next.title}. Opens the next exercise that is not done. It does not mark this one.`} onclick={() => onOpen(next)}>Next</button>
         </div>
       {/if}
     </div>

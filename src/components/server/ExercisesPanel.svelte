@@ -427,7 +427,7 @@
   .xpanel :global(.fr) { flex-wrap: wrap; row-gap: 0; }
   .xpanel :global(.fr-open) { flex: 1 1 100%; }
   .xpanel :global(.fr > .fb) { margin: 0 0 5px 33px; }
-  .xpanel :global(.fr-open > span), .xpanel :global(.ftitle) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .xpanel :global(.fr-open > span), .xpanel :global(.ftitle), .xpanel :global(.ftwo) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .xpanel :global(.fr-open > small) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .xpanel :global(.fhead .ftitle), .xpanel :global(.fhead .ftext) { flex: 1 1 100%; }
   .xpanel :global(.ffold) { display: block; width: 100%; padding: 5px 12px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

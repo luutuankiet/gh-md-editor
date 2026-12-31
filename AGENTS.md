@@ -30,6 +30,12 @@ Both modes plus a VS Code extension build from one source tree.
 - **Three deliverables, three independent version numbers** — web app (root
   `package.json`), npm server (`server/package.json`), extension
   (`vscode/package.json`).
+- **Exercise features ship in two places.** The exercise pages (list, search, map,
+  focus sessions, side panel) also exist in the VS Code extension
+  [teach-ide](https://github.com/luutuankiet/teach-ide), a separate repository.
+  A change to what a reader sees or can do there is finished only when teach-ide
+  has it too, or when its release notes say what is left out and why. This is not
+  the `vscode/` folder here, which is only the markdown editor.
 
 ## Layout
 

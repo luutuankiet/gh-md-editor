@@ -49,7 +49,7 @@
 
 <style>
   /* One height with or without steps, so the canvas below never moves. */
-  .path { display: flex; align-items: center; flex: none; height: 24px; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
+  .path { display: flex; align-items: center; flex: 0 1 auto; height: 24px; min-height: 24px; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; white-space: nowrap; }
   ol { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 2px; list-style: none; }
   li { display: flex; align-items: center; flex: 0 20 auto; min-width: 44px; margin: 0; }
   /* The item itself is cut last. Keep its shrink at 1 or more: below 1, once the other steps are at their minimum, a long title is only partly cut and runs off the edge. */

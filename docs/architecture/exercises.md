@@ -435,8 +435,16 @@ file: the rendered page alone, with a button for the source.
 The markdown renderer links bare text only when it starts with a scheme or `www.`,
 so a file name such as `main.py` is not a link.
 
-Topics on the home start collapsed (`isOpen` in `ExercisesHome.svelte`): a click is kept in
-`home.toggled` until reload, and an active filter opens every topic with a match.
+Every group of the exercise list closes, in all six views. `src/lib/group-folds.svelte.ts` keeps
+what is open per view in `localStorage` under `gmd.learn.folds`. While a filter is on, groups start
+open and closing one is not saved. The open group's header is sticky under the page menu: the
+offset is `--menu-h` plus `--said-h`, so a row's `scroll-margin-top` must include both.
+
+In these lists `ExerciseRow.svelte` gets `fold`. `compact` is a row of at most two lines, with the
+rest behind its arrow; `full` shows the rest too, held to a set height by `Bounded.svelte`. Without
+`fold` (Today, the skill map, the roadmap drawer) the row keeps its older, taller markup.
+A reveal (`revealItem`) lands in By map if that view is on, else in By set, or in By host for a row
+of another host; the other views are never a target.
 
 `Lineage.svelte` (prop `item`) shows where an item sits, in the order exercise, topic, skill,
 roadmap. It marks the item itself, and a click on any other step goes there. The step's hover

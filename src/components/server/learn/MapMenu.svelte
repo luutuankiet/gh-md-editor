@@ -182,7 +182,7 @@
   const up = () => (page === start ? close(true) : go(page === 'parent' && guess ? 'place' : 'main'));
 
   function close(refocus: boolean) {
-    if (refocus) back?.focus();
+    if (refocus) back?.focus({ preventScroll: true });
     onclose();
   }
   // Focus goes back first, so a card opened by the action can return it there too.

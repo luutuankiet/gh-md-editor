@@ -640,7 +640,7 @@
     const key = fleet.hostSort === 'created' ? 'createdAt' : 'updatedAt';
     return hostAll
       .filter((e) => matches(home.filter, fleetItem(e, e.hostName)) && (onlyPicks ? picks.ids.has(pickId(e)) : !hides?.(pickId(e))))
-      .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? ''));
+      .sort((a, b) => (b[key] ?? '').localeCompare(a[key] ?? '') || pickId(a).localeCompare(pickId(b)));   // equal dates: one fixed order, or a reload swaps rows
   });
   const hostGroups = $derived.by(() => {
     if (!fleet.groupByHost) return [['', hostRows]] as [string, HostRow[]][];
@@ -664,7 +664,7 @@
   function withAway(own: HomeExercise[], others: HostRow[]): (HomeExercise | AwayItem)[] {
     if (!others.length) return own;
     const all = [...own, ...others.map(awayItem)];
-    if (home.sort === 'name') return all.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic));
+    if (home.sort === 'name') return all.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic) || a.path.localeCompare(b.path));
     return byDate(all, home.sort === 'created' ? 'created' : 'updated');
   }
   const awayState = (e: HostRow) => (e.state === 'attempted' ? 'progress' : e.state);

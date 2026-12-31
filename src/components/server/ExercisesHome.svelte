@@ -617,6 +617,7 @@
     void itemMenu?.openFor((g) => g?.resolve(id) ?? null, e, () => (own ? looseItem(own, openItem) : remote ? looseRemote(remote) : { title: id, open: null, newTab: null, path: null }), extra);
   };
   setContext(ROW_MENU, rowMenu);
+  const deleteSetLabel = (title: string) => (/^set\b/i.test(title) ? `Delete ${title}…` : `Delete set ${title}…`);
   const actions = (i: HomeExercise) => [
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
     ...(i.state === 'done' ? [] : [{ label: 'Mark done without checking', tip: 'It counts as done, but not as passed.', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${titleOf(i.name)} marked done. It does not count as passed.`)) }]),
@@ -624,7 +625,7 @@
     { label: 'Show on Map', run: () => { goMap({ item: i.path }); void focusPage(); } },
     { label: 'Copy link', run: () => void copyExerciseLink(i.path, { full: twinOf(i), item: i }) },
     { label: 'Delete…', danger: true, run: () => ask([i]) },
-    { label: `Delete set ${setTitle(i.topicPath, i.topic)}…`, danger: true, run: () => askTopic(i) },
+    { label: deleteSetLabel(setTitle(i.topicPath, i.topic)), danger: true, run: () => askTopic(i) },
   ];
 
   // By host: this host's rows (Local) and every other host's, from the sync store.
@@ -930,7 +931,7 @@
             {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} folded={!open_} name={meta.title ?? titleOf(t.name)} />{/if}
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => fold(t.path)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
-              <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span class="muted"> 🏆 Set done</span>{/if}
+              <span class="tname" title={meta.title ?? titleOf(t.name)}><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span class="muted"> 🏆 Set done</span>{/if}
                  <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
             </button></h2>
             <span class="meter" role="progressbar" aria-label="{meta.title ?? titleOf(t.name)} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
@@ -966,7 +967,7 @@
           <div class="thead">
             <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => fold(key)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
-              <span class="tname"><b>{titleOf(rows[0].topic)}</b> <span class="hbadge">{rows[0].hostName}</span></span>
+              <span class="tname" title={titleOf(rows[0].topic)}><b>{titleOf(rows[0].topic)}</b> <span class="hbadge">{rows[0].hostName}</span></span>
             </button></h2>
             <span class="count" use:tip={`${rows.filter((e) => e.state === 'done').length} of ${rows.length} exercises in this set are done.`}>{rows.filter((e) => e.state === 'done').length}/{rows.length}</span>
           </div>
@@ -996,7 +997,10 @@
         <section data-group={key}>
           <div class="head">
             {@render groupHead(key, title, rows.length, doneIn(rows))}
-            {#if key === 'done' && own.length}<button type="button" class="small" onclick={() => ask(own, true)}>Delete all {own.length} done{own.length < rows.length ? ' on this host' : ''}…</button>{/if}
+            {#if key === 'done' && own.length}
+              {@const all = `Delete all ${own.length} done${own.length < rows.length ? ' on this host' : ''}…`}
+              <button type="button" class="small wipe" aria-label={all} use:tip={all} onclick={() => ask(own, true)}><span class="codicon codicon-trash" aria-hidden="true"></span><span class="wtext">{all}</span></button>
+            {/if}
           </div>
           {#if isOpen(key)}<ul>
             {#each rows as i (i.path)}
@@ -1114,7 +1118,14 @@
   .list section > .head h2 { display: flex; flex: 1; min-width: 0; font: inherit; color: inherit; text-transform: none; letter-spacing: 0; }
   .list .topicbox { margin-top: 6px; } .list .thead { border-radius: 6px; }
   .gname { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wipe { flex: none; } .wipe .codicon { display: none; }
   .list .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .list .tname small { display: inline; margin-left: 4px; }
+  /* Narrow page: the button is an icon, and a long name takes two lines, so the name and the count both stay readable. */
+  @container (max-width: 760px) {
+    .list .fold > .count { white-space: normal; flex: 0 1 auto; min-width: min-content; line-height: 16px; }
+    .wipe .codicon { display: inline; } .wipe .wtext { display: none; }
+    .list section > :is(.head, .thead) :is(.gname, .tname) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 16px; }
+  }
   .list .meter { flex-wrap: nowrap; gap: 1px; flex: 0 1 150px; } .list .meter i { flex: 0 1 10px; min-width: 0; }
   .home .list :global(.row) { scroll-margin-top: calc(var(--menu-h) + var(--head-h) + var(--said-h) + 8px); }
   .notice.slim { padding: 2px 10px; margin: 6px 0; font-size: 12px; } .notice.slim summary { cursor: pointer; } .notice.slim p { margin: 4px 0; }

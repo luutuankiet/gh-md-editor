@@ -15,7 +15,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { EditorView, Decoration, WidgetType, keymap, drawSelection, type DecorationSet } from '@codemirror/view';
   import { Annotation, ChangeSet, EditorSelection, EditorState, Transaction, type SelectionRange, StateEffect, StateField, type ChangeSpec, type Range } from '@codemirror/state';
-  import { codeFolding, foldGutter, foldKeymap, foldService, foldAll, unfoldAll } from '@codemirror/language';
+  import { codeFolding, foldGutter, foldKeymap, foldService, foldAll, foldedRanges, unfoldAll } from '@codemirror/language';
   import { highlightTree } from '@lezer/highlight';
   import type { LanguageSupport } from '@codemirror/language';
   import { searchKeymap } from '@codemirror/search';
@@ -29,6 +29,12 @@
   import { tabViewOf, patchTabView } from '../../lib/tab-view-state.svelte';
   import { DEFAULT_CONTEXT, IGNORED_HELP, searchParams, streamSearch, type SearchDone, type SearchOpts } from '../../lib/search-stream';
   import { tabDirty, syncTabFromDisk } from '../../lib/lsp/doc-share';
+  import { toClipboard } from '../../lib/clipboard';
+  import { isMenuPress } from '../../lib/link-gestures';
+  import { info } from '../../lib/toasts.svelte';
+  import { lineLink, serverRoot, absPath, contextOf, selectedLineSpan } from '../../lib/copy-link';
+  import { pickLines, linesBody, type FilePick } from '../../lib/search-copy';
+  import EditorMenu from './EditorMenu.svelte';
 
   let {
     search,
@@ -74,7 +80,9 @@
   // line shown cut down (a window into a long line) has neither.
   // cont: a row added by Enter under an editable line; it points at that
   // line's own entry and is written back as part of it.
-  type LineRef = { path: string; line: number; col?: [number, number]; pre?: number; orig?: string; cont?: LineRef };
+  // head: a file header. part: set on a line not shown exactly as the file has
+  // it; the piece the search sent, and where in the line it starts.
+  type LineRef = { path: string; line: number; col?: [number, number]; pre?: number; orig?: string; cont?: LineRef; head?: boolean; part?: { text: string; off: number } };
   let lineMap: Array<LineRef | null> = [];
   // Doc line of the editable line that doc line n belongs to (n itself unless n is a continuation row).
   const headLine = (n: number) => { while (n > 1 && lineMap[n]?.cont) n--; return n; };
@@ -384,6 +392,111 @@
     return true;
   }
 
+  // Right-click menu. The lines it copies are settled when it opens, so
+  // results still streaming in cannot change them under the pointer.
+  type CopyFile = { path: string; lines: Array<{ line: number; text: string; part?: LineRef['part'] }> };
+  let ctxMenu = $state.raw<{ x: number; y: number; files: CopyFile[] } | null>(null);
+
+  function selectedFiles(v: EditorView): CopyFile[] {
+    const { doc, selection } = v.state;
+    const folded = new Set<number>();
+    foldedRanges(v.state).between(0, doc.length, (from) => { folded.add(doc.lineAt(from).number); });
+    const spans = selection.ranges.map((r) => selectedLineSpan(doc, [r])).filter((s) => s !== null);
+    // Nothing selected: the line each cursor is on, as Copy does.
+    if (!spans.length) for (const r of selection.ranges) { const n = doc.lineAt(r.head).number; spans.push([n, n]); }
+    return pickLines(lineMap, spans, (n) => folded.has(n)).map(({ path, rows }: FilePick) => ({
+      path,
+      lines: rows.map((n) => {
+        const m = lineMap[n]!;
+        return m.part ? { line: m.line, text: '', part: m.part } : { line: m.line, text: entryText(doc, n) };
+      }),
+    }));
+  }
+
+  // Whether a click at pos lands in the selection. The start of the line after
+  // a whole-line drag does not count: that line is not highlighted.
+  const inSelection = (v: EditorView, pos: number) => v.state.selection.ranges.some((r) =>
+    !r.empty && pos >= r.from && (pos < r.to || (pos === r.to && v.state.doc.lineAt(pos).from !== pos)));
+
+  function openMenu(e: MouseEvent, v: EditorView, pos: number) {
+    e.preventDefault();
+    if (!inSelection(v, pos)) v.dispatch({ selection: EditorSelection.cursor(pos) });
+    ctxMenu = { x: e.clientX, y: e.clientY, files: selectedFiles(v) };
+  }
+
+  // Listens on the whole editor, not through CodeMirror, which passes over
+  // events on the widgets inside the text (file icons, '+' marks, a fold's
+  // dots), in the gutter and on the ruler. The find panel keeps the browser's
+  // menu, and the pinned header has its own handler.
+  function menuEvents(el: HTMLElement) {
+    const target = (e: MouseEvent) => ((e.target as Element).closest('.cm-panels, .se-sticky') ? null : view);
+    const posOf = (e: MouseEvent, v: EditorView) => v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+    const press = (e: MouseEvent) => {
+      const v = target(e);
+      // The browser would move its own caret here, which drops every
+      // selection but one before the menu can read them.
+      if (v && isMenuPress(e) && inSelection(v, posOf(e, v))) { e.preventDefault(); e.stopPropagation(); }
+    };
+    const menu = (e: MouseEvent) => { const v = target(e); if (v) openMenu(e, v, posOf(e, v)); };
+    el.addEventListener('mousedown', press, true);
+    el.addEventListener('contextmenu', menu);
+    return { destroy() { el.removeEventListener('mousedown', press, true); el.removeEventListener('contextmenu', menu); } };
+  }
+
+  // The search cuts a long line down to a piece. Reads those lines whole from
+  // the file; throws when a line no longer holds the piece shown, so neither a
+  // cut line nor a different one is ever copied unannounced.
+  async function fillCutLines(f: CopyFile): Promise<CopyFile> {
+    if (!f.lines.some((l) => l.part)) return f;
+    const res = await fetch(`/api/file/stream?path=${encodeURIComponent(f.path)}`);
+    if (!res.ok) throw new Error(`${shown(f.path)} could not be read`);
+    const disk = (await res.text()).split('\n');
+    return { path: f.path, lines: f.lines.map((l) => {
+      if (!l.part) return l;
+      const text = disk[l.line - 1]?.replace(/\r$/, '');
+      if (!text?.startsWith(l.part.text, l.part.off)) throw new Error(`${shown(f.path)} line ${l.line} changed since the search; search again`);
+      return { line: l.line, text };
+    }) };
+  }
+
+  async function copySelection(kind: 'text' | 'link' | 'context') {
+    const files = ctxMenu?.files ?? [];
+    ctxMenu = null;
+    if (!view) return;
+    view.focus();
+    const say = (msg: string) => info(msg, { key: 'editor-copy', timeout: 3000 });
+    const put = async (text: string, msg?: string) => {
+      if (!(await toClipboard(text))) say('The browser did not allow the copy.');
+      else if (msg) say(msg);
+    };
+    if (kind === 'text') {
+      // What Ctrl/Cmd+C copies: the selections, or the cursors' whole lines.
+      const st = view.state;
+      const picked = st.selection.ranges.filter((r) => !r.empty).map((r) => st.sliceDoc(r.from, r.to));
+      const rows = new Set(st.selection.ranges.map((r) => st.doc.lineAt(r.from).number));
+      await put((picked.length ? picked : [...rows].map((n) => st.doc.line(n).text)).join(st.lineBreak));
+      return;
+    }
+    const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    const urlOf = (f: CopyFile) => lineLink(folder, f.path, [f.lines[0].line, f.lines[f.lines.length - 1].line]);
+    if (kind === 'link') {
+      await put(files.map(urlOf).join('\n'), files.length === 1 ? 'Copied link to 1 file.' : `Copied links to ${files.length} files.`);
+      return;
+    }
+    try {
+      const root = await serverRoot();
+      const whole = await Promise.all(files.map(fillCutLines));
+      const blocks = whole.map((f) => {
+        const { lines, body } = linesBody(f.lines);
+        return { src: absPath(root, f.path), body, attrs: { lines, url: urlOf(f) } };
+      });
+      const total = whole.reduce((sum, f) => sum + f.lines.reduce((n, l) => n + l.text.split('\n').length, 0), 0);
+      await put(contextOf(blocks), `Copied ${count(total, 'line')} from ${count(files.length, 'file')} as context.`);
+    } catch (e) {
+      say(`Nothing copied: ${(e as Error).message}.`);
+    }
+  }
+
   // Edited lines, and the save that writes them into their files.
   let dirtyCount = $state(0);
   let saving = $state(false);
@@ -620,7 +733,7 @@
   // ctx marks a context line around a match: openable, never counted or ticked.
   // at: the first match in whole-line columns, for selecting it on open.
   // exact: text is the whole file line, unaltered, so it can be edited.
-  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean; at?: [number, number]; exact?: boolean };
+  type Hit = { line: number; text: string; cols: [number, number][]; ctx?: boolean; at?: [number, number]; exact?: boolean; part?: LineRef['part'] };
   // cut: the server stopped at its per-file cap; the file has more matches.
   type FileHits = { path: string; hits: Hit[]; cut?: number };
 
@@ -679,7 +792,7 @@
         add.push('', headText);
         lineMap.push(null);
         ln += 2;
-        lineMap.push({ path: f.path, line: 1 });
+        lineMap.push({ path: f.path, line: 1, head: true });
         const fileLn = ln;
         headIndex.set(fileLn, fileHeads.length);
         fileHeads.push({ ln: fileLn, path: f.path, text: headText });
@@ -696,7 +809,7 @@
           add.push(pre + h.text);
           ln++;
           lns.push(ln);
-          lineMap.push(h.exact ? { path: f.path, line: h.line, col: h.at, pre: pre.length, orig: h.text } : { path: f.path, line: h.line, col: h.at });
+          lineMap.push(h.exact ? { path: f.path, line: h.line, col: h.at, pre: pre.length, orig: h.text } : { path: f.path, line: h.line, col: h.at, part: h.part });
           prefix.push(pre.length);
           const cols = h.cols;
           decos.push({
@@ -747,7 +860,7 @@
           if (off) t = '…' + t;
           if (x.len && off + text.length < x.len) t += '…';
           if (x.more) t += `  (+${x.more} more on this line)`;
-          f.hits.push({ line, text: t, cols: cut, at: cols[0], exact });
+          f.hits.push({ line, text: t, cols: cut, at: cols[0], exact, part: { text: whole, off } });
           total++;
         },
         onCut: (path, max) => {
@@ -759,7 +872,7 @@
           if (!f) return;
           const whole = text.replace(/\r?\n$/, '');
           const t = whole.replace(/[\r\n]/g, ' ');
-          f.hits.push({ line, text: t, cols: [], ctx: true, exact: t === whole && !len });
+          f.hits.push({ line, text: t, cols: [], ctx: true, exact: t === whole && !len, part: { text: whole, off: 0 } });
         },
         onChunk: () => {
           const now = performance.now();
@@ -877,7 +990,8 @@
           EditorView.domEventHandlers({
             scroll: () => { updateSticky(); return false; },
             mousedown: (e, v) => {
-              if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+              // Ctrl+click on a Mac is a right-click: the menu, not the file.
+              if (!(e.metaKey || e.ctrlKey) || e.button !== 0 || isMenuPress(e)) return false;
               const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
               // Claim the event before CodeMirror reads it as a multi-cursor click.
               if (pos != null && openAt(pos)) { e.preventDefault(); return true; }
@@ -982,13 +1096,23 @@
         Double-click, F12 or Ctrl/Cmd+Enter to open; edit result text, then Apply or Ctrl/Cmd+S to write it into the files</span>
     </div>
   </div>
-  <div class="se-body" bind:this={host}>
+  <div class="se-body" bind:this={host} use:menuEvents>
     {#if sticky}
-      <button type="button" class="se-sticky" title="Scroll to this file's header" onclick={jumpToSticky}>
+      <button type="button" class="se-sticky" title="Scroll to this file's header" onclick={jumpToSticky}
+        oncontextmenu={(e) => { if (view && sticky) openMenu(e, view, view.state.doc.line(sticky.ln).from); }}>
         <img alt="" aria-hidden="true" src={fileIconUrl(sticky.path.slice(sticky.path.lastIndexOf('/') + 1))} />{sticky.text}
       </button>
     {/if}
   </div>
+  {#if ctxMenu}
+    <EditorMenu x={ctxMenu.x} y={ctxMenu.y} onclose={() => { ctxMenu = null; }}>
+      <button role="menuitem" onclick={() => void copySelection('text')}>Copy</button>
+      {#if ctxMenu.files.length}
+        <button role="menuitem" onclick={() => void copySelection('link')}>Copy Lines as Link</button>
+        <button role="menuitem" onclick={() => void copySelection('context')}>Copy Lines as Context</button>
+      {/if}
+    </EditorMenu>
+  {/if}
   {#if ask}
     <!-- Not a native confirm(): it lists what would be overwritten, and the
          edits must stay in this editor whatever the answer. -->

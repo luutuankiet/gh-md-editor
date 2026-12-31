@@ -38,8 +38,23 @@ export function absPath(info: { root: string; sep: string } | null, rel: string)
 export function contextPayload(src: string, body: string, attrs: Record<string, string> = {}): string {
   // Unescaped, as the server writes src: the payload is read by people and
   // models, and an &amp; inside the url would break pasting it into a browser.
-  const extra = Object.entries(attrs).map(([k, v]) => ` ${k}="${v}"`).join('');
-  return `<context>\n<file src="${src}"${extra}>\n${body}\n</file>\n</context>\n`;
+  return contextOf([{ src, body, attrs }]);
+}
+
+// Several files in one `<context>`, one block each.
+export function contextOf(files: { src: string; body: string; attrs?: Record<string, string> }[]): string {
+  const blocks = files.map(({ src, body, attrs = {} }) => {
+    const extra = Object.entries(attrs).map(([k, v]) => ` ${k}="${v}"`).join('');
+    return `<file src="${src}"${extra}>\n${body}\n</file>`;
+  });
+  return `<context>\n${blocks.join('\n')}\n</context>\n`;
+}
+
+// A link to lines of `path` (relative to the served root), opening in the
+// workspace `folder` when the file is inside it.
+export function lineLink(folder: string, path: string, lines: [number, number]): string {
+  const ws = folder.replace(/\/+$/, '');
+  return ideLink(ws, ws && path.startsWith(ws + '/') ? path.slice(ws.length + 1) : path, { lines });
 }
 
 // The 1-based line span a selection covers: first selected line to last, over

@@ -13,7 +13,8 @@
   import { servedRootPath } from '../../lib/link-gestures';
   import { toClipboard } from '../../lib/clipboard';
   import { info } from '../../lib/toasts.svelte';
-  import { ideLink, serverRoot, absPath, contextPayload, selectedLineSpan } from '../../lib/copy-link';
+  import { lineLink, serverRoot, absPath, contextPayload, selectedLineSpan } from '../../lib/copy-link';
+  import EditorMenu from './EditorMenu.svelte';
   import { EditorView, keymap, gutter, GutterMarker, Decoration, WidgetType, ViewPlugin } from '@codemirror/view';
   import type { DecorationSet, ViewUpdate } from '@codemirror/view';
   import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Facet, RangeSet, RangeSetBuilder } from '@codemirror/state';
@@ -1355,9 +1356,7 @@
     }
     const span = m.lines;
     if (!span || !path) return;
-    const ws = folder.replace(/\/+$/, '');
-    const rel = ws && path.startsWith(ws + '/') ? path.slice(ws.length + 1) : path;
-    const url = ideLink(ws, rel, { lines: span });
+    const url = lineLink(folder, path, span);
     const label = span[0] === span[1] ? `line ${span[0]}` : `lines ${span[0]}-${span[1]}`;
     if (kind === 'link') {
       await toClipboard(url);
@@ -1369,25 +1368,6 @@
     await toClipboard(contextPayload(src, body, { lines: span[0] === span[1] ? `${span[0]}` : `${span[0]}-${span[1]}`, url }));
     info(`Copied ${label} as context.`, { key: 'editor-copy', timeout: 3000 });
   }
-
-  $effect(() => {
-    if (!ctxMenu) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e.type === 'mousedown' && (e.target as Element | null)?.closest?.('.ctx-menu')) return;
-      // This Escape is for the menu: the peek under it stays open.
-      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
-      ctxMenu = null;
-    };
-    window.addEventListener('mousedown', close, true);
-    window.addEventListener('keydown', close, true);
-    window.addEventListener('blur', close);
-    return () => {
-      window.removeEventListener('mousedown', close, true);
-      window.removeEventListener('keydown', close, true);
-      window.removeEventListener('blur', close);
-    };
-  });
 
   function gotoCrumb(n: OutlineNode) {
     const vw = view;
@@ -2373,7 +2353,7 @@
       </div>
     {/if}
     {#if ctxMenu}
-      <div class="ctx-menu" role="menu" style="left: {ctxMenu.x}px; top: {ctxMenu.y}px">
+      <EditorMenu x={ctxMenu.x} y={ctxMenu.y} onclose={() => { ctxMenu = null; }}>
         {#if ctxMenu.lsp}
           <button role="menuitem" onclick={() => ctxRun('def')}>Go to Definition {#if kbLabel('editor.action.revealDefinition')}<kbd>{kbLabel('editor.action.revealDefinition')}</kbd>{/if}</button>
           <button role="menuitem" onclick={() => ctxRun('peek')}>Peek Definition {#if kbLabel('editor.action.peekDefinition')}<kbd>{kbLabel('editor.action.peekDefinition')}</kbd>{/if}</button>
@@ -2387,7 +2367,7 @@
             <button role="menuitem" onclick={() => void copyLines('context')}>Copy Lines as Context</button>
           {/if}
         {/if}
-      </div>
+      </EditorMenu>
     {/if}
   </div>
   {#if csvDelim && csvConsoleOpen}
@@ -2401,35 +2381,6 @@
 {/if}
 
 <style>
-  .ctx-menu {
-    position: fixed;
-    z-index: 1000;
-    min-width: 220px;
-    padding: 4px 0;
-    display: flex;
-    flex-direction: column;
-    background: #252526;
-    color: #ccc;
-    border: 1px solid #454545;
-    border-radius: 6px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    font: 13px system-ui, sans-serif;
-  }
-  .ctx-menu button {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 4px 14px;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .ctx-menu button:hover { background: rgba(77, 170, 252, 0.25); }
-  .ctx-menu kbd { opacity: 0.6; font: inherit; }
-  .ctx-sep { height: 1px; margin: 4px 0; background: #454545; }
   .code-container {
     position: relative;
     height: 100%;

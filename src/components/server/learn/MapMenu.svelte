@@ -11,7 +11,7 @@
     only: string | null; light: MapLight;
     pick: PickEntry | null;                  // null: picking is not offered
   };
-  export type MenuExtra = { label: string; icon: string; hint?: string; loose?: boolean; run: () => void };   // loose: only for an item the Map does not have
+  export type MenuExtra = { label: string; icon: string; hint?: string; loose?: boolean; danger?: boolean; run: () => void };   // loose: only for an item the Map does not have; danger: it deletes, so it goes last
   export type MapMenuActions = {
     details: (id: string) => void;
     openExercise: (id: string) => void;
@@ -119,7 +119,7 @@
     if (plan) does.push({ label: 'Copy planning prompt', svg: 'plan', run: () => actions.copy(id, plan, 'Planning prompt') });
     does.push({ label: 'Copy link', icon: 'link', run: () => actions.link(id) });
     if (ways?.path) does.push({ label: 'Copy path', icon: 'copy', run: () => actions.copy(id, ways.path!, 'Path') });
-    if (kind === 'exercise' && !noDelete) does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
+    const remove: Entry[] = kind === 'exercise' && !noDelete ? [{ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) }] : [];
 
     const light: Entry[] = [];
     if (kind === 'roadmap') light.push(lightEntry('Light up its route', { kind: 'route', roadmap: id }));
@@ -149,7 +149,9 @@
     if (placeable) place.push(unplaced
       ? { label: 'Choose where it belongs', icon: 'type-hierarchy', more: true, run: () => void go('parent') }
       : { label: 'This is in the wrong place', hint: guess ? 'Guess' : undefined, icon: 'type-hierarchy', more: true, run: () => void go(guess ? 'place' : 'parent') });
-    return (offMap ? [first, extra.filter((x) => !x.loose), does, place] : [first, does, light, branch, place]).filter((g) => g.length);
+    const more = extra.filter((x) => !x.loose);
+    return (offMap ? [first, more.filter((x) => !x.danger), does, place, [...remove, ...more.filter((x) => x.danger)]]
+      : [first, [...does, ...remove], light, branch, place]).filter((g) => g.length);
   });
 
   const choices = $derived(page === 'parent' ? parentChoices(graph, id) : []);

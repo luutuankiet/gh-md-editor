@@ -159,15 +159,19 @@ class MapStore {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }
 
-  async refresh(folder: string = this.#folder): Promise<void> {
+  // `keepLists`: exercises and hosts that are already loaded are used as they are, because
+  // loading them again can reorder the rows of the list the reader is on.
+  async refresh(folder: string = this.#folder, keepLists = false): Promise<void> {
+    const haveHome = keepLists && home.loaded && !home.loading && !home.error;
+    const haveHosts = keepLists && fleet.loaded && !fleet.failed;
     const mine = ++this.#seq;
     this.#folder = folder;
     this.#watch();
     this.loading = true;
     this.waiting = Object.keys(SOURCE_NAME) as MapSource[];
     await Promise.all([
-      this.#load(mine, ['home'], async () => { await (this.loaded ? loadHome : joinHome)(folder); return this.#readHome(); }),
-      this.#load(mine, ['hosts'], async () => { await loadFleet(); return this.#readHosts(); }),
+      this.#load(mine, ['home'], async () => { if (!haveHome) await (this.loaded ? loadHome : joinHome)(folder); return this.#readHome(); }),
+      this.#load(mine, ['hosts'], async () => { if (!haveHosts) await loadFleet(); return this.#readHosts(); }),
       this.#load(mine, ['roadmaps'], () => this.#loadRoadmaps()),
       this.#load(mine, ['guesses', 'state'], () => this.#loadMap()),
     ]);

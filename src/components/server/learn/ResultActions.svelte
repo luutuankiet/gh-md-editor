@@ -42,15 +42,6 @@
     return () => { shown = false; layer?.hidePopover(); };
   });
 
-  // Loading the Map also reloads the lists, which can move the row away from under the menu.
-  function holdStill(row: HTMLElement, top: number) {
-    for (let box = row.parentElement; box; box = box.parentElement) {
-      const moved = row.getBoundingClientRect().top - top;
-      if (Math.abs(moved) < 1) return;
-      if (/auto|scroll/.test(getComputedStyle(box).overflowY)) box.scrollTop += moved;
-    }
-  }
-
   export const open = (row: ActRow, e: MouseEvent) => openFor((g) => nodeOfRow(g, row), e, () => looseHit(row, onOpenExercise));
   /** Opens the menu for the item `find` names, or for `loose` when the Map does not have it. The Map's data is loaded first when it is not there yet. */
   export async function openFor(find: (graph: LearningGraph | null) => string | null, e: MouseEvent, loose: () => Loose, extra: MenuExtra[] = []) {
@@ -66,14 +57,13 @@
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 8, y: box.bottom };   // the menu key has no point
     const turn = ++asked;
     e.preventDefault();
-    if (!graph) await map.refresh(folder);
+    if (!graph) await map.refresh(folder, true);
     // Another load can overtake this one; its answer is the one to wait for.
     while (!map.graph && map.loading && turn === asked) await new Promise((done) => setTimeout(done, 100));
     if (turn !== asked || !opener.isConnected) return;
     const id = find(map.graph);
     card = null;
     await tick();
-    holdStill(opener, box.top);
     menu = id ? { id, ...at, opener, extra } : { id: '', ...at, opener, extra, loose: { ...loose(), why: map.graph ? 'Not linked to the Map' : 'The Map did not load' } };
   }
 

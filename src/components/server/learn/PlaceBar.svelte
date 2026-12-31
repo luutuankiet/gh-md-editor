@@ -79,7 +79,7 @@
     <span class="wait">{#if rowOf(place.at) || place.at.includes('/')}<span>{titleAt(place.at)}</span>{/if}
       {#if map.loaded && !map.loading && !graph}<button type="button" onclick={() => void map.refresh(folder)}>Retry</button>{:else}<i aria-label="Loading its place on the Map"></i>{/if}</span>
   {:else}
-    <span class="dim">Open an exercise to see where it sits.</span>
+    <span class="dim none">Open an exercise to see where it sits.</span>
   {/if}
 </div>
 {#if refused.link && front}<div class="refused" role="alert"><LinkField link={refused.link} /> <button type="button" onclick={() => (refused.link = '')}>Close</button></div>{/if}
@@ -102,6 +102,7 @@
   .switch button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; }
   .tag { flex: none; }
   .dim { color: var(--dim, #a0a0a0); }
+  .none { line-height: 24px; }   /* as high as the path, which takes its place once the Map has loaded */
   .wait { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
   .wait i { width: 90px; height: 6px; border-radius: 3px; background: var(--line, #383838); }
   .copy { flex: none; padding: 2px 5px; color: inherit; background: none; border: 0; cursor: pointer; }

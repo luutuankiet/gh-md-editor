@@ -101,10 +101,10 @@
   {@const far = !r.here && r.away.length > 0}
   {@const url = r.away.find((a) => a.url)}
   <li class="fr" class:cur={r.id === currentId}>
-    <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
+    <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${r.title}\n${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
       disabled={!r.here && !url && !r.start?.main} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
       <StateIcon state={r.state} />
-      <span>{r.title}</span>
+      <span class="frt">{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>
     </button>
     {#if r.id === currentId && r.here?.inWorkspace && !session.endedAt}
@@ -126,12 +126,12 @@
 <section class="fview" aria-label="Focus session" bind:this={root}>
   <div class="fsec">
     <small>{session.endedAt ? 'Finished session' : 'Focus session'}</small>
-    <div class="fline">
+    <div class="fline fhead">
       {#if renaming}
         <input class="ftext" aria-label="Session title" maxlength="300" bind:value={draft} use:focusField onblur={() => endRename(true)}
           onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(true); } else if (e.key === 'Escape') { e.stopPropagation(); endRename(false); } }} />
       {:else}
-        <button type="button" class="ftitle" title="Rename" onclick={rename} onkeydown={(e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } }}>{session.title}</button>
+        <button type="button" class="ftitle" title={`${session.title}\nClick to rename`} onclick={rename} onkeydown={(e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } }}>{session.title}</button>
       {/if}
       {#if session.endedAt}<button type="button" class="fb" use:tip={'Makes this session active again, with the same exercises and notes.'} onclick={onReopen}>Reopen</button>{/if}
       <button type="button" class="fb" use:tip={session.endedAt ? 'Goes back to your exercise sets. The session stays on the Focus sessions page.' : 'Hides this session. Its list, notes and progress are kept, so you can resume it.'} onclick={onLeave}>{session.endedAt ? 'Close' : 'Leave'}</button>

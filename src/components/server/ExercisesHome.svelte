@@ -504,7 +504,11 @@
     if (!narrowed) setFold(group, key, open);
     else closedNow = { key: narrowKey, shut: open ? shutNow.filter((k) => k !== key) : [...shutNow, key] };
   }
+  // By map keeps its own branches.
+  let tree = $state<ExerciseTree>();
+  const canFold = (open: boolean) => (group === 'tree' && tree ? tree.canFold(open) : groupKeys.some((key) => isOpen(key) !== open));
   function foldAll(open: boolean) {
+    if (group === 'tree' && tree) { tree.foldAll(open); return; }
     if (!narrowed) setAllFolds(group, open);
     else closedNow = { key: narrowKey, shut: open ? [] : groupKeys };
   }
@@ -878,9 +882,9 @@
             <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
             <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
           {/if}
-          {#if (group !== 'tree' || !map.graph) && (group !== 'host' || fleet.groupByHost) && groupKeys.length}<span class="seg" role="group" aria-label="Groups">
-            <button type="button" class="small" aria-label="Expand all" use:tip={'Expand all groups'} disabled={groupKeys.every(isOpen)} onclick={() => foldAll(true)}><span class="codicon codicon-expand-all" aria-hidden="true"></span></button>
-            <button type="button" class="small" aria-label="Collapse all" use:tip={'Collapse all groups'} disabled={!groupKeys.some(isOpen)} onclick={() => foldAll(false)}><span class="codicon codicon-collapse-all" aria-hidden="true"></span></button>
+          {#if group === 'tree' && map.graph ? !!tree : (group !== 'host' || fleet.groupByHost) && groupKeys.length}<span class="seg" role="group" aria-label="Groups">
+            <button type="button" class="small" aria-label="Expand all" use:tip={'Expand all groups'} disabled={!canFold(true)} onclick={() => foldAll(true)}><span class="codicon codicon-expand-all" aria-hidden="true"></span></button>
+            <button type="button" class="small" aria-label="Collapse all" use:tip={'Collapse all groups'} disabled={!canFold(false)} onclick={() => foldAll(false)}><span class="codicon codicon-collapse-all" aria-hidden="true"></span></button>
           </span>{/if}
           <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length + away.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
@@ -905,7 +909,7 @@
         {@render hostView()}
       {:else if group === 'tree' && map.graph}
         {#if noSkillMap}<p class="daypill" role="status">Your skill map could not be loaded, so exercises have no place yet. <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
-        <ExerciseTree graph={map.graph} keep={onlyPicks ? onlyPicked : treeKeep} leaves={leavesOf} onclear={(what) => { if (onlyPicks) endOnlyPicks(); if (what === 'route') linked = null; else { cleared = true; clear(); } }} />
+        <ExerciseTree bind:this={tree} graph={map.graph} keep={onlyPicks ? onlyPicked : treeKeep} leaves={leavesOf} onclear={(what) => { if (onlyPicks) endOnlyPicks(); if (what === 'route') linked = null; else { cleared = true; clear(); } }} />
       {:else if group === 'tree' && !map.loaded}
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
       {:else if group === 'topic' || group === 'tree'}

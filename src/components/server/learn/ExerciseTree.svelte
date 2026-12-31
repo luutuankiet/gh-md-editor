@@ -1,6 +1,4 @@
 <script lang="ts" module>
-  // Folded branches, kept while the window lives and apart from the Map's.
-  const branches = $state<Record<string, boolean>>({});
   const FIRST = 50;
   // The arrival already shown. Coming back to it keeps the reader's scroll place.
   const shown = { n: -1, id: '' };
@@ -20,6 +18,7 @@
   import { goMap } from '../../../lib/reveal-item.svelte';
   import { pickedOf, picks } from '../../../lib/pick.svelte';
   import PickBox from './PickBox.svelte';
+  import { foldOf, setAllFolds, setFold } from '../../../lib/group-folds.svelte';
   import { availableIn, hiddenWhenDone, picksInside } from '../../../lib/hide-done';
   import { doneHides, hideDone, liftHideDone } from '../../../lib/hide-setting.svelte';
 
@@ -54,7 +53,14 @@
   let shut = $state<Record<string, boolean>>({});  // folded by hand while filtering
   let all = $state<Record<string, boolean>>({});   // `Show all` was pressed
   let showEmpty = $state(false);
-  const isOpen = (n: GraphNode) => (kept ? !shut[n.id] : branches[n.id] ?? n.kind === 'domain');
+  const isOpen = (n: GraphNode) => (kept ? !shut[n.id] : foldOf('tree', n.id) ?? n.kind === 'domain');
+  // Every branch the reader can open, for the two buttons in the toolbar.
+  const parents = $derived(graph.nodes.filter((n) => n.kind in KIND && n.kind !== 'exercise' && (kept ? kept.has(n.id) : filled.has(n.id))));
+  export const canFold = (open: boolean) => parents.some((n) => isOpen(n) !== open);
+  export function foldAll(open: boolean) {
+    if (kept) shut = open ? {} : Object.fromEntries(parents.map((n) => [n.id, true]));
+    else setAllFolds('tree', open);
+  }
 
   // `Hide done`: a parent goes when nothing is left in it, and says how many are left instead of 6/9.
   const inside = $derived(hideDone.on ? picksInside(graph, picks.ids.keys()) : undefined);
@@ -111,7 +117,7 @@
     if (kept && !kept.has(id)) onclear('filter');
     // Only for an item asked for: a plain load lands on the last place with `landing.n` still 0.
     if (landing.n && graph.upward(id).some((up) => hides?.(graph.node(up)!))) liftHideDone();
-    for (const up of graph.upward(id).slice(1)) { branches[up] = true; shut[up] = false; }
+    for (const up of graph.upward(id).slice(1)) { if (!foldOf('tree', up)) setFold('tree', up, true); shut[up] = false; }
     focused = id;
     // Opened before the list was read, the address still names a folder.
     if (/^#view=tree&at=/.test(location.hash)) markEntry(id);
@@ -132,7 +138,7 @@
   const checked = (n: GraphNode) => (n.kind === 'exercise' ? picks.ids.has(n.id) : ({ all: true, some: 'mixed', none: false } as const)[pickedOf(leaves(n.id))]);
   function toggle(r: Row) {
     if (kept) shut[r.node.id] = !!r.open;
-    else branches[r.node.id] = !r.open;
+    else setFold('tree', r.node.id, !r.open);
   }
   const whereIs = (n: GraphNode) => {
     const { here, away } = copiesOf(n);
@@ -214,6 +220,11 @@
   .tr.revealed { background: color-mix(in srgb, var(--accent, #58a6ff) 16%, transparent); box-shadow: inset 2px 0 var(--accent, #58a6ff); }
   .tr:focus-visible, button:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: -2px; }
   .head .title { font-weight: 600; }
+  /* The branch being read stays on top; the next one takes its place. */
+  .tr.head { position: sticky; top: calc(var(--menu-h, 0px) + var(--said-h, 0px)); z-index: 3; background: var(--bg, #1d1f21); }
+  .tr.head:hover { background: var(--hover, #2a2d2e); }
+  .tr.head.revealed { background: color-mix(in srgb, var(--accent, #58a6ff) 16%, var(--bg, #1d1f21)); }
+  .tr { scroll-margin-top: calc(var(--menu-h, 0px) + var(--said-h, 0px) + 34px); }
   .fold { flex: none; width: 16px; }
   .st { flex: none; width: 14px; font-size: 14px; color: var(--dim, #a0a0a0); }
   .st.done { color: var(--ok, #3fb950); }

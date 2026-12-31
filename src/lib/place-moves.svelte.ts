@@ -47,7 +47,9 @@ export function toList(id: string | null) {
   const linked = setInAddress(id);
   if (linked) location.hash = itemHash('tree', { set: linked });
   else if (id?.startsWith('roadmap:')) location.hash = itemHash('tree', { roadmap: id.slice(8) });
-  else if (here || away) void revealItem('exercise', here ?? away!.id);
+  // By map reads the Map's own id. The other lists know a row of another host as host~id.
+  else if (away && home.group === 'tree' && id) goTree(id);
+  else if (here || away) void revealItem('exercise', here ?? `${away!.host}~${away!.id}`);
   else if (set && home.group !== 'tree') void revealItem('topic', set);
   else if (id) goTree(id);
   else if (!node && place.at && rowOf(place.at)) void revealItem('exercise', place.at);

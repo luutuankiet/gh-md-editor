@@ -88,7 +88,7 @@
   {#each rows as ex (ex.path)}
     <li class="fr" class:cur={ex.path === current}>
       <button type="button" class="fr-open" aria-current={ex.path === current ? 'true' : undefined} title={about(ex)}
-        onclick={() => onOpen(ex)} oncontextmenu={(e) => { e.preventDefault(); onMenu(e, ex); }}>
+        onclick={() => onOpen(ex)} oncontextmenu={(e) => onMenu(e, ex)}>
         <span>{titleOf(ex.name)}</span><small>{stateOf(ex).word}</small>
       </button>
       {#if ex.path === current}<button type="button" class="fb" disabled={offline} aria-label="Check solution" use:tip={'The grader agent reads your saved work in this exercise and answers with a pass or a hint.'} onclick={() => onCheck(ex)}>Check</button>{/if}

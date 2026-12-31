@@ -11,7 +11,7 @@
     only: string | null; light: MapLight;
     pick: PickEntry | null;                  // null: picking is not offered
   };
-  export type MenuExtra = { label: string; icon: string; hint?: string; run: () => void };
+  export type MenuExtra = { label: string; icon: string; hint?: string; loose?: boolean; run: () => void };   // loose: only for an item the Map does not have
   export type MapMenuActions = {
     details: (id: string) => void;
     openExercise: (id: string) => void;
@@ -43,11 +43,11 @@
   import type { LearningGraph } from '../../../lib/learning-graph';
   import { deleteBlocked, markTarget, marksFor, passed, promptsFor, type MarkEntry } from '../../../lib/map-actions';
   import { focusEntries, focusScope } from '../../../lib/map-focus';
-  import { waysOf } from '../../../lib/item-acts.svelte';
+  import { waysOf, type Loose } from '../../../lib/item-acts.svelte';
   import ActionIcon, { type ActionIconName } from './ActionIcon.svelte';
   import { mainEdge, parentChoices, roadmapsThrough, sharedBy } from '../../../lib/map-menu';
 
-  let { graph, id, x, y, view, actions, onclose, own = null, opener = null, start = 'main', offMap, extra = [] }: {
+  let { graph, id, x, y, view, actions, onclose, own = null, opener = null, start = 'main', offMap, extra = [], loose = null, noDelete = false }: {
     graph: LearningGraph; id: string; x: number; y: number;
     view: MapMenuView; actions: MapMenuActions; onclose: () => void;
     own?: MarkEntry | null;                  // the mark stored on this item itself
@@ -55,6 +55,8 @@
     opener?: HTMLElement | null;             // gets the focus back; else whatever had it
     offMap?: (id: string) => void;           // set outside the Map: shows the item there, and what only the Map can do is left out
     extra?: MenuExtra[];                     // what only the place it was opened from can do
+    noDelete?: boolean;                      // the place it was opened from cannot ask before a delete
+    loose?: (Loose & { why: string }) | null;   // set for an item the Map does not have; `id` names nothing then
   } = $props();
 
   // `off` is why it cannot run now: it stays in the list, says so, and does nothing.
@@ -68,6 +70,7 @@
   let back: HTMLElement | null = null;
 
   const node = $derived(graph.node(id));
+  const title = $derived(loose?.title ?? node?.title);
   const kind = $derived(node?.kind);
   const guess = $derived.by(() => { const e = mainEdge(graph, id); return e?.by === 'suggested' ? e : null; });
   const placeable = $derived(kind === 'area' || kind === 'skill' || kind === 'topic' || kind === 'exercise');
@@ -84,6 +87,13 @@
 
   // Groups are parted by a line.
   const groups = $derived.by((): Entry[][] => {
+    if (loose) {
+      const own: Entry[] = loose.open ? [{ ...loose.open, icon: 'go-to-file' }] : [];
+      own.push({ label: 'Show on Map', icon: 'map', off: loose.why, run: () => {} });
+      if (loose.newTab) own.push({ label: 'Open in new tab', icon: 'link-external', run: () => void window.open(loose.newTab!, '_blank', 'noopener') });
+      const copy: Entry[] = loose.path ? [{ label: 'Copy path', icon: 'copy', run: () => actions.copy(id, loose.path!, 'Path') }] : [];
+      return [own, [...copy, ...extra]].filter((g) => g.length);
+    }
     if (!node) return [];
     const tree = placeable || kind === 'domain';
     const shared = sharedBy(graph, id);
@@ -109,7 +119,7 @@
     if (plan) does.push({ label: 'Copy planning prompt', svg: 'plan', run: () => actions.copy(id, plan, 'Planning prompt') });
     does.push({ label: 'Copy link', icon: 'link', run: () => actions.link(id) });
     if (ways?.path) does.push({ label: 'Copy path', icon: 'copy', run: () => actions.copy(id, ways.path!, 'Path') });
-    if (kind === 'exercise') does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
+    if (kind === 'exercise' && !noDelete) does.push({ label: 'Delete from disk', svg: 'trash', off: deleteBlocked(node), run: () => actions.deleteExercise(id) });
 
     const light: Entry[] = [];
     if (kind === 'roadmap') light.push(lightEntry('Light up its route', { kind: 'route', roadmap: id }));
@@ -139,7 +149,7 @@
     if (placeable) place.push(unplaced
       ? { label: 'Choose where it belongs', icon: 'type-hierarchy', more: true, run: () => void go('parent') }
       : { label: 'This is in the wrong place', hint: guess ? 'Guess' : undefined, icon: 'type-hierarchy', more: true, run: () => void go(guess ? 'place' : 'parent') });
-    return (offMap ? [first, extra, does, place] : [first, does, light, branch, place]).filter((g) => g.length);
+    return (offMap ? [first, extra.filter((x) => !x.loose), does, place] : [first, does, light, branch, place]).filter((g) => g.length);
   });
 
   const choices = $derived(page === 'parent' ? parentChoices(graph, id) : []);
@@ -219,8 +229,8 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="menu" popover="manual" role={page === 'parent' ? 'dialog' : 'menu'} aria-label="{page === 'main' ? 'Actions' : heading}: {node?.title}" bind:this={menu} {onkeydown} oncontextmenu={(e) => e.preventDefault()}>
-  <div class="title" title={node?.title}>{node?.title}</div>
+<div class="menu" popover="manual" role={page === 'parent' ? 'dialog' : 'menu'} aria-label="{page === 'main' ? 'Actions' : heading}: {title}" bind:this={menu} {onkeydown} oncontextmenu={(e) => e.preventDefault()}>
+  <div class="title" {title}>{title}</div>
   {#if page === 'main'}
     {#each groups as group, i (i)}
       {#if i}<hr />{/if}

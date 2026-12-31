@@ -12,7 +12,10 @@
   // exercises changed, and on Refresh.
   import { SET_MEANS, STATE_WORDS, doneKind } from '../../lib/learn-words';
   import { tip } from '../../lib/tip';
-  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, setContext, tick, untrack } from 'svelte';
+  import ResultActions from './learn/ResultActions.svelte';
+  import { looseItem, looseRemote } from '../../lib/item-acts.svelte';
+  import { ROW_MENU, type RowMenu } from '../../lib/row-menu';
   import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, byDate, clock, dateGroups, dateOf, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, freshenFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
@@ -560,13 +563,17 @@
   async function act(work: Promise<unknown>, done: () => unknown) {
     try { await work; await done(); } catch (e) { home.error = String((e as Error)?.message ?? e); }
   }
-  // Right-click a row opens the same menu as its ⋯ button.
-  function rowMenu(e: MouseEvent) {
-    const more = (e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('button[aria-haspopup=menu]');
-    if (!more) return;
-    e.preventDefault();
-    if (more.getAttribute('aria-expanded') !== 'true') more.click();
-  }
+  // Right-click any exercise row: the Map's menu, with what this page's ⋯ button adds.
+  let itemMenu = $state<ReturnType<typeof ResultActions>>();
+  const openItem = (i: HomeExercise) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'));
+  const ROW_ICONS: Record<string, string> = { 'Open in this window': 'window', 'Copy link': 'link', 'Undo marked done': 'discard', 'Mark done without checking': 'check' };
+  const rowMenu: RowMenu = (e, { item, remote, node }) => {
+    const own = item ?? (remote ? home.items.find((i) => remote.host === fleet.host && (i.path === remote.path || i.path === remote.clientPath)) : undefined);
+    const extra = own ? actions(own).filter((a) => a.label !== 'Show on Map').map((a) => ({ ...a, icon: ROW_ICONS[a.label] ?? 'trash', loose: a.label === 'Copy link' || a.label === 'Delete…' })) : [];
+    const id = node ?? pickId(own ?? remote!);
+    void itemMenu?.openFor((g) => g?.resolve(id) ?? null, e, () => (own ? looseItem(own, openItem) : remote ? looseRemote(remote) : { title: id, open: null, newTab: null, path: null }), extra);
+  };
+  setContext(ROW_MENU, rowMenu);
   const actions = (i: HomeExercise) => [
     ...(i.inWorkspace ? [] : [{ label: 'Open in this window', run: () => openHere(i) }]),
     ...(i.state === 'done' ? [] : [{ label: 'Mark done without checking', tip: 'It counts as done, but not as passed.', run: () => void act(markExerciseComplete(i.path), () => afterMark(i.path, `${titleOf(i.name)} marked done. It does not count as passed.`)) }]),
@@ -712,7 +719,7 @@
 {#snippet row(i: HomeExercise, withTopic: boolean)}
   {@const t = topicDone.get(i.topicPath)}
   <li>
-    <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable>
+    <ExerciseRow item={i} here={withTopic && i.inWorkspace} pickable>
       {#snippet where()}{#if withTopic}{setTitle(i.topicPath, i.topic)} <span use:tip={`${t?.[0]} of ${t?.[1]} exercises in this set are done.`}>{t?.[0]}/{t?.[1]}</span> · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{dated ? (dateOf(i, dated) ? `${dated} ${clock(dateOf(i, dated))}` : '') : facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
         {#if i.missing}<button type="button" class="small" aria-label="Forget {titleOf(i.name)}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${titleOf(i.name)} forgotten`))}>Forget</button>
@@ -760,7 +767,7 @@
 
     {#if home.page === 'focus'}<SessionPage id={home.focusId} {folder} />{/if}
     {#if home.page === 'sessions'}<FocusPage {folder} />{/if}
-    {#if home.page === 'search'}<SearchResults {folder} onDelete={askFromMap} onLeave={() => void focusPage()} onOpenExercise={(i) => (i.inWorkspace ? openHere(i) : window.open(exerciseUrl(i), '_blank'))} onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
+    {#if home.page === 'search'}<SearchResults {folder} onDelete={askFromMap} onLeave={() => void focusPage()} onOpenExercise={openItem} onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
     {#if home.page === 'today'}
       <p class="streakline muted" class:failed={!!rm.today.error}>{#if rm.today.data}{#if prog.streak > 0}{prog.streak} day streak. {prog.keptToday ? 'Today counts already.' : "Plan today or pass an exercise to keep it."}{:else}No streak yet. Plan today or pass an exercise to start one.{/if}{/if}</p>
       {#if todaySession}<SessionToday session={todaySession} rows={todayRows} active={!!activeSession} next={sessionNext} topic={next && inCard(nextExercise) ? nodeName(next.roadmap, next.id) : ''} />{/if}
@@ -975,6 +982,7 @@
     <div hidden={home.page !== 'sync'}><SyncSettings /><HostDataSettings answers active={home.page === 'sync'} onChanged={() => void loadHome(folder, true)} /></div>
   </main>
 </div>
+<ResultActions bind:this={itemMenu} {folder} onDelete={askFromMap} onLeave={() => void focusPage()} onOpenExercise={openItem} />
 {#if asking}<DeleteExercisesDialog request={asking} {dirtyPaths} onclose={closed} />{/if}
 
 <style>

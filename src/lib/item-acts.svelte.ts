@@ -2,7 +2,7 @@
 // place, opening it. The Map and the search results both use this, so an action
 // does the same in both. Call it while a component starts: it holds effects.
 import { toClipboard } from './clipboard';
-import { exerciseUrl, fleet, home, openFromHome, remoteUrl, type HomeExercise } from './exercises-home.svelte';
+import { exerciseUrl, fleet, home, openFromHome, remoteUrl, titleOf, type FleetRow, type HomeExercise } from './exercises-home.svelte';
 import { focus } from './focus.svelte';
 import { offerFor, startHere } from './stand-in.svelte';
 import { copiesOf, fleetRowOf, nodeOfPath } from './learn-place.svelte';
@@ -154,6 +154,20 @@ export function waysOf(node: GraphNode): ItemWays {
   if (here) return { open: 'Open exercise', newTab: row?.inWorkspace ? exerciseUrl(row) : null, path: here };
   const far = away && fleetRowOf(away);
   return { open: far && remoteUrl(far) ? `Open on ${away.host}` : null, newTab: null, path: far ? far.clientPath ?? far.path : null };
+}
+
+/** An item the Map does not have: what its menu can still do. */
+export type Loose = { title: string; open: { label: string; run: () => void } | null; newTab: string | null; path: string | null };
+export const looseItem = (i: HomeExercise, open: (i: HomeExercise) => void): Loose =>
+  ({ title: titleOf(i.name), open: i.missing ? null : { label: 'Open exercise', run: () => open(i) }, newTab: i.inWorkspace ? exerciseUrl(i) : null, path: i.path });
+export function looseRemote(e: FleetRow): Loose {
+  const url = e.localDeleted ? null : remoteUrl(e);
+  return { title: titleOf(e.name), open: url ? { label: `Open on ${e.host}`, run: () => void window.open(url, '_blank', 'noopener') } : null, newTab: null, path: e.clientPath ?? e.path };
+}
+export function looseHit(row: ActRow, open: (i: HomeExercise) => void): Loose {
+  const o = row.open, item = o.type === 'exercise' ? itemOf(row) : null;
+  const far = o.type === 'remote' ? fleet.exercises.find((e) => e.host === o.host && e.id === o.id) : undefined;
+  return item ? looseItem(item, open) : far ? looseRemote(far) : { title: row.title, open: null, newTab: null, path: o.type === 'exercise' ? o.path : null };
 }
 
 // The Map item behind a search row, or null when the Map has none.

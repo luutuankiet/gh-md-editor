@@ -89,7 +89,7 @@ Lines, icons and names outside the view are skipped. At rest the Map asks for no
 only draw it. Add an action there first, so the two never differ.
 
 What the actions do is in `src/lib/item-acts.svelte.ts`, which the Map and the search results
-both use (`ResultActions.svelte`). `MapMenu` given `offMap` leaves out the light, branch and
+both use (`ResultActions.svelte`), as do the exercise lists (`src/lib/row-menu.ts`) and the side panel. `MapMenu` given `offMap` leaves out the light, branch and
 pin entries and adds "Show on Map".
 
 - `markTarget` says where a mark is stored: a roadmap node (the skill map is the roadmap

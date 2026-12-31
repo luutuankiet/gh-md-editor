@@ -113,7 +113,7 @@
 
 <div class="layer" popover="manual" bind:this={layer}>
   {#if shown && card && graph?.node(card)}
-    <MapCard {graph} id={card} {anchor} own={acts.own?.id === card ? acts.own.entry : null} said={acts.cardNote} onmark={acts.mark} ondelete={deleteExercise}
+    <MapCard {graph} id={card} {anchor} own={acts.own?.id === card ? acts.own.entry : null} said={acts.cardNote} onmark={acts.mark} ondelete={onDelete && deleteExercise}
       onkeep={acts.keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={acts.removeGuess} onmore={(id, from) => menuFromCard(id, from)}
       onselect={(id) => (card = id)} onopen={acts.openExercise} onclose={() => (card = null)}>
       {#snippet main(node)}

@@ -29,7 +29,7 @@
     own?: MarkEntry | null;                    // the mark stored on this item itself
     said?: CardNote | null;                    // what the last action did, or why it failed
     onmark: (id: string, mark: Mark | null) => void;  // null clears it
-    ondelete: (id: string) => void;            // asks before anything goes
+    ondelete?: (id: string) => void;            // asks before anything goes; left out where nothing can ask
     onkeep: (id: string, parent: string) => void;       // the guessed place is right
     onmove: (id: string, from: HTMLElement) => void;    // opens the list of places beside `from`
     onunguess: (edge: GraphEdge) => void;
@@ -331,9 +331,9 @@
           {:else if passed(node)}
             <span class="state s-done"><i class="codicon codicon-pass-filled" aria-hidden="true"></i>{doneWord(node)}</span>
           {/if}
-          {#if node.kind === 'exercise'}
+          {#if node.kind === 'exercise' && ondelete}
             {#if blocked}<span class="dim" id="map-card-blocked">{blocked}</span>{/if}
-            <button type="button" class="del" disabled={!!blocked} title={blocked ?? 'Shows what goes before anything is deleted'} aria-describedby={blocked ? 'map-card-blocked' : undefined} onclick={() => ondelete(id)}><ActionIcon name="trash" />Delete from disk</button>
+            <button type="button" class="del" disabled={!!blocked} title={blocked ?? 'Shows what goes before anything is deleted'} aria-describedby={blocked ? 'map-card-blocked' : undefined} onclick={() => ondelete?.(id)}><ActionIcon name="trash" />Delete from disk</button>
           {/if}
         </div>
       {/if}

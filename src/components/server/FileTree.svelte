@@ -1921,7 +1921,7 @@
     opacity: 0.75;
     border-bottom: 1px solid rgba(127, 127, 127, 0.22);
   }
-  .etitle { flex: 1; }
+  .etitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* one line: a long folder name must not push the list away */
   .ebtn {
     background: none;
     border: 0;

@@ -267,12 +267,12 @@ export function createExercises(deps) {
   // does not know the new folders. The lock is part of the stamp: a search made
   // during the move is dropped when the move ends.
   let movesSeen = null;
-  async function findRoots(start, fresh, exact = false) {
+  async function findRoots(start, fresh, exact = false, kept = false) {
     const { moved, lock, journals } = await movesNow();
     const stamp = JSON.stringify([[...moved], lock.held, journals.map((j) => j.file)]);
     if (movesSeen !== null && stamp !== movesSeen) scanner.clear();
     movesSeen = stamp;
-    return scanner.find(start, fresh, exact);
+    return scanner.find(start, fresh, exact, kept);
   }
 
   // The real paths of the exercises in the exercise home, and whether the scan
@@ -283,6 +283,15 @@ export function createExercises(deps) {
     if (!home) return { found: [], partial: false };
     const { roots, partial } = await findRoots(home, fresh, true);
     return { found: (await pool(roots, 8, exercisesIn)).flat(), partial };
+  }
+
+  // Which exercise folders there are now, as one string: names only, no file is
+  // read. Null when the search was cut short, so a gap never looks like a change.
+  async function folderList() {
+    const [scan, home] = await Promise.all([findRoots(rootReal, false, false, true), inTheHome(false)]);
+    if (scan.partial || home.partial) return null;
+    const served = (await pool(scan.roots, 8, exercisesIn)).flat().filter((ex) => withinScope(ex, scan.only));
+    return [...new Set([...served, ...home.found])].sort().join('\n');
   }
 
   // The new absolute path for one that is gone, also when moved again by hand.
@@ -733,5 +742,5 @@ export function createExercises(deps) {
 
   const newFolder = async (project) => folderForNew({ project, settings: await settings() });
   const blocked = async (abs) => blockedWrite(abs, await movesNow());
-  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, busyIn, folderOfSession, exerciseForChat, stopGradingChat, inUse, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
+  return { placeAt, blockedWrite: blocked, folderForNew: newFolder, route, append, beginGrade, busyIn, folderOfSession, exerciseForChat, stopGradingChat, inUse, folderList, listAll, loadOf: (id) => loads.get(id) ?? null, scanner, records };
 }

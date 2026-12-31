@@ -15,13 +15,14 @@ type SearchItem = {
   // Exercises only: the title the home shows. `title` is the folder name.
   displayTitle?: string;
   displayPlace?: string;
-  open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
+  open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'remote'; host: string; id: string; url: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
 export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean };
 type GroupName = 'exercises' | 'topics' | 'skills';
-// `loading`: roadmaps and skills are still on their way, so a later answer may hold more.
+// `loading`: something from the sync service is still on its way, so a later answer may hold more.
+// `refreshing`: a saved copy was searched and a newer one is on its way. What that brought: `late`.
 // `total` counts the matches before the server's cap. `next` is an exercise to go on with after the best match.
-type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; loading?: boolean; total: number; groupOrder: GroupName[]; next: SearchItem | null };
+type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; loading?: boolean; refreshing?: boolean; late?: { more: number; stale: string[] }; total: number; groupOrder: GroupName[]; next: SearchItem | null };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
 export const search = $state<{
@@ -59,6 +60,7 @@ export function keywordRows(): SearchRow[] {
 // The address of a roadmap, a topic or a skill.
 export function hashOfRow({ open }: Pick<SearchRow, 'open'>): string {
   if (open.type === 'exercise') return '';
+  if (open.type === 'remote') return '#view=host'; // its host gave no address
   if (open.type === 'roadmap') return `#roadmap=${encodeURIComponent(open.roadmap)}`;
   const link = linkOfNode(open.node);
   return link.kind === 'skill' ? `#skill=${encodeURIComponent(link.id)}` : `#roadmap=${encodeURIComponent(open.roadmap)}&node=${encodeURIComponent(open.node)}`;
@@ -186,7 +188,13 @@ function askWhileLoading(mine: number, words: string, signal: AbortSignal, wait:
     const now = await get<Keyword>(keywordUrl(words), signal).catch(() => null);
     if (mine !== asked || !search.found) return;
     if (!now) { search.found.loading = false; return; }
-    if (now.loading) return askWhileLoading(mine, words, signal, Math.min(wait * 2, BUILDING_WAIT));
+    if (now.loading || now.refreshing) return askWhileLoading(mine, words, signal, Math.min(wait * 2, BUILDING_WAIT));
+    if (!inMap.on && !search.found.loading && search.found.results.length) {
+      // The rows came from a saved copy and may be read by now: they stay, and a line below them tells.
+      const there = new Set(search.found.results.map((r) => r.id));
+      search.found.late = { more: now.results.filter((r) => !there.has(r.id)).length, stale: now.stale.filter((s) => !search.found!.stale.includes(s)) };
+      return;
+    }
     if (!inMap.on && begun() && (search.found.results.length || search.meaning?.results.length)) {
       search.found = addedBelow(search.found, now);
       return;
@@ -228,7 +236,7 @@ function ask(wait: number) {
       if (mine !== asked) return;
       rowsCame = performance.now();
       Object.assign(search, { found, error: null, off: false, meaning: null, lead: false, touched: false, opened: null, ...keep(words) });
-      if (found.loading) askWhileLoading(mine, words, signal, LOADING_WAIT);
+      if (found.loading || found.refreshing) askWhileLoading(mine, words, signal, LOADING_WAIT);
     } catch (e) {
       if (mine !== asked) return;
       Object.assign(search, { found: null, error: problem(e), off: e instanceof Refused, meaning: null, lead: false, ...keep(words) });

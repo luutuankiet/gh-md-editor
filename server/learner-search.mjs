@@ -14,6 +14,7 @@ import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mj
 
 const REUSE_MS = 2_000;
 const REFRESH_MS = 60_000;
+const OLD_MS = 5 * 60_000; // for the command, which asks once and cannot ask again
 const LOAD_LIMIT_MS = 60_000;
 const MAX_FILE = 100_000;
 const MAX_QUERY = 300;
@@ -87,6 +88,20 @@ async function exerciseItem(ex, id, topicTitle) {
   };
 }
 
+// An exercise on another host, from its sync row. Its text never leaves for the
+// embeddings service: the scrubber does not know that host's project names.
+function remoteItem(row) {
+  const lesson = row.lesson ?? {};
+  const topic = String(row.topic ?? '');
+  const name = String(row.name ?? '');
+  return {
+    id: `exercise:${row.host}~${row.id}`, title: name, displayTitle: exerciseTitle(name), summary: plainText(row.summary || lesson.pattern) || null, kind: 'exercise', place: topic, displayPlace: exerciseTitle(topic), state: row.state,
+    remote: true, open: { type: 'remote', host: row.host, id: row.id, url: row.url },
+    fields: { topic, summary: row.summary, principle: lesson.principle, pattern: lesson.pattern, tags: list(lesson.tags) },
+    refs: [['topic', lesson.nodes], ['skill', lesson.skills]],
+  };
+}
+
 function roadmapItems({ roadmap, states }) {
   const titles = new Map(roadmap.nodes.map((n) => [n.id, n.title]));
   const whole = {
@@ -111,6 +126,7 @@ function resolveLinks(items) {
   const ids = new Map(items.map((i) => [i.id, i]));
   const loose = new Map();
   for (const item of items) {
+    if (item.remote) continue; // a lesson here never means an exercise elsewhere
     const names = item.kind === 'exercise' ? [item.title] : item.kind === 'skill' ? item.fields.aliases : [];
     for (const name of names) if (!loose.has(name)) loose.set(name, item.id);
   }
@@ -179,7 +195,7 @@ const isOver = (item) => ['done', 'skip'].includes(item.state);
 // its lesson card, in progress before new. One still waiting on something else is left out.
 function nextAfter({ item: best }, items) {
   if (!best || (best.kind === 'exercise' && best.state !== 'done')) return null;
-  const ready = items.filter((item) => item.kind === 'exercise' && item !== best && !isOver(item)
+  const ready = items.filter((item) => item.kind === 'exercise' && !item.remote && item !== best && !isOver(item)
     && item.links.some((link) => link.to === best.id)
     && item.needs.every((need) => need.id === best.id || isOver(need)));
   ready.sort((a, b) => (b.state === 'attempted') - (a.state === 'attempted') || a.id.localeCompare(b.id));
@@ -190,19 +206,19 @@ function nextAfter({ item: best }, items) {
 // (progress-sync) and roadmapSource() from roadmaps.mjs.
 const KEY_ELSEWHERE = 'the saved API key was entered for another address; enter the key again to use it here';
 
-export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, buildVectors = true, keyAllowed = async () => true }) {
+export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, fleetSource = async () => null, buildVectors = true, keyAllowed = async () => true }) {
   const folder = () => path.join(cacheHome(), 'learner-search');
   const embedder = createEmbedder(folder);
-  const copies = new Map(); // sync account → { views, at, stale, loading }
+  const copies = new Map(); // sync account → { views, at, savedAt, failed, loading }
   let current = null;
 
-  // Roadmaps from the sync service: the copy at hand now, a refresh behind it.
-  async function syncedRoadmaps({ key, load }) {
-    const file = path.join(folder(), `roadmaps-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.json`);
+  // From the sync service: the copy at hand now, a refresh behind it.
+  async function syncedCopy(name, { key, load }) {
+    const file = path.join(folder(), `${name}-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.json`);
     if (!copies.has(key)) {
-      const copy = { views: null, at: 0, stale: true, loading: false };
+      const copy = { views: null, at: 0, savedAt: 0, failed: false, loading: false };
       copies.set(key, copy);
-      copy.ready = fs.readFile(file, 'utf8').then((text) => { copy.views ??= JSON.parse(text); }).catch(() => {});
+      copy.ready = Promise.all([fs.readFile(file, 'utf8'), fs.stat(file)]).then(([text, { mtimeMs }]) => { copy.views = JSON.parse(text); copy.savedAt = mtimeMs; }).catch(() => {});
     }
     const copy = copies.get(key);
     await copy.ready;
@@ -212,31 +228,45 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       let timer;
       const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('too slow')), LOAD_LIMIT_MS); timer.unref(); });
       Promise.race([load(), limit]).then(async (views) => {
-        copy.views = views;
-        copy.stale = false;
+        Object.assign(copy, { views, savedAt: Date.now(), failed: false });
         current = null;
         await fs.mkdir(folder(), { recursive: true });
         await fs.writeFile(`${file}.${process.pid}`, JSON.stringify(views), { mode: 0o600 });
         await fs.rename(`${file}.${process.pid}`, file);
-      }).catch(() => { copy.stale = true; }).finally(() => { clearTimeout(timer); copy.loading = false; });
+      }, () => { copy.failed = true; }).catch(() => {}).finally(() => { clearTimeout(timer); copy.loading = false; current = null; });
     }
     return copy;
   }
 
   async function collect() {
     const missing = [];
-    const stale = [];
+    const stale = []; // the last refresh failed
+    const old = [];
     const exercises = await snapshotItems().catch(() => { missing.push('exercises'); return []; });
     let views = [];
-    let loading = false; // a load that will add to this answer is still running
+    let loading = false; // nothing to search there until a load ends
+    let refreshing = false; // a saved copy was searched, a newer one is on its way
+    const note = (name, copy) => {
+      if (!copy.views) missing.push(name);
+      else if (copy.failed) stale.push(name);
+      else if (copy.savedAt && Date.now() - copy.savedAt > OLD_MS) old.push(name);
+      if (copy.loading) { if (copy.views) refreshing = true; else loading = true; }
+    };
     try {
       const source = await roadmapSource();
-      const copy = source.remote ? await syncedRoadmaps(source) : { views: await source.load(), stale: false };
-      if (!copy.views) missing.push('roadmaps');
-      else if (copy.stale) stale.push('roadmaps');
+      const copy = source.remote ? await syncedCopy('roadmaps', source) : { views: await source.load() };
+      note('roadmaps', copy);
       views = copy.views ?? [];
-      loading = !!copy.loading && (!copy.views || copy.stale);
     } catch { missing.push('roadmaps'); }
+    let elsewhere = [];
+    try {
+      const source = await fleetSource();
+      const copy = source && await syncedCopy('exercises', source);
+      if (copy) note('other computers', copy);
+      // Work done here for another host is in this host's own list already.
+      const doneHere = new Set(exercises.filter((ex) => ex.standIn).map((ex) => `${ex.host}~${ex.id}`));
+      elsewhere = (copy?.views ?? []).filter((row) => !doneHere.has(`${row.host}~${row.id}`));
+    } catch { missing.push('other computers'); }
 
     const topicTitles = new Map(); // topic folder → its own title, read once per folder
     const topicTitleOf = (folder) => {
@@ -250,8 +280,8 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       taken.add(id);
       return exerciseItem(ex, unique, await topicTitleOf(path.dirname(ex.path)));
     }));
-    items.push(...views.flatMap(roadmapItems));
-    return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale, loading };
+    items.push(...views.flatMap(roadmapItems), ...elsewhere.map(remoteItem));
+    return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale, old, loading, refreshing };
   }
 
   function data() {
@@ -264,14 +294,14 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function keyword(query, kinds = [], limit = KEYWORD_LIMIT) {
-    const { items, index, missing, stale, loading } = await data();
+    const { items, index, missing, stale, old, loading, refreshing } = await data();
     const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
     const exactMatch = hasFullMatch(ranked);
     const top = ranked.slice(0, limit);
     return {
       query,
       results: top.map((row) => ({ ...shown(row.item, whyKeyword(row)), weaker: exactMatch && !row.strong })),
-      exactMatch, missing, stale, loading,
+      exactMatch, missing, stale, old, loading, refreshing,
       total: ranked.length,
       groupOrder: groupOrder(top),
       next: top.length ? nextAfter(top[0], items) : null,
@@ -302,7 +332,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   async function docsFor(profile) {
     const { items, scrub } = await data();
     // One empty text makes the service refuse its whole batch.
-    const docs = items.map((item) => ({
+    const docs = items.filter((item) => !item.remote).map((item) => ({
       item,
       title: scrub(item.title),
       content: SENT_FIELDS.flatMap((f) => item.fields[f] ?? []).map(scrub).filter(Boolean).join('. '),

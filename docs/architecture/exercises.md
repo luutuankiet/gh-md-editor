@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; how an exercise is done on another computer while its own is down, and how that work is merged back; and the rules a change must not break
-verified: 2026-12-30
+verified: 2026-12-31
 ---
 
 # Exercises, grading and chat (server mode)
@@ -45,7 +45,7 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `server/progress-sync.mjs` | `createProgressSync`, `snapshotItems`, `route` | fleet sync: pushes this host's snapshot to the sync service and proxies the fleet list to the page |
 | `server/exercise-ignore.mjs` | `ignoredFolders`, `isIgnored` | reads `exercises.ignoredFolders` and matches paths against it |
 | `server/exercise-host-data.mjs` | `createHostData`, `suggestFolders`, `removeHost` | the `/api/host-data` routes: ignoring folders, and removing this host's cloud rows |
-| `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
+| `src/lib/exercises-home.svelte.ts` | `fleet`, `loadFleet`, `freshenFleet`, `remoteWins`, `remoteUrl` | the home tab's view of other hosts |
 | `src/lib/exercise-progress.ts` | `progressOf` | streak, day grid and badges, worked out from the dates exercises were finished on |
 | `src/lib/lineage.ts` | `buildLineage`, `itemOfNode` | what an exercise, topic, skill or roadmap item is related to; no framework |
 | `src/lib/leads-to.svelte.ts` | `lineageOf`, `stepOf`, `holdersOf`, `exerciseItem`, `countOf`, `needAllMaps`, `refreshMaps` | the loaded maps, and the names, states and counts the lineage shows |
@@ -241,7 +241,11 @@ a streak survives tidying up. Today not being done yet does not break a streak.
 Opt-in, off by default. The user-only `sync.*` settings (`enabled`, `endpoint`,
 `username`, `password`, `host`, `openUrl`) turn it on; a workspace cannot set them.
 The node server pushes this host's whole snapshot (`PUT /v1/hosts/<host>/snapshot`)
-5 s after start, 10 s after any `POST /api/exercises/*`, and every 15 min. The
+5 s after start, 10 s after any `POST /api/exercises/*`, and every 15 min. An agent
+writes an exercise straight to disk, so `look()` also compares the list of exercise folders
+once a minute: one that appeared or went away sends a snapshot 10 s later. A new folder is
+watched for 10 minutes, and a file added or changed in it or its `.grade/` sends again. The
+look reads only known places, so a brand-new place elsewhere waits for the next scan. The
 service keeps exercises a snapshot no longer lists and marks them `localDeleted`;
 the home tab shows those as archived, and their finish dates still count.
 
@@ -366,7 +370,9 @@ session that was just finished stays without being active.
 `noopener`, because with it `window.open` always returns null and a blocked tab looks the same.
 `canBeNext` skips an exercise on a host without an address, so `WorkingOn` falls back to it
 itself, to offer `Copy path`.
-The page reads the other hosts' exercises when it opens; `Refresh` reads them again. Until a
+The page reads the other hosts' exercises when it opens; `Refresh` reads them again. With sync
+on, `freshenFleet` also asks on opening Exercises or Search, when the browser tab becomes
+visible, and each minute while one of those two pages is on screen, at most once in 30 s. Until a
 host has uploaded its list, about 5 seconds after it starts, its exercises can show as
 `Not found on any host`.
 
@@ -380,6 +386,15 @@ grouping until a reload, which shows that address by topic. By host needs cloud 
 The two date groupings (`dateGroups`) use calendar days on the reader's clock: `createdAt` is when the
 exercise folder was made, `lastActivity` the latest of opened, checked and code file changed. Topics,
 skills and roadmap steps carry no dates, so only exercises are listed.
+
+By set (`topic`), by state and by date list the other synced hosts' exercises too, drawn with the
+row of By host. By set puts them after this host's sets, one folded section per host and set; the
+others mix them in by the chosen order. The filter and its tags cover them; `This workspace only`
+and a picked day leave them out. In `ExercisesHome.svelte` they are `awayAll`, `awayPassing` (after
+the filter) and `away` (after `Hide done` and the picks), never part of `passing` or `shown`: so a
+set's progress, Next and `Delete all` see this host's exercises only. The number in a state or
+date heading and the filter's match count include them. A pick is stored as `ex:<topic>/<name>`
+(`pickId`), without a host, so the same exercise name in the same set on two hosts is one pick.
 
 Opening an exercise from the home (`openFromHome`) adds a history entry too, with the
 address unchanged. The entry's state (`gmdHome`, `gmdExercise`) tells `followHistory`
@@ -491,6 +506,11 @@ box on purpose. With words typed, "Search everything for ..." passes them to the
 - Keyword rows (`/api/learner-search`) never wait for the meaning rows
   (`/api/learner-search/meaning`), which arrive later in their own group, normally below.
   While the server builds its index the page asks every 3 s.
+- Exercises on other hosts are found too, marked `on host <name>`, and open there in a new tab;
+  one whose host gave no address opens By host. They have no right-click card.
+- Rows from a saved copy stay put when its refresh ends. A line below them then offers the
+  newer matches (`Show them`), or says the copy may be out of date when the refresh failed.
+  The fields behind this are in [the saved copies](learner-search.md#the-saved-copies).
 - The state of the meaning search is one line of fixed height above all rows, always there, so
   its text can change without moving a row.
 - On a weak match (`exactMatch: false`) the meaning group goes above the keyword rows, but

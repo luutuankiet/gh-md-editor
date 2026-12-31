@@ -134,13 +134,15 @@ export function createScanner(overrides = {}) {
   // looked at again (the start folder, its tmp/, and every tmp/ the walk saw):
   // a few reads, and an exercise created a second ago is there. With `exact` one
   // in a new folder anywhere below the start is there too.
-  async function find(start, fresh = false, exact = false) {
+  // With `kept` a finished walk is used however old it is, so only the usual
+  // places are read: walking a large folder every minute costs too much.
+  async function find(start, fresh = false, exact = false, kept = false) {
     if (!IS_DEMO && inDemoSpace(start)) return { roots: [], partial: false };
     // Inside a tree the answer comes from the path alone: no walk, no cache.
     const scope = treeScope(start);
     if (scope) return { roots: [scope.root], partial: false, only: scope.only };
     let hit = cache.get(start);
-    let warm = !!hit && (!hit.done || (!fresh && Date.now() - hit.at < limits.ttl));
+    let warm = !!hit && (!hit.done || kept || (!fresh && Date.now() - hit.at < limits.ttl));
     if (warm && exact && await outdated(hit)) {
       // Another caller may have started the new walk meanwhile: share that one.
       const newer = cache.get(start);

@@ -554,10 +554,10 @@ async function searchHere(query, args) {
   const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
   const { createKeyPin } = await import('./learner-search-key.mjs');
   const { allowed: keyAllowed } = createKeyPin(() => path.join(configHome(), 'learner-search-key.json'));
-  const { snapshotItems } = createProgressSync({ ...deps, exercises: createExercises(deps) });
+  const { snapshotItems, fleetSource } = createProgressSync({ ...deps, exercises: createExercises(deps) });
   const { roadmapSource } = createRoadmaps({ ...deps, snapshotItems });
   const cacheHome = () => process.env.GH_MD_EDITOR_HOME || path.join(process.env.HOME || '', '.cache', 'gh-md-editor');
-  const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, buildVectors: false, keyAllowed });
+  const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, fleetSource, buildVectors: false, keyAllowed });
   return { root, ...(await askBoth(() => search.keyword(query, args.kinds), () => search.meaning(query, settings, args.kinds))) };
 }
 

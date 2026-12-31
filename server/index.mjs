@@ -5227,7 +5227,7 @@ const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: eff
 const learnerSync = createLearnerSync({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, service: progressSync.service, broadcastEvent });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
 const searchKey = createKeyPin(() => path.join(LSP_CONFIG_HOME, 'learner-search-key.json'));
-const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), keyAllowed: searchKey.allowed });
+const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), fleetSource: () => progressSync.fleetSource(), keyAllowed: searchKey.allowed });
 
 async function readExerciseBody(req, res) {
   // Grading starts a program, so it must not answer while the feature is off,

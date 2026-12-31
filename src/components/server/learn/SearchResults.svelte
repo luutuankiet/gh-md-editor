@@ -33,7 +33,7 @@
   const ROW_STATE: Record<string, Look> = { new: NEW, attempted: PROGRESS, learning: PROGRESS, claimed: DONE, done: DONE, skip: SKIPPED, missing: GONE };
   // The server's whole reason for a match in code; there are no matched words in it to mark.
   const PLACE_ONLY = ['Found in the starter code', 'Found in the instructions'];
-  const MISSING: Record<string, string> = { roadmaps: 'Roadmaps and skills', exercises: 'Exercises' };
+  const MISSING: Record<string, string> = { roadmaps: 'Roadmaps and skills', exercises: 'Exercises', 'other computers': 'Exercises on your other computers' };
 
   const rows = $derived(keywordRows());
   const groups = $derived(groupsOf(rows));
@@ -72,6 +72,7 @@
   function link(row: Pick<SearchRow, 'open'>) {
     const item = itemOf(row);
     if (item) return { href: exerciseUrl(item), away: !item.inWorkspace };
+    if (row.open.type === 'remote' && row.open.url) return { href: row.open.url, away: true };
     return { href: row.open.type === 'exercise' ? `?${new URLSearchParams({ exercise: row.open.path })}` : hashOfRow(row), away: false };
   }
 
@@ -79,6 +80,7 @@
   function exercisesOf(row: SearchRow): string[] {
     const item = itemOf(row);
     if (item) return [pickId(item)];
+    if (row.open.type === 'remote') return [pickId({ topic: row.place, name: row.title })];
     const id = nodeOfRow(map.graph, row);
     return !id ? [] : row.open.type === 'exercise' ? [id] : leavesUnder(map.graph!, id);
   }
@@ -121,12 +123,12 @@
   {@const look = stateOf(row)}
   {@const ready = readiness(row)}
   <li>
-    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)} data-link-menu oncontextmenu={(e) => void actions?.open(row, e)}>
+    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)} data-link-menu={row.open.type === 'remote' ? undefined : ''} oncontextmenu={(e) => { if (row.open.type !== 'remote') void actions?.open(row, e); }}>
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
-      <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title="Opens its workspace in a new tab"> ↗</span>{/if}<FocusFlag ids={exercisesOf(row)} counted={row.open.type !== 'exercise'} /></span>
+      <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title={row.open.type === 'remote' ? `Opens on ${row.open.host} in a new tab` : 'Opens its workspace in a new tab'}> ↗</span>{/if}<FocusFlag ids={exercisesOf(row)} counted={row.open.type !== 'exercise'} /></span>
       {#if row.summary}<span class="summary">{#if row.why.field === 'summary'}{@render marked(row.summary, row.why)}{:else}{row.summary}{/if}</span>{/if}
-      <span class="line sub"><span class="place">{row.displayPlace ?? row.place}</span><span class="why">{@render why(row)}</span></span>
+      <span class="line sub"><span class="place">{row.displayPlace ?? row.place}{#if row.open.type === 'remote'}{' '}· on host {row.open.host}{/if}</span><span class="why">{@render why(row)}</span></span>
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
       </span>
     </a>
@@ -169,11 +171,11 @@
       <p class="notice bad" role="alert">Search did not work: {search.error} <button type="button" onclick={retry}>Try again</button></p>
     {/if}
     {#if search.found?.loading}
-      <p class="notice">Still loading roadmaps and skills. Their matches will be added here.</p>
+      <p class="notice">Still loading from the sync service. More matches may be added here.</p>
     {:else if search.found?.missing.length}
-      <p class="notice">{names(search.found.missing)} could not be searched yet. <button type="button" onclick={retry}>Search again</button></p>
+      <p class="notice">{names(search.found.missing)} could not be searched yet, so matches may be missing. <button type="button" onclick={retry}>Search again</button></p>
     {:else if search.found?.stale.length}
-      <p class="notice">{names(search.found.stale)} come from the last saved copy.</p>
+      <p class="notice">{names(search.found.stale)} come from the last saved copy and may be out of date.</p>
     {/if}
 
     {#if search.lead}{@render near()}{/if}
@@ -210,6 +212,8 @@
     {/if}
 
     {#if search.answered !== null && !search.lead}{@render near()}{/if}
+    {#if search.found?.late?.more}<p class="notice">Newer matches came in: {search.found.late.more}. <button type="button" onclick={retry}>Show them</button></p>{/if}
+    {#if search.found?.late?.stale.length}<p class="notice">{names(search.found.late.stale)} come from the last saved copy and may be out of date.</p>{/if}
   {/if}
 </div>
 

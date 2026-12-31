@@ -141,6 +141,7 @@ export function itemActs({ graph, card, menu, openCard, onOpenExercise }: {
 // The Map item behind a search row, or null when the Map has none.
 export function nodeOfRow(graph: LearningGraph | null, row: SearchRow): string | null {
   const o = row.open;
+  if (o.type === 'remote') return null;
   if (o.type === 'exercise') return nodeOfPath(graph, itemOf(row)?.path ?? o.path);
   return graph?.resolve(o.type === 'roadmap' ? roadmapNodeId(o.roadmap) : o.node) ?? null;
 }

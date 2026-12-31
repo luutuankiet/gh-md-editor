@@ -269,7 +269,7 @@ export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing
 export const exercisesOfNode = (id: string): HomeExercise[] =>
   home.items.filter((i) => !i.missing && (i.lesson as { nodes?: string[] } | null)?.nodes?.includes(id));
 // One title rule for the home, the search answers and the command.
-import { exerciseTitle } from '../../server/exercise-prompt.mjs';
+import { exerciseTitle, remoteHref } from '../../server/exercise-prompt.mjs';
 export { exerciseTitle as titleOf };
 export const numberOf = (name: string) => /^(\d+)[-_. ]/.exec(name)?.[1].replace(/^0+(?=\d)/, '') ?? '';
 
@@ -338,10 +338,11 @@ export function ago(iso: string | null): string {
 }
 
 // The list by date: calendar days on the reader's clock, newest first; whatever has no date comes last.
-export type DateGroup = { key: string; title: string; rows: HomeExercise[] };
-export const dateOf = (i: HomeExercise, by: 'created' | 'updated') => (by === 'created' ? i.createdAt : i.lastActivity) ?? '';
-export const byDate = (rows: readonly HomeExercise[], by: 'created' | 'updated') => [...rows].sort((a, b) => dateOf(b, by).localeCompare(dateOf(a, by)) || a.path.localeCompare(b.path));
-export function dateGroups(rows: readonly HomeExercise[], by: 'created' | 'updated'): DateGroup[] {
+type Dated = Pick<HomeExercise, 'path' | 'createdAt' | 'lastActivity'>;
+export type DateGroup<T> = { key: string; title: string; rows: T[] };
+export const dateOf = (i: Dated, by: 'created' | 'updated') => (by === 'created' ? i.createdAt : i.lastActivity) ?? '';
+export const byDate = <T extends Dated>(rows: readonly T[], by: 'created' | 'updated') => [...rows].sort((a, b) => dateOf(b, by).localeCompare(dateOf(a, by)) || a.path.localeCompare(b.path));
+export function dateGroups<T extends Dated>(rows: readonly T[], by: 'created' | 'updated'): DateGroup<T>[] {
   const today = new Date().setHours(0, 0, 0, 0);
   const titleFor = (iso: string) => {
     if (!iso) return 'No date';
@@ -354,7 +355,7 @@ export function dateGroups(rows: readonly HomeExercise[], by: 'created' | 'updat
     if (days < 30) return 'Last 30 days';
     return at.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   };
-  const groups = new Map<string, HomeExercise[]>();
+  const groups = new Map<string, T[]>();
   for (const i of byDate(rows, by)) {
     const title = titleFor(dateOf(i, by));
     groups.set(title, [...(groups.get(title) ?? []), i]);
@@ -394,7 +395,14 @@ export const fleet = $state<{
   loaded: boolean; failed: boolean;
 }>({ loaded: false, failed: false, enabled: false, host: '', local: [], hosts: [], exercises: [], error: null, settings: null, groupByHost: true, hostSort: 'updated' });
 
+// For a page that comes back on screen: at most one request in FLEET_EVERY.
+const FLEET_EVERY = 30_000;
+let fleetAsked = 0;
+export function freshenFleet() {
+  if ((fleet.enabled || fleet.failed) && Date.now() - fleetAsked >= FLEET_EVERY) void loadFleet();
+}
 export async function loadFleet() {
+  fleetAsked = Date.now();
   try {
     const [f, s] = await Promise.all([
       call<{ enabled: boolean; host?: string; local?: FleetRow[]; hosts?: FleetHost[]; exercises?: FleetRow[]; error?: string | null }>('/api/sync/fleet'),
@@ -430,19 +438,5 @@ export function remoteCounts() {
 export function remoteUrl(e: FleetRow): string | null {
   const h = fleet.hosts.find((o) => o.host === e.host);
   if (!h?.openUrl || e.localDeleted) return null;
-  const holder = e.path.replace(/\/?teaching-exercises\/[^/]+\/[^/]+$/, '');
-  const dated = /^(?:(.*)\/)?tmp\/\d{8}$/.exec(holder);
-  const project = dated ? (dated[1] || '/') : holder;
-  const q = new URLSearchParams();
-  // In that host's exercise folder the path names no project: use the one the row
-  // carries, else open the exercise's own folder.
-  if (!dated && /\/\d{8}$/.test(holder)) {
-    q.set('folder', (e as { project?: string | null }).project || e.path);
-    q.set('exercise', e.path);
-    return `${h.openUrl.replace(/\/+$/, '')}/?${q}`;
-  }
-  if (project) q.set('folder', project);
-  // Named from the project on: the page that opens it drops a leading slash.
-  q.set('exercise', project ? e.path.slice(project.length).replace(/^\/+/, '') : e.path);
-  return `${h.openUrl.replace(/\/+$/, '')}/?${q}`;
+  return remoteHref(e, h.openUrl);
 }

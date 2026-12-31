@@ -1,12 +1,13 @@
 ---
 title: Learner search (server side)
-covers: which module owns collecting, ranking and embeddings for the search over exercises, roadmaps and skills; keyword search versus meaning search; the vector cache and what makes an item be sent again; retries and states; the saved roadmap copy; exactly what text leaves the host and what is stripped first; the learnerSearch settings; known limits
-verified: 2026-12-23
+covers: which module owns collecting, ranking and embeddings for the search over exercises, roadmaps and skills; keyword search versus meaning search; the vector cache and what makes an item be sent again; retries and states; the saved copies of roadmaps and of other hosts' exercises; exactly what text leaves the host and what is stripped first; the learnerSearch settings; known limits
+verified: 2026-12-31
 ---
 
 # Learner search (server side)
 
 One search over exercises, roadmap topics and skills, answered by two GET routes.
+With sync on, keyword search also covers the exercises of the other synced hosts.
 Both take `q` (cut at 300 characters) and an optional `kind`, and answer 403 while
 `exercises.enabled` is off.
 
@@ -34,7 +35,7 @@ Two more routes serve the Settings section, under the same 403 rule:
 
 | file | owns |
 |---|---|
-| `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved roadmap copy, cleaning text before it is sent, the meaning cut-off |
+| `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved copies, cleaning text before it is sent, the meaning cut-off |
 | `server/learner-search-rank.mjs` | keyword ranking and `ALIAS_GROUPS`; pure functions, no files, no network |
 | `server/learner-search-embed.mjs` | the embeddings client, retries, the vector cache, the per-model table `MODELS` |
 | `server/learner-search-key.mjs` | which address the saved API key may be sent to |
@@ -42,11 +43,14 @@ Two more routes serve the Settings section, under the same 403 rule:
 | `server/learner-search-text.mjs` | the short text form for agents: joining both answers, the size budget |
 | `runSearch()` in `server/learner-cli.mjs` | `gh-md-editor search` |
 | `roadmapSource()` in `server/roadmaps.mjs` | loads roadmaps with each node's state, and says whether that load calls the sync service |
+| `fleetSource()` in `server/progress-sync.mjs` | loads the other hosts' exercises, each with its address there |
 | `server/index.mjs` | mounts the routes, holds the setting defaults |
 
 Collected items are reused for 2 s, so a change on disk shows up in a search
 about 2 s later. An exercise brings its lesson card, readme and entry file (the
-first 100,000 characters of each file).
+first 100,000 characters of each file). One on another host brings only what its
+sync row holds: name, topic, summary, principle, pattern and tags, not readme or code.
+Its `open` is `{ type: 'remote', host, id, url }`, and it is never `next`.
 
 ## Keyword search
 
@@ -141,7 +145,12 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
 - **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
   defaults to 10, and the text says how many hits were left out. Anything but a
   whole number from 1 up is bad usage (400 on the route).
-- **Waiting:** meaning hits get 1.5 s, roadmaps still loading get 3 s.
+- **Other hosts:** their exercises are found with or without a running server, from
+  the saved copy. Such a line ends in `on host alpha` and the address there. The text
+  says so when they may be missing, or out of date: the last refresh failed or the
+  copy is over 5 minutes old.
+- **Waiting:** meaning hits get 1.5 s. Only when there is no saved copy yet does the
+  command wait for the sync service, up to 3 s.
 - **Exit codes:** 0 with or without hits, 2 bad usage, 3 `exercises.enabled` off.
 
 `GET /api/learner-search?q=&format=text[&kind=&limit=&budget=]` answers the same text.
@@ -164,33 +173,45 @@ Changing the cleaning rules or a model's `document` format changes the sent text
 so it also sends the affected items again. Unused vectors stay in the file until
 it holds at least 2,000.
 
-## The saved roadmap copy
+## The saved copies
 
-With sync on, roadmaps live in the sync service, and a search must not wait for
-it. The server keeps the last loaded roadmaps and states in
-`roadmaps-<hash of endpoint and username>.json`, in the same folder, mode 600. A
-search uses that copy at once and starts a refresh when the last one began over
-60 s ago.
+With sync on, roadmaps and the other hosts' exercises come from the sync service, and
+a search must not wait for it. The server keeps the last loaded roadmaps and states in
+`roadmaps-<hash>.json` and the exercises in `exercises-<hash>.json`, in the same
+folder, mode 600; the hash is of the sync account. A search uses the copies at once
+and starts a refresh when the last one began over 60 s ago.
 
-- `missing: ["roadmaps"]`: no copy yet, normal for the first search on a new host.
-- `stale: ["roadmaps"]`: the copy is not refreshed yet, or the last refresh failed.
-- `loading: true`: the load behind either of these is still running. The page asks
-  the same words again until it is false, so nobody has to type twice.
+The first three fields list names: `roadmaps`, `other computers`, and in `missing`
+also `exercises`, when this host's own could not be read.
 
-With sync off, roadmaps are read from the local folder and nothing is copied.
+| field | meaning |
+|---|---|
+| `missing` | not searched: no copy yet, normal for the first search on a new host |
+| `stale` | searched from the copy, and the last refresh failed |
+| `old` | searched from a copy over 5 minutes old whose refresh has not failed; for the command, which asks only once. The page ignores it |
+| `loading` | `true` while a load runs for something that has no copy yet |
+| `refreshing` | `true` while a load runs for something that was searched from its copy |
+
+The page asks the same words again until `loading` and `refreshing` are both false, so
+nobody has to type twice. It shows a loading notice only for `loading`.
+
+With sync off, roadmaps are read from the local folder, other hosts are not searched
+and nothing is copied.
 
 ## What leaves the host
 
 Meaning search sends nothing until `learnerSearch.endpoint` is set. After that, these go to that
 endpoint and nowhere else:
 
-- **For every item:** its title (for an exercise, the folder name), and those it
+- **For every item of this host, and every roadmap item:** its title (for an exercise, the folder name), and those it
   has of topic, summary, principle, pattern, blurb, about and aliases
   (`SENT_FIELDS`).
 - **For every search:** the typed query, cleaned by the same rules.
 - **With each request:** the model name, the vector size and the API key.
 
-Readme text, code, tags, item ids and progress are not sent. Opening the search
+Readme text, code, tags, item ids and progress are not sent. Nor is any text of an
+exercise on another host, because `scrubber()` does not know that host's project
+names; so meaning search finds this host's exercises only. Opening the search
 box may be enough to send the items, because an empty `q` starts the build.
 
 `scrubber()` first removes or replaces URLs, email addresses, IPv4 addresses,

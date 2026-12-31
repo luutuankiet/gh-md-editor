@@ -4,7 +4,7 @@
 // chars / 3.6, the ratio `brief --budget` uses.
 const CHARS_PER_TOKEN = 3.6;
 const MEANING_WAIT_MS = 1_500;
-const ROADMAPS_WAIT_MS = 3_000;
+const LOADING_WAIT_MS = 3_000;
 const MEANING_ROWS = 3; // lines kept for meaning hits when word hits fill the rest
 const MAX_TITLE = 70;
 const KINDS = { exercise: 'exercise', roadmap: 'roadmap', milestone: 'milestone', topic: 'roadmap-topic', skill: 'skill' };
@@ -29,14 +29,14 @@ export function cleanSearchArgs(raw) {
 }
 
 // The two answers. Meaning hits get a short head start limit, never the 4 s the
-// service is allowed; roadmaps still loading from the sync service get a retry.
+// service is allowed; what is still loading from the sync service gets a retry.
 export async function askBoth(askKeyword, askMeaning) {
   const late = sleep(MEANING_WAIT_MS).then(() => ({ state: 'unavailable', reason: `no answer in ${MEANING_WAIT_MS / 1000} s`, results: [] }));
   const failed = () => ({ state: 'unavailable', reason: 'the request failed', results: [] });
   const words = async () => {
-    const until = Date.now() + ROADMAPS_WAIT_MS;
+    const until = Date.now() + LOADING_WAIT_MS;
     let answer = await askKeyword();
-    while (answer.missing.includes('roadmaps') && Date.now() < until) {
+    while (answer.loading && Date.now() < until) {
       await sleep(250);
       answer = await askKeyword();
     }
@@ -52,6 +52,7 @@ function rowOf(hit) {
   // The path already spells an exercise's topic and title.
   const what = open.type === 'exercise'
     ? [open.path, open.entry].filter(Boolean).join('/')
+    : open.type === 'remote' ? `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) on host ${open.host}${open.url ? ` ${open.url}` : ''}`
     : `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) ${open.node ?? open.roadmap}`;
   const needs = hit.needs.filter((n) => !['done', 'skip'].includes(n.state));
   const named = needs.slice(0, 3).map((n) => `${n.open.node ?? oneLine(n.title, MAX_TITLE)} ${n.state}`);
@@ -69,6 +70,7 @@ function meaningNote({ state, reason, done, total }) {
 export function renderSearch({ keyword, meaning }, { limit, budget }, root = '', elsewhere = false) {
   const query = oneLine(keyword.query, 60);
   const wordHits = keyword.results;
+  const copied = [...keyword.stale, ...(keyword.old ?? [])];
   const next = keyword.next ? ` | next ${keyword.next.open.path} ${keyword.next.state}` : '';
   const render = (words, close) => {
     const firstWeaker = words.findIndex((r) => r.weaker);
@@ -82,7 +84,9 @@ export function renderSearch({ keyword, meaning }, { limit, budget }, root = '',
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
       ...(left > 0 ? [`${left}${keyword.total > wordHits.length ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),
       ...(keyword.missing.length ? [`could not search: ${keyword.missing.join(', ')}`] : []),
-      ...(keyword.stale.length ? [`from a saved copy: ${keyword.stale.join(', ')}`] : []),
+      ...(copied.length ? [`from a saved copy: ${copied.join(', ')}`] : []),
+      ...(keyword.missing.includes('other computers') ? ['exercises made on other computers may be missing here'] : []),
+      ...(copied.includes('other computers') ? ['exercises made on other computers may be out of date here'] : []),
       meaningNote(meaning),
     ].filter(Boolean).join('\n');
   };

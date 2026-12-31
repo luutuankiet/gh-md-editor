@@ -28,11 +28,14 @@ import { createStandIns } from './stand-ins.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 import { createStandInReturn } from './stand-in-return.mjs';
+import { remoteHref } from './exercise-prompt.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const SAVE_DELAY = 60_000;       // after the last save of a file inside an exercise
 const FIRST_PUSH = 5_000;        // after start
 const EVERY = 15 * 60_000;
+const LOOK_EVERY = 60_000;       // for exercise folders made or removed straight on disk
+const SETTLE = 10 * 60_000;      // how long a new folder is watched for its later files
 const FLEET_TTL = 30_000;
 const TIMEOUT = 10_000;
 const REMOVE_TIMEOUT = 60_000;    // one request deletes every row of the host
@@ -402,8 +405,39 @@ export function createProgressSync(deps) {
     saveTimer.unref?.();
   }
 
+  // An agent writes an exercise straight to disk, so no request tells of it.
+  // Only a folder that appeared or went away sends anything, or a new one still being written.
+  let foldersSeen = null;
+  const settling = new Map(); // new folder → { until, stamp }
+  async function stampOf(dir) {
+    const stats = await Promise.all([dir, path.join(dir, '.grade')].map(async (at) => {
+      const names = await fs.readdir(at).catch(() => []);
+      return Promise.all(names.sort().map(async (n) => [n, (await fs.stat(path.join(at, n)).catch(() => null))?.mtimeMs]));
+    }));
+    return JSON.stringify(stats);
+  }
+  async function look() {
+    if (!configOf(await settings()).enabled) { foldersSeen = null; return; }
+    const now = await exercises.folderList();
+    if (now === null) return;
+    if (foldersSeen !== null && now !== foldersSeen) {
+      const before = new Set(foldersSeen.split('\n'));
+      for (const dir of now.split('\n')) if (dir && !before.has(dir)) settling.set(dir, { until: Date.now() + SETTLE, stamp: null });
+      changed();
+    }
+    foldersSeen = now;
+    for (const [dir, seen] of settling) {
+      const stamp = await stampOf(dir);
+      if (seen.stamp !== null && stamp !== seen.stamp) changed();
+      seen.stamp = stamp;
+      if (Date.now() > seen.until) settling.delete(dir);
+    }
+  }
+
   function start() {
-    setTimeout(() => void pushNow(), FIRST_PUSH).unref();
+    // The first look comes before the first push, so nothing falls between them.
+    setTimeout(() => void look().catch(() => {}).then(pushNow), FIRST_PUSH).unref();
+    setInterval(() => void look().catch(() => {}), LOOK_EVERY).unref();
     setInterval(() => void pushNow(), EVERY).unref();
   }
 
@@ -436,6 +470,22 @@ export function createProgressSync(deps) {
     } catch (e) {
       return standIns.overlay({ ...base, error: String(e?.message ?? e) });
     }
+  }
+
+  // For the learner search: how to load the other hosts' exercises; null with sync off.
+  async function fleetSource() {
+    const c = configOf(await settings());
+    if (!c.enabled || configProblem(c)) return null;
+    return {
+      key: `exercises|${c.host}|${c.endpoint}|${c.username}|${c.password}`,
+      load: async () => {
+        const f = await fleet(c);
+        const addresses = new Map((Array.isArray(f?.hosts) ? f.hosts : []).map((h) => [h?.host, h?.openUrl]));
+        return (Array.isArray(f?.exercises) ? f.exercises : [])
+          .filter((e) => e?.host && e.host !== c.host && e.localDeleted !== true)
+          .map(({ id, host, path: at, project, topic, name, summary, lesson, state }) => ({ id, host, topic, name, summary, lesson, state, url: addresses.get(host) ? remoteHref({ path: at, project }, addresses.get(host)) : null }));
+      },
+    };
   }
 
   async function apiSettingsGet() {
@@ -712,5 +762,5 @@ export function createProgressSync(deps) {
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, saved, start, pushNow, snapshotItems, loadItems, service, standIns };
+  return { route, changed, saved, start, pushNow, snapshotItems, fleetSource, loadItems, service, standIns };
 }

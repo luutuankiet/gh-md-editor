@@ -13,7 +13,7 @@
   import { SET_MEANS, STATE_WORDS, doneKind } from '../../lib/learn-words';
   import { tip } from '../../lib/tip';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, byDate, clock, dateGroups, dateOf, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { type HomePage, home, goPage, chooseGroup, viewOf, openFromHome, pageOfHash, exercisesOfNode, setCardDetail, joinHome, loadHome, groupOf, exerciseUrl, twinOf, ago, byDate, clock, dateGroups, dateOf, topicsOf, titleOf, progress, type Topic, forgetExercise, fleet, loadFleet, freshenFleet, remoteCounts, type FleetRow, markExerciseComplete, reopenExercise, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { syncedCopy } from '../../lib/map-actions';
   import DeleteExercisesDialog, { type DeleteRequest } from './DeleteExercisesDialog.svelte';
   import ExerciseProgress from './ExerciseProgress.svelte';
@@ -144,14 +144,16 @@
     const item = itemOf(row);
     // Another workspace: the link itself opens the new tab.
     if (item && !item.inWorkspace) return;
+    if (row.open.type === 'remote' && row.open.url) return; // so does one on another host
     e.preventDefault();
-    // Search lists only the exercises of this host.
     if (row.open.type === 'exercise') { openFromHome(item?.path ?? row.open.path); return; }
     // The page that mounts reads this address.
     const hash = hashOfRow(row);
     history.pushState(null, '', `${location.pathname}${location.search}${hash}`);
     places.map = 0;
-    home.page = pageOfHash(hash)!.page;
+    const to = pageOfHash(hash)!;
+    home.page = to.page;
+    if (to.group) home.group = to.group;
     void focusPage();
   }
   // Without sync there are no other hosts to group by.
@@ -293,9 +295,6 @@
   // For a typed rule: how many of these the list does not show, and which of the two hides them.
   const keepsId = (id: string) => { const n = map.graph?.node(id); return !n || keepNode(n); };
   const dated = $derived(group === 'created' || group === 'updated' ? group : null);
-  // By topic, by state and by date draw this host's exercises only, whatever the filter.
-  const ownIds = $derived(group === 'topic' || group === 'state' || dated ? new Set(home.items.map(pickId)) : null);
-  const isElsewhere = (id: string) => !!ownIds && !ownIds.has(id);
   const elsewhere = (ids: readonly string[]) => ids.filter(isElsewhere).length;
   const hiddenByFilter = (ids: readonly string[]) => (filtered() || routeIds ? ids.filter((id) => !isElsewhere(id) && !keepsId(id)).length : 0);
   const ruleHideDone = $derived(hides ? { hidden: (ids: readonly string[]) => ids.filter((id) => hides(id) && !isElsewhere(id) && keepsId(id)).length, show: () => setHideDone(false) } : undefined);
@@ -315,7 +314,6 @@
     text: `${i.name} ${i.topic} ${home.topicMeta[i.topicPath]?.title ?? ''} ${i.projectName} ${i.project} ${i.task ?? ''} ${lessonText(i.lesson)}`,
     tags: i.lesson?.tags ?? [], state: LEARN_STATE[groupOf(i)],
   });
-  const tagList = $derived(tagCounts(home.items.map((i) => ({ tags: i.lesson?.tags ?? [] }))));
   // The topic's own meta from the server, else what its lessons say.
   function metaOf(t: Topic): TopicMeta {
     const own = home.topicMeta[t.path];
@@ -338,7 +336,7 @@
     places.exercises = 0;
     goPage('exercises', 'topic');
     if (shown.length < passing.length) liftHideDone();
-    said = `${shown.length} ${shown.length === 1 ? 'exercise' : 'exercises'}${onDay ? ` practised on ${onDay}` : ' listed'}`;
+    said = `${shown.length + away.length} ${shown.length + away.length === 1 ? 'exercise' : 'exercises'}${onDay ? ` practised on ${onDay}` : ' listed'}`;
     void focusPage();
   }
   const RECENT_MS = 14 * 86_400_000;
@@ -601,11 +599,46 @@
     return [...m].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
   });
 
+  // Other computers' exercises in By topic, By state and by date. Apart from `passing` and
+  // `shown`, so counts, Next, delete and move never see them.
+  const awayAll = $derived(fleet.enabled ? hostAll.filter((e) => !e.local && !e.localDeleted && !e.standIn?.here && e.hostName !== fleet.host) : []);
+  const tagList = $derived(tagCounts([...home.items, ...awayAll].map((i) => ({ tags: i.lesson?.tags ?? [] }))));
+  // What By topic, by state and by date can draw, whatever the filter.
+  const ownIds = $derived(group === 'topic' || group === 'state' || dated ? new Set([...home.items, ...awayAll].map(pickId)) : null);
+  const isElsewhere = (id: string) => !!ownIds && !ownIds.has(id);
+  const awayPassing = $derived(day || home.hereOnly ? [] : awayAll.filter((e) => (!listedIds || listedIds.has(pickId(e))) && matches(home.filter, fleetItem(e, e.hostName))));
+  const away = $derived(awayPassing.filter((e) => (onlyPicks ? picks.ids.has(pickId(e)) : !hides?.(pickId(e)))));
+  type AwayItem = { path: string; name: string; topic: string; createdAt: string | null; lastActivity: string | null; away: HostRow };
+  const awayItem = (e: HostRow): AwayItem => ({ path: `${e.hostName}~${e.id}`, name: e.name, topic: e.topic, createdAt: e.createdAt, lastActivity: e.updatedAt, away: e });
+  // This host's rows keep their order; each row from elsewhere goes in by the Sort choice.
+  function withAway(own: HomeExercise[], others: HostRow[]): (HomeExercise | AwayItem)[] {
+    if (!others.length) return own;
+    const all = [...own, ...others.map(awayItem)];
+    if (home.sort === 'name') return all.sort((a, b) => a.name.localeCompare(b.name) || a.topic.localeCompare(b.topic));
+    return byDate(all, home.sort === 'created' ? 'created' : 'updated');
+  }
+  const awayState = (e: HostRow) => (e.state === 'attempted' ? 'progress' : e.state);
+  const awaySetKey = (e: HostRow) => `away:${e.hostName}/${e.topic}`;
+  const awaySets = $derived.by(() => {
+    const sets = new Map<string, HostRow[]>();
+    for (const i of withAway([], away)) if ('away' in i) sets.set(awaySetKey(i.away), [...(sets.get(awaySetKey(i.away)) ?? []), i.away]);
+    return [...sets];
+  });
+  // Coming back to the browser tab, or to one of the pages that list them.
+  $effect(() => { if (home.page === 'exercises' || home.page === 'search') untrack(freshenFleet); });
+  onMount(() => {
+    const back = () => { if (!document.hidden) freshenFleet(); };
+    // And once a minute while one of them stays on screen.
+    const poll = setInterval(() => { if (home.page === 'exercises' || home.page === 'search') back(); }, 60_000);
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(poll); document.removeEventListener('visibilitychange', back); };
+  });
+
   // Nothing is on screen, and only because of `Hide done`.
   const allHidden = $derived.by(() => {
     if (!hides) return false;
     if (group === 'host') return !hostRows.length && hostAll.some((e) => matches(home.filter, fleetItem(e, e.hostName)));
-    if (group !== 'tree' || !map.graph) return passing.length > 0 && !shown.length;
+    if (group !== 'tree' || !map.graph) return passing.length + awayPassing.length > 0 && !shown.length && !away.length;
     const inTree = map.graph.nodes.filter((n) => n.kind === 'exercise' && !n.archived && keepNode(n));
     return inTree.length > 0 && inTree.every((n) => hides(n.id));
   });
@@ -614,10 +647,10 @@
   const treeKeep = $derived(filtered() || routeIds ? keepNode : null);
   // Apart from `treeKeep`: a tick on a parent still takes everything in it, not only what is picked.
   const onlyPicked = (n: GraphNode) => picks.ids.has(n.id) && (!treeKeep || treeKeep(n));
-  // None of the picks is in this grouping. By set and By state draw this host's exercises only.
-  const noPickHere = $derived(onlyPicks && !(group === 'host' ? hostRows.length : group === 'tree' && map.graph ? map.graph.nodes.some((n) => n.kind === 'exercise' && onlyPicked(n)) : shown.length));
+  // None of the picks is in this grouping.
+  const noPickHere = $derived(onlyPicks && !(group === 'host' ? hostRows.length : group === 'tree' && map.graph ? map.graph.nodes.some((n) => n.kind === 'exercise' && onlyPicked(n)) : shown.length + away.length));
   const leavesOf = (key: string): string[] => {
-    if (dated) return (dateGroups(passing, dated).find((g) => g.key === key)?.rows ?? []).filter((i) => !i.missing).map(pickId);
+    if (dated) return (dateGroups([...passing, ...awayPassing.map(awayItem)], dated).find((g) => g.key === key)?.rows ?? []).flatMap((i) => ('away' in i ? [pickId(i.away)] : i.missing ? [] : [pickId(i)]));
     if (group === 'topic' || !map.graph) {
       const t = passingSets.get(key);
       const gone = filtered() ? [] : (map.graph?.nodes ?? []).filter((n) => n.archived && t && n.id.startsWith(`ex:${t.name}/`)).map((n) => n.id);
@@ -626,32 +659,36 @@
     const all = leavesUnder(map.graph, key);
     return treeKeep ? all.filter((id) => treeKeep(map.graph!.node(id)!)) : all;
   };
+  const idOf = (i: HomeExercise | AwayItem) => pickId('away' in i ? i.away : i);
   const listOrder = (): string[] => {
     const graph = map.graph;
     if (group === 'host') return hostGroups.flatMap(([, rows]) => rows.map(pickId));
     if (group === 'tree' && graph) return outlineOrder(graph);
-    if (dated) return byDate(home.items, dated).map(pickId);
-    if (group === 'state') return GROUPS.flatMap(([key]) => home.items.filter((i) => groupOf(i) === key).map(pickId));
-    return topicsOf(home.items).flatMap((t) => sorted(t.rows).map(pickId));
+    if (dated) return byDate([...home.items, ...awayAll.map(awayItem)], dated).map(idOf);
+    if (group === 'state') return GROUPS.flatMap(([key]) => withAway(home.items.filter((i) => groupOf(i) === key), awayAll.filter((e) => awayState(e) === key)).map(idOf));
+    return [...topicsOf(home.items).flatMap((t) => sorted(t.rows).map(pickId)), ...awaySets.flatMap(([, rows]) => rows.map(pickId))];
   };
 </script>
+
+{#snippet hostRow(e: HostRow, by: string)}
+  <ExerciseRow remote={e} local={e.local} pickable>
+    {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'This host' : e.hostName}</span> {titleOf(e.topic)} · {ago(by === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
+    {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
+  </ExerciseRow>
+{/snippet}
 
 {#snippet hostView()}
   <div class="bar">
     <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
     <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
   </div>
-  {#if fleet.error}<p class="notice"><span title={fleet.error}>Your other computers could not be reached, so this list may be incomplete. Your work here is saved.</span> <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
   {#each hostGroups as [name, rows] (name)}
     <section data-host={name}>
       {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `This host (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
       <ul>
         {#each rows as e (`${e.hostName}~${e.id}`)}
           <li>
-            <ExerciseRow remote={e} local={e.local} pickable>
-              {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'This host' : e.hostName}</span> {titleOf(e.topic)} · {ago(fleet.hostSort === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
-              {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
-            </ExerciseRow>
+            {@render hostRow(e, fleet.hostSort)}
           </li>
         {/each}
       </ul>
@@ -666,6 +703,10 @@
   {:else}
     <a class="btn {cls}" href={exerciseUrl(i)} target="_blank" aria-label="{label} {titleOf(i.name)} in {i.projectName}, new tab" title="Opens {i.projectName} in a new tab">{label} ↗</a>
   {/if}
+{/snippet}
+
+{#snippet anyRow(i: HomeExercise | AwayItem)}
+  {#if 'away' in i}<li>{@render hostRow(i.away, dated ?? home.sort)}</li>{:else}{@render row(i, true)}{/if}
 {/snippet}
 
 {#snippet row(i: HomeExercise, withTopic: boolean)}
@@ -777,7 +818,7 @@
             {#if group !== 'tree' && !dated}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recently updated</option><option value="created">Recently created</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
           {/if}
-          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
+          <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length + away.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
@@ -787,10 +828,13 @@
       {#if noPickHere}<p class="empty">None of your picks is in this grouping{filtered() ? ' with this filter' : ''}.</p>
       {:else if onlyPicks}<!-- the picks are on screen -->
       {:else if allHidden}<p class="empty">Nothing left to do here: every exercise is done, skipped or archived. <button type="button" onclick={() => setHideDone(false)}>Show them</button></p>
-      {:else if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length && !shown.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
+      {:else if group === 'host' ? hostAll.length && !hostRows.length : group === 'tree' && map.graph ? treeEmpty : home.items.length + awayAll.length && !shown.length && !away.length}<p class="empty">No exercise matches this filter. Clear it to see the whole list. <button type="button" onclick={clear}>Clear filters</button></p>{/if}
 
       {#if route}<p class="daypill" role="status">Showing roadmap {route.title}{routeIds?.size ? '' : '. Its steps have no exercises yet'} <button type="button" class="small" onclick={clearRoute}>Clear</button></p>
       {:else if linkedSet && home.loaded && !topicsOf(home.items).some((t) => t.name === linkedSet)}<p class="daypill" role="status">The exercise set "{linkedSet}" is no longer here. It may have been renamed or removed.</p>{/if}
+      {#if group !== 'tree' || !map.graph}
+      {#if fleet.error}<p class="notice"><span title={fleet.error}>Your other computers could not be reached, so this list may be incomplete. Your work here is saved.</span> <button type="button" class="small" disabled={map.loading} onclick={retry}>Try again</button></p>{/if}
+      {/if}
       <div use:pickGestures={leavesOf}>
       {#if group === 'host'}
         {@render hostView()}
@@ -842,6 +886,19 @@
           {/if}
         </section>
       {/each}
+      {#each awaySets as [key, rows] (key)}
+        {@const open_ = home.toggled[key] ?? (filtering || onlyPicks)}
+        <section class="topicbox" data-away={key}>
+          <div class="thead">
+            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[key] = !open_)}>
+              <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
+              <span class="tname"><b>{titleOf(rows[0].topic)}</b> <span class="hbadge">{rows[0].hostName}</span></span>
+            </button></h2>
+            <span class="count">{rows.length} {rows.length === 1 ? 'exercise' : 'exercises'}</span>
+          </div>
+          {#if open_}<ul>{#each rows as e (e.id)}<li>{@render hostRow(e, home.sort)}</li>{/each}</ul>{/if}
+        </section>
+      {/each}
       {@const lost = shown.filter((i) => i.missing)}
       {#if lost.length}
         <section data-group="missing">
@@ -851,27 +908,28 @@
         </section>
       {/if}
       {:else if dated}
-      {#each dateGroups(shown, dated) as g (g.key)}
+      {#each dateGroups([...shown, ...away.map(awayItem)], dated) as g (g.key)}
         <section data-group={g.key}>
           <div class="head dated" data-pick-parent={g.key}>
             {#if picks.showing}<PickBox leaves={() => leavesOf(g.key)} name={g.title} />{/if}
             <h2 tabindex="-1">{g.title} ({g.rows.length})</h2>
           </div>
-          <ul>{#each g.rows as i (i.path)}{@render row(i, true)}{/each}</ul>
+          <ul>{#each g.rows as i (i.path)}{@render anyRow(i)}{/each}</ul>
         </section>
       {/each}
       {:else}
     {#each GROUPS as [key, title] (key)}
-      {@const rows = shown.filter((i) => groupOf(i) === key)}
+      {@const own = shown.filter((i) => groupOf(i) === key)}
+      {@const rows = withAway(own, away.filter((e) => awayState(e) === key))}
       {#if rows.length}
         <section data-group={key}>
           <div class="head">
             <h2 tabindex="-1">{title} ({rows.length})</h2>
-            {#if key === 'done'}<button type="button" class="small" onclick={() => ask(rows, true)}>Delete all {rows.length} done…</button>{/if}
+            {#if key === 'done' && own.length}<button type="button" class="small" onclick={() => ask(own, true)}>Delete all {own.length} done{own.length < rows.length ? ' on this host' : ''}…</button>{/if}
           </div>
           <ul>
             {#each rows as i (i.path)}
-              {@render row(i, true)}
+              {@render anyRow(i)}
             {/each}
           </ul>
         </section>

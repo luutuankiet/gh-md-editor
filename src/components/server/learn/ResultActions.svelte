@@ -24,7 +24,7 @@
 
   const graph = $derived(map.graph);
   let card = $state<string | null>(null);
-  let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener: HTMLElement; extra?: MenuExtra[]; loose?: Loose & { why: string } } | null>(null);
+  let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener: HTMLElement; extra?: MenuExtra[]; loose?: Loose & { why: string }; early?: boolean } | null>(null);   // early: it opened before the Map was there
   // Stands in for the Map when it did not load; an item without a place needs nothing from it.
   const NO_MAP = { node: () => undefined } as unknown as LearningGraph;
   let anchor = $state({ x: 0, y: 0, r: 4 });
@@ -43,7 +43,8 @@
   });
 
   export const open = (row: ActRow, e: MouseEvent) => openFor((g) => nodeOfRow(g, row), e, () => looseHit(row, onOpenExercise));
-  /** Opens the menu for the item `find` names, or for `loose` when the Map does not have it. The Map's data is loaded first when it is not there yet. */
+  /** Opens the menu for the item `find` names, or for `loose` when the Map does not have it. It opens at once:
+   * while the Map is loading, what needs it is greyed out, and wakes up in place when the Map is there. */
   export async function openFor(find: (graph: LearningGraph | null) => string | null, e: MouseEvent, loose: () => Loose, extra: MenuExtra[] = []) {
     if (e.button === 2 && e.shiftKey) return;   // Shift gives the browser's own menu, as everywhere
     const at0 = e.currentTarget as HTMLElement;
@@ -57,15 +58,23 @@
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 8, y: box.bottom };   // the menu key has no point
     const turn = ++asked;
     e.preventDefault();
-    if (!graph) await map.refresh(folder, true);
-    // Another load can overtake this one; its answer is the one to wait for.
-    while (!map.graph && map.loading && turn === asked) await new Promise((done) => setTimeout(done, 100));
-    if (turn !== asked || !opener.isConnected) return;
     const id = find(map.graph);
-    card = null;
+    // Without the item, a Map with a part missing is no answer yet: ask again.
+    const early = !id && (!map.graph || map.missing.length > 0);
+    menu = card = null;
     await tick();
-    menu = id ? { id, ...at, opener, extra } : { id: '', ...at, opener, extra, loose: { ...loose(), why: map.graph ? 'Not linked to the Map' : 'The Map did not load' } };
+    if (turn !== asked) return;
+    menu = id ? { id, ...at, opener, extra } : { id: '', ...at, opener, extra, early, loose: { ...loose(), why: early ? 'Loading the Map' : 'Not linked to the Map' } };
+    if (!early) return;
+    // A load that is already running is waited for; a second one would start it over.
+    if (!map.loading) await map.refresh(folder, true).catch(() => {});
+    while (map.loading && turn === asked) await new Promise((done) => setTimeout(done, 100));
+    if (turn !== asked || !menu?.loose) return;   // closed, or opened on something else
+    const found = find(map.graph);
+    if (found) menu.id = found;
+    menu.loose.why = found ? '' : map.graph && !map.missing.length ? 'Not linked to the Map' : 'The Map did not load';
   }
+  function closeMenu() { asked += 1; menu = null; }
 
   const leavesOf = (id: string) => (graph!.node(id)?.kind === 'exercise' ? null : leavesUnder(graph!, id));
   const offerOf = (id: string) => (focus.available ? pickEntry(graph!.node(id)?.title ?? '', id, leavesOf(id)) : null);
@@ -132,8 +141,8 @@
 {#if menu && (graph || menu.loose)}
   {@const known = graph ?? NO_MAP}
   {@const id = menu.id}
-  <MapMenu graph={known} {id} loose={menu.loose} noDelete={!onDelete} own={acts.menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener} onclose={() => (menu = null)} offMap={showOnMap} extra={menu.extra}
-    view={{ pinned: false, pins: 0, canOpen: false, canFold: false, only: null, light: { kind: 'none' }, pick: menu.loose ? null : offerOf(id) }}
+  <MapMenu graph={known} {id} loose={menu.loose} early={menu.early} noDelete={!onDelete} own={acts.menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener} onclose={closeMenu} offMap={showOnMap} extra={menu.extra}
+    view={{ pinned: false, pins: 0, canOpen: false, canFold: false, only: null, light: { kind: 'none' }, pick: graph?.node(id) ? offerOf(id) : null }}
     actions={{
       details: openCard, openExercise: acts.openExercise, copy: (i, text, what) => void acts.copyPrompt(i, text, what), deleteExercise,
       link: (i) => void copyItemLink('map', i, known.node(i)?.title ?? i),

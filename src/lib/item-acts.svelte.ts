@@ -157,17 +157,20 @@ export function waysOf(node: GraphNode): ItemWays {
 }
 
 /** An item the Map does not have: what its menu can still do. */
-export type Loose = { title: string; open: { label: string; run: () => void } | null; newTab: string | null; path: string | null };
+export type Loose = { title: string; open: { label: string; run: () => void } | null; newTab: string | null; path: string | null;
+  /** What the menu can expect of it before the Map is there; an exercise when left out. */
+  kind?: 'exercise' | 'away' | 'roadmap' | 'other' };
 export const looseItem = (i: HomeExercise, open: (i: HomeExercise) => void): Loose =>
   ({ title: titleOf(i.name), open: i.missing ? null : { label: 'Open exercise', run: () => open(i) }, newTab: i.inWorkspace ? exerciseUrl(i) : null, path: i.path });
 export function looseRemote(e: FleetRow): Loose {
   const url = e.localDeleted ? null : remoteUrl(e);
-  return { title: titleOf(e.name), open: url ? { label: `Open on ${e.host}`, run: () => void window.open(url, '_blank', 'noopener') } : null, newTab: null, path: e.clientPath ?? e.path };
+  return { title: titleOf(e.name), open: url ? { label: `Open on ${e.host}`, run: () => void window.open(url, '_blank', 'noopener') } : null, newTab: null, path: e.clientPath ?? e.path, kind: 'away' };
 }
 export function looseHit(row: ActRow, open: (i: HomeExercise) => void): Loose {
   const o = row.open, item = o.type === 'exercise' ? itemOf(row) : null;
   const far = o.type === 'remote' ? fleet.exercises.find((e) => e.host === o.host && e.id === o.id) : undefined;
-  return item ? looseItem(item, open) : far ? looseRemote(far) : { title: row.title, open: null, newTab: null, path: o.type === 'exercise' ? o.path : null };
+  return item ? looseItem(item, open) : far ? looseRemote(far) : { title: row.title, open: null, newTab: null, path: o.type === 'exercise' ? o.path : null,
+    kind: o.type === 'exercise' ? 'exercise' : o.type === 'remote' ? 'away' : o.type === 'roadmap' ? 'roadmap' : 'other' };
 }
 
 // The Map item behind a search row, or null when the Map has none.

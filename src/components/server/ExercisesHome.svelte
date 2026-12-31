@@ -1128,6 +1128,12 @@
   }
   .list .meter { flex-wrap: nowrap; gap: 1px; flex: 0 1 150px; } .list .meter i { flex: 0 1 10px; min-width: 0; }
   .home .list :global(.row) { scroll-margin-top: calc(var(--menu-h) + var(--head-h) + var(--said-h) + 8px); }
+  /* Narrow pages: the filter keeps to two lines, and the tags scroll sideways, with "All" first, so more rows show. */
+  @container (max-width: 640px) {
+    main.list { padding-inline: 12px; }
+    .list :global(.fbar) { margin-top: 0; } .list :global(.fbar input.narrow) { flex: 1 1 100px; }
+    .list :global(.fbar .chips) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; } .list :global(.fbar .chips > *) { flex: none; } .list :global(.fbar .chip.all) { order: -1; }
+  }
   .notice.slim { padding: 2px 10px; margin: 6px 0; font-size: 12px; } .notice.slim summary { cursor: pointer; } .notice.slim p { margin: 4px 0; }
   .notice.slim summary:focus-visible { outline: 2px solid var(--accent); }
   .list .empty { padding: 24px 0; }

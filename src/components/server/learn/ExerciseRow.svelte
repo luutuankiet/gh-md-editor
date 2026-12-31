@@ -222,7 +222,7 @@
   .slim { grid-template-columns: 20px auto minmax(0, 1fr) auto; gap: 0 8px; padding: 4px 6px 4px 4px; }
   .slim .st { min-width: 92px; }
   .slim .title, .slim .meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .slim .name { display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; column-gap: 6px; line-height: 1.4; } .slim .meta { grid-column: 1 / -1; }
+  .slim .name { display: grid; grid-template-columns: minmax(0, max-content) minmax(auto, 1fr); justify-items: start; column-gap: 6px; line-height: 1.4; } .slim .meta { grid-column: 1 / -1; max-width: 100%; }
   .more { display: inline-flex; justify-content: center; align-items: center; width: 20px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--dim, #a0a0a0); cursor: pointer; }
   .more:hover { color: inherit; } .more:focus-visible { outline: 2px solid var(--accent, #58a6ff); }
   .note { color: var(--warm, #e58520); }

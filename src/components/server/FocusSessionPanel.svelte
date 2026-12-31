@@ -104,7 +104,7 @@
     <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${r.title}\n${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
       disabled={!r.here && !url && !r.start?.main} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
       <StateIcon state={r.state} />
-      <span class="frt">{r.title}</span>
+      <span>{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>
     </button>
     {#if r.id === currentId && r.here?.inWorkspace && !session.endedAt}

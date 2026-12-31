@@ -872,9 +872,9 @@
         <button type="button" class:picking={hideDone.on} aria-pressed={hideDone.on} use:tip={'Hides what is done, skipped or archived. What you picked stays. Select mode remembers its own choice.'} onclick={() => setHideDone(!hideDone.on)}><span class="codicon codicon-eye-closed" aria-hidden="true"></span> Hide done</button>
         {#if tools}
           {#if group !== 'tree'}<span class="seg" role="group" aria-label="Cards">
-            <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} use:tip={'Shows the main idea and tags of each exercise.'} onclick={() => setCardDetail('compact')}>Compact</button>
-            <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} use:tip={'Adds the story, what to do first, and the level.'} onclick={() => setCardDetail('full')}>Full</button>
-          </span><InfoTip label="Cards" text="Compact shows each exercise's pattern, principle, origin and tags. Full also opens the story, prerequisites and level text." />{/if}
+            <button type="button" class="small" aria-pressed={home.cardDetail === 'compact'} use:tip={'Two lines for each exercise. The arrow on a row opens its details.'} onclick={() => setCardDetail('compact')}>Compact</button>
+            <button type="button" class="small" aria-pressed={home.cardDetail === 'full'} use:tip={'Opens the details of every exercise.'} onclick={() => setCardDetail('full')}>Full</button>
+          </span><InfoTip label="Cards" text="Compact shows two lines for each exercise, and the arrow on a row opens its details. Full opens the details of every exercise." />{/if}
           {#if group !== 'host'}
             {#if group !== 'tree' && !dated}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recently updated</option><option value="created">Recently created</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
@@ -886,9 +886,9 @@
             <button type="button" class="small" aria-label="Expand all" use:tip={'Expand all groups'} disabled={!canFold(true)} onclick={() => foldAll(true)}><span class="codicon codicon-expand-all" aria-hidden="true"></span></button>
             <button type="button" class="small" aria-label="Collapse all" use:tip={'Collapse all groups'} disabled={!canFold(false)} onclick={() => foldAll(false)}><span class="codicon codicon-collapse-all" aria-hidden="true"></span></button>
           </span>{/if}
+          {@render refresh()}
           <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length + away.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
-        {/if}
-        {@render refresh()}
+        {:else}{@render refresh()}{/if}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
       {#if hideDone.lifted}<p class="daypill said" role="status">Hide done turned off to show this item.</p>{/if}
@@ -1111,5 +1111,7 @@
   .notice.slim { padding: 2px 10px; margin: 6px 0; font-size: 12px; } .notice.slim summary { cursor: pointer; } .notice.slim p { margin: 4px 0; }
   .notice.slim summary:focus-visible { outline: 2px solid var(--accent); }
   .list .empty { padding: 24px 0; }
+  .list .hbadge { margin-right: 4px; } .tabout > :global(.showmore) { margin-left: 28px; }
+  .list .bar > .seg { flex-wrap: wrap; row-gap: 2px; }
   .picking { background: var(--sel, #37414d); border-color: var(--accent, #58a6ff); }
 </style>

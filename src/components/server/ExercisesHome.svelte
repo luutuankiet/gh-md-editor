@@ -34,7 +34,7 @@
   import { emptyFilter, isFiltering, matches, tagCounts, toggleTag, type LearnFilter } from '../../lib/learn-filter';
   import FilterBar from './learn/FilterBar.svelte';
   import Lineage from './learn/Lineage.svelte';
-  import { exerciseItem, refreshMaps } from '../../lib/leads-to.svelte';
+  import { exerciseItem, refreshMaps, topicIdOf } from '../../lib/leads-to.svelte';
   import PlaceBar from './learn/PlaceBar.svelte';
   import ExerciseTree from './learn/ExerciseTree.svelte';
   import PickPanel from './learn/PickPanel.svelte';
@@ -45,6 +45,8 @@
   import { copiesOf, fleetRowOf, landing, nodeOfSet, setPlace } from '../../lib/learn-place.svelte';
   import type { GraphNode } from '../../lib/learning-graph';
   import { goMap, isAway, isRevealed, places, reveal } from '../../lib/reveal-item.svelte';
+  import { foldOf, setAllFolds, setFold } from '../../lib/group-folds.svelte';
+  import Bounded from './learn/Bounded.svelte';
   import { error as toastError } from '../../lib/toasts.svelte';
   import InfoTip from './learn/InfoTip.svelte';
   import { exerciseRef, lessonText, topicFallback, type TopicMeta } from '../../lib/lesson';
@@ -434,7 +436,8 @@
     cleared = filtered();
     clear();
     left = null;
-    if (item) home.toggled[item.topicPath] = true;
+    const holder = groupHolding(want.id, item);
+    if (holder) setFold(group, holder, true);
     const id = item && want.kind === 'exercise' ? item.path : want.id;
     reveal.at = { kind: want.kind, id };
     reveal.waiting = null;
@@ -479,11 +482,46 @@
     untrack(liftHideDone);
   });
   const filtering = $derived(isFiltering(home.filter) || !!dayPaths || !!listed);
-  // Topics start collapsed, so the list reads as an overview; a search opens
-  // every topic that has a match.
-  const isOpen = (t: Topic) => filtering || onlyPicks || (home.toggled[t.path] ?? linkedSet === t.name);
-  const allOpen = $derived(topics.length > 0 && topics.every(isOpen));
-  const toggleAll = () => { const on = !allOpen; for (const t of topics) home.toggled[t.path] = on; };
+  // While a filter is on, every group with a match starts open. What is closed then is not
+  // remembered, and a new filter starts over.
+  const narrowed = $derived(filtering || onlyPicks || home.hereOnly);
+  const narrowKey = $derived(JSON.stringify([home.filter, day, listSession, onlyPicks, home.hereOnly, group]));
+  let closedNow = $state<{ key: string; shut: string[] }>({ key: '', shut: [] });
+  const shutNow = $derived(closedNow.key === narrowKey ? closedNow.shut : []);
+  // The keys and the size of what the view draws. By map folds its own lines.
+  const groupKeys = $derived.by((): string[] => {
+    if (group === 'host') return hostGroups.map(([name]) => name);
+    if (dated) return datedGroups.map((g) => g.key);
+    if (group === 'state') return stateGroups.map((g) => g.key);
+    return [...topics.map((t) => t.path), ...awaySets.map(([key]) => key), ...(shown.some((i) => i.missing) ? ['missing'] : [])];
+  });
+  const rowCount = $derived.by(() => (group === 'host' ? hostRows.length : shown.length + away.length));
+  // Sets start closed. Any other view starts closed only when it is long.
+  const startsOpen = $derived(group !== 'topic' && group !== 'tree' && (groupKeys.length < 2 || rowCount <= 30));
+  const isOpen = (key: string) => (narrowed ? !shutNow.includes(key) : foldOf(group, key) ?? startsOpen);
+  function fold(key: string) {
+    const open = !isOpen(key);
+    if (!narrowed) setFold(group, key, open);
+    else closedNow = { key: narrowKey, shut: open ? shutNow.filter((k) => k !== key) : [...shutNow, key] };
+  }
+  function foldAll(open: boolean) {
+    if (!narrowed) setAllFolds(group, open);
+    else closedNow = { key: narrowKey, shut: open ? [] : groupKeys };
+  }
+  // A link to a set opens it, also when it was closed on an earlier visit.
+  $effect(() => {
+    const name = linkedSet;
+    if (!name || !home.loaded) return;
+    untrack(() => { const t = topicsOf(home.items).find((x) => x.name === name); if (t) setFold('topic', t.path, true); });
+  });
+  // The group of this view that holds an exercise or a set, so a reveal can open it first.
+  function groupHolding(id: string, item?: HomeExercise): string | undefined {
+    const from = item ? undefined : (group === 'host' ? hostAll : awayAll).find((e) => exerciseItem(undefined, e).id === id || topicIdOf(e) === id);
+    if (group === 'host') return item ? '' : from && (from.local ? '' : from.hostName);
+    if (dated) return dateGroups<HomeExercise | AwayItem>(item ? [item] : from ? [awayItem(from)] : [], dated)[0]?.key;
+    if (group === 'state') return item ? groupOf(item) : from && awayState(from);
+    return item ? (item.missing ? 'missing' : item.topicPath) : from && awaySetKey(from);
+  }
   const sorted = (rows: HomeExercise[]) => (home.sort === 'name' ? rows : home.sort === 'created' ? byDate(rows, 'created') : [...rows].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')));
   // task.md opens with "Concept: ..."; the label on every line says nothing.
   const concept = (i: HomeExercise) => i.task?.replace(/^Concept:\s*/i, '') ?? '';
@@ -624,6 +662,13 @@
     for (const i of withAway([], away)) if ('away' in i) sets.set(awaySetKey(i.away), [...(sets.get(awaySetKey(i.away)) ?? []), i.away]);
     return [...sets];
   });
+  const datedGroups = $derived(dated ? dateGroups([...shown, ...away.map(awayItem)], dated) : []);
+  const stateGroups = $derived(group !== 'state' ? [] : GROUPS.flatMap(([key, title]) => {
+    const own = shown.filter((i) => groupOf(i) === key);
+    const rows = withAway(own, away.filter((e) => awayState(e) === key));
+    return rows.length ? [{ key, title, own, rows }] : [];
+  }));
+  const doneIn = (rows: (HomeExercise | AwayItem)[]) => rows.filter((i) => ('away' in i ? i.away.state : groupOf(i)) === 'done').length;
   // Coming back to the browser tab, or to one of the pages that list them.
   $effect(() => { if (home.page === 'exercises' || home.page === 'search') untrack(freshenFleet); });
   onMount(() => {
@@ -670,28 +715,35 @@
   };
 </script>
 
+{#snippet groupHead(key: string, title: string, total: number, done: number)}
+  <h2 tabindex="-1"><button type="button" class="fold" aria-expanded={isOpen(key)} onclick={() => fold(key)}>
+    <span class="chev" aria-hidden="true">{isOpen(key) ? '▾' : '▸'}</span><b class="gname" {title}>{title}</b>
+    <span class="count">{total} {total === 1 ? 'exercise' : 'exercises'}, {done} done</span></button></h2>
+
+{/snippet}
+
 {#snippet hostRow(e: HostRow, by: string)}
-  <ExerciseRow remote={e} local={e.local} pickable>
-    {#snippet where()}<span class="hbadge" class:local={e.local}>{e.local ? 'This host' : e.hostName}</span> {titleOf(e.topic)} · {ago(by === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
-    {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />{/if}
+  <ExerciseRow remote={e} local={e.local} pickable fold={home.cardDetail}>
+    {#snippet where()}{#if group !== 'host' || !fleet.groupByHost}<span class="hbadge" class:local={e.local}>{e.local ? 'This host' : e.hostName}</span> {/if}{titleOf(e.topic)} · {ago(by === 'created' ? e.createdAt : e.updatedAt)}{/snippet}
+    {#if e.lesson}<LessonCard lesson={e.lesson} shown={e.summary ?? ''} created={e.createdAt} onTag={pickTag} activeTags={home.filter.tags} detail="full" />{/if}
   </ExerciseRow>
 {/snippet}
 
+{#snippet refresh()}
+  <button type="button" disabled={home.loading} use:tip={'Looks again for new exercises and progress, here and on your other computers.'} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>
+{/snippet}
+
 {#snippet hostView()}
-  <div class="bar">
-    <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
-    <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
-  </div>
   {#each hostGroups as [name, rows] (name)}
     <section data-host={name}>
-      {#if fleet.groupByHost}<div class="head"><h2>{name === '' ? `This host (${fleet.host})` : name} ({rows.length})</h2></div>{/if}
-      <ul>
+      {#if fleet.groupByHost}<div class="head">{@render groupHead(name, name === '' ? `This host (${fleet.host})` : name, rows.length, rows.filter((e) => e.state === 'done').length)}</div>{/if}
+      {#if !fleet.groupByHost || isOpen(name)}<ul>
         {#each rows as e (`${e.hostName}~${e.id}`)}
           <li>
             {@render hostRow(e, fleet.hostSort)}
           </li>
         {/each}
-      </ul>
+      </ul>{/if}
     </section>
   {/each}
   {#if !hostAll.length}<p class="empty">This list shows the exercises on all your computers, and there are none yet. Ask your coding agent to make one.</p>{/if}
@@ -712,14 +764,14 @@
 {#snippet row(i: HomeExercise, withTopic: boolean)}
   {@const t = topicDone.get(i.topicPath)}
   <li>
-    <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable>
+    <ExerciseRow item={i} here={withTopic && i.inWorkspace} oncontextmenu={rowMenu} pickable fold={home.cardDetail}>
       {#snippet where()}{#if withTopic}{setTitle(i.topicPath, i.topic)} <span use:tip={`${t?.[0]} of ${t?.[1]} exercises in this set are done.`}>{t?.[0]}/{t?.[1]}</span> · {i.projectName}{i.inWorkspace ? ' (open now)' : ''}{' · '}{/if}{dated ? (dateOf(i, dated) ? `${dated} ${clock(dateOf(i, dated))}` : '') : facts(i) || ago(i.lastActivity)}{#if !i.inWorkspace} · other workspace{/if}{#if i.missing} · {i.path}{/if}{/snippet}
       {#snippet menu()}
         {#if i.missing}<button type="button" class="small" aria-label="Forget {titleOf(i.name)}" title="Its folder is gone. Remove it from this list." onclick={() => void act(forgetExercise(i.path), () => afterRemoval([i.path], `${titleOf(i.name)} forgotten`))}>Forget</button>
         {:else}<ExerciseRowMenu name={titleOf(i.name)} items={actions(i)} />{/if}
       {/snippet}
       {#if !i.missing && i.lesson}
-        <LessonCard lesson={i.lesson} fallback={concept(i)} shown={i.summary ?? ''} prereq={prereqOf(i)} onTag={pickTag} activeTags={home.filter.tags} detail={home.cardDetail} />
+        <LessonCard lesson={i.lesson} fallback={concept(i)} shown={i.summary ?? ''} prereq={prereqOf(i)} onTag={pickTag} activeTags={home.filter.tags} detail="full" />
       {:else if !i.missing && concept(i) && concept(i) !== i.summary}<small class="concept" title={concept(i)}>{concept(i)}</small>{/if}
     </ExerciseRow>
   </li>
@@ -740,11 +792,11 @@
     {#if offer}<SearchStart next={nextExercise} step={next ? { name: nodeName(next.roadmap, next.id), place: roadmapName(next.roadmap) } : null} {recent} onStep={() => next && void openStep(next)} onPick={() => (starting = false)} />{/if}
   </div>
   </div>
-  <main class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
+  <main class:list={home.page === 'exercises'} class:wide={home.page === 'map' || (home.page === 'exercises' && group === 'host')}>
     {#if home.page !== 'map'}<PlaceBar view={home.page === 'exercises' ? 'list' : 'page'} {folder} working={!(todaySession && activeSession)} />{/if}
     <header>
-      <h1 tabindex="-1">{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
-      {#if home.page !== 'search'}<button type="button" disabled={home.loading} use:tip={'Looks again for new exercises and progress, here and on your other computers.'} onclick={() => { void loadHome(folder, true); void loadFleet(); void activity.load(84); void refreshOpen(); }}>{home.loading ? 'Loading…' : 'Refresh'}</button>{/if}
+      <h1 tabindex="-1" class:sr={home.page === 'exercises'}>{home.page === 'focus' ? (focus.sessions[home.focusId]?.title ?? 'Focus session') : (PAGES.find(([page]) => page === home.page)?.[1] ?? 'Search')}</h1>
+      {#if home.page !== 'search' && home.page !== 'exercises'}{@render refresh()}{/if}
     </header>
 
     {#if home.error && (home.page === 'today' || home.page === 'exercises' || home.page === 'progress')}
@@ -754,7 +806,8 @@
       <p class="notice">{home.grader.reason ?? `"${home.grader.command}" was not found on the server.`} You can still open, run and mark exercises done yourself. <button type="button" onclick={() => onOpenSettings()}>Open setting</button></p>
     {/if}
     {#if home.partial && home.page === 'exercises'}
-      <p class="notice">The search stopped early to keep the server responsive. Open a smaller workspace to see the rest.</p>
+      <details class="notice slim"><summary>Some folders were not scanned, so exercises on this host may be missing.</summary>
+        <p>Looking through every folder here would take too long, so the scan stopped before the end. To see exercises from the other folders, open a smaller folder that holds them.</p></details>
     {/if}
     <div class="sr" aria-live="polite">{said}</div>
 
@@ -794,10 +847,14 @@
     <!-- The prompt names the suggested roadmap step; with none, the agent picks a weak topic itself. -->
     <AskAgent topic={next ? nodeName(next.roadmap, next.id) : undefined} />
     {:else if home.page === 'exercises'}
-      {#if home.loaded && !home.error && !home.items.length && group !== 'host' && !treeHasAny}
-      <p class="empty"><strong>No exercises yet</strong><br />This page lists small tasks that your coding agent makes for you. Copy a prompt below and paste it to your agent.</p>
-      <AskAgent />
-    {/if}
+      {#if home.loaded && !home.error && !home.items.length && group !== 'host' && !treeHasAny && (!fleet.enabled || fleet.loaded)}
+        {#if !awayAll.length}
+          <p class="empty"><strong>No exercises yet</strong><br />This page lists small tasks that your coding agent makes for you. Copy a prompt below and paste it to your agent.</p>
+          <AskAgent />
+        {:else if group === 'tree' && map.graph}
+          <p class="empty"><strong>No exercises on this host</strong><br />Your other computers have {awayAll.length}. <button type="button" onclick={() => chooseGroup('host')}>Show them by host</button></p>
+        {/if}
+      {/if}
       <div class="bar">
         <span class="seg" role="group" aria-label="Group by">
           <button type="button" aria-pressed={group === 'tree'} use:tip={'Follows your Map: domain, area, skill, topic, then exercises.'} onclick={() => chooseGroup('tree')}>By map</button>
@@ -817,9 +874,17 @@
           {#if group !== 'host'}
             {#if group !== 'tree' && !dated}<select aria-label="Sort" use:tip={'The order of the rows inside each group.'} bind:value={home.sort}><option value="recent">Recently updated</option><option value="created">Recently created</option><option value="name">Name</option></select>{/if}
             {#if mixed}<label><input type="checkbox" bind:checked={home.hereOnly} /> This workspace only</label>{/if}
+          {:else}
+            <label><input type="checkbox" bind:checked={fleet.groupByHost} /> Group by host</label>
+            <select aria-label="Sort hosts list" use:tip={'Newest first, by your last progress or by when the exercise was made.'} bind:value={fleet.hostSort}><option value="updated">Last progress</option><option value="created">Created</option></select>
           {/if}
+          {#if (group !== 'tree' || !map.graph) && (group !== 'host' || fleet.groupByHost) && groupKeys.length}<span class="seg" role="group" aria-label="Groups">
+            <button type="button" class="small" aria-label="Expand all" use:tip={'Expand all groups'} disabled={groupKeys.every(isOpen)} onclick={() => foldAll(true)}><span class="codicon codicon-expand-all" aria-hidden="true"></span></button>
+            <button type="button" class="small" aria-label="Collapse all" use:tip={'Collapse all groups'} disabled={!groupKeys.some(isOpen)} onclick={() => foldAll(false)}><span class="codicon codicon-collapse-all" aria-hidden="true"></span></button>
+          </span>{/if}
           <div class="fwrap"><FilterBar explain bind:filter={home.filter} tags={group === 'host' ? hostTags : tagList} matchCount={group === 'host' ? hostRows.length : routeIds ? routeCount : treeCount ?? shown.length + away.length} colorBy={null} states={['all', 'new', 'learning', 'done']} searchLabel="Filter exercises" placeholder="Filter this list" /></div>
         {/if}
+        {@render refresh()}
       </div>
       {#if cleared && !filtered()}<p class="daypill said" role="status">Filter cleared to show this item.</p>{/if}
       {#if hideDone.lifted}<p class="daypill said" role="status">Hide done turned off to show this item.</p>{/if}
@@ -845,20 +910,16 @@
         <div class="treewait" role="status" aria-label="Loading the outline"><i></i><i></i><i></i></div>
       {:else if group === 'topic' || group === 'tree'}
       {#if group === 'tree'}<p class="daypill" role="status">The Map could not be loaded, so exercises are listed by set. <button type="button" class="small" disabled={map.loading} onclick={() => void map.refresh(folder)}>Retry</button></p>{/if}
-      {#if topics.length > 1}
-        <div class="head"><h2>Exercise sets ({topics.length}) <InfoTip label="Exercise sets" text="A set is a folder of exercises made together. Its place on the Map may have another name." /></h2>
-          <button type="button" class="small" disabled={filtering || onlyPicks} title={onlyPicks ? 'Show only picked opens every set with a pick' : filtering ? 'A filter opens every set with a match' : ''} onclick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button></div>
-      {/if}
       {#each topics as t (t.path)}
-        {@const open_ = isOpen(t)}
+        {@const open_ = isOpen(t.path)}
         {@const meta = metaOf(t)}
         <section class="topicbox" class:here={t.inWorkspace} class:won={t.done === t.total} class:revealed={isRevealed('topic', t.path) || linkedSet === t.name} data-topic={t.path}>
           <div class="thead" data-pick-parent={t.path}>
             {#if picks.showing}<PickBox leaves={() => leavesOf(t.path)} folded={!open_} name={meta.title ?? titleOf(t.name)} />{/if}
-            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[t.path] = !open_)}>
+            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => fold(t.path)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
               <span class="tname"><b>{meta.title ?? titleOf(t.name)}</b>{#if t.done === t.total}<span class="muted"> 🏆 Set done</span>{/if}
-                <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
+                 <small>{t.projectName}{t.inWorkspace ? ' (open now)' : ''}, {ago(t.lastActivity)}</small></span>
             </button></h2>
             <span class="meter" role="progressbar" aria-label="{meta.title ?? titleOf(t.name)} progress" aria-valuemin="0" aria-valuemax={t.total} aria-valuenow={t.done}>
               {#each t.rows as i (i.path)}<i class={groupOf(i)} title="{titleOf(i.name)}: {stateWord(i)}"></i>{/each}
@@ -870,31 +931,32 @@
             {:else}<span class="count" use:tip={`${t.done} of ${t.total} exercises in this set are done.`}>{t.done}/{t.total}</span>{/if}
             {#if t.next}{@render open(t.next, groupOf(t.next) === 'progress' ? 'Continue' : t.done ? 'Next' : 'Start', '')}{/if}
           </div>
+          {#if open_}<div class="tabout"><Bounded max={110}>
           {#if meta.about || meta.tags?.length || meta.origin}
             <div class="tmeta">
               {#if meta.about}<p class="about">{meta.about}</p>{/if}
-              {#if open_ && meta.tags?.length}<div class="tchips">{#each meta.tags as tag (tag)}<button type="button" class="tchip" aria-pressed={home.filter.tags.includes(tag)} onclick={() => pickTag(tag)}>{tag}</button>{/each}</div>{/if}
-              {#if open_ && meta.origin && (meta.origin.project || meta.origin.repo)}
+              {#if meta.tags?.length}<div class="tchips">{#each meta.tags as tag (tag)}<button type="button" class="tchip" aria-pressed={home.filter.tags.includes(tag)} onclick={() => pickTag(tag)}>{tag}</button>{/each}</div>{/if}
+              {#if meta.origin && (meta.origin.project || meta.origin.repo)}
                 <small class="muted" title={meta.origin.story ?? ''}>From {meta.origin.project ?? ''}{#if meta.origin.repo}{meta.origin.project ? ', ' : ''}<a href="https://github.com/{meta.origin.repo}" target="_blank" rel="noopener noreferrer">{meta.origin.repo}</a>{/if}</small>
               {/if}
             </div>
           {/if}
           <div class="tleads"><Lineage item={{ kind: 'topic', id: t.path }} /></div>
-          {#if !open_ && t.next}<div class="upnext muted">Next: {titleOf(t.next.name)}{t.next.summary ? `, ${t.next.summary}` : ''}</div>{/if}
+          </Bounded></div>{/if}
           {#if open_}
             <ul>{#each sorted(t.rows) as i (i.path)}{@render row(i, false)}{/each}</ul>
           {/if}
         </section>
       {/each}
       {#each awaySets as [key, rows] (key)}
-        {@const open_ = home.toggled[key] ?? (filtering || onlyPicks)}
+        {@const open_ = isOpen(key)}
         <section class="topicbox" data-away={key}>
           <div class="thead">
-            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => (home.toggled[key] = !open_)}>
+            <h2><button type="button" class="fold" aria-expanded={open_} onclick={() => fold(key)}>
               <span class="chev" aria-hidden="true">{open_ ? '▾' : '▸'}</span>
               <span class="tname"><b>{titleOf(rows[0].topic)}</b> <span class="hbadge">{rows[0].hostName}</span></span>
             </button></h2>
-            <span class="count">{rows.length} {rows.length === 1 ? 'exercise' : 'exercises'}</span>
+            <span class="count" use:tip={`${rows.filter((e) => e.state === 'done').length} of ${rows.length} exercises in this set are done.`}>{rows.filter((e) => e.state === 'done').length}/{rows.length}</span>
           </div>
           {#if open_}<ul>{#each rows as e (e.id)}<li>{@render hostRow(e, home.sort)}</li>{/each}</ul>{/if}
         </section>
@@ -902,38 +964,34 @@
       {@const lost = shown.filter((i) => i.missing)}
       {#if lost.length}
         <section data-group="missing">
-          <div class="head"><h2 tabindex="-1">Not available ({lost.length})</h2></div>
-          <p class="muted">Their folders are gone from this host. Forget removes only the entry in this list.</p>
-          <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>
+          <div class="head">{@render groupHead('missing', 'Not available', lost.length, doneIn(lost))}</div>
+          {#if isOpen('missing')}<p class="muted">Their folders are gone from this host. Forget removes only the entry in this list.</p>
+          <ul>{#each lost as i (i.path)}{@render row(i, true)}{/each}</ul>{/if}
         </section>
       {/if}
       {:else if dated}
-      {#each dateGroups([...shown, ...away.map(awayItem)], dated) as g (g.key)}
+      {#each datedGroups as g (g.key)}
         <section data-group={g.key}>
           <div class="head dated" data-pick-parent={g.key}>
-            {#if picks.showing}<PickBox leaves={() => leavesOf(g.key)} name={g.title} />{/if}
-            <h2 tabindex="-1">{g.title} ({g.rows.length})</h2>
+            {#if picks.showing}<PickBox leaves={() => leavesOf(g.key)} folded={!isOpen(g.key)} name={g.title} />{/if}
+            {@render groupHead(g.key, g.title, g.rows.length, doneIn(g.rows))}
           </div>
-          <ul>{#each g.rows as i (i.path)}{@render anyRow(i)}{/each}</ul>
+          {#if isOpen(g.key)}<ul>{#each g.rows as i (i.path)}{@render anyRow(i)}{/each}</ul>{/if}
         </section>
       {/each}
       {:else}
-    {#each GROUPS as [key, title] (key)}
-      {@const own = shown.filter((i) => groupOf(i) === key)}
-      {@const rows = withAway(own, away.filter((e) => awayState(e) === key))}
-      {#if rows.length}
+    {#each stateGroups as { key, title, own, rows } (key)}
         <section data-group={key}>
           <div class="head">
-            <h2 tabindex="-1">{title} ({rows.length})</h2>
+            {@render groupHead(key, title, rows.length, doneIn(rows))}
             {#if key === 'done' && own.length}<button type="button" class="small" onclick={() => ask(own, true)}>Delete all {own.length} done{own.length < rows.length ? ' on this host' : ''}…</button>{/if}
           </div>
-          <ul>
+          {#if isOpen(key)}<ul>
             {#each rows as i (i.path)}
               {@render anyRow(i)}
             {/each}
-          </ul>
+          </ul>{/if}
         </section>
-      {/if}
     {/each}
     {/if}
       </div>
@@ -1035,5 +1093,19 @@
   button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   @container (max-width: 640px) { .meter { display: none; } .top { padding: 0 8px; } nav { gap: 0; } nav button { padding: 0 7px; } .find { flex: 1 1 270px; } }
   .hbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 8px; font-size: 11px; } .hbadge.local { border-color: var(--accent); color: var(--accent); }
+  /* The list: the first row comes as high as it can, and a group's header stays while its rows pass. */
+  main.list { padding-top: 8px; } .list header { gap: 0; } .list .bar { margin-top: 6px; gap: 6px 8px; }
+  .home { --head-h: 34px; --said-h: 0px; } .home:has(.said) { --said-h: 33px; }
+  .list section > :is(.head, .thead) { position: sticky; top: calc(var(--menu-h) + var(--said-h)); z-index: 4; box-sizing: border-box; height: var(--head-h); padding: 0 10px 0 0; align-items: center; background: var(--bg); }
+  .list section > .head { gap: 8px; margin: 6px 0 0; border-bottom: 1px solid var(--line); }
+  .list section > .head h2 { display: flex; flex: 1; min-width: 0; font: inherit; color: inherit; text-transform: none; letter-spacing: 0; }
+  .list .topicbox { margin-top: 6px; } .list .thead { border-radius: 6px; }
+  .gname { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .list .tname small { display: inline; margin-left: 4px; }
+  .list .meter { flex-wrap: nowrap; gap: 1px; flex: 0 1 150px; } .list .meter i { flex: 0 1 10px; min-width: 0; }
+  .home .list :global(.row) { scroll-margin-top: calc(var(--menu-h) + var(--head-h) + var(--said-h) + 8px); }
+  .notice.slim { padding: 2px 10px; margin: 6px 0; font-size: 12px; } .notice.slim summary { cursor: pointer; } .notice.slim p { margin: 4px 0; }
+  .notice.slim summary:focus-visible { outline: 2px solid var(--accent); }
+  .list .empty { padding: 24px 0; }
   .picking { background: var(--sel, #37414d); border-color: var(--accent, #58a6ff); }
 </style>

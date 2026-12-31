@@ -13,8 +13,9 @@
   // branches become rows. Folding never changes the current item.
   import { STATE_WORDS, doneKind } from '../../../lib/learn-words';
   import { tip } from '../../../lib/tip';
-  import { tick, untrack } from 'svelte';
-  import { fleet, openFromHome, remoteUrl, exerciseUrl, titleOf, treeHash, STATE_LOOK } from '../../../lib/exercises-home.svelte';
+  import { getContext, tick, untrack } from 'svelte';
+  import { ROW_MENU, type RowMenu } from '../../../lib/row-menu';
+  import { home, fleet, openFromHome, remoteUrl, exerciseUrl, titleOf, treeHash, STATE_LOOK } from '../../../lib/exercises-home.svelte';
   import { copiesOf, fleetRowOf, landing, nodeOf, place, rowOf } from '../../../lib/learn-place.svelte';
   import { UNPLACED_ID, type GraphNode, type LearningGraph } from '../../../lib/learning-graph';
   import { goMap } from '../../../lib/reveal-item.svelte';
@@ -129,6 +130,7 @@
     history.replaceState({ ...history.state, gmdLanded: true }, '', `${location.pathname}${location.search}${treeHash(id)}`);
   }
 
+  const rowMenu = getContext<RowMenu | undefined>(ROW_MENU);
   const checked = (n: GraphNode) => (n.kind === 'exercise' ? picks.ids.has(n.id) : ({ all: true, some: 'mixed', none: false } as const)[pickedOf(leaves(n.id))]);
   function toggle(r: Row) {
     if (kept) shut[r.node.id] = !!r.open;
@@ -185,7 +187,7 @@
       <div class="tr" class:xrow={leaf} class:head={!leaf} class:revealed={n.id === current} role="treeitem" data-node={n.id} data-pick={leaf ? n.id : undefined} data-pick-parent={leaf ? undefined : n.id}
         aria-checked={picks.showing ? checked(n) : undefined} data-path={at?.here ?? undefined}
         aria-level={r.depth + 1} aria-expanded={r.open ?? undefined} aria-selected={n.id === current} aria-current={n.id === current ? 'location' : undefined} tabindex={n.id === stop ? 0 : -1}
-        style:padding-left="{r.depth * 18 + 4}px" onclick={() => act(r)} onkeydown={(e) => keys(e, i)} onfocus={() => (focused = n.id)}>
+        style:padding-left="{r.depth * 18 + 4}px" onclick={() => act(r)} oncontextmenu={(e) => rowMenu?.(e, { node: n.id, item: at?.here ? home.items.find((x) => x.path === at.here) : undefined })} onkeydown={(e) => keys(e, i)} onfocus={() => (focused = n.id)}>
         <i class="codicon {leaf ? '' : r.open ? 'codicon-chevron-down' : 'codicon-chevron-right'} fold" aria-hidden="true"></i>
         {#if picks.showing}<PickBox id={n.id} leaves={leaf ? undefined : () => leaves(n.id)} folded={!r.open} name={title} />{/if}
         {#if leaf}

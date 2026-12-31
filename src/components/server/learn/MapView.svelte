@@ -51,6 +51,7 @@
   let side = $state<Side>('none');
   let light = $state<MapLight>({ kind: 'none' });
   let filter = $state<MapFilter>(noFilter());
+  let leftView = $state(false);  // likewise: the item was outside the exercises shown alone
   let cleared = $state(false);   // said until the next item or filter
   let hovered = $state<string | null>(null);
   let pickBox = $state.raw<{ w: number; h: number } | null>(null);
@@ -297,6 +298,8 @@
   // Asked for by the reader, a hidden item comes back; a plain load leaves `Hide done` as it is.
   async function show(id: string, asked = true) {
     if (!graph?.node(id)) return;
+    const alone = !!focusOn && !focusIds.includes(id);
+    if (alone) endFocus(false);
     unfoldTo(id);
     if (here) unfoldTo(here);
     const had = narrowed || filter.hiddenKinds.length > 0;
@@ -304,6 +307,7 @@
     if (asked && hiding?.ids.has(graph.node(id)!.id) && canvas?.canShow(id, true)) liftHideDone();
     select(id);
     cleared = had;
+    if (alone) leftView = true;
     await tick();
     canvas?.framePath(id);
   }
@@ -332,7 +336,8 @@
     card = null; menu = null; acts.problem = ''; lost = false;
     wanted = mapFocusOfHash(location.hash);
     if (wanted) { side = 'none'; return true; }
-    if (viewed) endFocus(!at && !set && !roadmap);
+    leftView = false;
+    if (viewed) { endFocus(!at && !set && !roadmap); leftView = !!(at || set); }
     const missing = (what: string) => { map.select(null); light = { kind: 'none' }; lost = true; acts.problem = `The Map has no ${what}. It may have been renamed or removed.`; };
     if (roadmap && roadmap !== SKILLS_ROADMAP_ID && !graph?.node(`roadmap:${roadmap}`)) { side = 'none'; missing(`roadmap "${roadmap}"`); }
     else if (roadmap) {
@@ -475,6 +480,7 @@
       {#if focus.available && picks.canUndo}<button type="button" aria-label="Undo" title="Undo the last change to the picks ({PICK_KEY}+Z)" onclick={undoPicks}><ActionIcon name="clear" /><span class="word">Undo</span></button>{/if}
     </span>
     {#if hideDone.lifted}<span role="status">Hide done turned off to show this item.</span>{/if}
+    {#if leftView && !focusOn}<span role="status">Focus view turned off to show this item.</span>{/if}
     {#if cleared && !narrowed}<span role="status">Filter cleared to show this item.</span>{/if}
     {#if hiding?.noExercises}<span class="empties">{hiding.noExercises} no exercises yet. <button type="button" aria-label="{showEmpty ? 'Hide' : 'Show'} topics and skills without exercises" onclick={() => (showEmpty = !showEmpty)}>{showEmpty ? 'Hide' : 'Show'}</button></span>{/if}
     {#if narrowed}<button type="button" onclick={() => (filter = noFilter())}>Show everything again</button>{/if}

@@ -507,7 +507,7 @@ box on purpose. With words typed, "Search everything for ..." passes them to the
   (`/api/learner-search/meaning`), which arrive later in their own group, normally below.
   While the server builds its index the page asks every 3 s.
 - Exercises on other hosts are found too, marked `on host <name>`, and open there in a new tab;
-  one whose host gave no address opens By host. They have no right-click card.
+  one whose host gave no address opens By host. Every row, local or on another host, has the exercise menu on right-click.
 - Rows from a saved copy stay put when its refresh ends. A line below them then offers the
   newer matches (`Show them`), or says the copy may be out of date when the refresh failed.
   The fields behind this are in [the saved copies](learner-search.md#the-saved-copies).

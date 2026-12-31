@@ -16,7 +16,8 @@
   // State shows as icon plus word; the verb is Start, Continue or Review.
   import { STATE_WORDS, doneKind } from '../../../lib/learn-words';
   import { tip } from '../../../lib/tip';
-  import type { Snippet } from 'svelte';
+  import { getContext, type Snippet } from 'svelte';
+  import { ROW_MENU, type RowMenu } from '../../../lib/row-menu';
   import { STATE_LOOK as ST, home, exerciseUrl, openFromHome, fleet, groupOf, remoteUrl, titleOf, ago, type FleetRow, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import type { Difficulty } from '../../../lib/lesson';
   import { DIFFICULTY } from '../../../lib/lesson';
@@ -40,6 +41,7 @@
     primary?: boolean; local?: boolean; pickable?: boolean; oncontextmenu?: (e: MouseEvent) => void;
   } = $props();
 
+  const rowMenu = getContext<RowMenu | undefined>(ROW_MENU);   // the page's right-click menu, when the caller has none
   type St = keyof typeof ST;
   const st = $derived<St>(item ? groupOf(item) : remote?.state === 'done' ? 'done' : remote?.state === 'attempted' ? 'progress' : 'new');
   const path = $derived(item?.path ?? remote?.path ?? '');
@@ -96,7 +98,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-pick={pick} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} {oncontextmenu}>
+<div class="row xrow {st}" class:here class:revealed class:archived data-path={path} data-pick={pick} data-id={me.id} data-topic={awayTopic} aria-current={revealed ? 'location' : undefined} onclick={rowClick} oncontextmenu={oncontextmenu ?? ((e) => rowMenu?.(e, { item, remote }))}>
   <span class="st">{#if pick && picks.showing}<PickBox id={pick} name={titleOf(name)} />{/if}<span class="look" use:tip={words.means}><span class="codicon codicon-{archived ? 'archive' : ST[st].icon}"></span><span class="word">{words.word}</span></span></span>
   <div class="name">
     <button type="button" class="title" onclick={open} disabled={item?.missing}

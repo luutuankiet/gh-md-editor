@@ -123,7 +123,7 @@
   {@const look = stateOf(row)}
   {@const ready = readiness(row)}
   <li>
-    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)} data-link-menu={row.open.type === 'remote' ? undefined : ''} oncontextmenu={(e) => { if (row.open.type !== 'remote') void actions?.open(row, e); }}>
+    <a class="hit" data-id={row.id} href={to.href} target={to.away ? '_blank' : undefined} onclick={(e) => onOpen(row, e)} data-link-menu oncontextmenu={(e) => void actions?.open(row, e)}>
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
       <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title={row.open.type === 'remote' ? `Opens on ${row.open.host} in a new tab` : 'Opens its workspace in a new tab'}> ↗</span>{/if}<FocusFlag ids={exercisesOf(row)} counted={row.open.type !== 'exercise'} /></span>

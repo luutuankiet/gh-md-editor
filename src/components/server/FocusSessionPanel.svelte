@@ -100,9 +100,10 @@
 {#snippet line(r: FocusRow)}
   {@const far = !r.here && r.away.length > 0}
   {@const url = r.away.find((a) => a.url)}
-  <li class="fr" class:cur={r.id === currentId}>
+  {@const off = !r.here && !url && !r.start?.main}
+  <li class="fr" class:cur={r.id === currentId} oncontextmenu={(e) => onMenu(e, r)}>
     <button type="button" class="fr-open state" class:cleared={isCleared(r)} aria-current={r.id === currentId ? 'true' : undefined} title={`${meansOf(r)}\nFolder: ${r.id.slice(3)}`}
-      disabled={!r.here && !url && !r.start?.main} onclick={() => onOpen(r)} oncontextmenu={(e) => { e.preventDefault(); if (r.here) onMenu(e, r); }}>
+      aria-disabled={off} onclick={() => { if (!off) onOpen(r); }}>
       <StateIcon state={r.state} />
       <span>{r.title}</span>
       <small>{r.setTitle} · {wordOf(r)}{far ? ` · on ${(url ?? r.away[0]).host}` : ''}</small>

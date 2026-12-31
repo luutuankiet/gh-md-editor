@@ -1,11 +1,12 @@
 <script lang="ts">
-  // The Map's menu and details card for a search result, over the search page.
+  // The Map's menu and details card for one item, over a page that is not the Map:
+  // the search results, the exercise lists and the side panel.
   import { tick } from 'svelte';
   import { copyItemLink } from '../../../lib/item-link.svelte';
   import type { HomeExercise } from '../../../lib/exercises-home.svelte';
   import { focus } from '../../../lib/focus.svelte';
-  import { itemActs, nodeOfRow } from '../../../lib/item-acts.svelte';
-  import { retry, type SearchRow } from '../../../lib/learner-search.svelte';
+  import { itemActs, looseHit, nodeOfRow, type ActRow, type Loose } from '../../../lib/item-acts.svelte';
+  import { retry } from '../../../lib/learner-search.svelte';
   import { localPath } from '../../../lib/map-actions';
   import { focusEntries, focusLine, focusScope } from '../../../lib/map-focus';
   import { map } from '../../../lib/map-store.svelte';
@@ -13,16 +14,19 @@
   import { goMap } from '../../../lib/reveal-item.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import MapCard from './MapCard.svelte';
-  import MapMenu from './MapMenu.svelte';
+  import MapMenu, { type MenuExtra } from './MapMenu.svelte';
+  import type { LearningGraph } from '../../../lib/learning-graph';
 
   let { folder, onOpenExercise, onDelete, onLeave }: {
     folder: string; onOpenExercise: (i: HomeExercise) => void; onLeave: () => void;   // onLeave: the page changed to the Map
-    onDelete: (path: string, answer: (deleted: string[]) => void) => void;
+    onDelete?: (path: string, answer: (deleted: string[]) => void) => void;
   } = $props();
 
   const graph = $derived(map.graph);
   let card = $state<string | null>(null);
-  let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener: HTMLElement } | null>(null);
+  let menu = $state<{ id: string; x: number; y: number; start?: 'parent'; opener: HTMLElement; extra?: MenuExtra[]; loose?: Loose & { why: string } } | null>(null);
+  // Stands in for the Map when it did not load; an item without a place needs nothing from it.
+  const NO_MAP = { node: () => undefined } as unknown as LearningGraph;
   let anchor = $state({ x: 0, y: 0, r: 4 });
   let gone = $state('');
   let layer = $state<HTMLElement>();
@@ -38,23 +42,29 @@
     return () => { shown = false; layer?.hidePopover(); };
   });
 
-  /** Opens the menu for a result. A result the Map does not have keeps the browser's own menu. */
-  export async function open(row: Pick<SearchRow, 'open'>, e: MouseEvent) {
+  export const open = (row: ActRow, e: MouseEvent) => openFor((g) => nodeOfRow(g, row), e, () => looseHit(row, onOpenExercise));
+  /** Opens the menu for the item `find` names, or for `loose` when the Map does not have it. The Map's data is loaded first when it is not there yet. */
+  export async function openFor(find: (graph: LearningGraph | null) => string | null, e: MouseEvent, loose: () => Loose, extra: MenuExtra[] = []) {
     if (e.button === 2 && e.shiftKey) return;   // Shift gives the browser's own menu, as everywhere
-    const opener = e.currentTarget as HTMLElement, box = opener.getBoundingClientRect();
+    const at0 = e.currentTarget as HTMLElement;
+    const takesFocus = 'a, button:not(:disabled), [tabindex]';
+    // A link inside the row keeps the browser's link menu; the row's own title does not.
+    const link = (e.target as HTMLElement).closest<HTMLElement>('a[href]');
+    if (link && link !== at0 && at0.contains(link) && !link.matches('.title')) return;
+    const hit = (e.target as HTMLElement).closest<HTMLElement>(takesFocus);
+    const opener = hit && at0.contains(hit) ? hit : at0.matches(takesFocus) ? at0 : at0.querySelector<HTMLElement>('.title:not(:disabled)') ?? at0.querySelector<HTMLElement>(takesFocus) ?? at0;
+    const box = opener.getBoundingClientRect();
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 8, y: box.bottom };   // the menu key has no point
     const turn = ++asked;
-    if (graph && !nodeOfRow(graph, row as SearchRow)) return;
     e.preventDefault();
     if (!graph) await map.refresh(folder);
     // Another load can overtake this one; its answer is the one to wait for.
     while (!map.graph && map.loading && turn === asked) await new Promise((done) => setTimeout(done, 100));
     if (turn !== asked || !opener.isConnected) return;
-    const id = nodeOfRow(map.graph, row as SearchRow);
-    if (!id) { acts.problem = 'This result is not on the Map, so there are no actions for it.'; return; }
+    const id = find(map.graph);
     card = null;
     await tick();
-    menu = { id, ...at, opener };
+    menu = id ? { id, ...at, opener, extra } : { id: '', ...at, opener, extra, loose: { ...loose(), why: map.graph ? 'Not linked to the Map' : 'The Map did not load' } };
   }
 
   const leavesOf = (id: string) => (graph!.node(id)?.kind === 'exercise' ? null : leavesUnder(graph!, id));
@@ -66,7 +76,7 @@
   }
   function deleteExercise(id: string) {
     const node = graph?.node(id), path = node && localPath(node);
-    if (!path) return;
+    if (!path || !onDelete) return;
     card = null;   // it would cover the question
     gone = '';
     onDelete(path, (deleted) => {
@@ -103,7 +113,7 @@
 
 <div class="layer" popover="manual" bind:this={layer}>
   {#if shown && card && graph?.node(card)}
-    <MapCard {graph} id={card} {anchor} own={acts.own?.id === card ? acts.own.entry : null} said={acts.cardNote} onmark={acts.mark} ondelete={deleteExercise}
+    <MapCard {graph} id={card} {anchor} own={acts.own?.id === card ? acts.own.entry : null} said={acts.cardNote} onmark={acts.mark} ondelete={onDelete && deleteExercise}
       onkeep={acts.keepPlace} onmove={(id, from) => menuFromCard(id, from, 'parent')} onunguess={acts.removeGuess} onmore={(id, from) => menuFromCard(id, from)}
       onselect={(id) => (card = id)} onopen={acts.openExercise} onclose={() => (card = null)}>
       {#snippet main(node)}
@@ -119,13 +129,14 @@
   {/if}
 </div>
 
-{#if menu && graph}
+{#if menu && (graph || menu.loose)}
+  {@const known = graph ?? NO_MAP}
   {@const id = menu.id}
-  <MapMenu {graph} {id} own={acts.menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener} onclose={() => (menu = null)} offMap={showOnMap}
-    view={{ pinned: false, pins: 0, canOpen: false, canFold: false, only: null, light: { kind: 'none' }, pick: offerOf(id) }}
+  <MapMenu graph={known} {id} loose={menu.loose} noDelete={!onDelete} own={acts.menuOwn} x={menu.x} y={menu.y} start={menu.start} opener={menu.opener} onclose={() => (menu = null)} offMap={showOnMap} extra={menu.extra}
+    view={{ pinned: false, pins: 0, canOpen: false, canFold: false, only: null, light: { kind: 'none' }, pick: menu.loose ? null : offerOf(id) }}
     actions={{
       details: openCard, openExercise: acts.openExercise, copy: (i, text, what) => void acts.copyPrompt(i, text, what), deleteExercise,
-      link: (i) => void copyItemLink('map', i, graph.node(i)?.title ?? i),
+      link: (i) => void copyItemLink('map', i, known.node(i)?.title ?? i),
       focus: (i, act) => void acts.doFocus(i, act), mark: (i, to) => { openCard(i); acts.mark(i, to); },
       // The card opens for these: nothing else on this page shows what they did.
       pick: (i) => { openCard(i); pick(i); },

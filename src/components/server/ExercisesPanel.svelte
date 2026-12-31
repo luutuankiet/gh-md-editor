@@ -4,7 +4,7 @@
   // and below it a file tree rooted at the current exercise.
   import { onMount, tick, untrack } from 'svelte';
   import { arrangeExercise, exerciseDirOf, movedPath } from '../../lib/teach.svelte';
-  import { exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
+  import { home, titleOf, exerciseUrl, fetchExercise, goPage, loadFleet, loadHome, reportOpened, showHome, type HomeExercise } from '../../lib/exercises-home.svelte';
   import { setPlace } from '../../lib/learn-place.svelte';
   import { dropUnsaved, finishFocus, focus, leaveFocus, loadFocus, panelOn, reopenFocus, resumeFocus, rowsOf, saveWaiting, startFocus, unfinished, wayBack, type FocusRow } from '../../lib/focus.svelte';
   import FocusSessionPanel from './FocusSessionPanel.svelte';
@@ -16,6 +16,10 @@
   import TimerStart from './learn/TimerStart.svelte';
   import { pomodoro } from '../../lib/pomodoro.svelte';
   import type { ComponentProps } from 'svelte';
+  import ResultActions from './learn/ResultActions.svelte';
+  import type { MenuExtra } from './learn/MapMenu.svelte';
+  import { looseItem } from '../../lib/item-acts.svelte';
+  import { nodeOfPath } from '../../lib/learn-place.svelte';
 
   let { folder, ready, pageShown = false, visible = true, activePath = null, openPaths = [], onOpen, onShowOnMap, onShow, onHome, treeProps }: {
     folder: string;
@@ -114,7 +118,7 @@
   let error = $state<string | null>(null);
   let loaded = $state(false);
   type MenuTarget = { path: string; name: string };
-  let menu = $state<{ x: number; y: number; ex: MenuTarget; row?: FocusRow } | null>(null);
+  let itemMenu = $state<ReturnType<typeof ResultActions>>();
 
   // The session on screen: the active one, wherever it was changed. Only a session that
   // was just finished stays without being active, until it is closed or another one starts.
@@ -287,21 +291,30 @@
     window.addEventListener('gmd:exercises', on);
     return () => window.removeEventListener('gmd:exercises', on);
   });
-  $effect(() => {
-    if (!menu) return;
-    const close = () => { menu = null; };
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  });
 
   function check(ex: MenuTarget) {
     window.dispatchEvent(new CustomEvent('gmd:grade', { detail: { path: ex.path, name: ex.name } }));
   }
-  const openMenu = (e: MouseEvent, ex: MenuTarget, row?: FocusRow) => { menu = { x: e.clientX, y: e.clientY, ex, row }; };
+  const openItem = (i: HomeExercise) => (i.inWorkspace ? void openExercise(i) : openCopy(i));
+  // What this panel adds to the shared menu. The copies elsewhere are extra only while there is one here.
+  function openMenu(e: MouseEvent, ex: MenuTarget | null, row?: FocusRow) {
+    const extra: MenuExtra[] = ex ? [
+      { label: 'Check solution', icon: 'beaker', run: () => check(ex) },
+      { label: 'Mark done', icon: 'check', hint: 'Not checked', loose: true, run: () => void markComplete(ex) },
+      { label: 'Copy link', icon: 'link', loose: true, run: () => void copyExerciseLink(ex.path) },
+      ...(row?.others ?? []).map((o) => ({ label: `Open the copy in ${o.projectName}`, icon: 'link-external', run: () => void openCopy(o) })),
+      ...(row?.away ?? []).filter((a) => a.url).map((a) => ({ label: `Open the copy on ${a.host}`, icon: 'link-external', run: () => void window.open(a.url!, '_blank', 'noopener') })),
+    ] : [];
+    const far = row?.away.find((a) => a.url) ?? row?.away[0];
+    const item = row?.here ?? (ex && home.items.find((i) => i.path === ex.path));
+    void itemMenu?.openFor((g) => (row ? g?.resolve(row.id) : ex && nodeOfPath(g, ex.path)) ?? null, e, () => (item ? looseItem(item, openItem) : {
+      title: row?.title ?? titleOf(ex?.name ?? ''), newTab: null, path: ex?.path ?? far?.path ?? null,
+      open: far?.url ? { label: `Open on ${far.host}`, run: () => void window.open(far.url!, '_blank', 'noopener') } : null,
+    }), extra);
+  }
   const openCopy = (item: HomeExercise) => window.open(exerciseUrl(item), '_blank', 'noopener');
 
   async function markComplete(ex: MenuTarget) {
-    menu = null;
     await fetch('/api/exercises/complete', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -344,7 +357,7 @@
   <div class="xview" onkeydown={moveRow}>
     {#if session}
       <FocusSessionPanel {session} {openId} {visible} {offline} onOpen={(r) => void openRow(r)} onCheck={(r) => r.here && check(r.here)}
-        onMenu={(e, r) => r.here && openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
+        onMenu={(e, r) => openMenu(e, r.here, r)} onArchived={() => { goPage('sync'); onHome?.(); }} onLeave={leave} onFinish={finish}
         onReopen={() => session && reopen(session.id)} onSwitch={openSessions} onShowOnMap={sessionOnMap} onShowOneOnMap={(row) => onShowOnMap(row.here?.path ?? row.id)} />
     {:else if topics.length}
       <ExerciseSetPanel sets={topics} {current} {visible} {offline} onOpen={(ex) => void openExercise(ex)} onCheck={check} onMenu={openMenu}
@@ -368,16 +381,7 @@
       </div>
     {/key}
   {/if}
-  {#if menu}
-    <div class="xmenu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
-      <button type="button" role="menuitem" onclick={() => menu && check(menu.ex)}>Check solution</button>
-      <button type="button" role="menuitem" onclick={() => menu && markComplete(menu.ex)} title="You say it is done. The grader does not check it.">Mark done</button>
-      <button type="button" role="menuitem" onclick={() => menu && onShowOnMap(menu.ex.path)}>Show on Map</button>
-      <button type="button" role="menuitem" onclick={() => menu && void copyExerciseLink(menu.ex.path)}>Copy link</button>
-      {#each menu.row?.others ?? [] as o (o.path)}<button type="button" role="menuitem" onclick={() => openCopy(o)}>Open the copy in {o.projectName}</button>{/each}
-      {#each (menu.row?.away ?? []).filter((a) => a.url) as a (a.host)}<button type="button" role="menuitem" onclick={() => window.open(a.url!, '_blank', 'noopener')}>Open the copy on {a.host}</button>{/each}
-    </div>
-  {/if}
+  <ResultActions bind:this={itemMenu} {folder} onOpenExercise={openItem} onLeave={() => onHome?.()} />
 </div>
 
 <style>
@@ -403,7 +407,7 @@
   .xpanel :global(.fb) { padding: 2px 8px; border: 1px solid #757a80; border-radius: 4px; background: #2a2c2e; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
   .xpanel :global(.fb.go) { background: #a85500; border-color: #a85500; color: #fff; }
   .xpanel :global(.fb:hover:not(:disabled)) { border-color: #58a6ff; }
-  .xpanel :global(button:disabled) { opacity: 0.6; cursor: default; }
+  .xpanel :global(:is(button:disabled, .fr-open[aria-disabled='true'])) { opacity: 0.6; cursor: default; }
   .xpanel :global(:is(button, input):focus-visible) { outline: 2px solid #58a6ff; outline-offset: -1px; }
   .xpanel :global(.fbar) { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: #3a3a3a; }
   .xpanel :global(.fbar i) { background: #3fb950; } .xpanel :global(.fbar b) { background: #8a8a8a; }
@@ -431,10 +435,4 @@
   .fnote a, .fnote a:visited { color: #8ab4f8; }
   .fghost { display: grid; gap: 8px; padding: 8px 12px; } .fghost i { height: 24px; border-radius: 4px; background: #2b2b2b; }
   .xfiles { flex: 1 1 50%; min-height: 60px; overflow: hidden; border-top: 1px solid #333; }
-  .xmenu {
-    position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 150px; padding: 4px;
-    background: #252526; border: 1px solid #404040; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-  }
-  .xmenu button { padding: 4px 10px; border: none; background: transparent; color: #c5c8c6; text-align: left; font-size: 12px; cursor: pointer; border-radius: 4px; }
-  .xmenu button:hover { background: #04395e; }
 </style>

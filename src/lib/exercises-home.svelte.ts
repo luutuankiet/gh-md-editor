@@ -48,7 +48,7 @@ export const home = $state<{
   loaded: boolean; loading: boolean; error: string | null;
   // The Exercises page's filter, in every grouping (learn-filter.ts).
   filter: LearnFilter; sort: 'recent' | 'created' | 'name'; hereOnly: boolean;
-  page: HomePage; group: HomeGroup; focusId: string; toggled: Record<string, boolean>;
+  page: HomePage; group: HomeGroup; focusId: string;
   // Lesson cards: compact shows the essentials, full opens every `More`.
   cardDetail: 'compact' | 'full';
   // topic.json per topic folder (`topicPath`), cleaned; absent topics fall back to topicFallback().
@@ -56,7 +56,7 @@ export const home = $state<{
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   filter: emptyFilter(), sort: 'recent', hereOnly: false,
-  page: 'today', group: storedGroup(), focusId: '', toggled: {}, cardDetail: storedDetail(), topicMeta: {},
+  page: 'today', group: storedGroup(), focusId: '', cardDetail: storedDetail(), topicMeta: {},
 });
 
 export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus' | 'sessions';

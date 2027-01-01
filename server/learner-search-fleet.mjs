@@ -47,6 +47,15 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
     console.log(`[learner-search] ${line}`);
   }
 
+  // `call` gives null for an answer that stopped half way: that is no answer, not an empty one.
+  async function ask(c, method, route, whole, body) {
+    const answer = await service.call(c, method, route, body);
+    if (!whole(answer)) throw new Error('the sync service sent an incomplete answer');
+    return answer;
+  }
+  const listOf = (c) => ask(c, 'GET', '/v1/vectors', (a) => Array.isArray(a?.hosts));
+  const done = (a) => a?.ok === true;
+
   // --- sending this host's vectors -------------------------------------------
 
   const accountOf = (c) => sha(`${c.endpoint}|${c.username}`).slice(0, 16);
@@ -65,7 +74,7 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
     const names = (await fs.readdir(folder()).catch(() => [])).filter((name) => name.startsWith(start) && name.endsWith('.json'));
     for (const name of names) {
       const host = name.slice(start.length, -'.json'.length);
-      try { await service.call(c, 'DELETE', routeOf(host)); } catch (e) { if (e?.status !== 404) throw e; }
+      try { await ask(c, 'DELETE', routeOf(host), done); } catch (e) { if (e?.status !== 404) throw e; }
       await fs.rm(path.join(folder(), name), { force: true });
       sent.delete(path.join(folder(), name));
       note(`removed the exercise vectors of ${host} from the sync service`);
@@ -102,7 +111,7 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
     if (marker?.content && (marker.content === content || sent.get(file) === content)) return;
     if (refused.get(file) === content) return;
     try {
-      await service.call(c, 'GET', '/v1/vectors');
+      await listOf(c);
     } catch (e) {
       if (e?.status !== 404) throw e;
       return note('the sync service has no vector routes (older version); search by meaning stays on this host');
@@ -112,7 +121,7 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
     // Before the upload, so a crash in between still leaves a trace to clean up.
     await writeMarker(file, { host: c.host, content: null });
     try {
-      await service.call(c, 'PUT', routeOf(c.host), body);
+      await ask(c, 'PUT', routeOf(c.host), done, body);
     } catch (e) {
       if ([400, 413].includes(e?.status)) refused.set(file, content);
       throw e;
@@ -139,7 +148,7 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
   // answer keeps what was read before.
   async function load(c, conf, before) {
     let listed;
-    try { listed = (await service.call(c, 'GET', '/v1/vectors'))?.hosts ?? []; } catch (e) {
+    try { listed = (await listOf(c)).hosts; } catch (e) {
       if (e?.status === 404) return []; // an older service
       throw e;
     }
@@ -152,7 +161,7 @@ export function createFleetMeaning({ folder, settings, service, spaceFor, synced
       if (had?.rev === rev) { out.push({ ...had, late: false }); continue; }
       try {
         if (silent) throw new Error('not asked');
-        const got = await service.call(c, 'GET', routeOf(host));
+        const got = await ask(c, 'GET', routeOf(host), (a) => Array.isArray(a?.items));
         if (fits(got)) out.push({ host, rev: got.rev, size: got.size, items: got.items.map(({ id, v }) => [id, v]) });
       } catch (e) {
         if (e?.status === 404) continue;

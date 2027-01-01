@@ -448,6 +448,8 @@ export function createProgressSync(deps) {
     const key = `${c.endpoint}|${c.username}|${c.password}`;
     if (!fresh && fleetCache?.key === key && Date.now() - fleetCache.at < FLEET_TTL) return fleetCache.value;
     const value = await call(c, 'GET', '/v1/fleet');
+    // Null when the answer stopped half way: not a list without hosts, which would replace a good copy.
+    if (!Array.isArray(value?.hosts)) throw new ServiceError(0, 'the service sent an incomplete answer');
     fleetCache = { key, at: Date.now(), value };
     onFleet?.(c, value);
     return value;

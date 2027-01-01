@@ -164,22 +164,3 @@ export function scopePrompt(scope) {
   if (ask === 'practice') lines.push('Validate with `gh-md-editor brief --check <exercise folder>` and fix anything it reports.');
   return lines.join('\n');
 }
-
-// The ?folder=&exercise= address of an exercise on the host that holds it.
-export function remoteHref(e, openUrl) {
-  const holder = e.path.replace(/\/?teaching-exercises\/[^/]+\/[^/]+$/, '');
-  const dated = /^(?:(.*)\/)?tmp\/\d{8}$/.exec(holder);
-  const project = dated ? (dated[1] || '/') : holder;
-  const q = new URLSearchParams();
-  // In that host's exercise folder the path names no project: use the one the row
-  // carries, else open the exercise's own folder.
-  if (!dated && /\/\d{8}$/.test(holder)) {
-    q.set('folder', e.project || e.path);
-    q.set('exercise', e.path);
-    return `${openUrl.replace(/\/+$/, '')}/?${q}`;
-  }
-  if (project) q.set('folder', project);
-  // Named from the project on: the page that opens it drops a leading slash.
-  q.set('exercise', project ? e.path.slice(project.length).replace(/^\/+/, '') : e.path);
-  return `${openUrl.replace(/\/+$/, '')}/?${q}`;
-}

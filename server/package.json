@@ -50,6 +50,8 @@
     "learner-search-text.mjs",
     "skill-map.json",
     "activity.mjs",
+    "exercise-address.mjs",
+    "exercise-address.d.mts",
     "exercise-prompt.mjs",
     "exercise-prompt.d.mts",
     "select-syntax.mjs",

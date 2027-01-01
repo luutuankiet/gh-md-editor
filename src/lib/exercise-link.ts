@@ -6,6 +6,7 @@ import { exerciseDirOf } from './teach.svelte';
 import { servedRootPath } from './link-gestures';
 import { toClipboard } from './clipboard';
 import { info, error } from './toasts.svelte';
+import { exerciseQuery, type LinkItem } from '../../server/exercise-address.mjs';
 
 // `path` is any client path (relative to the served folder, or absolute) of an
 // exercise folder or a file inside one. When the served folder is itself inside
@@ -20,42 +21,11 @@ export function exerciseDirFor(path: string): string | null {
   return exerciseDirOf(rel ? `${root}/${rel}` : root);
 }
 
-// The folder holding tmp/, else the one holding teaching-exercises/, as the
-// server's projectOf decides it. '' means the served folder.
-function projectOf(dir: string): string {
-  const holder = dir.replace(/\/?teaching-exercises\/[^/]+\/[^/]+$/, '');
-  const dated = /^(?:(.*)\/)?tmp\/\d{8}$/.exec(holder);
-  const project = dated ? (dated[1] || (holder.startsWith('/') ? '/' : '')) : holder;
-  return project === '.' ? '' : project;
-}
-
-// Exercises in a dated tmp/ folder are named by their full path: another day can
-// reuse the same topic and name later, and a short link saved in a note today
-// would then open whichever the scan finds first. `full` forces the full path.
-//
-// An exercise that remembers its project (`item` from the server) opens there,
-// also by full path: its own folder says nothing about the project. With that
-// project gone from this disk, the exercise's folder is the workspace.
-export type LinkItem = { path?: string; project?: string; repo?: string | null; inHome?: boolean; repoMissing?: boolean };
 type LinkOpts = { full?: boolean; item?: LinkItem | null };
+/** The address from this page; exercise-address.mjs holds the rule. */
 export function exerciseHref(path: string, opts: LinkOpts = {}): string | null {
   const dir = exerciseDirFor(path);
-  if (!dir) return null;
-  const item = opts.item;
-  if (item && (item.inHome || item.repo)) {
-    const folder = item.repo && !item.repoMissing ? item.project ?? '' : dir;
-    const at = new URLSearchParams();
-    if (folder && folder !== '.') at.set('folder', folder);
-    at.set('exercise', dir);
-    return `${location.pathname}?${at}`;
-  }
-  const project = projectOf(dir);
-  const dated = /(?:^|\/)tmp\/\d{8}\/teaching-exercises\//.test(dir);
-  const short = dir.split('/').slice(-2).join('/');
-  const q = new URLSearchParams();
-  if (project) q.set('folder', project);
-  q.set('exercise', opts.full || dated ? dir : short);
-  return `${location.pathname}?${q}`;
+  return dir && `${location.pathname}${exerciseQuery(dir, opts)}`;
 }
 
 /** The absolute address, for pasting into notes outside the IDE. */

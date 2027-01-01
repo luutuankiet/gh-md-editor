@@ -269,7 +269,8 @@ export const groupOf = (i: HomeExercise): 'progress' | 'new' | 'done' | 'missing
 export const exercisesOfNode = (id: string): HomeExercise[] =>
   home.items.filter((i) => !i.missing && (i.lesson as { nodes?: string[] } | null)?.nodes?.includes(id));
 // One title rule for the home, the search answers and the command.
-import { exerciseTitle, remoteHref } from '../../server/exercise-prompt.mjs';
+import { exerciseTitle } from '../../server/exercise-prompt.mjs';
+import { remoteHref } from '../../server/exercise-address.mjs';
 export { exerciseTitle as titleOf };
 export const numberOf = (name: string) => /^(\d+)[-_. ]/.exec(name)?.[1].replace(/^0+(?=\d)/, '') ?? '';
 

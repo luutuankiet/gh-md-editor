@@ -28,7 +28,7 @@ import { createStandIns } from './stand-ins.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 import { createStandInReturn } from './stand-in-return.mjs';
-import { remoteHref } from './exercise-prompt.mjs';
+import { remoteHref } from './exercise-address.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const SAVE_DELAY = 60_000;       // after the last save of a file inside an exercise

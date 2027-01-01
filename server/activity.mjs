@@ -19,7 +19,7 @@
 // is the lesson card's own list, not the join.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { entryFile } from './exercise-entry.mjs';
+import { entryFile, topComment } from './exercise-entry.mjs';
 import { nodesOfLesson } from './roadmaps.mjs';
 
 export const MAX_DAYS = 366;
@@ -103,12 +103,15 @@ export async function buildActivity({ exercises, checkins, days, roadmap = null,
   return { from, to, days: daysOut, exercises: out };
 }
 
-// The file to open for an exercise: its README.md, else its entry file, else null.
+// The file to open for an exercise: its README.md, else the `entry` given, else
+// its entry file when that holds the instructions, else null.
 export async function readmeOf(dir, entry) {
   const readme = path.join(dir, 'README.md');
   if (await fs.stat(readme).then((s) => s.isFile(), () => false)) return readme;
-  const file = entry ?? await entryFile(dir);
-  return file ? path.join(dir, file) : null;
+  if (entry) return path.join(dir, entry);
+  const file = await entryFile(dir);
+  const source = file ? await fs.readFile(path.join(dir, file), 'utf8').catch(() => '') : '';
+  return topComment(source, file ?? '') ? path.join(dir, file) : null;
 }
 
 // `days` from a query string: 1 to 366, default 84.

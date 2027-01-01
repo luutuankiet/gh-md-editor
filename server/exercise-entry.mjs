@@ -3,7 +3,8 @@
 //
 //   entryFile(exAbs, ents?)   → the file to open, relative to the folder, or null
 //   entryIn(files)            → the same for a saved copy, [{path, text}]
-//   topComment(text, name)    → the file's first comment as plain text, or ''
+//   topComment(text, name)    → its instructions as plain text, or '' without any
+//   HEADINGS                  → a top comment is instructions only with one of these
 //
 // Only node built-ins and the lesson card reader, so another editor can copy it.
 import { promises as fs } from 'node:fs';
@@ -76,7 +77,9 @@ function styleOf(name, firstLine) {
 
 // Lines for a tool, not for a reader, that may sit above the comment.
 const TOOL_LINE = /^\s*(?:#.*?coding[:=]|#\s*(?:syntax|escape|check)=|#\s*(?:yaml-language-server:|shellcheck\s|ruff:|mypy:|type:|noqa)|\/\/\s*@ts-|\/\/\/\s*<|%YAML|---\s*$|(['"])use strict\1;?\s*$)/;
-const HEADING = /^(?:Story|Goal|Read first|In your codebase)$/m;
+// Each alone on its line. A top comment without any is ordinary code (`# imports`).
+export const HEADINGS = ['Story', 'Goal', 'Read first', 'In your codebase'];
+const HEADING = new RegExp(`^(?:${HEADINGS.join('|')})$`, 'm');
 
 // Without the indentation all lines share (the first may sit right after the
 // opening mark), trailing spaces and blank lines at either end.
@@ -117,19 +120,17 @@ function blockAt(text, style) {
   return { body: tidy(lines), end: stop + mark[1].length };
 }
 
-// The comments above the first line of code are read in turn. The one holding a
-// contract heading wins, then the first block comment, then the first run of
-// comment lines. A comment that never ends counts as none.
+// The comments above the first line of code are read in turn; the first with a
+// heading is the instructions. A comment that never ends counts as none.
 export function topComment(source, name) {
   let text = String(source ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const style = styleOf(path.basename(name), text.split('\n', 1)[0]);
   text = text.replace(/^#!.*\n?/, '');
-  const found = [];
   while (text) {
     const line = text.split('\n', 1)[0];
     const block = blockAt(text, style);
     if (block) {
-      found.push({ block: true, body: block.body });
+      if (HEADING.test(block.body)) return block.body;
       text = text.slice(block.end).replace(/^[ \t;]*\n?/, '');
     } else if (!line.trim() || TOOL_LINE.test(line)) {
       text = text.slice(line.length + 1);
@@ -139,10 +140,10 @@ export function topComment(source, name) {
       const lines = text.split('\n');
       const stop = lines.findIndex((l) => !style.line.test(l) || (style.python && /^# \/\/\/ \w/.test(l)));
       const run = stop < 0 ? lines : lines.slice(0, stop);
-      found.push({ block: false, body: tidy(['', ...run.map((l) => l.replace(style.line, ''))]) });
+      const body = tidy(['', ...run.map((l) => l.replace(style.line, ''))]);
+      if (HEADING.test(body)) return body;
       text = lines.slice(run.length).join('\n');
     } else break;
   }
-  const best = found.find((c) => HEADING.test(c.body)) ?? found.find((c) => c.block && c.body) ?? found[0];
-  return best?.body ?? '';
+  return '';
 }

@@ -73,13 +73,16 @@ const SENT_FIELDS = ['topic', 'summary', 'principle', 'pattern', 'task', 'blurb'
 
 // --- items -------------------------------------------------------------------
 
+// A comment marks code with `│ `, a README with a fence; snippets leave fences out.
+const fenced = (comment) => comment.replace(/(?:^[ \t]*│.*(?:\n|$))+/gm, (block) => `\`\`\`\n${block.replace(/^[ \t]*│ ?/gm, '').trimEnd()}\n\`\`\`\n`);
+
 async function exerciseItem(ex, id, topicTitle) {
   const lesson = ex.lesson ?? {};
   const code = ex.entry ? path.join(ex.path, ex.entry) : null;
   const source = await readText(code);
   const readme = await readText(path.join(ex.path, 'README.md'));
   // Without a README the instructions are the comment at the top of the entry file.
-  const comment = readme || !code ? '' : topComment(source, code);
+  const comment = readme || !code ? '' : fenced(topComment(source, code));
   return {
     id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, displayPlace: topicTitle || exerciseTitle(ex.topic), state: ex.state,
     open: { type: 'exercise', path: ex.clientPath, entry: ex.entry },
@@ -147,13 +150,11 @@ function resolveLinks(items) {
 
 // --- why a result matched ----------------------------------------------------
 
-// Markdown as one line of plain words; code is dropped, in a fence or behind the
-// `│` that marks it inside a comment. The length limits keep
+// Markdown as one line of plain words; fenced code is dropped. The length limits keep
 // a long line of unclosed brackets or stars from taking seconds.
 function plainText(markdown) {
   return String(markdown ?? '')
     .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, ' ')
-    .replace(/^[ \t]*│.*$/gm, ' ')
     .replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, ' ')
     .replace(/<\/?[a-z][^<>\n]*>/gi, ' ')
     .replace(/!\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')

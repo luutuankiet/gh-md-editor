@@ -381,21 +381,25 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
   }
 
   async function docsFor(profile) {
-    const { items, scrub } = await data();
+    const { items, scrub, missing } = await data();
     // One empty text makes the service refuse its whole batch.
     const docs = items.filter((item) => !item.remote).map((item) => ({
       item,
       title: scrub(item.title),
       content: SENT_FIELDS.flatMap((f) => item.fields[f] ?? []).map(scrub).filter(Boolean).join('. '),
     })).filter((d) => d.title || d.content).map((d) => ({ item: d.item, text: profile.document({ title: d.title, text: d.content }) }));
-    return { docs, scrub };
+    return { docs, scrub, missing };
   }
 
   const fleetMeaning = syncService && createFleetMeaning({
     folder, settings, service: syncService, syncedCopy,
     spaceFor: async (s) => {
       const { conf, profile, stop } = await serviceOf(s);
-      return stop ? { stop } : { conf, space: embedder(conf), docs: (await docsFor(profile)).docs };
+      if (stop) return { stop };
+      const { docs, missing } = await docsFor(profile);
+      // A failed read looks like a host without exercises, and would remove its vectors.
+      if (missing.includes('exercises')) return { stop: { state: 'unavailable', reason: 'the exercises of this host could not be read' } };
+      return { conf, space: embedder(conf), docs };
     },
   });
 

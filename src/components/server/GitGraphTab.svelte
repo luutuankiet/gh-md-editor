@@ -7,6 +7,8 @@
   import { tick, untrack } from 'svelte';
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { toClipboard } from '../../lib/clipboard';
+  import { CURRENT_COLOR, CURRENT_LINE, LINE_COLORS, MAIN_COLOR, MAIN_LINE, layoutGraph, type GraphTip } from '../../lib/git-graph';
+  import { LANE_W, PAD_X, ROW_H, dotPaths, edgesDown, laneX, linePaths, lineWidth, relativesOf, rowY, type Relative } from '../../lib/git-graph-draw';
   import { patchTabView, tabViewOf } from '../../lib/tab-view-state.svelte';
 
   type Commit = { sha: string; parents: string[]; author: string; date: string; refs: string[]; fullRefs?: string[]; subject: string };
@@ -42,20 +44,19 @@
   // Anything worth coming back to has to live outside it.
   const remembered = untrack(() => (viewKey ? tabViewOf(viewKey) : undefined));
 
-  const ROW_H = 24;
-  const LANE_W = 14;
-  const PAD_X = 11;
-  // Colour follows the lane, not the branch name: a branch keeps its colour for
-  // as long as it keeps its column, which is what makes the shape readable
-  // while scrolling past a few hundred commits.
-  const LANE_COLORS = ['#e58520', '#4aa3df', '#8bc34a', '#c586c0', '#e5c07b', '#56b6c2', '#e06c75', '#98c379'];
-  const color = (i: number) => LANE_COLORS[i % LANE_COLORS.length];
   // git's empty tree. A root commit has no parent to diff against, and this is
   // the object git itself uses to mean "nothing was here before".
   const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
   const short = (s: string) => s.slice(0, 7);
 
-  let commits = $state<Commit[]>([]);
+  // Raw: always replaced, never changed in place, and a proxy around every
+  // commit would cost more than the layout does.
+  let commits = $state.raw<Commit[]>([]);
+  // What the layout needs to know about branches. Fetched with the first page
+  // and kept while more rows load, so that no shown row can change color.
+  type Refs = { tips: GraphTip[]; head: string; base: string };
+  const NO_REFS: Refs = { tips: [], head: '', base: '' };
+  let refs = $state.raw<Refs>(NO_REFS);
   let head = $state('');
   let truncated = $state(false);
   let error = $state('');
@@ -164,6 +165,17 @@
     (isFiltered ? 'match' : 'commit') + (commits.length === 1 && !truncated ? '' : isFiltered ? 'es' : 's'),
   );
 
+  async function readRefs(r: string): Promise<Refs> {
+    try {
+      const res = await fetch(`/api/git/refs?repo=${encodeURIComponent(r)}`);
+      if (!res.ok) return NO_REFS;
+      const d = await res.json();
+      return { tips: d.details ?? [], head: d.head ?? '', base: d.defaultBase ?? '' };
+    } catch {
+      return NO_REFS;
+    }
+  }
+
   async function load(r: string, more = false) {
     // An empty repo id resolves server-side to the served root, which answers
     // with the workspace's own name and no commits — a graph that looks like a
@@ -185,7 +197,7 @@
     if (f.sha && !more) qs.set('sha', f.sha);
     loading = true;
     try {
-      const res = await fetch(`/api/git/log?${qs}`);
+      const [res, names] = await Promise.all([fetch(`/api/git/log?${qs}`), more ? null : readRefs(r)]);
       const d = await res.json();
       // A newer load (another keystroke, a refresh) owns the list now.
       if (token !== loadToken) return;
@@ -204,6 +216,7 @@
         const pin: Commit | null = d.shaMatch ?? null;
         commits = pin ? [pin, ...page.filter((c) => c.sha !== pin.sha)] : page;
         fetched = page.length;
+        if (names) refs = names;
       }
       head = d.head ?? '';
       truncated = !!d.truncated;
@@ -360,9 +373,10 @@
   }
   $effect(() => cancelJump);
 
-  const rowOf = (sha: string) => graph.rows.findIndex((r) => r.c.sha === sha);
+  const rowBySha = $derived(new Map(commits.map((c, i) => [c.sha, i])));
+  const rowOf = (sha: string) => rowBySha.get(sha) ?? -1;
 
-  async function showCommit(sha: string, index?: number): Promise<boolean> {
+  async function showCommit(sha: string, index?: number, keepSelection = false): Promise<boolean> {
     cancelJump();
     const turn = jumpTurn;
     await listReady();
@@ -385,7 +399,7 @@
       showToast(`${short(sha)} is no longer in the history.`);
       return false;
     }
-    select(sha);
+    if (!keepSelection) select(sha);
     centre(i);
     return true;
   }
@@ -449,7 +463,7 @@
 
   // Requests from outside the search: another panel's commit, or HEAD. A
   // filtered list that lacks the commit gives way to the full graph.
-  async function goToCommit(sha: string) {
+  async function goToCommit(sha: string, keepSelection = false) {
     await listReady();
     if (filterMode && rowOf(sha) < 0 && !isEmpty(applied)) {
       clearTimeout(searchTimer);
@@ -457,7 +471,7 @@
       applied = NO_FILTER;
       seq++;
     }
-    await showCommit(sha);
+    await showCommit(sha, undefined, keepSelection);
   }
   $effect(() => {
     const sha = goTo;
@@ -483,19 +497,18 @@
   const marks = $derived.by(() => {
     const spots = new Set<number>();
     if (!matches?.length) return spots;
-    graph.rows.forEach((r, i) => {
-      if (matchSet.has(r.c.sha)) spots.add(Math.round((i / graph.rows.length) * 200) / 2);
+    commits.forEach((c, i) => {
+      if (matchSet.has(c.sha)) spots.add(Math.round((i / commits.length) * 200) / 2);
     });
     return spots;
   });
   const currentMark = $derived.by(() => {
     const i = matches && matchAt >= 0 ? rowOf(matches[matchAt].sha) : -1;
-    return i < 0 ? -1 : (i / graph.rows.length) * 100;
+    return i < 0 ? -1 : (i / commits.length) * 100;
   });
   const olderMatches = $derived.by(() => {
     if (!matches) return 0;
-    const loaded = new Set(commits.map((c) => c.sha));
-    return matches.filter((m) => !loaded.has(m.sha)).length;
+    return matches.filter((m) => !rowBySha.has(m.sha)).length;
   });
 
   let searchEl = $state<HTMLInputElement | null>(null);
@@ -519,95 +532,79 @@
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       rowsEl?.focus();
-      if (!selected && graph.rows.length) selectAt(0);
+      if (!selected && commits.length) selectAt(0);
     }
   }
 
-  type Seg = { x1: number; x2: number; lane: number };
-  type Row = { c: Commit; lane: number; segs: Seg[] };
+  // ---- The graph. `src/lib/git-graph.ts` decides columns, lines and colors;
+  // this component only draws them. Color belongs to the line, not its column.
+  const BASE_KEY = 'gmd-graph-base:';
+  let pickedBase = $state('');
+  $effect(() => { pickedBase = localStorage.getItem(BASE_KEY + repoId) ?? ''; });
+  const base = $derived(refs.tips.find((t) => t.name === pickedBase) ?? refs.tips.find((t) => t.name === refs.base));
+  const branches = $derived(refs.tips.filter((t) => t.kind !== 'tag'));
+  function pickBase(name: string) {
+    pickedBase = name;
+    if (name === refs.base) localStorage.removeItem(BASE_KEY + repoId);
+    else localStorage.setItem(BASE_KEY + repoId, name);
+  }
 
-  // One pass down the list, carrying an array of "which sha is this column
-  // waiting for". A commit claims the column that was waiting for it, hands that
-  // column to its first parent, and finds free columns for the rest; every other
-  // column simply continues straight down.
-  let graph = $derived.by(() => {
-    const lanes: (string | null)[] = [];
-    const rows: Row[] = [];
-    let width = 1;
+  const layout = $derived(
+    flat ? null : layoutGraph(commits, { base, head: head ? { name: refs.head || 'HEAD', sha: head } : null, tips: refs.tips, complete: !truncated }),
+  );
+  const colorOf = (line: string) => LINE_COLORS[layout?.lines.get(line)?.color ?? MAIN_COLOR];
+  // A flat list has no lines, so its dots must not borrow a line's color.
+  const FLAT_COLOR = '#8a8a8a';
+  const columnAt = (i: number) => layout?.rows[i]?.column ?? 0;
+  const graphW = $derived(PAD_X * 2 + ((layout?.width || 1) - 1) * LANE_W);
+  const paths = $derived(layout ? linePaths(layout) : []);
+  const dots = $derived(
+    layout
+      ? dotPaths(layout.rows.map((r) => r.column), layout.rows.map((r) => layout.lines.get(r.line)?.color ?? MAIN_COLOR))
+      : dotPaths(commits.map(() => 0), commits.map(() => -1)),
+  );
+  const headRow = $derived(rowOf(head));
 
-    if (flat) return { rows: commits.map((c) => ({ c, lane: 0, segs: [] })), width };
-
-    for (const c of commits) {
-      let lane = lanes.indexOf(c.sha);
-      if (lane === -1) {
-        lane = lanes.indexOf(null);
-        if (lane === -1) {
-          lane = lanes.length;
-          lanes.push(null);
-        }
-      }
-      lanes[lane] = null;
-      const pre = lanes.slice();
-
-      const parentLanes: number[] = [];
-      for (let p = 0; p < c.parents.length; p++) {
-        const ps = c.parents[p];
-        let pl = lanes.indexOf(ps);
-        if (pl === -1) {
-          // The first parent inherits this commit's column, so trunk stays a
-          // straight line instead of drifting sideways once per merge.
-          if (p === 0) pl = lane;
-          else {
-            pl = lanes.indexOf(null);
-            if (pl === -1) {
-              pl = lanes.length;
-              lanes.push(null);
-            }
-          }
-          lanes[pl] = ps;
-        }
-        parentLanes.push(pl);
-      }
-      width = Math.max(width, lanes.length, lane + 1);
-
-      const segs: Seg[] = [];
-      // Columns untouched by this commit pass through it vertically.
-      for (let j = 0; j < lanes.length; j++) {
-        if (lanes[j] && pre[j] === lanes[j] && j !== lane) segs.push({ x1: j, x2: j, lane: j });
-      }
-      // ...and one link per parent, from this dot to wherever that parent sits.
-      for (const pl of parentLanes) segs.push({ x1: lane, x2: pl, lane: pl });
-
-      rows.push({ c, lane, segs });
-      // Trailing empties would widen the graph for the whole scroll even when
-      // the branch that needed them merged a hundred commits ago.
-      while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
-    }
-    return { rows, width };
+  // ---- Direct parents and children of the selected commit.
+  const selIndex = $derived(rowOf(selected));
+  const relatives = $derived(selIndex < 0 ? [] : relativesOf(commits, rowBySha, selIndex));
+  const relativeBySha = $derived(new Map(relatives.filter((r) => r.row >= 0).map((r) => [r.sha, r])));
+  const relativeEdges = $derived.by(() => {
+    if (!layout || selIndex < 0) return [];
+    const up = relatives.filter((r) => r.kind === 'child').flatMap((r) => edgesDown(layout, r.row).filter((e) => e.to === selIndex));
+    return [...up, ...edgesDown(layout, selIndex)];
   });
+  const MAX_CUES = 4;
+  const above = $derived(relatives.filter((r) => r.row >= 0 && r.row < topRow));
+  const below = $derived(relatives.filter((r) => r.row > bottomRow));
+  const unloaded = $derived(relatives.filter((r) => r.row < 0));
+  // Counted from the selected commit, or from the middle of the view once that
+  // commit itself has been scrolled away.
+  function cueText(r: Relative): string {
+    const from = selIndex >= topRow && selIndex <= bottomRow ? selIndex : Math.round((topRow + bottomRow) / 2);
+    const n = Math.abs(r.row - from);
+    return `${r.tag} ${n.toLocaleString('en')} row${n === 1 ? '' : 's'} ${r.row < from ? 'up' : 'down'}`;
+  }
+  function follow(sha: string) {
+    void goToCommit(sha, true);
+    rowsEl?.focus();
+  }
 
-  let graphW = $derived(PAD_X * 2 + (graph.width - 1) * LANE_W);
-
-  // Segments are merged into one path per colour: a few hundred commits would
-  // otherwise be a few thousand SVG nodes, and the browser feels every one.
-  let paths = $derived.by(() => {
-    const by = new Map<number, string>();
-    graph.rows.forEach((r, i) => {
-      const y1 = i * ROW_H + ROW_H / 2;
-      const y2 = y1 + ROW_H;
-      for (const s of r.segs) {
-        const x1 = PAD_X + s.x1 * LANE_W;
-        const x2 = PAD_X + s.x2 * LANE_W;
-        const d =
-          x1 === x2
-            ? `M${x1},${y1}L${x2},${y2}`
-            : `M${x1},${y1}C${x1},${y1 + ROW_H * 0.55} ${x2},${y2 - ROW_H * 0.55} ${x2},${y2}`;
-        by.set(s.lane, (by.get(s.lane) ?? '') + d);
+  // ---- The strip above the rows names the lines that cross the view.
+  const named = $derived.by(() => {
+    if (!layout) return [];
+    const inView = (line: string) => {
+      for (let i = topRow; i <= Math.min(bottomRow, layout.rows.length - 1); i++) {
+        const r = layout.rows[i];
+        if (r.line === line || r.segments.some((s) => s.line === line || s.riders?.includes(line))) return true;
       }
-    });
-    // Keyed by lane, not colour: past eight lanes the palette repeats, and a
-    // duplicate key makes Svelte abort the whole graph render.
-    return [...by].map(([lane, d]) => ({ lane, d, stroke: color(lane) }));
+      return false;
+    };
+    const current = layout.lines.get(CURRENT_LINE);
+    const list = [];
+    if (base && inView(MAIN_LINE)) list.push({ id: MAIN_LINE, name: base.name, note: current || !head ? '' : 'you are here', color: LINE_COLORS[MAIN_COLOR] });
+    if (current && inView(CURRENT_LINE)) list.push({ id: CURRENT_LINE, name: refs.head || 'HEAD', note: 'current branch', color: LINE_COLORS[CURRENT_COLOR] });
+    return list;
   });
 
   function badge(r: string, full = r): { text: string; kind: string } {
@@ -660,7 +657,6 @@
   // ---- Keyboard. The list is ONE tab stop (rows are tabindex -1) so Tab
   // leaves the graph instead of walking four hundred buttons; the arrow keys
   // move the selection, and the details pane follows it like a list view.
-  const selIndex = $derived(graph.rows.findIndex((r) => r.c.sha === selected));
 
   function reveal(i: number) {
     const el = rowsEl;
@@ -675,10 +671,10 @@
   }
 
   function selectAt(i: number) {
-    const n = graph.rows.length;
+    const n = commits.length;
     if (!n) return;
     const k = Math.max(0, Math.min(n - 1, i));
-    select(graph.rows[k].c.sha);
+    select(commits[k].sha);
     reveal(k);
     // Walking off the loaded end asks for the next page, as scrolling would.
     if (k >= n - 5) loadMore();
@@ -702,7 +698,7 @@
       case 'PageDown': selectAt(at + page); break;
       case 'PageUp': selectAt(at - page); break;
       case 'Home': selectAt(0); break;
-      case 'End': selectAt(graph.rows.length - 1); break;
+      case 'End': selectAt(commits.length - 1); break;
       case 'Enter':
         // Already showing this commit: Enter goes one level deeper, into the
         // first changed file, the way Enter on a tree row opens the file.
@@ -720,10 +716,10 @@
       case '/': searchEl?.focus(); searchEl?.select(); break;
       case 'h': case 'H': jumpToHead(); break;
       case 'ContextMenu':
-        if (at >= 0) openMenuAt(graph.rows[at].c.sha, at);
+        if (at >= 0) openMenuAt(commits[at].sha, at);
         break;
       default:
-        if (e.key === 'F10' && e.shiftKey && at >= 0) openMenuAt(graph.rows[at].c.sha, at);
+        if (e.key === 'F10' && e.shiftKey && at >= 0) openMenuAt(commits[at].sha, at);
         else handled = false;
     }
     if (handled) {
@@ -737,6 +733,7 @@
     const el = rowsEl;
     if (!el) return;
     const on = () => {
+      readWindow();
       if (el.scrollTop + el.clientHeight > el.scrollHeight - ROW_H * 20) loadMore();
     };
     el.addEventListener('scroll', on, { passive: true });
@@ -956,9 +953,108 @@
   // write is debounced because a scroll fires per frame and this one ends up
   // in localStorage.
   let rowsEl = $state<HTMLElement | null>(null);
-  // Room left for text beside the lanes. Too little, and author and date go.
+  // ---- Room. Measured on the pane, not the window: sidebars and split views
+  // change it. The lanes give way first and scroll sideways on their own, so a
+  // subject never leaves its dot's row and never gets under SUBJECT_MIN.
+  const SUBJECT_MIN = 160;
+  const TEXT_MIN = SUBJECT_MIN + 102; // a shortened badge or tag, gaps, padding
+  const LIST_MIN = 340;
+  const DETAIL_W = 340;
   let rowsW = $state(0);
-  const tight = $derived(rowsW > 0 && rowsW - graphW < 480);
+  let rowsH = $state(0);
+  let paneW = $state(0);
+  let paneH = $state(0);
+  type Widths = { lanes?: number; detail?: number; detailH?: number };
+  const WIDTHS_KEY = 'gmd-graph-widths';
+  let widths = $state.raw<Widths>(readWidths());
+  function readWidths(): Widths {
+    try {
+      return JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  }
+  function saveWidths(w: Widths) {
+    widths = w;
+    localStorage.setItem(WIDTHS_KEY, JSON.stringify(w));
+  }
+  const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
+  const stacked = $derived(paneW > 0 && paneW < 600);
+  const lanesW = $derived(
+    rowsW ? Math.round(Math.min(graphW, clamp(widths.lanes ?? rowsW * 0.4, PAD_X * 2, Math.max(PAD_X * 2, rowsW - TEXT_MIN)))) : graphW,
+  );
+  const tight = $derived(paneW > 0 && (paneW < 900 || rowsW - lanesW < 480));
+  const tiny = $derived(stacked || (rowsW > 0 && rowsW - lanesW < 340));
+  const detailW = $derived(clamp(widths.detail ?? DETAIL_W, 160, Math.max(160, paneW - LIST_MIN)));
+  const detailH = $derived(clamp(widths.detailH ?? paneH * 0.45, 60, Math.max(60, paneH - 140)));
+
+  function drag(e: PointerEvent, axis: 'x' | 'y', start: number, sign: 1 | -1, key: keyof Widths) {
+    e.preventDefault();
+    const grip = e.currentTarget as HTMLElement;
+    const from = axis === 'x' ? e.clientX : e.clientY;
+    grip.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => {
+      saveWidths({ ...widths, [key]: Math.round(start + sign * ((axis === 'x' ? m.clientX : m.clientY) - from)) });
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), { once: true });
+  }
+
+  // The thin scrollbar under the lanes owns the sideways offset.
+  let barEl = $state<HTMLElement | null>(null);
+  let shift = $state(0);
+  const lanesCut = $derived(graphW > lanesW);
+  $effect(() => { if (!barEl) shift = 0; });
+  $effect(() => {
+    const el = rowsEl;
+    const bar = barEl;
+    if (!el || !bar) return;
+    const on = (e: WheelEvent) => {
+      const by = e.shiftKey ? e.deltaX || e.deltaY : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
+      if (!by) return;
+      e.preventDefault();
+      bar.scrollLeft += by;
+    };
+    el.addEventListener('wheel', on, { passive: false });
+    return () => el.removeEventListener('wheel', on);
+  });
+  // A newly selected commit brings its dot into view, sideways too.
+  $effect(() => {
+    const bar = barEl;
+    if (!bar || !selected || selIndex < 0) return;
+    const x = laneX(columnAt(selIndex));
+    const room = lanesW;
+    if (x - PAD_X < bar.scrollLeft) bar.scrollLeft = x - PAD_X;
+    else if (x + PAD_X > bar.scrollLeft + room) bar.scrollLeft = x + PAD_X - room;
+  });
+
+  // The rows on screen. Everything drawn per visible row hangs off these two,
+  // so scrolling costs the same however many rows are loaded.
+  let topRow = $state(0);
+  let bottomRow = $state(0);
+  function readWindow() {
+    if (!rowsEl) return;
+    topRow = Math.floor((rowsEl.scrollTop + ROW_H / 2) / ROW_H);
+    bottomRow = Math.max(topRow, Math.floor((rowsEl.scrollTop + rowsEl.clientHeight - ROW_H / 2) / ROW_H));
+  }
+  $effect(() => {
+    rowsH;
+    // The details opening under the list must not cover the row just clicked.
+    untrack(() => {
+      const wasShown = selIndex >= topRow && selIndex <= bottomRow;
+      if (wasShown) reveal(selIndex);
+      readWindow();
+    });
+  });
+  const hiddenDots = $derived.by(() => {
+    if (!lanesCut || !layout) return [];
+    const out: { row: number; left: boolean; color: string }[] = [];
+    for (let i = Math.max(0, topRow - 10); i < Math.min(commits.length, bottomRow + 10); i++) {
+      const x = laneX(columnAt(i)) - shift;
+      if (x < 3 || x > lanesW - 3) out.push({ row: i, left: x < 3, color: colorOf(layout.rows[i].line) });
+    }
+    return out;
+  });
   let detailEl = $state<HTMLElement | null>(null);
 
   function trackScroll(el: HTMLElement | null, field: 'px' | 'aux') {
@@ -984,7 +1080,7 @@
   let rowsPlaced = false;
   $effect(() => {
     const el = rowsEl;
-    const n = graph.rows.length;
+    const n = commits.length;
     if (!el || !n || rowsPlaced) return;
     rowsPlaced = true;
     const want = remembered?.px ?? 0;
@@ -1109,60 +1205,92 @@
     </div>
   {/if}
 
-  <div class="body">
+  <div class="body" class:stacked bind:clientWidth={paneW} bind:clientHeight={paneH}>
+    <div class="list">
+    {#if layout && commits.length}
+      <div class="strip">
+        {#each named as l (l.id)}
+          <span class="lname" title={l.note ? `${l.name} (${l.note})` : l.name}>
+            <i style="height: {lineWidth(l.id)}px; background: {l.color}"></i>
+            <b>{l.name}</b>{#if l.note}<small>{l.note}</small>{/if}
+          </span>
+        {/each}
+        {#if branches.length}
+          <select class="basepick" title="Which branch is drawn as the main line" aria-label="Main line" value={base?.name ?? ''} onchange={(e) => pickBase(e.currentTarget.value)}>
+            {#if !base}<option value="">Main line…</option>{/if}
+            {#each branches as b (b.name)}<option value={b.name}>{b.name}</option>{/each}
+          </select>
+        {/if}
+      </div>
+    {/if}
+    <div class="view">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="rows"
       class:tight
+      class:tiny
+      style="--lanes: {lanesW}px"
       bind:this={rowsEl}
       bind:clientWidth={rowsW}
+      bind:clientHeight={rowsH}
       tabindex="0"
       role="listbox"
       aria-label="Commits"
       aria-activedescendant={selected ? `gc-${selected}` : undefined}
       onkeydown={onListKey}
     >
-      <svg class="lanes" width={graphW} height={graph.rows.length * ROW_H} aria-hidden="true">
-        {#each paths as p (p.lane)}
-          <path d={p.d} stroke={p.stroke} fill="none" stroke-width="1.5" />
+      <div class="lanebox" style="height: {commits.length * ROW_H}px" aria-hidden="true">
+        <svg class="lanes" width={graphW} height={commits.length * ROW_H} style="left: {-shift}px">
+          {#each paths as p (p.line)}
+            <path d={p.d} data-line={p.line} stroke={colorOf(p.line)} fill="none" stroke-width={lineWidth(p.line)} />
+          {/each}
+          {#each relativeEdges as e, k (k)}
+            <path class="edge" d={e.d} stroke={colorOf(e.line)} fill="none" stroke-width={lineWidth(e.line) + 3} />
+          {/each}
+          {#each dots as d (d.color)}
+            <path class="dots" d={d.d} stroke={LINE_COLORS[d.color] ?? FLAT_COLOR} stroke-width="8" stroke-linecap="round" />
+          {/each}
+          {#if headRow >= 0}<circle class="ring headring" cx={laneX(columnAt(headRow))} cy={rowY(headRow)} r="5" />{/if}
+          {#each relativeBySha.values() as r (r.sha)}
+            <circle class="ring {r.kind}" cx={laneX(columnAt(r.row))} cy={rowY(r.row)} r="6.5" />
+          {/each}
+          {#if selIndex >= 0}<circle class="ring self" cx={laneX(columnAt(selIndex))} cy={rowY(selIndex)} r="6.5" />{/if}
+        </svg>
+        {#each hiddenDots as h (h.row)}
+          <i class="away codicon codicon-chevron-{h.left ? 'left' : 'right'}" class:left={h.left} style="top: {h.row * ROW_H}px; color: {h.color}"></i>
         {/each}
-        {#each graph.rows as r, i (r.c.sha)}
-          <circle
-            cx={PAD_X + r.lane * LANE_W}
-            cy={i * ROW_H + ROW_H / 2}
-            r={r.c.sha === head ? 5 : 3.5}
-            fill={color(r.lane)}
-            stroke={r.c.sha === head ? '#c5c8c6' : 'none'}
-            stroke-width="1.5"
-          />
-        {/each}
-      </svg>
+      </div>
 
-      {#each graph.rows as r, i (r.c.sha)}
+      {#each commits as c (c.sha)}
+        {@const rel = relativeBySha.get(c.sha)}
         <button
           type="button"
           class="row"
-          id="gc-{r.c.sha}"
+          id="gc-{c.sha}"
           role="option"
-          aria-selected={selected === r.c.sha}
+          aria-selected={selected === c.sha}
           tabindex="-1"
-          class:sel={selected === r.c.sha}
-          class:marked={marked === r.c.sha}
-          class:match={matchSet.has(r.c.sha)}
-          title={`${r.c.subject}\n${r.c.author}, ${r.c.date}`}
-          style="padding-left: {graphW}px"
-          onclick={() => { select(r.c.sha); rowsEl?.focus(); }}
-          oncontextmenu={(e) => { select(r.c.sha); openMenu(e, r.c.sha); }}
+          class:sel={selected === c.sha}
+          class:marked={marked === c.sha}
+          class:match={matchSet.has(c.sha)}
+          title={`${c.subject}\n${c.author}, ${c.date}${c.refs.length ? `\n${c.refs.join(', ')}` : ''}`}
+          onclick={() => {
+            if (selected === c.sha && !cmp) closeDetail();
+            else select(c.sha);
+            rowsEl?.focus();
+          }}
+          oncontextmenu={(e) => { select(c.sha); openMenu(e, c.sha); }}
         >
-          {#if marked === r.c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
-          {#each r.c.refs as ref, k (r.c.fullRefs?.[k] ?? ref)}
-            {@const b = badge(ref, r.c.fullRefs?.[k])}
+          {#if rel}<span class="rel {rel.kind}" title={rel.tag + rel.role}>{rel.tag}<span class="role">{rel.role}</span></span>{/if}
+          {#if marked === c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
+          {#each c.refs as ref, k (c.fullRefs?.[k] ?? ref)}
+            {@const b = badge(ref, c.fullRefs?.[k])}
             <span class="badge {b.kind}" title={b.text}>{b.text}</span>
           {/each}
-          <span class="subject">{r.c.subject}</span>
-          <span class="author">{r.c.author}</span>
-          <span class="sha">{short(r.c.sha)}</span>
-          <span class="date">{r.c.date}</span>
+          <span class="subject">{c.subject}</span>
+          <span class="author">{c.author}</span>
+          <span class="sha">{short(c.sha)}</span>
+          <span class="date">{c.date}</span>
         </button>
       {/each}
 
@@ -1174,6 +1302,40 @@
         <div class="note">End of history: {commits.length} {countNoun}.</div>
       {/if}
     </div>
+    {#if lanesCut}
+      <div class="lanebar" style="width: {lanesW}px" bind:this={barEl} onscroll={() => { shift = barEl?.scrollLeft ?? 0; }}>
+        <div style="width: {graphW}px"></div>
+      </div>
+    {/if}
+    <div
+      class="grip lanegrip"
+      role="separator"
+      aria-orientation="vertical"
+      title="Drag to resize the lanes, double-click to reset"
+      style="left: {lanesW - 3}px"
+      onpointerdown={(e) => drag(e, 'x', lanesW, 1, 'lanes')}
+      ondblclick={() => saveWidths({ ...widths, lanes: undefined })}
+    ></div>
+    {#snippet cues(list: Relative[])}
+      {#each list.slice(0, MAX_CUES) as r (r.sha)}
+        <button type="button" class="cue" title="Show {r.tag}{r.role} {short(r.sha)}; the selection stays" onclick={() => follow(r.sha)}>{cueText(r)}</button>
+      {/each}
+      {#if list.length > MAX_CUES}<span class="cue">and {list.length - MAX_CUES} more</span>{/if}
+    {/snippet}
+    {#if selIndex >= 0}
+      <div class="cues up">{@render cues(above)}</div>
+      <div class="cues down">
+        {@render cues(below)}
+        {#each unloaded.slice(0, MAX_CUES) as r (r.sha)}
+          {#if truncated && !isFiltered}
+            <button type="button" class="cue" title="Load the rows down to {short(r.sha)}; the selection stays" onclick={() => follow(r.sha)}>{r.tag} {short(r.sha)} not loaded yet</button>
+          {:else}
+            <span class="cue">{r.tag} {short(r.sha)} {isFiltered ? 'not in this filtered list' : 'not in this clone'}</span>
+          {/if}
+        {/each}
+        {#if isFiltered}<span class="cue">children outside the filter are not shown</span>{/if}
+      </div>
+    {/if}
     {#if matches?.length}
       <div class="marks" aria-hidden="true">
         {#each marks as at (at)}<i style="top: {at}%"></i>{/each}
@@ -1182,8 +1344,19 @@
       </div>
     {/if}
 
+    </div>
+    </div>
+
     {#if selected}
-      <aside class="detail" bind:this={detailEl}>
+      <div
+        class="grip detailgrip"
+        role="separator"
+        aria-orientation={stacked ? 'horizontal' : 'vertical'}
+        title="Drag to resize the details, double-click to reset"
+        onpointerdown={(e) => (stacked ? drag(e, 'y', detailH, -1, 'detailH') : drag(e, 'x', detailW, -1, 'detail'))}
+        ondblclick={() => saveWidths({ ...widths, [stacked ? 'detailH' : 'detail']: undefined })}
+      ></div>
+      <aside class="detail" style={stacked ? `height: ${detailH}px` : `width: ${detailW}px`} bind:this={detailEl}>
         {#if cmp}
           <div class="dhead">
             <span class="dsubject">Compare {short(cmp.base)} .. {short(cmp.head)}</span>
@@ -1415,17 +1588,76 @@
     position: relative;
     flex: 1;
     min-width: 0;
-    overflow: auto;
+    overflow: hidden auto;
+  }
+  .list { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .view { position: relative; flex: 1; min-height: 0; display: flex; }
+  .body.stacked { flex-direction: column; }
+  .strip {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 22px;
+    padding: 0 8px 0 11px;
+    border-bottom: 1px solid #333;
+    background: #232323;
+    font-size: 11px;
+    overflow: hidden;
+  }
+  .lname { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+  .lname i { flex: none; width: 14px; border-radius: 2px; }
+  .lname b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .lname small { color: #949494; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+  .basepick {
+    margin-left: auto;
+    flex: 0 1 auto;
+    min-width: 40px;
+    max-width: 130px;
+    background: #2d2d2d;
+    color: #949494;
+    border: 1px solid #505050;
+    border-radius: 3px;
+    font: inherit;
+    height: 18px;
   }
   /* The lanes are scenery: every click belongs to the row behind them. */
-  .lanes { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .lanebox { position: absolute; top: 0; left: 0; width: var(--lanes); overflow: hidden; pointer-events: none; }
+  .lanes { position: absolute; top: 0; }
+  .ring { fill: none; stroke-width: 1.5; }
+  .headring { stroke: #c5c8c6; }
+  .ring.self { stroke: #fff; stroke-width: 2.5; }
+  .ring.parent { stroke: #fff; }
+  .ring.child { stroke: #fff; stroke-dasharray: 3 2; }
+  .away { position: absolute; right: 0; width: 12px; height: 24px; line-height: 24px; font-size: 12px; background: #1e1e1e; }
+  .away.left { right: auto; left: 0; }
+  .lanebar { position: absolute; left: 0; bottom: 0; overflow: auto hidden; scrollbar-width: thin; }
+  .lanebar > div { height: 1px; }
+  .grip { z-index: 2; touch-action: none; }
+  .grip:hover, .grip:active { background: #0e639c; }
+  .lanegrip { position: absolute; top: 0; bottom: 0; width: 5px; cursor: col-resize; }
+  .detailgrip { flex: none; width: 5px; cursor: col-resize; }
+  .stacked .detailgrip { width: auto; height: 5px; cursor: row-resize; }
+  .cues { position: absolute; z-index: 1; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; pointer-events: none; }
+  .cues.up { top: 4px; }
+  .cues.down { bottom: 4px; }
+  .cue { padding: 1px 7px; border: 1px solid #6a6a6a; border-radius: 9px; background: #333; color: #e4e4e4; font: inherit; font-size: 11px; }
+  button.cue { pointer-events: auto; cursor: pointer; }
+  button.cue:hover { background: #0e639c; }
+  /* Outlined, not filled: the row background belongs to search and selection. */
+  .rel { flex: 0 1 auto; min-width: 46px; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border: 1px solid #c5c8c6; border-radius: 8px; background: #1e1e1e; color: #e4e4e4; font-size: 11px; }
+  .rel.child { border-style: dashed; }
+  .finding .row:not(.match):not(.sel) > .rel { opacity: 1; }
+  .tiny .rel .role, .tiny .sha { display: none; }
+  .tiny .badge:nth-of-type(n + 4) { display: none; }
+  .tiny .row { gap: 4px; }
   .row {
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
     height: 24px;
-    padding-right: 12px;
+    padding: 0 12px 0 var(--lanes);
     border: 0;
     background: none;
     color: inherit;
@@ -1436,16 +1668,19 @@
   }
   .row:hover { background: #2a2a2a; }
   .row.sel { background: #37373d; }
-  .subject { min-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  .subject { flex: 1 1 160px; min-width: 160px; overflow: hidden; text-overflow: ellipsis; }
   .tight .author, .tight .date { display: none; }
   .tight .sha { margin-left: auto; }
-  .tight .badge { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .tight .badge { max-width: 110px; }
   .author, .date, .sha { color: #8a8a8a; flex: none; }
   .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   /* Author and date sit at the right edge, so the subject owns the slack. */
   .author { margin-left: auto; }
   .badge {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 0 5px;
     border-radius: 3px;
     font-size: 11px;
@@ -1457,12 +1692,12 @@
   .badge.tag { background: #3a3020; border-color: #e58520; color: #e58520; }
   .detail {
     flex: none;
-    width: min(340px, 50%);
     border-left: 1px solid #404040;
     background: #232323;
     overflow: auto;
     padding: 8px 10px 16px;
   }
+  .stacked .detail { border-left: 0; border-top: 1px solid #404040; }
   .dhead { display: flex; align-items: flex-start; gap: 6px; }
   .dsubject { font-weight: 600; flex: 1; }
   .close { margin-left: 0; padding: 0 5px; }

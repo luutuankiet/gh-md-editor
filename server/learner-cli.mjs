@@ -120,7 +120,7 @@ async function fromServer(days, sync) {
       // The page's own order. A server older than the ranking sends none: it is worked out here then.
       const today = await get('/api/today?all=1').catch(() => null);
       const ranked = today && Object.hasOwn(today, 'focus') ? today.suggested : null;
-      return { src: 'server', root: e.root, items: out, activity, ranked, plan: today?.checkin?.plan };
+      return { src: 'server', root: e.root, ownOnly: out.some((i) => !i.view.everyHost), items: out, activity, ranked, plan: today?.checkin?.plan };
     } catch { /* try the next server, then the stores */ }
   }
   return null;
@@ -631,6 +631,7 @@ export async function runBrief(argv) {
   }
   await nameCards(scanned, await linkSource(serversToAsk().servers.find((e) => data.src === 'server' && e.root === data.root)));
   addFleet({ data, cards: scanned, activity }, own, fleet, joined, dayOfPass, args.host);
+  if (joined && data.ownOnly) data.fleetNotes.push('note: the running server is an older version: aim, mastery and GAPS count the passes of this host only; passes on other hosts are not known to it');
   if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }

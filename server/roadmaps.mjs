@@ -1090,7 +1090,7 @@ export function createRoadmaps(deps) {
     const roadmap = await getOr404(store, rid);
     const checkin = await store.getCheckin(localDay());
     const { view } = await viewOf(store, host, roadmap, checkin);
-    return nearNodes(view, q.get('near'));
+    return { ...nearNodes(view, q.get('near')), everyHost: true }; // an older server lacks the mark: it counts its own passes only
   }
 
   // The `brief` command's output from this server's own data: plain text by

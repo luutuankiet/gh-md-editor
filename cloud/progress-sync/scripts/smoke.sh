@@ -129,6 +129,22 @@ call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(links_snapshot 0.136.0 '{"princip
 call GET "/v1/exercises/$HOST/$A"
 check_lacks links-removed-by-new-client '"smoke.a"'
 
+# ---------- grader passes, which other computers count as evidence ----------
+
+passes_snapshot() { # passes_json
+  printf '{"host":"%s","openUrl":"http://%s:3457","serverVersion":"0.212.0","exercises":[{"id":"%s","path":"/x/demo/01-a","name":"01-a","state":"attempted","passes":%s,"firstTry":true},%s]}' \
+    "$HOST" "$HOST" "$A" "$1" "$(exercise_b)"
+}
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(passes_snapshot '["2026-12-22T10:05:00Z"]')")"
+check_code snapshot-with-passes 200
+call GET "/v1/fleet"
+check_has fleet-carries-passes '"passes":["2026-12-22T10:05:00Z"]'
+check_has fleet-carries-first-try '"firstTry":true'
+call GET "/v1/exercises/$HOST/$B"
+check_lacks passes-unknown-for-old-client '"passes"'
+call PUT "/v1/hosts/$HOST/snapshot" "$(body "$(passes_snapshot '3')")"
+check_code passes-invalid-400 400
+
 # ---------- blueprint status, upload, read ----------
 
 README='# Demo

@@ -10,7 +10,7 @@ HTTP Basic auth. Not part of the npm package.
 |---|---|
 | `GET /v1/health` | `{ ok, version }`, no auth |
 | `PUT /v1/hosts/{host}/snapshot` | full current picture of one host; reply `{ ok, upserted, markedDeleted }` (plus `unchanged: true` when nothing differed) |
-| `GET /v1/fleet` | all hosts, exercises and stand-ins (`standIns`, light rows, since v1.6.0); no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes`, `blueprintSavedAt` (when the copy was stored, since v1.6.0; absent for a copy stored before that) |
+| `GET /v1/fleet` | all hosts, exercises and stand-ins (`standIns`, light rows, since v1.6.0); no blueprint text, but `lesson`, `restoredFrom`, `blueprintFiles`, `blueprintBytes`, `blueprintSavedAt` (when the copy was stored, since v1.6.0; absent for a copy stored before that), and `passes` (dates of grader passes) and `firstTry` (both since v1.7.0; absent means unknown, never zero) |
 | `GET /v1/exercises/{host}/{id}` | one exercise. With a stored blueprint it adds `files: [{path, text}]`, `skipped: [{path, reason}]`, `blueprintHash`, `blueprintSavedAt` (when this copy was stored, since v1.6.0), `legacy: false`; without one, `legacy` is `true` when only the old inline `blueprint: {readme, task}` exists, else `false` |
 | `POST /v1/hosts/{host}/blueprints/status` | `{ items: [{id, hash}] }` → `{ need: [id] }`: ids whose stored blueprint hash differs or is missing |
 | `PUT /v1/blueprints/{host}/{id}` | `{ hash, files, skipped }` → `{ ok, bytes, files }`. 404 until the snapshot holding the exercise has been pushed |

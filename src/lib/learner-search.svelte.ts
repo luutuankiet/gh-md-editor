@@ -24,7 +24,9 @@ type GroupName = 'exercises' | 'topics' | 'skills';
 // `total` counts the matches before the server's cap. `next` is an exercise to go on with after the best match.
 // `nameMatch`: the first row is named by the query. `noSuchName`: the folder name typed, when nothing has it.
 type Keyword = { results: SearchRow[]; exactMatch: boolean; nameMatch?: boolean; noSuchName?: string | null; missing: string[]; stale: string[]; loading?: boolean; refreshing?: boolean; late?: { more: number; stale: string[] }; total: number; groupOrder: GroupName[]; next: SearchItem | null };
-type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
+// Only with learnerSearch.otherHosts and sync on: the hosts search by meaning does not cover, and why.
+type OtherHosts = { notCovering: { host: string; reason: string }[]; readAt: string | null; old?: boolean; loading?: boolean };
+type Meaning = { otherHosts?: OtherHosts; state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
 export const search = $state<{
   words: string;

@@ -2,7 +2,7 @@
   // The rows of the home's search page. Text from items is only ever text: a
   // match is marked by splitting the string, never by writing HTML.
   import { onMount } from 'svelte';
-  import { groupOf, exerciseUrl, STATE_LOOK, type HomeExercise } from '../../../lib/exercises-home.svelte';
+  import { ago, groupOf, exerciseUrl, STATE_LOOK, type HomeExercise } from '../../../lib/exercises-home.svelte';
   import { search, groupsOf, keywordRows, hashOfRow, itemOf, retry, retryMeaning, type SearchRow, type SearchWhy } from '../../../lib/learner-search.svelte';
   import { toClipboard } from '../../../lib/clipboard';
   import { nodeOfRow } from '../../../lib/item-acts.svelte';
@@ -42,6 +42,7 @@
   // It belongs to the server's first row, so it goes when that row stands elsewhere.
   const next = $derived(best && best.id === search.found?.results[0].id ? search.found.next : null);
   const meaning = $derived(search.meaning);
+  const others = $derived(meaning?.state === 'ready' ? meaning.otherHosts : undefined);
   const count = $derived(rows.length + (search.lead ? meaning?.results.length ?? 0 : 0));
   const title = $derived(search.found?.nameMatch ? 'Best match' : search.found?.exactMatch ? 'Contains all these words' : meaning?.none && meaning.state !== 'building' ? 'Nothing matched closely. Nearest results' : 'No exact match. Closest results');
   const capped = $derived((search.found?.total ?? 0) > (search.found?.results.length ?? 0));
@@ -217,6 +218,10 @@
     {#if search.answered !== null && !search.lead}{@render near()}{/if}
     {#if search.found?.late?.more}<p class="notice">Newer matches came in: {search.found.late.more}. <button type="button" onclick={retry}>Show them</button></p>{/if}
     {#if search.found?.late?.stale.length}<p class="notice">{names(search.found.late.stale)} come from the last saved copy and may be out of date.</p>{/if}
+    {#if others?.notCovering.length}
+      <p class="notice" data-uncovered>Search by meaning does not cover {others.notCovering.map((h) => `${h.host} (${h.reason})`).join(', ')}. Word search does.{#if others.loading}{' '}<button type="button" onclick={retryMeaning}>Search again</button>{/if}</p>
+    {/if}
+    {#if others?.old}<p class="notice">Search by meaning used a copy of your other computers' vectors read {ago(others.readAt)}.</p>{/if}
   {/if}
 </div>
 

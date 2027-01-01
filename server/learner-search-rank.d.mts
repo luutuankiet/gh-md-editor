@@ -17,3 +17,6 @@ export function buildIndex(items: SearchItem[], aliasGroups?: string[][]): Searc
 export function rank(index: SearchIndex, query: string): RankedRow[];
 export function hasFullMatch(ranked: RankedRow[]): boolean;
 export function groupOrder(ranked: RankedRow[]): string[];
+export function typedName(query: string): string;
+export function nameMatchOf(item: SearchItem, name: string): 'title' | 'folder' | null;
+export function looksLikeName(name: string): boolean;

@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; how an exercise is done on another computer while its own is down, and how that work is merged back; and the rules a change must not break
-verified: 2026-12-31
+verified: 2027-01-01
 ---
 
 # Exercises, grading and chat (server mode)
@@ -14,7 +14,7 @@ record per exercise for what was open.
 
 | in the exercise folder | who writes it | what it is for |
 |---|---|---|
-| `README.md` | the author | a line `Entrypoint: <path>` names the file to open; without it `ex.*`, then the first visible file |
+| `README.md` | the author | optional: without it the instructions are the top comment of the entry file, see [the entry file](#the-entry-file) |
 | `.grade/task.md` | the author | the challenge; a heading `# <exercise>: <summary>` gives the summary on the home tab, and the first plain line the concept under it |
 | `.grade/prompt.md` | the author, optional | the grading prompt for this exercise only |
 | `.grade/attempts.jsonl` | the server, append only | one line per event: `graded`, `manual-complete`, `reopened`, `chat-deleted` (its conversation is gone, so it is no longer offered) |
@@ -315,6 +315,21 @@ Exercise folders and records on disk are never touched.
 The page side is `src/components/server/HostDataSettings.svelte`, shown in the
 Settings tab and on the home's Sync page, with entries in the palette and the home
 menu.
+
+## The entry file
+
+`server/exercise-entry.mjs` decides which file an exercise opens on, in order:
+
+1. `entry` in `.grade/lesson.json`, a path relative to the exercise folder. One that is
+   missing, or that leaves the folder (also through a link), is ignored.
+2. the line `Entrypoint: <path>` in `README.md`
+3. `ex.*`
+4. the first visible file
+
+Without a README, the comment at the top of that file is the instructions, in the
+comment style of the file. It counts only when it has one of the headings `Story`,
+`Goal`, `Read first` or `In your codebase` alone on a line; any other top comment
+(`# imports`) is ordinary code. Lines that start with `│` inside it are a code block.
 
 ## Lesson cards and the skills list
 

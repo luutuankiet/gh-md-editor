@@ -1,7 +1,7 @@
 ---
 title: What the teach-ide extension shares with this repo
 summary: which files and data formats the VS Code extension teach-ide copied from here, and what to update there when one of them changes
-verified: 2026-12-30
+verified: 2027-01-01
 ---
 
 # What the teach-ide extension shares with this repo
@@ -71,6 +71,7 @@ in `roadmaps/`: they are locks and half-written files.
 | chat pane and its buttons | `src/components/server/ChatPanel.svelte`, `TerminalPanel.svelte`, `TerminalView.svelte` | `extension/src/pane.ts`, `extension/webview/` |
 | chats that outlive the window | `server/tmux-chats.mjs` | `extension/src/tmux.ts`, `extension/src/chats.ts` |
 | grading and its result | `server/index.mjs`, `src/components/server/GradeDialog.svelte` | `extension/src/grade.ts`, `extension/src/result.ts` |
+| which file an exercise opens on, and its instructions | `server/exercise-entry.mjs`, `server/exercise-lesson.mjs` | not there yet: copy both files |
 | exercise list | `src/components/server/ExercisesPanel.svelte` | `extension/src/tree.ts`, `extension/src/shared-exercises.ts` |
 | learner brief for the agent that writes an exercise | `server/learner-cli.mjs` | `plugin/skills/teach-ide/scripts/teach.mjs`, `learner-core.mjs` |
 | which folder a new exercise goes to | `server/exercise-place.mjs` | `plugin/skills/teach-ide/scripts/exercise-place.mjs` |

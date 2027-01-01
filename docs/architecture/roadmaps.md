@@ -1,7 +1,7 @@
 ---
 title: Personal roadmaps (server mode)
 covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; skill map marks (the `skills` progress route, null to clear, reading them back); the local folder store versus the sync service store; the copy of cloud roadmaps kept on this computer and where edits are set aside; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and route, its flags and its offline limit; the activity route; topic.json; the shared agent prompts and which skill each names; known gaps
-verified: 2026-12-30
+verified: 2027-01-01
 ---
 
 # Personal roadmaps (server mode)
@@ -259,7 +259,8 @@ manual progress only; the header then carries a `note: offline` line.
 title, indented by level; without learner data it prints the starter.
 
 `gh-md-editor brief --check <exercise folder>` validates `.grade/lesson.json`:
-JSON, fields the cleaner drops, and node ids against the known roadmaps.
+JSON, fields the cleaner drops, an `entry` that is not a file inside the exercise, and
+node ids against the known roadmaps.
 `skills.<skill id>` nodes are checked against the learner's skill map, or the
 starter when there is no learner data; other nodes only with learner data. The
 starter alone, with no marks or links, does not count as learner data.

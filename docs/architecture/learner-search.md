@@ -1,7 +1,7 @@
 ---
 title: Learner search (server side)
 covers: which module owns collecting, ranking and embeddings for the search over exercises, roadmaps and skills; keyword search versus meaning search; the vector cache and what makes an item be sent again; retries and states; the saved copies of roadmaps and of other hosts' exercises; exactly what text leaves the host and what is stripped first; the learnerSearch settings; known limits
-verified: 2026-12-31
+verified: 2027-01-01
 ---
 
 # Learner search (server side)
@@ -48,7 +48,9 @@ Two more routes serve the Settings section, under the same 403 rule:
 
 Collected items are reused for 2 s, so a change on disk shows up in a search
 about 2 s later. An exercise brings its lesson card, readme and entry file (the
-first 100,000 characters of each file). One on another host brings only what its
+first 100,000 characters of each file). Without a readme, the instructions in the entry
+file's top comment ([when it has any](exercises.md#the-entry-file)) are searched as the
+readme, and the code below them is not searched. One on another host brings only what its
 sync row holds: name, topic, summary, principle, pattern and tags, not readme or code.
 Its `open` is `{ type: 'remote', host, id, url }`, and it is never `next`.
 

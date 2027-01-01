@@ -7,6 +7,7 @@ import { authenticate } from './auth.mjs';
 import { roadmapRoutes, linksFor } from './roadmaps.mjs';
 import { learnerRoutes } from './learner.mjs';
 import { standInRoutes } from './stand-ins.mjs';
+import { vectorRoutes } from './vectors.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const MAX_BODY = 5 * 1024 * 1024;
@@ -492,6 +493,7 @@ async function putSnapshot(user, host, body) {
 
   return { ok: true, upserted: toWrite.length, markedDeleted: toMark.length };
 }
+const vectors = vectorRoutes({ db, HttpError, readJson, send, userRef, charge, pathHost });
 
 async function getFleet(user) {
   const hit = fleetCache.get(user);
@@ -603,12 +605,14 @@ async function deleteExercise(user, host, id) {
   for (const link of links) batch.delete(link.ref);
   await batch.commit();
   await charge(user, 3 + links.length);
+  await vectors.dropExercise(user, host, id);
   fleetCache.delete(user);
   return { ok: true };
 }
 
 async function deleteHost(user, host) {
   await standIns.refuseWhileWaiting(user, host);
+  await vectors.dropHost(user, host);
   const user$ = userRef(user);
   const [exercises, blueprints, logs, links] = await Promise.all([
     user$.collection('exercises').where('host', '==', host).select().get(),
@@ -644,6 +648,7 @@ async function route(req, res) {
   if (await handleRoadmaps(req, res, parts, url, user)) return;
   if (await handleLearner(req, res, parts, user)) return;
   if (await standIns.handle(req, res, parts, url, user)) return;
+  if (await vectors.handle(req, res, parts, user)) return;
   if (req.method === 'GET' && parts.length === 2 && parts[1] === 'fleet') return send(res, 200, await getFleet(user));
   if (req.method === 'GET' && parts.length === 4 && parts[1] === 'exercises') {
     return send(res, 200, await getExercise(user, pathHost(parts[2]), pathId(parts[3])));

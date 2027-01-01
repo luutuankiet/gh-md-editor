@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does a deployed progress-sync service hold its API contract (lessons, blueprints, stand-ins, deletes, roadmaps, progress, links, usage)?
+# Does a deployed progress-sync service hold its API contract (lessons, blueprints, stand-ins, vectors, deletes, roadmaps, progress, links, usage)?
 #   SYNC_ENDPOINT=https://... SYNC_USERNAME=... SYNC_PASSWORD=... bash scripts/smoke.sh
 # Uses curl and coreutils only. Writes under a throwaway host and roadmap smoke-<random> and deletes both at the
 # end, even on failure. Never prints the password. Exit 0 = every check passed.
@@ -317,12 +317,40 @@ check_code standin-ack-wrong-host-403 403
 call POST "/v1/stand-ins/$SID/ack" "$(body "$(standin_ack "$HOST")")"
 check_code standin-ack 200
 
+# ---------- vectors (since v1.8.0) ----------
+
+vectors() { # base64 of the 3 numbers, extra_field
+  printf '{"model":"smoke-model","size":3,"format":"plain","items":[{"id":"%s","hash":"%s%s","v":"%s"%s}]}' "$A" "$A" "$A" "$1" "${2:-}"
+}
+call PUT "/v1/vectors/$HOST" "$(body "$(vectors fwGB)")"
+check_code vectors-put 200
+call PUT "/v1/vectors/$HOST" "$(body "$(vectors fwGB)")"
+check_has vectors-same-again-writes-nothing '"unchanged":true'
+call GET "/v1/vectors"
+check_has vectors-list "\"host\":\"$HOST\""
+call GET "/v1/vectors/$HOST"
+check_has vectors-read-back '"v":"fwGB"'
+call PUT "/v1/vectors/$HOST" "$(body "$(vectors fwE=)")"
+check_code vectors-wrong-size-400 400
+call PUT "/v1/vectors/$HOST" "$(body "$(vectors fwGB ',"text":"x"')")"
+check_code vectors-with-text-400 400
+call PUT "/v1/vectors/$HOST-gone" "$(body "$(vectors fwGB)")"
+check_code vectors-unknown-host-409 409
+call DELETE "/v1/vectors/$HOST"
+check_has vectors-delete '"deletedVectors":1'
+call GET "/v1/vectors/$HOST"
+check_code vectors-gone-404 404
+call PUT "/v1/vectors/$HOST" "$(body "$(vectors fwGB)")"
+check_code vectors-put-before-host-delete 200
+
 # ---------- delete the host: exercises and blueprints go with it ----------
 
 call DELETE "/v1/hosts/$HOST"
 check_code delete-host 200
 check_has host-delete-cascades-blueprints '"deletedBlueprints":1'
 check_has host-delete-cascades-links '"deletedLinks":1'
+call GET "/v1/vectors/$HOST"
+check_code host-delete-cascades-vectors 404
 
 call DELETE "/v1/roadmaps/$RID"
 check_code roadmap-delete 200

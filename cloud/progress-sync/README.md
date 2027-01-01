@@ -143,6 +143,27 @@ Roadmap data: `users/{user}/roadmaps/{rid}` (nodes inline), `users/{user}/maps/s
 write counter `users/{user}/usage/{YYYY-MM-DD}`. Stand-in data, gzipped: `users/{user}/attemptLogs/{host}~{exerciseId}`
 and `users/{user}/standIns/{sid}`.
 
+### Vectors (since v1.8.0)
+
+For search by meaning across hosts. Each host uploads the embedding vectors of its own exercises;
+their text is never sent here, and an upload with any other field is refused with a 400.
+
+| route | what it does |
+|---|---|
+| `GET /v1/vectors` | `{hosts: [{host, rev, model, size, format, count}]}`, no vectors |
+| `GET /v1/vectors/:host` | `{host, rev, model, size, format, items: [{id, hash, v}]}`; 404 when it has none |
+| `PUT /v1/vectors/:host` | `{model, size, format, items}` replaces all of the host's vectors. The same content again answers `unchanged: true` and writes nothing. 409 when the host has not pushed a snapshot |
+| `DELETE /v1/vectors/:host` | `{ok, deletedVectors}`, also when there were none |
+
+- `v` is base64 of `size` signed bytes: the vector scaled so its largest number is 127 or -127. Bring
+  it back to length 1 before comparing.
+- `hash` is 32 hex chars, made by the client from the text it embedded. The service only stores it.
+- `rev` changes when anything in the host's upload changes, so a client downloads only what is new.
+- Caps per host: 2000 exercises, 1.8 MB of numbers (2000 exercises at 768 numbers fit), else 413.
+- Deleting an exercise or a host deletes its vectors too.
+- Anyone who can read a vector and use the same model can test whether a guessed text produced it.
+  Treat vectors as private, like the lessons.
+
 ## Cost controls
 
 - Each exercise doc and each host snapshot carries a content hash. An unchanged snapshot (the
@@ -153,6 +174,9 @@ and `users/{user}/standIns/{sid}`.
   `lastSeenAt` for freshness.
 - `GET /v1/fleet` is cached in memory per user (5 minutes, cleared on every write). The service
   is capped at one instance, so the cache cannot go stale behind another instance.
+- Vectors are grouped, up to 900 KB in one document: 300 exercises at 768 numbers are one document,
+  so one write per upload and one read per download. The list is cached like the fleet. Vectors are
+  not cached, and only one host's are read or written at a time, to stay inside 256 MiB.
 - Daily write cap: each user may make `GMD_WRITE_CAP` document writes per Pacific day (default
   5000, well inside the Firestore free tier of 20,000). Once reached, every non-GET request gets
   `429` with `retry-after` (seconds to Pacific midnight); reads keep working. The counter lives

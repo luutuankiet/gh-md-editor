@@ -632,13 +632,14 @@ function cloudStore(c) {
     const wait = waits.getStore()?.over === false ? waits.getStore() : null;
     if (wait?.away) throw new HttpError(502, 'the sync service did not answer the call before this one');
     const limit = Math.min(TIMEOUT, wait?.ms ?? TIMEOUT);
+    let data;
     try {
       res = await fetch(`${c.endpoint}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(limit), redirect: 'error' });
+      data = await res.json().catch((e) => { if (e instanceof SyntaxError) return null; throw e; }); // the time can also run out here
     } catch (e) {
       if (wait) wait.away = true;
       throw new HttpError(502, e?.name === 'TimeoutError' ? `the sync service gave no answer in ${limit / 1000} s` : `cannot reach the sync service: ${e?.cause?.code ?? e?.message ?? e}`);
     }
-    const data = await res.json().catch(() => null);
     if (res.ok) return data;
     if (res.status === 401) throw new HttpError(502, 'the sync service refused the username or password');
     if ([400, 404, 409, 413, 429].includes(res.status)) throw new HttpError(res.status, data?.error ?? `the sync service answered ${res.status}`);

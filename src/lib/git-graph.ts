@@ -34,14 +34,25 @@ export type LayoutOptions = {
 export const MAIN_LINE = 'main';
 export const CURRENT_LINE = 'current';
 
-/** Color slots. 0 and 1 are reserved; every other line gets 2 or higher. */
+/**
+ * Color slots. Color belongs to the line, not to its column. 0 and 1 are kept
+ * for main, the current line and the merge curves that lead into them; every
+ * other line gets 2 or higher.
+ */
 export const MAIN_COLOR = 0;
 export const CURRENT_COLOR = 1;
 export const LINE_COLORS = [
   '#4aa3df', '#e58520',
-  '#8bc34a', '#c586c0', '#e06c75', '#4db6ac', '#d4c95a', '#9a8cf0', '#b08968', '#f48fb1',
+  '#8bc34a', '#c586c0', '#e06c75', '#4db6ac', '#d4c95a', '#9a8cf0', '#b08968', '#e0529c',
 ];
 const FREE_COLORS = LINE_COLORS.length - 2;
+
+/**
+ * A freed column is not given to a new line until this many rows later, so two
+ * unrelated branches do not read as one. At 3, the ink of two lines in a column
+ * is never within 2 rows; each row more only makes the graph wider.
+ */
+const COLUMN_REST_ROWS = 3;
 
 /**
  * `link` is a merge edge whose commits belong to another line (`joins`), such
@@ -151,6 +162,10 @@ export function layoutGraph(commits: GraphCommit[], options: LayoutOptions = {})
   const subjects = new Map<string, string>();
   const stashes = new Set<string>();
   const ended = new Set<string>();
+  // Per column: the row it was last used on, and the color of its last line.
+  // Kept apart from `lanes`, which drops trailing empty columns.
+  const lastUsed: number[] = [];
+  const lastColor: number[] = [];
   // The first column waits for main, even before its tip is reached.
   const firstFree = base?.sha ? 1 : 0;
   let mainNext: string | null = base?.sha || null;
@@ -158,21 +173,24 @@ export function layoutGraph(commits: GraphCommit[], options: LayoutOptions = {})
   let strands: Strand[] = [];
   let width = 1;
 
-  const freeColumn = () => {
-    for (let col = firstFree; ; col++) if (!lanes[col]) return col;
+  const freeColumn = (row: number) => {
+    for (let col = firstFree; ; col++) {
+      if (!lanes[col] && row - (lastUsed[col] ?? -Infinity) >= COLUMN_REST_ROWS) return col;
+    }
   };
 
   // Avoid the colors in use beside the new line, starting from one that only
-  // depends on its id, so a refresh tends to give a branch its old color.
-  const pickColor = (id: string) => {
-    const used = new Set<number>();
+  // depends on its id, so a refresh tends to give a branch its old color. When
+  // all are in use one must repeat, but never the last one in the same column.
+  const pickColor = (id: string, column: number, beside?: number) => {
+    const used = new Set<number | undefined>([beside, lastColor[column]]);
     for (const lane of lanes) if (lane) used.add(lines.get(lane.line)!.color);
     const start = hash(id) % FREE_COLORS;
     for (let i = 0; i < FREE_COLORS; i++) {
       const slot = 2 + ((start + i) % FREE_COLORS);
       if (!used.has(slot)) return slot;
     }
-    return 2 + start;
+    return 2 + start === lastColor[column] ? 2 + ((start + 1) % FREE_COLORS) : 2 + start;
   };
 
   const openLine = (id: string, kind: LineKind, color: number): GraphLine => {
@@ -206,15 +224,19 @@ export function layoutGraph(commits: GraphCommit[], options: LayoutOptions = {})
     let id = claim < 0 ? `t:${c.sha}` : lanes[claim]!.line;
     if (isMain) id = MAIN_LINE;
     else if (isCurrent) id = CURRENT_LINE;
+
+    // The current line may start on a commit that another branch grew from. It
+    // then takes its own column instead of carrying on in that branch's.
+    const claimedBy = claim < 0 ? null : lines.get(lanes[claim]!.line)!;
+    const keepsColumn = claimedBy && (claimedBy.id === id || claimedBy.commits === 0);
+    const column = isMain ? 0 : keepsColumn ? claim : freeColumn(row);
+
     let line = lines.get(id);
     if (!line) {
       if (isMain) line = openLine(id, 'main', MAIN_COLOR);
       else if (isCurrent) line = openLine(id, 'current', CURRENT_COLOR);
-      else line = openLine(id, 'branch', pickColor(id));
+      else line = openLine(id, 'branch', pickColor(id, column));
     }
-
-    let column = claim < 0 ? freeColumn() : claim;
-    if (isMain) column = 0;
 
     // Strokes that arrive at this row bend to the dot if they lead here.
     const segments = strands.map(({ want, ...s }) => (want === c.sha ? { ...s, to: column } : s));
@@ -228,7 +250,10 @@ export function layoutGraph(commits: GraphCommit[], options: LayoutOptions = {})
       arriving.add(lane.line);
       for (const rider of lane.riders) arriving.add(rider);
       lanes[col] = null;
+      lastUsed[col] = row;
     }
+    lastUsed[column] = row;
+    lastColor[column] = line.color;
     for (const other of arriving) {
       const arrived = lines.get(other)!;
       const intro = intros.get(other);
@@ -267,24 +292,32 @@ export function layoutGraph(commits: GraphCommit[], options: LayoutOptions = {})
       let edgeLine = id;
       let rank = isMain ? RANK_MAIN : isCurrent ? RANK_CURRENT : RANK_BRANCH;
       const shared = strongest(parent);
+      let col = shared >= 0 ? shared : index === 0 ? column : freeColumn(row);
       if (index > 0) {
         edgeLine = `m:${c.sha}:${index}`;
         rank = RANK_MERGE;
-        const sharedLine = shared < 0 ? null : lines.get(lanes[shared]!.line)!;
-        const color = sharedLine && sharedLine.color > CURRENT_COLOR ? sharedLine.color : pickColor(edgeLine);
+        // A merge curve has the color of the line it takes in, if that is known
+        // by now: the next commit of main, HEAD's commit when main merges it
+        // (so it cannot be on main), or a lane that already leads there.
+        // Otherwise it gets a free color and keeps it, whatever loads later.
+        let color: number;
+        if (sameSha(parent, mainNext)) color = MAIN_COLOR;
+        else if (isMain && sameSha(parent, headNext)) color = CURRENT_COLOR;
+        else if (shared >= 0) color = lines.get(lanes[shared]!.line)!.color;
+        else color = pickColor(edgeLine, col, line.color);
         openLine(edgeLine, 'link', color);
         intros.set(edgeLine, { sha: c.sha, into: id, row, parent: index, at: parent });
       }
-      let col = shared;
       // Share a lane that already leads to this parent, unless this line has
       // the stronger claim: main must not run inside another branch's lane.
       if (shared >= 0 && lanes[shared]!.rank >= rank) {
         const lane = lanes[shared]!;
         lanes[shared] = { ...lane, riders: [...lane.riders, edgeLine] };
       } else {
-        col = index === 0 ? column : freeColumn();
+        if (index === 0) col = column;
         while (lanes.length < col) lanes.push(null);
         lanes[col] = { want: parent, line: edgeLine, rank, riders: [] };
+        lastColor[col] = lines.get(edgeLine)!.color;
       }
       strands.push({ from: column, to: col, line: edgeLine, want: parent });
     });

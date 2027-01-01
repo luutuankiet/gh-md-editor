@@ -583,7 +583,7 @@
   function cueText(r: Relative): string {
     const from = selIndex >= topRow && selIndex <= bottomRow ? selIndex : Math.round((topRow + bottomRow) / 2);
     const n = Math.abs(r.row - from);
-    return `${r.tag} ${n.toLocaleString('en')} row${n === 1 ? '' : 's'} ${r.row < from ? 'up' : 'down'}`;
+    return `${r.tag}: ${n.toLocaleString('en')} row${n === 1 ? '' : 's'} ${r.row < from ? 'up' : 'down'}`;
   }
   function follow(sha: string) {
     void goToCommit(sha, true);
@@ -985,6 +985,8 @@
   );
   const tight = $derived(paneW > 0 && (paneW < 900 || rowsW - lanesW < 480));
   const tiny = $derived(stacked || (rowsW > 0 && rowsW - lanesW < 340));
+  // Past this many, badges shrink to one letter each; the rest fold into "+N".
+  const maxBadges = $derived(tiny ? 1 : tight ? 2 : 5);
   const detailW = $derived(clamp(widths.detail ?? DETAIL_W, 160, Math.max(160, paneW - LIST_MIN)));
   const detailH = $derived(clamp(widths.detailH ?? paneH * 0.45, 60, Math.max(60, paneH - 140)));
 
@@ -1293,10 +1295,13 @@
         >
           {#if rel}<span class="rel {rel.kind}" title={rel.tag + rel.role}>{rel.tag}<span class="role">{rel.role}</span></span>{/if}
           {#if marked === c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
-          {#each c.refs as ref, k (c.fullRefs?.[k] ?? ref)}
+          {#each c.refs.slice(0, maxBadges) as ref, k (c.fullRefs?.[k] ?? ref)}
             {@const b = badge(ref, c.fullRefs?.[k])}
             <span class="badge {b.kind}" title={b.text}>{b.text}</span>
           {/each}
+          {#if c.refs.length > maxBadges}
+            <span class="badge local more-refs" title={c.refs.slice(maxBadges).join('\n')}>+{c.refs.length - maxBadges}</span>
+          {/if}
           <span class="subject">{c.subject}</span>
           <span class="author">{c.author}</span>
           <span class="sha">{short(c.sha)}</span>
@@ -1632,7 +1637,8 @@
     height: 18px;
   }
   /* The lanes are scenery: every click belongs to the row behind them. */
-  .lanebox { position: absolute; top: 0; left: 0; width: var(--lanes); overflow: hidden; pointer-events: none; contain: strict; }
+  /* Above the rows: `contain` makes each row a layer of its own, and its background would cover the lines. */
+  .lanebox { z-index: 1; position: absolute; top: 0; left: 0; width: var(--lanes); overflow: hidden; pointer-events: none; contain: strict; }
   .lanes { position: absolute; top: 0; }
   .ring { fill: none; stroke-width: 1.5; }
   .headring { stroke: #c5c8c6; }
@@ -1641,7 +1647,7 @@
   .ring.child { stroke: #fff; stroke-dasharray: 3 2; }
   .away { position: absolute; right: 0; width: 12px; height: 24px; line-height: 24px; font-size: 12px; background: #1e1e1e; }
   .away.left { right: auto; left: 0; }
-  .lanebar { position: absolute; left: 0; bottom: 0; overflow: auto hidden; scrollbar-width: thin; }
+  .lanebar { z-index: 1; position: absolute; left: 0; bottom: 0; overflow: auto hidden; scrollbar-width: thin; scrollbar-color: #5a5a5a #1e1e1e; }
   .lanebar > div { height: 1px; }
   .rows.barred { padding-bottom: 12px; } /* the last row scrolls clear of the lane bar */
   .grip { z-index: 2; touch-action: none; }
@@ -1659,7 +1665,7 @@
   .rel.child { border-style: dashed; }
   .finding .row:not(.match):not(.sel) > .rel { opacity: 1; }
   .tiny .rel .role, .tiny .sha { display: none; }
-  .tiny .badge:nth-of-type(n + 4) { display: none; }
+  .more-refs { flex: none; }
   .tiny .row { gap: 4px; }
   .row {
     contain: strict; /* fixed size: a tag on one row must not lay out the other thousands */

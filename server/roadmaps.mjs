@@ -14,7 +14,7 @@
 //   POST /api/links                       {nodes, host?, exId, result, tries?} → {links}  (never sets progress)
 //   GET  /api/checkins/:date              → {date, checkin | null}
 //   PUT  /api/checkins/:date              {energy, minutesPlanned, minutesDone?, note?, plan?, summary?} → {date, checkin}
-//   GET  /api/today[?roadmap=]            → {date, checkin, streak, suggested: [{roadmap, id, why, open: [ExerciseLink]}]}
+//   GET  /api/today[?roadmap=][&all=1]    → {date, checkin, streak, focus: {id, title, passed, total} | null, suggested: [{roadmap, id, why, reason, outsideFocus, open: [ExerciseLink]}]}
 //   GET  /api/learner?roadmap=[&near=][&include=origin] → the learner view (src/lib/roadmap-fill.ts)
 //   GET  /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=] → the `brief` text;
 //        format=json → its JSON; node=<id>&prompt=1 → the exercise-build prompt (text); 404 for an unknown node
@@ -1017,6 +1017,13 @@ export function createRoadmaps(deps) {
     return { date, checkin: await store.putCheckin(date, cleanCheckin(body)) };
   }
 
+  // The active focus session; null when there is none or it cannot be read.
+  async function activeSession() {
+    if (!openFocus) return null;
+    return (await import('./focus-cli.mjs')).loadSession(openFocus).catch(() => null);
+  }
+
+  // `all=1` lists every topic in order, which is how `brief` gets the page's order.
   async function apiToday({ store, host }, q) {
     const date = localDay();
     const only = q.get('roadmap');
@@ -1038,17 +1045,12 @@ export function createRoadmaps(deps) {
     const lists = [];
     for (const roadmap of roadmaps) {
       const progress = await store.getProgress(roadmap.id);
-      const view = fillRoadmap({ roadmap, progress, exercises, links, checkin });
-      lists.push(view.suggestedNext.map((s) => ({ roadmap: roadmap.id, ...s })));
+      lists.push({ roadmap, view: fillRoadmap({ roadmap, progress, exercises, links, checkin }), links });
     }
-    // Planned nodes first, then one from each roadmap in turn.
-    const plan = new Set(checkin?.plan ?? []);
-    const picked = [];
-    const take = (s) => { if (picked.length < 3 && !picked.some((p) => p.id === s.id)) picked.push(s); };
-    for (const list of lists) for (const s of list) if (plan.has(s.id)) take(s);
-    for (let i = 0; picked.length < 3 && lists.some((l) => l.length > i); i++) for (const list of lists) if (list[i]) take(list[i]);
-    const suggested = picked.map((s) => ({ ...s, open: links.filter((l) => l.node === s.id && l.result === 'open') }));
-    return { date, checkin, streak: streak(days, date), suggested };
+    const [{ focusOf, rankSuggestions }, loaded] = await Promise.all([import('./today-ranking.mjs'), activeSession()]);
+    const ranked = rankSuggestions(lists, exercises, loaded, checkin?.plan);
+    const suggested = (q.get('all') === '1' ? ranked : ranked.slice(0, 3)).map((s) => ({ ...s, open: links.filter((l) => l.node === s.id && l.result === 'open') }));
+    return { date, checkin, streak: streak(days, date), focus: focusOf(loaded), suggested };
   }
 
   async function apiLearner({ store, host }, q) {
@@ -1080,7 +1082,8 @@ export function createRoadmaps(deps) {
     for (const r of await store.listRoadmaps()) {
       const roadmap = r.nodes ? r : await store.getRoadmap(r.id);
       if (!roadmap) continue;
-      items.push({ roadmap, view: (await viewOf(store, host, roadmap, checkin)).view });
+      const { view, links } = await viewOf(store, host, roadmap, checkin);
+      items.push({ roadmap, view, links });
     }
     const snap = await snapshotItems().catch(() => []);
     const cards = await Promise.all(snap.map(async (i) => ({
@@ -1094,6 +1097,7 @@ export function createRoadmaps(deps) {
     });
     const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
+    data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, await localEvidence(host), data.session, checkin?.plan);
     return briefOutput(data, cards, activity, args);
   }
 
@@ -1172,4 +1176,4 @@ export function createRoadmaps(deps) {
 
 // For the `gh-md-editor brief` command (learner-cli.mjs), which reads the same
 // stores without a running server.
-export { localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost };
+export { localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost };

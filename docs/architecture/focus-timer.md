@@ -54,7 +54,7 @@ after 30 days; older hours are found by the full pass, at start and every 15 min
 
 `src/lib/logged-time.svelte.ts` holds the logged time for every page that lists exercises. It makes
 one `GET /api/pomodoro/hours` for all rows, to the page's own server, and again only after recorded
-time changed. That request never reaches the sync service. The Progress page adds the `days` of the
+time changed. That request never reaches the sync service. The full history on Home adds the `days` of the
 same answer to its heatmap, except with a focus session picked, because hours are not split by session.
 
 The tab title and the end follow the reader, not the clock. `FinishNudge.svelte` keeps its frame, and

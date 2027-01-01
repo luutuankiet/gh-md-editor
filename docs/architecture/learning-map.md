@@ -166,7 +166,7 @@ is picked or the page is left.
   Going from one to the other keeps the first `beforeFocus`, so off leads back to the view from before both.
   `showRoute` ends it.
 - List: `startOnlyPicks` in `ExercisesHome.svelte` puts the filter, the day, the session and the linked
-  roadmap aside in `parked`, and `endOnlyPicks` gives them back. A pick on Progress or a new link ends it
+  roadmap aside in `parked`, and `endOnlyPicks` gives them back. A pick in the full history on Home or a new link ends it
   without giving them back. `onlyPicked` narrows the outline and stays apart from `treeKeep`, which decides
   what a tick on a parent takes.
 

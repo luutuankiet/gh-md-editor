@@ -708,6 +708,29 @@ refused with 400. The list does not say which copies can start fresh, so the Res
 button reads the copy first and then offers `Start fresh` and `As I left it`, or only
 the second with "Your old answer is still in it".
 
+### Reading a copy from the command line
+
+`gh-md-editor exercises show HOST~ID|SET/NAME [--file PATH]` prints one exercise of any
+synced host (`server/exercise-show.mjs`). It reads this host's exercises from their
+folders and the others from the stored copy, so the other host may be off.
+
+- **What it prints:** `README.md` and `.grade/task.md`, then the names of the other files.
+  Without a README it prints the comment at the top of the entry file. A solution is
+  marked in the list; its text is printed only with `--file`.
+- **Exit codes:** 0 shown, 1 not there or two exercises have that name, 2 bad usage,
+  3 cannot tell.
+- **Saved copies:** each copy read from the service is kept in
+  `<config folder>/shown-exercises/`, one file per exercise and login, and is used when
+  the service does not answer. The output then says how old it is. Only the 50 most
+  recent stay. A saved copy holds every stored file, **solution files included**, so the
+  folder is mode 700 and the files 600.
+- **Time:** all requests together get 3.2 s. That is just over the 3 s after which the
+  list of hosts falls back to its own saved copy (`server/fleet-evidence.mjs`).
+
+A list of hosts that is cut off half way counts as no answer. Read as an empty list, it
+would make `exercises free` call a taken name free, drop the other hosts from `brief`,
+and replace the saved list.
+
 ## Grading
 
 The grader reads the disk, so the dialog first calls `saveExercise(dir)` in

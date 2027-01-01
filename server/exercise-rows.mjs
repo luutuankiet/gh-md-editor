@@ -65,7 +65,7 @@ export function exerciseRows({ get, root, address }) {
       difficulty: row.lesson?.difficulty ?? null,
       host: row.host,
       path: row.path ?? null,
-      ...(base && row.path ? { url: remoteHref(row, base) } : { url: null, urlMissing: row.localDeleted ? 'its folder was deleted' : `host ${row.host} has not set sync.openUrl` }),
+      ...(base && row.path ? { url: remoteHref(row, base) } : row.url ? { url: row.url } : { url: null, urlMissing: row.localDeleted ? 'its folder was deleted' : `host ${row.host} has not set sync.openUrl` }),
       exists: true,
     };
   }
@@ -75,7 +75,7 @@ export function exerciseRows({ get, root, address }) {
     if (kind !== 'exercise') return null;
     if (open.type !== 'remote') return here(path.resolve(root, open.path));
     const row = (await otherHosts()).exercises?.find((e) => e.host === open.host && e.id === open.id);
-    return elsewhere(row ?? { name: title, topic: place, state, host: open.host });
+    return elsewhere(row ?? { name: title, topic: place, state, host: open.host, url: open.url });
   }
 
   return { here, elsewhere, forHit };

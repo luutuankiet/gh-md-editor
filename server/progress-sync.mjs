@@ -479,13 +479,16 @@ export function createProgressSync(deps) {
     const c = configOf(await settings());
     if (!c.enabled || configProblem(c)) return null;
     return {
+      host: c.host,
       key: `exercises|${c.host}|${c.endpoint}|${c.username}|${c.password}`,
       load: async () => {
         const f = await fleet(c);
         const addresses = new Map((Array.isArray(f?.hosts) ? f.hosts : []).map((h) => [h?.host, h?.openUrl]));
-        return (Array.isArray(f?.exercises) ? f.exercises : [])
+        const hosts = (Array.isArray(f?.hosts) ? f.hosts : []).filter((h) => h?.host).map(({ host, lastSeenAt }) => ({ host, lastSeenAt: lastSeenAt ?? null }));
+        const rows = (Array.isArray(f?.exercises) ? f.exercises : [])
           .filter((e) => e?.host && e.host !== c.host && e.localDeleted !== true)
           .map(({ id, host, path: at, project, topic, name, summary, lesson, state }) => ({ id, host, topic, name, summary, lesson, state, url: addresses.get(host) ? remoteHref({ path: at, project }, addresses.get(host)) : null }));
+        return { hosts, rows };
       },
     };
   }

@@ -3,6 +3,7 @@
 // file only joins its two answers, words first, and keeps them under a budget.
 // chars / 3.6, the ratio `brief --budget` uses.
 import { exerciseRow } from './exercise-rows.mjs';
+import { hostsLine } from './fleet-hosts.mjs';
 
 const CHARS_PER_TOKEN = 3.6;
 const MEANING_WAIT_MS = 1_500;
@@ -27,20 +28,27 @@ export function cleanSearchArgs(raw) {
   const names = String(raw.kind ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   const wrong = names.find((k) => !Object.hasOwn(KINDS, k));
   if (wrong) throw new Error(`unknown kind ${oneLine(wrong, 30)}; use ${Object.keys(KINDS).join(', ')}`);
-  return { kinds: names.map((k) => KINDS[k]), limit: positive('limit', 10), budget: positive('budget', 600) };
+  const host = String(raw.host ?? '').trim();
+  if (host && names.length && !names.includes('exercise')) throw new Error('only exercises belong to a host: use --host without --kind, or with --kind exercise');
+  return { kinds: names.map((k) => KINDS[k]), host, limit: positive('limit', 10), budget: positive('budget', 600) };
 }
 
 // The two answers. Meaning hits get a short head start limit, never the 4 s the
 // service is allowed; what is still loading from the sync service gets a retry.
-export async function askBoth(askKeyword, askMeaning) {
+// `fresh`: also wait while a saved list of the other hosts is being refreshed.
+export async function askBoth(askKeyword, askMeaning, { fresh = false } = {}) {
   const late = sleep(MEANING_WAIT_MS).then(() => ({ state: 'unavailable', reason: `no answer in ${MEANING_WAIT_MS / 1000} s`, results: [] }));
   const failed = () => ({ state: 'unavailable', reason: 'the request failed', results: [] });
   const words = async () => {
     const until = Date.now() + LOADING_WAIT_MS;
     let answer = await askKeyword();
-    while (answer.loading && Date.now() < until) {
+    while ((answer.loading || (fresh && answer.fleet?.refreshing)) && Date.now() < until) {
       await sleep(250);
       answer = await askKeyword();
+    }
+    if (fresh && answer.fleet?.refreshing) {
+      const { refreshing, ...fleet } = answer.fleet;
+      answer = { ...answer, fleet: { ...fleet, error: `no answer in ${LOADING_WAIT_MS / 1000} s` } };
     }
     return answer;
   };
@@ -82,6 +90,7 @@ export function renderSearch({ keyword, meaning }, { limit, budget, note = null 
     return [
       keyword.noSuchName ? `No exercise is named "${oneLine(keyword.noSuchName, MAX_TITLE)}". If an agent suggested it, it may not be made yet.` : '',
       elsewhere ? `${first} | no server for this folder, searched ${root}` : first,
+      keyword.fleet ? hostsLine(keyword.fleet, keyword.host && `exercises on ${keyword.host} only`) : '',
       ...words.flatMap((r, i) => [...(i === firstWeaker ? ['weaker matches:'] : []), `${rowOf(r)}${i ? '' : next}`]),
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
       ...(left > 0 ? [`${left}${keyword.total > wordHits.length ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),

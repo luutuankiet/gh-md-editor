@@ -156,12 +156,16 @@ export async function syncModules(root, settings) {
   return { exercises, sync: createProgressSync({ ...deps, exercises }) };
 }
 
+function syncUsable(settings) {
+  const c = syncConfig(settings);
+  return !settings._error && !!settings['exercises.enabled'] && !!(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint));
+}
+
 // The sync modules in this process, or null with sync off. `own(root, cards)` gives
 // this host's evidence rows; a card the exercise list lacks counts as new.
 async function syncHere(host) {
   const settings = await readSettings();
-  const c = syncConfig(settings);
-  if (settings._error || !settings['exercises.enabled'] || !(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint))) return null;
+  if (!syncUsable(settings)) return null;
   const open = async (root) => (await syncModules(root, settings)).sync;
   return {
     away: false,
@@ -643,14 +647,14 @@ export async function nameHits({ keyword, meaning }, args, source, elsewhere = f
   return renderSearch({ keyword: await named(keyword), meaning: await named(meaning) }, { ...args, note: source.note }, source.root, elsewhere);
 }
 
-const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--limit N] [--budget N] [--json]';
+const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--host NAME] [--limit N] [--budget N] [--json]';
 
 // A running server's two answers, else null. 403 is final: every server on this
 // host reads the same settings.
 async function searchServer(query, args) {
   const { servers, elsewhere } = serversToAsk();
   for (const e of servers) {
-    const params = new URLSearchParams({ q: query, kind: args.kind ?? '', ...(e.auth && { token: e.auth }) });
+    const params = new URLSearchParams({ q: query, kind: args.kind ?? '', ...(args.host && { host: args.host }), ...(e.auth && { token: e.auth }) });
     const get = async (route) => {
       const res = await fetch(`${e.base}${route}?${params}`, { signal: AbortSignal.timeout(5000) });
       const body = await res.json();
@@ -658,9 +662,11 @@ async function searchServer(query, args) {
       return body;
     };
     try {
-      return { root: e.root, elsewhere, server: e, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
+      const answer = await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'), { fresh: true });
+      if (args.host && answer.keyword.host !== args.host) continue; // an older server: it did not filter
+      return { root: e.root, elsewhere, server: e, ...answer };
     } catch (err) {
-      if (err.status === 403) throw err;
+      if (err.status === 403 || (args.host && err.status === 400)) throw err;
     }
   }
   return null;
@@ -683,10 +689,20 @@ async function searchHere(query, args) {
   const { roadmapSource } = createRoadmaps({ ...deps, snapshotItems });
   const cacheHome = () => process.env.GH_MD_EDITOR_HOME || path.join(process.env.HOME || '', '.cache', 'gh-md-editor');
   const search = createLearnerSearch({ ...deps, cacheHome, snapshotItems, roadmapSource, fleetSource, buildVectors: false, keyAllowed });
-  return { root, ...(await askBoth(() => search.keyword(query, args.kinds), () => search.meaning(query, settings, args.kinds))) };
+  return { root, ...(await askBoth(() => search.keyword(query, args.kinds, undefined, args.host), () => search.meaning(query, settings, args.kinds, args.host), { fresh: true })) };
 }
 
-// Exit 0 with or without hits, 2 for bad usage, 3 when the feature is off.
+// Links to other hosts need the service once more. Not asked when it is known to be
+// away, and never waited for longer than a brief: the saved link is used then.
+function knownAway(source, away) {
+  const get = (route) => {
+    if (route !== '/api/sync/fleet') return source.get(route);
+    return away ? Promise.resolve({}) : Promise.race([source.get(route), new Promise((done) => { setTimeout(done, BRIEF_WAIT, {}).unref(); })]);
+  };
+  return { ...source, get };
+}
+
+// Exit 0 with or without hits, 2 for bad usage or an unknown host, 3 when the feature is off.
 export async function runSearch(argv) {
   const raw = {};
   const words = [];
@@ -695,24 +711,31 @@ export async function runSearch(argv) {
     for (let i = 0; i < argv.length; i++) {
       if (!argv[i].startsWith('--')) { words.push(argv[i]); continue; }
       const key = argv[i].slice(2);
-      if (!['kind', 'limit', 'budget', 'json'].includes(key)) throw new Error(`unknown flag ${argv[i]}`);
+      if (!['kind', 'host', 'limit', 'budget', 'json'].includes(key)) throw new Error(`unknown flag ${argv[i]}`);
       raw[key] = key === 'json' ? true : (argv[++i] ?? '');
     }
     if (!words.join('').trim()) throw new Error(SEARCH_USAGE);
+    if (Object.hasOwn(raw, 'host') && !raw.host.trim()) throw new Error('--host needs a host name');
     args = { ...cleanSearchArgs(raw), kind: raw.kind };
   } catch (e) { console.error(e.message); return 2; }
   const query = words.join(' ').trim().slice(0, 300);
   const print = raw.json ? jsonOnStdout() : console.log;
   try {
     const answer = await searchServer(query, args) ?? await searchHere(query, args);
-    const cut = ({ results, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
+    const settings = await readSettings();
+    const thisHost = syncConfig(settings).host || defaultHost();
+    if (!answer.keyword.fleet && answer.server && syncUsable(settings)) answer.keyword.fleet = { ...hostFacts({ host: thisHost }), olderServer: true };
+    const wrong = unknownHost(args.host, answer.keyword.fleet, thisHost);
+    if (wrong) { console.error(wrong); return 2; }
+    const { fleet } = answer.keyword;
+    const cut = ({ results, fleet: _fleet, host: _host, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
     const short = { keyword: cut(answer.keyword), meaning: cut(answer.meaning) };
-    const source = await linkSource(answer.server);
+    const source = knownAway(await linkSource(answer.server), !!fleet?.error);
     if (!raw.json) return print(await nameHits(answer, args, source, answer.elsewhere)), 0;
     const rows = exerciseRows(source);
     // `title` is the card's title here; the page's route keeps the folder name there.
     for (const part of Object.values(short)) part.results = await Promise.all(part.results.map(async (r) => ({ ...r, ...await rows.forHit(r) })));
-    print(JSON.stringify({ root: answer.root, ...(source.note && { linkNote: source.note }), ...short }));
+    print(JSON.stringify({ root: answer.root, ...(source.note && { linkNote: source.note }), ...(fleet && { fleet }), ...(args.host && { host: args.host }), ...short }));
     return 0;
-  } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
+  } catch (e) { console.error(e.message); return { 400: 2, 403: 3 }[e.status] ?? 1; }
 }

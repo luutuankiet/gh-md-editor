@@ -143,23 +143,27 @@ async function fromStore(store, src, exercises, needed = false) {
 // `_error` says why a file that is there could not be read.
 export const readSettings = () => readSettingsFile(path.join(configHome(), 'settings.json'));
 
+// The exercise list and sync of one folder, in this process.
+export async function syncModules(root, settings) {
+  const [{ createExercises }, { createProgressSync }] = await Promise.all([import('./exercises.mjs'), import('./progress-sync.mjs')]);
+  const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
+  const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
+  const exercises = createExercises(deps);
+  return { exercises, sync: createProgressSync({ ...deps, exercises }) };
+}
+
 // The sync modules in this process, or null with sync off. `own(root, cards)` gives
 // this host's evidence rows; a card the exercise list lacks counts as new.
 async function syncHere(host) {
   const settings = await readSettings();
   const c = syncConfig(settings);
   if (settings._error || !settings['exercises.enabled'] || !(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint))) return null;
-  const [{ createExercises }, { createProgressSync }] = await Promise.all([import('./exercises.mjs'), import('./progress-sync.mjs')]);
-  const open = (root) => {
-    const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
-    const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
-    return createProgressSync({ ...deps, exercises: createExercises(deps) });
-  };
+  const open = async (root) => (await syncModules(root, settings)).sync;
   return {
     away: false,
-    fleet: open(process.cwd()).fleetEvidence().catch(() => null), // asked at once, so its wait overlaps the others
+    fleet: open(process.cwd()).then((s) => s.fleetEvidence()).catch(() => null), // asked at once, so its wait overlaps the others
     async own(root, cards) {
-      const rows = ownEvidence(await open(root).snapshotItems().catch(() => []), host);
+      const rows = ownEvidence(await open(root).then((s) => s.snapshotItems()).catch(() => []), host);
       const have = new Set(rows.map((r) => r.key));
       return [...rows, ...cards.filter((k) => !have.has(`${host}~${k.id}`)).map((k) => ({ ...newRow(host, k), same: k.ref }))];
     },

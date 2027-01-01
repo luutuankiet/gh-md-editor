@@ -4,7 +4,8 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { folderForNew } from './exercise-place.mjs';
 import { applyMove, moveContext, moveRepoRoot, planMove, planUndo, resumeRun, setExerciseRoot, undoRun } from './exercise-move.mjs';
-import { configHome, readSettings } from './learner-cli.mjs';
+import { configHome, readSettings, syncModules } from './learner-cli.mjs';
+import { listServers } from './daemon.mjs';
 
 const COMMAND = 'gh-md-editor exercises';
 const USAGE = `usage:
@@ -19,7 +20,10 @@ const USAGE = `usage:
   ${COMMAND} root EXERCISE --project DIR
       says which project an exercise belongs to
   ${COMMAND} root --from OLD --to NEW [--apply]
-      a repo was renamed: points its exercises at the new place`;
+      a repo was renamed: points its exercises at the new place
+  ${COMMAND} free SET/NAME
+      says if a name is free for a new exercise, on every synced host
+      exit 0: free, 1: taken, 3: cannot tell`;
 
 const usage = (message) => Object.assign(new Error(message), { usage: true });
 
@@ -178,8 +182,43 @@ async function root(argv, ctx) {
   return 0;
 }
 
+// Is a name free on every host? 0 free, 1 taken, 3 cannot tell.
+async function free(argv, { settings }) {
+  const args = parse(argv, { words: 1 });
+  const [ref] = args.words;
+  if (!/^[^/\s]+\/[^/\s]+$/.test(ref ?? '') || ref.split('/').some((part) => /^\.+$/.test(part))) throw usage('give one exercise name as SET/NAME, such as python-errors/01-raise');
+  // The exercise home, this folder, and the folders open in running servers.
+  const roots = [...new Set([process.cwd(), ...listServers().map((e) => e.root)])].filter((dir) => statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+  const open = await Promise.all(roots.map((dir) => syncModules(dir, settings)));
+  const [lists, fleet] = await Promise.all([
+    Promise.all(open.map(async (m) => (await m.exercises.listAll('.', false, { withIgnored: true })).items)),
+    open[0].sync.fleetEvidence(),
+  ]);
+  const named = (i) => `${i.topic}/${i.name}` === ref;
+  const here = lists.flat().filter(named);
+  const taken = new Map(); // host → deleted there; an exercise that is still there wins
+  const add = (host, deleted) => taken.set(host, deleted && (taken.get(host) ?? true));
+  for (const i of here) add('this host', i.missing === true);
+  for (const r of (fleet?.rows ?? []).filter(named)) add(r.host === fleet.host ? 'this host' : `host ${r.host}`, r.localDeleted);
+
+  const problem = fleet ? fleet.error && `the sync service did not answer (${fleet.error})` : settings['sync.enabled'] === true && 'the sync settings are not complete';
+  const only = fleet || problem ? '' : ' Sync is off, so only this host was checked.';
+  if (taken.size > 0) {
+    const places = [...taken].map(([host, deleted]) => `${host}${deleted ? ' (a deleted exercise, which can come back)' : ''}`);
+    console.log(`taken: ${ref} is on ${places.join(' and ')}.${only}`);
+    if (problem) console.log(`note: ${problem}; other hosts may have it too`);
+    return 1;
+  }
+  if (problem) {
+    console.log(`cannot tell: ${ref} is not on this host, but ${problem}.`);
+    return 3;
+  }
+  console.log(`free: no exercise is named ${ref}${fleet ? ' on any host' : ''}.${only}`);
+  return 0;
+}
+
 export async function runExercises([command, ...argv]) {
-  const commands = { move, where, root };
+  const commands = { move, where, root, free };
   if (command === undefined || command === '--help' || command === '-h' || argv.includes('--help')) {
     console.log(USAGE);
     return command === undefined ? 2 : 0;
@@ -192,6 +231,7 @@ export async function runExercises([command, ...argv]) {
     return await commands[command](argv, moveContext({ settings, configHome: configHome() }));
   } catch (e) {
     console.error(e.usage ? `${e.message}\n${USAGE}` : e.message);
-    return e.usage ? 2 : 1;
+    if (e.usage) return 2;
+    return command === 'free' ? 3 : 1; // for `free`, 1 means taken
   }
 }

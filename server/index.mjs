@@ -279,6 +279,7 @@ for (let i = 0; i < argv.length; i++) {
     console.log('                                             record a check done in a chat, from the exercise folder');
     console.log('');
     console.log('    gh-md-editor exercises move|where|root   move exercises to the exercise folder, or see where they are;');
+    console.log('    gh-md-editor exercises free <set>/<name> say if a name is free for a new exercise, on every synced host;');
     console.log('                                             add --help for the options');
     console.log('');
     console.log('    gh-md-editor demo                        open a practice space, separate from your own exercises');

@@ -2,6 +2,8 @@
 // and GET /api/learner-search?format=text. Ranking is learner-search.mjs's; this
 // file only joins its two answers, words first, and keeps them under a budget.
 // chars / 3.6, the ratio `brief --budget` uses.
+import { exerciseRow } from './exercise-rows.mjs';
+
 const CHARS_PER_TOKEN = 3.6;
 const MEANING_WAIT_MS = 1_500;
 const LOADING_WAIT_MS = 3_000;
@@ -25,7 +27,7 @@ export function cleanSearchArgs(raw) {
   const names = String(raw.kind ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   const wrong = names.find((k) => !Object.hasOwn(KINDS, k));
   if (wrong) throw new Error(`unknown kind ${oneLine(wrong, 30)}; use ${Object.keys(KINDS).join(', ')}`);
-  return { kinds: names.map((k) => KINDS[k]), limit: positive('limit', 10), budget: positive('budget', 300) };
+  return { kinds: names.map((k) => KINDS[k]), limit: positive('limit', 10), budget: positive('budget', 600) };
 }
 
 // The two answers. Meaning hits get a short head start limit, never the 4 s the
@@ -49,16 +51,15 @@ export async function askBoth(askKeyword, askMeaning) {
 function rowOf(hit) {
   const { open, why } = hit;
   const state = hit.state ? ` ${hit.state}` : '';
-  // The path already spells an exercise's topic and title.
-  const what = open.type === 'exercise'
-    ? [open.path, open.entry].filter(Boolean).join('/')
-    : open.type === 'remote' ? `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) on host ${open.host}${open.url ? ` ${open.url}` : ''}`
-    : `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) ${open.node ?? open.roadmap}`;
+  const what = `${oneLine(hit.title, MAX_TITLE)} (${oneLine(hit.place, MAX_TITLE)}) ${open.node ?? open.roadmap}`;
   const needs = hit.needs.filter((n) => !['done', 'skip'].includes(n.state));
   const named = needs.slice(0, 3).map((n) => `${n.open.node ?? oneLine(n.title, MAX_TITLE)} ${n.state}`);
   if (needs.length > 3) named.push(`+${needs.length - 3} more`);
   const linked = why.via ? ` | linked to ${oneLine(why.via.title, MAX_TITLE)}` : '';
-  return `${LABELS[hit.kind]}${state} ${what}${linked}${named.length ? ` | needs ${named.join(', ')}` : ''}`;
+  const lead = hit.kind === 'exercise' ? exerciseRow(hit.fields) : `${LABELS[hit.kind]}${state} ${what}`;
+  const away = open.type === 'remote' ? ` | on host ${open.host}` : '';
+  const hidden = hit.outsideFilter ? ' | hidden by the --kind filter, shown because its name matches' : '';
+  return `${lead}${away}${hidden}${linked}${named.length ? ` | needs ${named.join(', ')}` : ''}`;
 }
 
 function meaningNote({ state, reason, done, total }) {
@@ -67,7 +68,7 @@ function meaningNote({ state, reason, done, total }) {
   return state === 'off' && /endpoint|enabled/.test(reason) ? 'meaning search: off' : `meaning search: ${state}, ${reason}`;
 }
 
-export function renderSearch({ keyword, meaning }, { limit, budget }, root = '', elsewhere = false) {
+export function renderSearch({ keyword, meaning }, { limit, budget, note = null }, root = '', elsewhere = false) {
   const query = oneLine(keyword.query, 60);
   const wordHits = keyword.results;
   const copied = [...keyword.stale, ...(keyword.old ?? [])];
@@ -80,7 +81,7 @@ export function renderSearch({ keyword, meaning }, { limit, budget }, root = '',
       : `"${query}": ${keyword.nameMatch ? 'best match first' : keyword.exactMatch ? 'contains all these words, best first' : 'no exact match, closest first'}`;
     return [
       keyword.noSuchName ? `No exercise is named "${oneLine(keyword.noSuchName, MAX_TITLE)}". If an agent suggested it, it may not be made yet.` : '',
-      elsewhere ? `${first} | no server for this folder, searched ${root}` : root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
+      elsewhere ? `${first} | no server for this folder, searched ${root}` : first,
       ...words.flatMap((r, i) => [...(i === firstWeaker ? ['weaker matches:'] : []), `${rowOf(r)}${i ? '' : next}`]),
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),
       ...(left > 0 ? [`${left}${keyword.total > wordHits.length ? '+' : ''} more left out; narrow the words, or raise --limit and --budget`] : []),
@@ -89,6 +90,7 @@ export function renderSearch({ keyword, meaning }, { limit, budget }, root = '',
       ...(keyword.missing.includes('other computers') ? ['exercises made on other computers may be missing here'] : []),
       ...(copied.includes('other computers') ? ['exercises made on other computers may be out of date here'] : []),
       meaningNote(meaning),
+      note && [...words, ...close].some((r) => r.open.type === 'exercise') ? `links: ${note}` : '',
     ].filter(Boolean).join('\n');
   };
   const pick = (n) => {

@@ -36,6 +36,9 @@ export function exerciseQuery(dir, { full = false, item = null } = {}) {
   return `?${q}`;
 }
 
+// A markdown link, or the plain title without an address.
+export const titleLink = (title, url) => (url ? `[${title.replace(/[\\[\]]/g, '\\$&')}](${url})` : title);
+
 // The address of an exercise on the host that holds it.
 export function remoteHref(e, openUrl) {
   const holder = e.path.replace(/\/?teaching-exercises\/[^/]+\/[^/]+$/, '');

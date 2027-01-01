@@ -10,7 +10,7 @@ import { readTopicMeta } from './exercise-lesson.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
 import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf, looksLikeName, nameMatchOf, typedName } from './learner-search-rank.mjs';
 import { createEmbedder, endpointProblem, modelProfile, testService } from './learner-search-embed.mjs';
-import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
+import { askBoth, cleanSearchArgs } from './learner-search-text.mjs';
 
 const REUSE_MS = 2_000;
 const REFRESH_MS = 60_000;
@@ -206,7 +206,7 @@ function nextAfter({ item: best }, items) {
 // (progress-sync) and roadmapSource() from roadmaps.mjs.
 const KEY_ELSEWHERE = 'the saved API key was entered for another address; enter the key again to use it here';
 
-export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, fleetSource = async () => null, buildVectors = true, keyAllowed = async () => true }) {
+export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, fleetSource = async () => null, buildVectors = true, keyAllowed = async () => true, ownRoute = null }) {
   const folder = () => path.join(cacheHome(), 'learner-search');
   const embedder = createEmbedder(folder);
   const copies = new Map(); // sync account → { views, at, savedAt, failed, loading }
@@ -408,7 +408,10 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       try { args = cleanSearchArgs({ kind, limit: url.searchParams.get('limit'), budget: url.searchParams.get('budget') }); }
       catch (e) { return sendJson(res, 400, { error: e.message }), true; }
       if (url.searchParams.get('format') === 'text' && !url.pathname.endsWith('/meaning')) {
-        const text = renderSearch(await askBoth(() => keyword(query, args.kinds), () => meaning(query, s, args.kinds)), args, root);
+        // Loaded here, not at the top: learner-cli.mjs imports this file.
+        const [{ nameHits }, { linkNote, ownAddress }] = await Promise.all([import('./learner-cli.mjs'), import('./focus-cli.mjs')]);
+        const from = await ownAddress();
+        const text = await nameHits(await askBoth(() => keyword(query, args.kinds), () => meaning(query, s, args.kinds)), args, { get: ownRoute, root, address: from.address, note: from.address ? linkNote(from) : null });
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(text), true;
       }

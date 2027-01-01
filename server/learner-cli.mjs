@@ -24,11 +24,13 @@ import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
 import { readSettingsFile } from './user-settings.mjs';
+import { exerciseRow, exerciseRows } from './exercise-rows.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
 const CHARS_PER_TOKEN = 3.6;
-const CAPS = { suggest: 4, gaps: 4, near: 10, ids: 12 };
+const CAPS = { suggest: 4, gaps: 4, near: 6, ids: 12 };
+const NEAR_LEAST = 3; // rows with links are long: shorten the list this far before a whole section goes
 const GLYPH = { done: '+', learning: '~', new: '.', skip: '-', claimed: '?' };
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.cache']);
 const MAX_SCAN_DEPTH = 8;
@@ -203,6 +205,13 @@ async function rankHere(data, cards) {
   return rankSuggestions(data.items, exercises, data.session, data.plan);
 }
 
+// Names and links for the lesson cards, as `k.fields`; for the command and for
+// GET /api/learner/brief.
+export async function nameCards(cards, source) {
+  const rows = exerciseRows(source);
+  await Promise.all(cards.map(async (k) => { k.fields = await rows.here(k.dir, { lesson: k.lesson, host: k.host }); }));
+}
+
 // ---------- scope ----------
 
 function matcher(topic) {
@@ -286,7 +295,7 @@ export function briefData(data, cards, activity, args) {
     aim,
     suggest: data.ranked ? ranked : suggest,
     gaps: [...gaps].map(([id, by]) => ({ id, neededBy: [...by] })),
-    near: near.map((k) => ({ ref: k.ref, difficulty: k.lesson?.difficulty ?? null, pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '' })),
+    near: near.map((k) => ({ ...k.fields, ref: k.ref, difficulty: k.lesson?.difficulty ?? null, pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '' })),
     ids: { nodes: [...ids], skills: [...skills] },
     focus: focusRows(activity, items, cards, nodeTags, hasTags, wantTags.length > 0),
     focusDays: args.days,
@@ -331,7 +340,7 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
     prereqs: (own.prereqs ?? []).map(toNeighbour),
     leadsTo: roadmap.nodes.filter((n) => (n.prereqs ?? []).includes(id)).map((n) => toNeighbour(n.id)),
     exercises: joined.map((k) => ({
-      ref: k.ref, host: k.host ?? null, path: k.dir ?? null, readme: k.readme ?? null, archived: k.archived === true,
+      ...k.fields, ref: k.ref, host: k.host ?? null, path: k.dir ?? null, readme: k.readme ?? null, archived: k.archived === true,
       pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '', difficulty: k.lesson?.difficulty ?? null, tags: tagsOf(k.lesson?.tags),
     })),
     folder,
@@ -388,17 +397,17 @@ export function renderBrief(b, args) {
       `tags: ${n.tags.join(',') || '(none)'}`,
       `prereqs: ${n.prereqs.map((p) => `${p.id} ${GLYPH[p.state] ?? '.'}`).join(', ') || '(none)'}`,
       `leads to: ${n.leadsTo.map((p) => `${p.id} ${GLYPH[p.state] ?? '.'}`).join(', ') || '(none)'}`,
-      ...n.exercises.map((e) => `ex ${e.ref}${e.difficulty ? ` d:${e.difficulty}` : ''} ${e.pattern.slice(0, 50)} tags ${e.tags.join(',') || '-'} host ${e.host ?? 'this'}${e.archived ? ' archived' : ''} ${e.path ?? ''}`),
+      ...n.exercises.map((e) => `ex ${exerciseRow(e)} | ${e.pattern.slice(0, 50)} tags ${e.tags.join(',') || '-'} host ${e.host ?? 'this'}${e.archived ? ' archived' : ''} ${e.path ?? ''}`),
       `folder: ${n.folder ?? '(unknown)'}`,
     ] });
   }
   if (b.sessionRows) sections.push({ name: 'SESSION', ...b.sessionRows, cap: CAP_SESSION });
   sections.push(
-    { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: b.suggest.map((s) => `${s.id} ${GLYPH[s.state] ?? '.'} r${s.readiness} aim:${s.difficulty} why: ${s.why}`), cap: CAPS.suggest, floor: 3 },
+    { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: b.suggest.map((s) => `${s.id} ${GLYPH[s.state] ?? '.'} r${s.readiness} aim:${s.difficulty}${s.outsideFocus ? ' OUTSIDE the focus session' : ''} why: ${[s.reason, s.why].filter(Boolean).join(' ')}`), cap: CAPS.suggest, floor: 3 },
     { name: 'FOCUS', title: `FOCUS (last ${b.focusDays} days; focus = tries + 2 x passes)`, rows: b.focus.map((f) => `${f.kind} ${f.id} tries ${f.tries} pass ${f.passes} last ${f.last}${f.tags.length ? ` tags ${f.tags.join(',')}` : ''}`), cap: CAP_FOCUS, floor: 3 },
     { name: 'TAGS', title: 'TAGS (reuse these before inventing new ones)', rows: [b.tags.map(([t, c]) => `${t} ${c}`).join(', ') || '(none yet)'], cap: 1 },
     { name: 'GAPS', title: 'GAPS (prereq under a frontier node or a struggle, no pass yet)', rows: b.gaps.map((g) => `${g.id}  needed by ${g.neededBy.join(', ')}`), cap: CAPS.gaps },
-    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: b.near.map((k) => `${k.ref} ${k.difficulty ? `d:${k.difficulty} ` : ''}${k.pattern.slice(0, 50)}`), cap: CAPS.near },
+    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: b.near.map((k) => `${exerciseRow(k)} | ${k.pattern.slice(0, 50)}`), cap: CAPS.near, least: NEAR_LEAST },
     { name: 'IDS', title: 'IDS for lesson.json', rows: [`nodes: ${b.ids.nodes.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`, `skills: ${b.ids.skills.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`], cap: 2 },
   );
   return fit(head, sections, args.budget);
@@ -427,6 +436,8 @@ function fit(head, sections, budget) {
   const cut = [];
   const text = () => [...head, '', ...shown.flatMap(({ s, n }) => block(s, n)), `trimmed: ${cut.join(', ') || 'none'}`].join('\n');
   while (text().length / CHARS_PER_TOKEN > budget) {
+    const long = shown.find((x) => x.s.least && Math.min(x.n, x.s.rows.length) > x.s.least);
+    if (long) { long.n = Math.min(long.n, long.s.rows.length) - 1; if (!cut.includes(`${long.s.name} rows`)) cut.push(`${long.s.name} rows`); continue; }
     const drop = shown.findLastIndex((x) => !x.s.floor && x.s.name !== 'NODE');
     if (drop >= 0) { cut.unshift(shown[drop].s.name); shown.splice(drop, 1); continue; }
     const shrink = shown.findLast((x) => x.s.floor && x.n > x.s.floor && x.n > 0 && Math.min(x.n, x.s.rows.length) > x.s.floor);
@@ -495,6 +506,13 @@ async function checkTopic(dir) {
   return null;
 }
 
+// Where names and links come from: the server that gave the answer, else this process.
+async function linkSource(server) {
+  const [{ addressFor, linkNote }, { askHere, askServer }] = await Promise.all([import('./focus-cli.mjs'), import('./map-cli.mjs')]);
+  const from = await addressFor(server);
+  return { get: server ? askServer(server) : await askHere().catch((e) => async () => { throw e; }), root: server?.root ?? process.cwd(), address: from.address, note: from.address ? linkNote(from) : null };
+}
+
 export async function runBrief(argv) {
   let args;
   try { args = parseArgs(argv); } catch (e) { console.error(String(e.message)); return 2; }
@@ -530,6 +548,7 @@ export async function runBrief(argv) {
     await (await import('./focus-cli.mjs')).addSession(data);
     data.ranked ??= await rankHere(data, scanned);
   }
+  await nameCards(scanned, await linkSource(serversToAsk().servers.find((e) => data.src === 'server' && e.root === data.root)));
   if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }
@@ -538,6 +557,13 @@ export async function runBrief(argv) {
 }
 
 // ---------- gh-md-editor search ----------
+
+// The text answer, with a name and a link on every exercise it may show.
+export async function nameHits({ keyword, meaning }, args, source, elsewhere = false) {
+  const rows = exerciseRows(source);
+  const named = async (part) => ({ ...part, results: await Promise.all(part.results.map(async (r, i) => (i < args.limit ? { ...r, fields: await rows.forHit(r) } : r))) });
+  return renderSearch({ keyword: await named(keyword), meaning: await named(meaning) }, { ...args, note: source.note }, source.root, elsewhere);
+}
 
 const SEARCH_USAGE = 'usage: gh-md-editor search <words> [--kind exercise,topic,milestone,roadmap,skill] [--limit N] [--budget N] [--json]';
 
@@ -554,7 +580,7 @@ async function searchServer(query, args) {
       return body;
     };
     try {
-      return { root: e.root, elsewhere, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
+      return { root: e.root, elsewhere, server: e, ...(await askBoth(() => get('/api/learner-search'), () => get('/api/learner-search/meaning'))) };
     } catch (err) {
       if (err.status === 403) throw err;
     }
@@ -602,7 +628,13 @@ export async function runSearch(argv) {
   try {
     const answer = await searchServer(query, args) ?? await searchHere(query, args);
     const cut = ({ results, ...rest }) => ({ ...rest, results: results.slice(0, args.limit) });
-    print(raw.json ? JSON.stringify({ root: answer.root, keyword: cut(answer.keyword), meaning: cut(answer.meaning) }) : renderSearch(answer, args, answer.root, answer.elsewhere));
+    const short = { keyword: cut(answer.keyword), meaning: cut(answer.meaning) };
+    const source = await linkSource(answer.server);
+    if (!raw.json) return print(await nameHits(answer, args, source, answer.elsewhere)), 0;
+    const rows = exerciseRows(source);
+    // `title` is the card's title here; the page's route keeps the folder name there.
+    for (const part of Object.values(short)) part.results = await Promise.all(part.results.map(async (r) => ({ ...r, ...await rows.forHit(r) })));
+    print(JSON.stringify({ root: answer.root, ...(source.note && { linkNote: source.note }), ...short }));
     return 0;
   } catch (e) { console.error(e.message); return e.status === 403 ? 3 : 1; }
 }

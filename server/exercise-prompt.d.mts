@@ -2,6 +2,8 @@
 export type PromptNeighbour = { id: string; title?: string; state?: string; passes?: number };
 export type PromptExercise = {
   ref: string;
+  title?: string;
+  url?: string | null;
   host?: string;
   path?: string | null;
   readme?: string | null;

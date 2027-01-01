@@ -4,12 +4,14 @@
 // exercises for one node, or for a topic by name) and reviewPrompt (look back
 // on a session). ASKS lists the three requests in plain words. Shared by the
 // page (imported from src/), the brief route and `gh-md-editor brief --node <id>
-// --prompt`, so all three give the same text. Plain JS with no imports so the
-// browser bundle and the unbundled server can both load it; types sit in
+// --prompt`, so all three give the same text. Plain JS that imports only such
+// plain JS, so the browser bundle and the unbundled server can both load it; types sit in
 // exercise-prompt.d.mts.
 //
 // Input is the `node` block of the brief's JSON answer
 // (`GET /api/learner/brief?node=<id>&format=json` → .node).
+
+import { titleLink } from './exercise-address.mjs';
 
 export const LEARNING_SKILL = 'teach-ide';
 
@@ -32,7 +34,7 @@ export function exerciseTitle(name) {
 }
 
 // node: {id, title, about, state, tags, roadmap: {id, title}, prereqs, leadsTo,
-// exercises: [{ref, host, path, readme, archived, pattern, difficulty, state}],
+// exercises: [{ref, title, url, host, path, readme, archived, pattern, difficulty, state}],
 // folder} → the prompt text.
 export function exercisePrompt(node) {
   const existing = (node.exercises ?? []).slice(0, MAX_EXISTING);
@@ -57,8 +59,8 @@ export function exercisePrompt(node) {
   if (existing.length) {
     lines.push('', 'Existing exercises for this node (make something new: a harder variant or a different angle, not a copy):');
     for (const e of existing) {
-      const where = [e.host && `host ${e.host}`, e.archived && 'archived', e.state].filter(Boolean).join(', ');
-      lines.push(`- ${e.ref}${e.difficulty ? ` (${e.difficulty})` : ''}${e.pattern ? `: ${e.pattern}` : ''}${where ? ` [${where}]` : ''}`);
+      const where = [e.host && `host ${e.host}`, e.archived && 'archived', e.state === 'new' ? 'not started' : e.state].filter(Boolean).join(', ');
+      lines.push(`- ${e.title ? `${titleLink(e.title, e.url)} ` : ''}${e.ref}${e.difficulty ? ` (${e.difficulty})` : ''}${e.pattern ? `: ${e.pattern}` : ''}${where ? ` [${where}]` : ''}`);
     }
   }
 

@@ -1067,7 +1067,7 @@ export function createRoadmaps(deps) {
   // the open folder, which a new exercise is for; without it, no project. The modules
   // are loaded here, not at the top: learner-cli.mjs imports this one.
   async function apiBrief({ store, host }, q) {
-    const [{ cleanArgs, briefOutput, newExercisePlace }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
+    const [{ cleanArgs, briefOutput, nameCards, newExercisePlace }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
     const raw = {};
     for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
     const args = cleanArgs({ ...raw, json: q.get('format') === 'json', prompt: q.get('prompt') === '1' });
@@ -1098,6 +1098,7 @@ export function createRoadmaps(deps) {
     const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
     data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, await localEvidence(host), data.session, checkin?.plan);
+    if (openFocus) await nameCards(cards, await openFocus());
     return briefOutput(data, cards, activity, args);
   }
 

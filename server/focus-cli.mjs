@@ -1,10 +1,12 @@
 // `gh-md-editor focus`: the active focus session, or the one an id or a link
 // names, what is left in it, and the owner's notes; `focus list`: all of them; `focus select`: the exercises an expression names. These only read; focus-write.mjs has the commands that save. `brief` prints a short form of the same answer.
 import path from 'node:path';
-import { addressOf } from './daemon.mjs';
+import { addressOf, listServers } from './daemon.mjs';
 import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-cli.mjs';
 import { readFocusFile, SESSION_ID } from './learner-sync.mjs';
 import { askHere, askServer, fail, loadMap, placement, refused, warnings } from './map-cli.mjs';
+import { exerciseRows } from './exercise-rows.mjs';
+import { titleLink } from './exercise-address.mjs';
 import { defaultHost } from './progress-sync.mjs';
 import { directMatches, parse, readback, select, SelectError } from './select-syntax.mjs';
 
@@ -31,13 +33,16 @@ export async function openFocus() {
 
 // The address to put in a link: the one this host gives its other hosts, because it stays the same,
 // else the running server's. Only its path is kept: a query could hold a token.
-async function addressFor(server) {
+export async function addressFor(server) {
   const given = (await readSettings())['sync.openUrl'];
   const url = URL.canParse(given) ? new URL(given) : null;
   if (['http:', 'https:'].includes(url?.protocol)) return { address: `${url.origin}${url.pathname.replace(/\/+$/, '')}/`, addressFrom: 'setting' };
   if (!server) return { address: undefined, addressFrom: null };
   return { address: addressOf(server), addressFrom: server.tunnelUrl ? 'tunnel' : 'local' };
 }
+
+// The same for the server this runs in.
+export const ownAddress = () => addressFor(listServers().find((e) => e.pid === process.pid));
 
 // What to say beside a link, or null when it works anywhere.
 export function linkNote({ addressFrom }) {
@@ -60,17 +65,20 @@ function stateOf(copies, allLoaded) {
 }
 
 const LEFT = ['in-progress', 'not-started'];
-const readable = (id) => {
-  const name = id.slice(id.lastIndexOf('/') + 1).replace(/^\d+[-_]/, '').replace(/[-_]+/g, ' ');
-  return name.charAt(0).toUpperCase() + name.slice(1);
-};
 
-function rowOf(id, copies, allLoaded) {
+async function rowOf(id, copies, allLoaded, { rows, root }) {
   const live = copies.filter((c) => !c.localDeleted);
   const state = stateOf(copies, allLoaded);
   const doneOn = state === 'done-unconfirmed' ? copies.find((c) => c.state === 'done') : null;
   const copy = doneOn ?? live.find((c) => c.here) ?? live[0] ?? copies[0];
-  return { id, title: readable(id), state, here: live.some((c) => c.here), host: copy?.here ? null : copy?.host ?? null, path: copy?.path ?? copy?.clientPath ?? null };
+  const [topic, name] = id.slice('ex:'.length).split('/');
+  const { title, setTitle, ref, difficulty, url, urlMissing } = copy?.here
+    ? await rows.here(path.resolve(root, copy.path))
+    : await rows.elsewhere(copy ?? { topic, name });
+  return {
+    id, title, setTitle, ref, state, difficulty, here: live.some((c) => c.here), host: copy?.here ? null : copy?.host ?? null, path: copy?.path ?? copy?.clientPath ?? null,
+    url, ...(url ? {} : { urlMissing: copy ? urlMissing : 'no copy of this exercise was found' }), exists: copies.length > 0,
+  };
 }
 
 function countsOf(items) {
@@ -85,7 +93,8 @@ const syncProblem = ({ state, message } = {}) => (['ok', 'off', undefined].inclu
   : [{ source: 'sync', what: 'focus changes from other hosts', why: String(message ?? 'the first sync has not finished') }]);
 
 // Every copy of every exercise. `missing` says what did not load.
-async function loadItems({ get, focus }) {
+async function loadItems({ get, focus, root, address }) {
+  const rows = exerciseRows({ get, root, address });
   const missing = syncProblem(focus.sync);
   const lost = (source, what, why) => missing.push({ source, what, why: String(why) });
   const [home, fleet] = await Promise.all([
@@ -106,7 +115,7 @@ async function loadItems({ get, focus }) {
   for (const row of fleet.exercises ?? []) add(row, false);
 
   const allLoaded = !missing.some((m) => m.source === 'home' || m.source === 'hosts');
-  return { missing, itemsOf: (session) => session.items.map((id) => rowOf(id, copies.get(id) ?? [], allLoaded)) };
+  return { missing, itemsOf: (session) => Promise.all(session.items.map((id) => rowOf(id, copies.get(id) ?? [], allLoaded, { rows, root }))) };
 }
 
 // The active session, or the one with `id`, also when it is finished. `session` is
@@ -120,7 +129,7 @@ export async function loadSession(open = openFocus, id = null) {
   if (!session || (id === null && session.endedAt)) return { ...base, missing: syncProblem(focus.sync), session: null, counts: null, next: null, items: [] };
 
   const { missing, itemsOf } = await loadItems(opened);
-  const items = itemsOf(session);
+  const items = await itemsOf(session);
   const { endedAt, items: ids, ...kept } = session;
   const next = endedAt ? null : items.find((i) => LEFT.includes(i.state))?.id ?? null;
   return { ...base, missing, session: kept, counts: countsOf(items), next, items };
@@ -174,7 +183,7 @@ function renderFocus(d) {
     ...(s.notes.trim() ? [`notes (${s.notesAt ?? 'no date'}):`, ...s.notes.split('\n').map((l) => `  ${l}`.trimEnd())] : ['notes: none']),
     ...conceptLines(s, items.map((i) => i.id)),
     `queue: ${items.length}`,
-    ...items.map((i, n) => [`${i.id === next ? '>' : ' '} ${n + 1}`, i.id, i.title, LABEL[i.state](i), i.path ?? ''].join('\t').trimEnd()),
+    ...items.map((i, n) => [`${i.id === next ? '>' : ' '} ${n + 1}`, i.id, titleLink(i.title, i.url), LABEL[i.state](i), i.path ?? ''].join('\t').trimEnd()),
   ].join('\n');
 }
 
@@ -196,7 +205,7 @@ function briefSession(data) {
       `${countLine(counts)}; next: ${next ?? 'nothing left'}; source ${sourceText(s.source)}`,
       ...(missing.length ? [`INCOMPLETE, did not load: ${missing.map((m) => m.what).join(', ')}`] : []),
       ...(notes ? [`notes: ${cutTo(notes, BRIEF_NOTES)}${cut}`] : []),
-      ...items.filter((i) => LEFT.includes(i.state)).map((i) => `left: ${i.id} ${LABEL[i.state](i)}`),
+      ...items.filter((i) => LEFT.includes(i.state)).map((i) => `left: ${titleLink(i.title, i.url)} ${i.id} ${LABEL[i.state](i)}`),
     ],
   };
 }
@@ -411,11 +420,11 @@ async function listSessions(opened) {
   const about = linkNote(opened);
   const { missing, itemsOf } = await loadItems(opened);
   const rank = (s) => ['active', 'not active', 'finished'].indexOf(s.state);
-  const sessions = Object.values(focus.sessions)
-    .map((s) => ({
+  const sessions = (await Promise.all(Object.values(focus.sessions)
+    .map(async (s) => ({
       id: s.id, title: s.title, state: stateIn(focus, s), createdAt: s.createdAt, updatedAt: s.updatedAt, endedAt: s.endedAt,
-      counts: countsOf(itemsOf(s)), link: linkOf(s.id, address), purpose: s.purpose ?? null, by: s.by ?? null,
-    }))
+      counts: countsOf(await itemsOf(s)), link: linkOf(s.id, address), purpose: s.purpose ?? null, by: s.by ?? null,
+    }))))
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
   return { missing, linkNote: about, sessions };
 }

@@ -13,7 +13,7 @@ export function hostFacts({ host, hosts, rows, readAt = null, error = null }) {
   return { host, hosts: [host, ...names].map((name) => ({ host: name, ...(name === host && { this: true }), lastSeenAt: seen.get(name) })), readAt, error };
 }
 
-function ago(time) {
+export function ago(time) {
   const minutes = Math.floor((Date.now() - Date.parse(time)) / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;

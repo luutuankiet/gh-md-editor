@@ -3,6 +3,7 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { folderForNew } from './exercise-place.mjs';
+import { showable, showExercise } from './exercise-show.mjs';
 import { applyMove, moveContext, moveRepoRoot, planMove, planUndo, resumeRun, setExerciseRoot, undoRun } from './exercise-move.mjs';
 import { configHome, readSettings, syncModules } from './learner-cli.mjs';
 import { listServers } from './daemon.mjs';
@@ -23,7 +24,12 @@ const USAGE = `usage:
       a repo was renamed: points its exercises at the new place
   ${COMMAND} free SET/NAME
       says if a name is free for a new exercise, on every synced host
-      exit 0: free, 1: taken, 3: cannot tell`;
+      exit 0: free, 1: taken, 3: cannot tell
+  ${COMMAND} show HOST~ID|SET/NAME [--file PATH]
+      prints the README and the task of an exercise on any synced host, which
+      may be off, and lists its other files
+      --file PATH  prints only this file, such as main.py or .grade/solution.py
+      exit 0: shown, 1: not there, or two have that name, 3: cannot tell`;
 
 const usage = (message) => Object.assign(new Error(message), { usage: true });
 
@@ -182,14 +188,18 @@ async function root(argv, ctx) {
   return 0;
 }
 
+// The exercise home, this folder, and the folders open in running servers.
+function openFolders(settings) {
+  const roots = [...new Set([process.cwd(), ...listServers().map((e) => e.root)])].filter((dir) => statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+  return Promise.all(roots.map((dir) => syncModules(dir, settings)));
+}
+
 // Is a name free on every host? 0 free, 1 taken, 3 cannot tell.
 async function free(argv, { settings }) {
   const args = parse(argv, { words: 1 });
   const [ref] = args.words;
   if (!/^[^/\s]+\/[^/\s]+$/.test(ref ?? '') || ref.split('/').some((part) => /^\.+$/.test(part))) throw usage('give one exercise name as SET/NAME, such as python-errors/01-raise');
-  // The exercise home, this folder, and the folders open in running servers.
-  const roots = [...new Set([process.cwd(), ...listServers().map((e) => e.root)])].filter((dir) => statSync(dir, { throwIfNoEntry: false })?.isDirectory());
-  const open = await Promise.all(roots.map((dir) => syncModules(dir, settings)));
+  const open = await openFolders(settings);
   const [lists, fleet] = await Promise.all([
     Promise.all(open.map(async (m) => (await m.exercises.listAll('.', false, { withIgnored: true })).items)),
     open[0].sync.fleetEvidence(),
@@ -218,8 +228,19 @@ async function free(argv, { settings }) {
   return 0;
 }
 
+async function show(argv, { settings }) {
+  const args = parse(argv, { values: ['file'], words: 1 });
+  const [ref] = args.words;
+  if (!showable(ref ?? '')) throw usage('give one exercise as HOST~ID or SET/NAME, such as python-errors/01-raise');
+  const syncs = (await openFolders(settings)).map((m) => m.sync);
+  const { code, out, err } = await showExercise({ ref, file: args.file, syncs, configHome: configHome() });
+  if (out) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);
+  if (err) console.error(err);
+  return code;
+}
+
 export async function runExercises([command, ...argv]) {
-  const commands = { move, where, root, free };
+  const commands = { move, where, root, free, show };
   if (command === undefined || command === '--help' || command === '-h' || argv.includes('--help')) {
     console.log(USAGE);
     return command === undefined ? 2 : 0;
@@ -233,6 +254,6 @@ export async function runExercises([command, ...argv]) {
   } catch (e) {
     console.error(e.usage ? `${e.message}\n${USAGE}` : e.message);
     if (e.usage) return 2;
-    return command === 'free' ? 3 : 1; // for `free`, 1 means taken
+    return ['free', 'show'].includes(command) ? 3 : 1; // for these, 1 is an answer
   }
 }

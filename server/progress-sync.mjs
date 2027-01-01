@@ -583,13 +583,14 @@ export function createProgressSync(deps) {
 
   // One archived exercise with its full copy. An exercise synced before
   // blueprints existed has only {readme, task}; it becomes those two files.
-  async function blueprintOf(c, host, id) {
+  async function blueprintOf(c, host, id, timeout = TIMEOUT) {
     let ex;
     try {
-      ex = await call(c, 'GET', `/v1/exercises/${encodeURIComponent(host)}/${id}`);
+      ex = await call(c, 'GET', `/v1/exercises/${encodeURIComponent(host)}/${id}`, undefined, true, timeout);
     } catch (e) {
       throw relay(e);
     }
+    if (!ex) throw new HttpError(502, 'its answer stopped before the end'); // never shown as an empty exercise
     const good = (f) => f && typeof f.path === 'string' && typeof f.text === 'string';
     let files = Array.isArray(ex?.files) ? ex.files.filter(good).map((f) => ({ path: f.path, text: f.text })) : null;
     const skipped = Array.isArray(ex?.skipped) ? ex.skipped.filter((s) => typeof s?.path === 'string').map((s) => ({ path: s.path, reason: String(s.reason ?? '') })) : [];
@@ -770,8 +771,11 @@ export function createProgressSync(deps) {
     return true;
   }
 
+  // For `exercises show`: a stored copy, asked for within `timeout` ms.
+  const storedCopy = async (host, id, timeout) => blueprintOf(configOf(await settings()), host, id, timeout);
+
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, saved, start, pushNow, snapshotItems, fleetSource, fleetEvidence, loadItems, service, standIns };
+  return { route, changed, saved, start, pushNow, snapshotItems, fleetSource, fleetEvidence, loadItems, service, standIns, storedCopy };
 }

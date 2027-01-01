@@ -263,10 +263,11 @@ export function groupOrder(ranked) {
 
 // ---------- a name, as opposed to words
 
-// The name in what was typed: without quotes or backticks, and for a pasted
+// The name in what was typed: without quotes, backticks or the `ex:` that
+// `brief` and `focus` print before an exercise's id, and for a pasted
 // exercise link the exercise it opens, with its project folder when it has one.
 export function typedName(query) {
-  const text = query.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  const text = query.trim().replace(/^["'`]+|["'`]+$/g, '').trim().replace(/^ex:(?=\S)/, '');
   const params = /^\S*\?\S*$/.test(text) ? new URLSearchParams(text.slice(text.indexOf('?') + 1).split('#')[0]) : null;
   const linked = params?.get('exercise');
   if (!linked) return text;

@@ -194,11 +194,22 @@ to `'.'`.
 
 ## The git graph: search, paging, keyboard, compare
 
-*verified: 2026-12-12*
+*verified: 2027-01-01*
 
 The graph tab (`src/components/server/GitGraphTab.svelte`) reads one endpoint,
 `/api/git/log` (`apiGitLog()` in `server/index.mjs`).
 
+- **Highlight is the default and never changes the list.** It asks
+  `/api/git/log?find=1` with the same filters and gets `{matches: [{sha, index}],
+  total, unreachable}`: `index` is the position in the unfiltered `--topo-order`
+  walk, and `unreachable` is a sha that exists but that no ref contains. A match
+  below the loaded rows is reached by loading every row above it, because lanes
+  are computed from the top; past `ASK_ABOVE` rows the graph asks first.
+  The points below about flat lists and `shaMatch` are about Filter mode.
+- **Rows carry `fullRefs` beside `refs`**, in the same order (`refs/heads/feature/a`
+  for `feature/a`), so a badge goes by ref type and not by a slash in the name.
+- **Another panel's commit is a request to the open graph** (`goTo`), not a new
+  graph, so the loaded rows stay.
 - **Search runs in git, not in the browser.** The box parses `message:`,
   `author:` and `path:` (quoted values allowed; plain text is a message match,
   and a lone hex word is also tried as a sha). The server passes each value as

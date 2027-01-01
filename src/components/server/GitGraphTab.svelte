@@ -339,6 +339,9 @@
   // top, so everything above the commit has to be loaded first. The pages are
   // collected on the side and put in the list once: cancelling leaves the
   // graph untouched, and the rows are drawn one time, not once per page.
+  // Measured on a 2017 laptop processor: 5,200 rows take 1.4 s to draw and
+  // 0.1 s per arrow key, 10,000 take 2.6 s and 0.2 s, 15,200 take 4 s and 0.26 s.
+  // Above this the list stays slow after the jump, so the reader decides.
   const ASK_ABOVE = 5000;
   const CHUNK = 2000;
   type Jump = { sha: string; rows: number; done: number; ask: boolean };

@@ -104,7 +104,7 @@ an offset is not applied over an empty list that has not arrived from the server
 |---|---|
 | code | `anchor`, `wrap`, `lang`, `autoLang` |
 | diff | `diffView`, `px` — hunks mode has **no** scroll restore, its gate needs an editor generation hunks mode never produces |
-| git graph | `sha`, `folds`, `px` (rows), `aux` (detail pane) — the commit is **re-fetched** from the stored sha, never cached, so an amend between visits shows the commit as it is now |
+| git graph | `sha`, `graphFilter` (search mode), `folds`, `px` (rows), `aux` (detail pane) — the commit is **re-fetched** from the stored sha, never cached, so an amend between visits shows the commit as it is now |
 | merge | `frac` (three read-only panes), `conflict` (selected index); the editable result pane inherits `anchor` from the inner `<CodeTab>` |
 
 ## The general rule

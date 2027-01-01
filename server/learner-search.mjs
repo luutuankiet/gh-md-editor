@@ -10,7 +10,8 @@ import { topComment } from './exercise-entry.mjs';
 import { readTopicMeta } from './exercise-lesson.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
 import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf, looksLikeName, nameMatchOf, typedName } from './learner-search-rank.mjs';
-import { createEmbedder, endpointProblem, modelProfile, testService } from './learner-search-embed.mjs';
+import { createEmbedder, endpointProblem, modelProfile, similarity, testService } from './learner-search-embed.mjs';
+import { createFleetMeaning, otherHostsOn } from './learner-search-fleet.mjs';
 import { askBoth, cleanSearchArgs } from './learner-search-text.mjs';
 import { hostFacts, unknownHost } from './fleet-hosts.mjs';
 import { defaultHost, syncConfig } from './roadmaps.mjs';
@@ -98,7 +99,8 @@ async function exerciseItem(ex, id, topicTitle) {
 }
 
 // An exercise on another host, from its sync row. Its text never leaves for the
-// embeddings service: the scrubber does not know that host's project names.
+// embeddings service: the scrubber does not know that host's project names. That
+// host may send its vectors itself, see learner-search-fleet.mjs.
 function remoteItem(row) {
   const lesson = row.lesson ?? {};
   const topic = String(row.topic ?? '');
@@ -215,7 +217,7 @@ function nextAfter({ item: best }, items) {
 // (progress-sync) and roadmapSource() from roadmaps.mjs.
 const KEY_ELSEWHERE = 'the saved API key was entered for another address; enter the key again to use it here';
 
-export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, fleetSource = async () => null, buildVectors = true, keyAllowed = async () => true, ownRoute = null }) {
+export function createLearnerSearch({ root, cacheHome, settings, offReason, sendJson, snapshotItems, roadmapSource, fleetSource = async () => null, syncService = null, buildVectors = true, keyAllowed = async () => true, ownRoute = null }) {
   const folder = () => path.join(cacheHome(), 'learner-search');
   const embedder = createEmbedder(folder);
   const copies = new Map(); // sync account → { views, at, savedAt, failed, loading }
@@ -241,7 +243,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       copy.at = Date.now();
       let timer;
       const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('too slow')), LOAD_LIMIT_MS); timer.unref(); });
-      Promise.race([load(), limit]).then(async (views) => {
+      Promise.race([load(copy.views), limit]).then(async (views) => {
         Object.assign(copy, { views, savedAt: Date.now(), failed: false, error: null });
         current = null;
         await fs.mkdir(folder(), { recursive: true });
@@ -297,7 +299,7 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
       const id = `exercise:${ex.topic}/${ex.name}`;
       const unique = taken.has(id) ? `${id}~${ex.id}` : id;
       taken.add(id);
-      return { ...await exerciseItem(ex, unique, await topicTitleOf(path.dirname(ex.path))), owner: ex.host ?? null };
+      return { ...await exerciseItem(ex, unique, await topicTitleOf(path.dirname(ex.path))), owner: ex.host ?? null, syncId: ex.id, standIn: !!ex.standIn };
     }));
     items.push(...views.flatMap(roadmapItems), ...elsewhere.map((row) => ({ ...remoteItem(row), owner: row.host })));
     return { items: resolveLinks(items), index: buildIndex(items), scrub: scrubber(projectNames(root, exercises)), missing, stale, old, loading, refreshing, fleet };
@@ -389,6 +391,14 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     return { docs, scrub };
   }
 
+  const fleetMeaning = syncService && createFleetMeaning({
+    folder, settings, service: syncService, syncedCopy,
+    spaceFor: async (s) => {
+      const { conf, profile, stop } = await serviceOf(s);
+      return stop ? { stop } : { conf, space: embedder(conf), docs: (await docsFor(profile)).docs };
+    },
+  });
+
   // Only looks. Opening Settings must never send item text or start a build.
   async function status(s) {
     if (s['learnerSearch.enabled'] === false) return { state: 'off', reason: 'learnerSearch.enabled is false' };
@@ -416,16 +426,25 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     const space = embedder(conf);
     const asked = scrub(query);
     if (!asked) return none(await space.ensure(conf, docs));
-    const { scores, ...status } = await space.search(conf, docs, profile.query(asked));
-    if (!scores) return none(status);
+    const [{ scores: own, vector, ...status }, copy] = await Promise.all([space.search(conf, docs, profile.query(asked)), otherHostsOn(s) ? fleetMeaning?.copyFor(s, conf) : null]);
+    if (!own) return none(status);
+    const ranked = docs.map(({ item }, i) => ({ item, score: own[i] }));
+    let otherHosts;
+    if (copy) {
+      // Read again: on a first search the list of their exercises came meanwhile.
+      const { found, about } = fleetMeaning.match(copy, (await data()).items.filter((item) => item.remote), vector.length);
+      ranked.push(...found.map((f) => ({ item: f.item, score: similarity(vector, f.vector) })));
+      otherHosts = { ...about, notCovering: about.notCovering.filter((h) => !host || h.host === host) };
+    }
+    const scores = ranked.map((r) => r.score);
     const mean = scores.reduce((sum, n) => sum + n, 0) / (scores.length || 1);
     const spread = Math.sqrt(scores.reduce((sum, n) => sum + (n - mean) ** 2, 0) / (scores.length || 1));
     const standOut = scores.length < STAND_OUT_FROM ? MIN_SCORE : Math.max(MIN_SCORE, mean + STAND_OUT * spread);
     const least = Number.isFinite(cutOff) ? cutOff : profile.minScore ?? standOut;
-    const results = docs.map(({ item }, i) => ({ item, score: scores[i] })).filter((r) => r.score >= least && there(r.item) && (!kinds.length || kinds.includes(r.item.kind)))
+    const results = ranked.filter((r) => r.score >= least && there(r.item) && (!kinds.length || kinds.includes(r.item.kind)))
       .sort((a, b) => b.score - a.score).slice(0, MEANING_LIMIT)
       .map(({ item, score }) => shown(item, { how: 'meaning', score: Math.round(score * 1000) / 1000 }));
-    return { query, ...status, results };
+    return { query, ...status, ...(otherHosts && { otherHosts }), results };
   }
 
   async function route(req, res, url) {
@@ -463,5 +482,5 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
     return true;
   }
 
-  return { route, keyword, meaning };
+  return { route, keyword, meaning, pushed: (c, about) => fleetMeaning?.pushed(c, about) };
 }

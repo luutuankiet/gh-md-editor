@@ -4864,6 +4864,9 @@ const SETTINGS_DEFAULTS = {
   // null: the model's own cut-off and vector size.
   'learnerSearch.minScore': null,
   'learnerSearch.dimensions': null,
+  // Also search the other synced hosts by meaning: sends this host's exercise
+  // vectors, never their text, to the sync service.
+  'learnerSearch.otherHosts': false,
 };
 
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
@@ -4934,6 +4937,7 @@ async function apiSettingsPatch(req, res) {
   try {
     await searchKey.saving(await effectiveSettings(), body);
     await patchUserSettings(body);
+    if ('learnerSearch.otherHosts' in body) progressSync.changed(); // sends or removes the vectors now
   } catch (e) { return sendJson(res, 500, { error: String(e?.message ?? e) }); }
   broadcastEvent({ t: 'settings' });
   return sendJson(res, 200, redactSettings(await effectiveSettings()));
@@ -5208,6 +5212,7 @@ const progressSync = createProgressSync({
   version: VERSION,
   broadcastEvent,
   onFleet: (c, fleet) => void hostNudge.remember(c, fleet),
+  onPushed: (c, about) => void learnerSearch.pushed(c, about),
 });
 const hostNudge = createHostNudge({ file: () => path.join(LSP_CONFIG_HOME, 'map', 'pomodoro-hosts.json'), service: progressSync.service });
 const pomodoro = createPomodoroServer({
@@ -5229,7 +5234,7 @@ const mapData = createMapData({ configHome: () => LSP_CONFIG_HOME, settings: eff
 const learnerSync = createLearnerSync({ configHome: () => LSP_CONFIG_HOME, settings: effectiveSettings, offReason, sendJson, readBody, service: progressSync.service, broadcastEvent });
 const activity = createActivity({ settings: effectiveSettings, offReason, sendJson, learnerStore: () => roadmaps.learnerStore(), snapshotItems: () => progressSync.snapshotItems() });
 const searchKey = createKeyPin(() => path.join(LSP_CONFIG_HOME, 'learner-search-key.json'));
-const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), fleetSource: () => progressSync.fleetSource(), keyAllowed: searchKey.allowed, ownRoute });
+const learnerSearch = createLearnerSearch({ root: ROOT, cacheHome: () => CACHE_HOME, settings: effectiveSettings, offReason, sendJson, snapshotItems: () => progressSync.snapshotItems(), roadmapSource: () => roadmaps.roadmapSource(), fleetSource: () => progressSync.fleetSource(), syncService: progressSync.service, keyAllowed: searchKey.allowed, ownRoute });
 
 async function readExerciseBody(req, res) {
   // Grading starts a program, so it must not answer while the feature is off,

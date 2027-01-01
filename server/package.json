@@ -50,6 +50,7 @@
     "pomodoro-totals.mjs",
     "learner-search.mjs",
     "learner-search-embed.mjs",
+    "learner-search-fleet.mjs",
     "learner-search-key.mjs",
     "learner-search-rank.mjs",
     "learner-search-text.mjs",

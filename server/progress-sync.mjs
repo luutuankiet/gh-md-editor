@@ -115,7 +115,7 @@ function configProblem(c) {
 }
 
 export function createProgressSync(deps) {
-  const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent, onFleet } = deps;
+  const { root, configHome, exercises, settings, saveSettings, offReason, sendJson, readBody, version, broadcastEvent, onFleet, onPushed } = deps;
   let pushTimer = null;
   let saveTimer = null;
   let pushing = null;
@@ -273,6 +273,7 @@ export function createProgressSync(deps) {
       return;
     }
     await takeBack(c, removedBefore);
+    onPushed?.(c, { epoch: await hostData.epoch(), stillOn: () => stillOn(c) });
     await cleanIgnored(c).catch((e) => note(`clean:${e?.message}`, `could not remove the rows of ignored folders: ${e?.message ?? e}`));
     if (items.length === 0) return;
     await checkUploaded(c);

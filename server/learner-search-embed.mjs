@@ -205,10 +205,18 @@ function createSpace(file) {
         await fs.rm(file, { force: true });
         return ensure(conf, docs);
       }
-      return { state: 'ready', scores: found.map((v) => similarity(wanted, v)) };
+      return { state: 'ready', vector: wanted, scores: found.map((v) => similarity(wanted, v)) };
     } catch (e) {
       return { state: 'unavailable', reason: e instanceof EmbedError ? e.message : 'the saved vectors could not be read' };
     }
+  }
+
+  // One saved vector per doc, after any build that was needed; null when some are
+  // missing or sizes differ.
+  async function vectorsOf(conf, docs) {
+    if ((await ensure(conf, docs)).state === 'building') await build;
+    const found = docs.map((d) => vectors.get(hashOf(d.text)));
+    return found.every((v) => v && v.length === found[0].length) ? found : null;
   }
 
   // The state without starting a build: nothing leaves the host.
@@ -222,7 +230,7 @@ function createSpace(file) {
     return { state: 'waiting', done, total: hashes.length };
   }
 
-  return { ensure, search, look, forgetFailure: () => { failure = null; } };
+  return { ensure, search, look, vectorsOf, forgetFailure: () => { failure = null; } };
 }
 
 // One fixed word, so a test never sends anything of the reader's.

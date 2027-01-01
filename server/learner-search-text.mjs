@@ -3,7 +3,7 @@
 // file only joins its two answers, words first, and keeps them under a budget.
 // chars / 3.6, the ratio `brief --budget` uses.
 import { exerciseRow } from './exercise-rows.mjs';
-import { hostsLine } from './fleet-hosts.mjs';
+import { ago, hostsLine } from './fleet-hosts.mjs';
 
 const CHARS_PER_TOKEN = 3.6;
 const MEANING_WAIT_MS = 1_500;
@@ -70,8 +70,16 @@ function rowOf(hit) {
   return `${lead}${away}${hidden}${linked}${named.length ? ` | needs ${named.join(', ')}` : ''}`;
 }
 
-function meaningNote({ state, reason, done, total }) {
-  if (state === 'ready') return '';
+// Only with learnerSearch.otherHosts on.
+function otherHostsNote({ notCovering, readAt, old }) {
+  const notes = [];
+  if (notCovering.length) notes.push(`not covering ${notCovering.map((h) => h.host).join(', ')}`);
+  if (old) notes.push(`other hosts from a saved copy read ${ago(readAt)}`);
+  return notes.length ? `meaning search: ${notes.join('; ')}` : '';
+}
+
+function meaningNote({ state, reason, done, total, otherHosts }) {
+  if (state === 'ready') return otherHosts ? otherHostsNote(otherHosts) : '';
   if (state === 'building') return `meaning search: indexing ${done}/${total}`;
   return state === 'off' && /endpoint|enabled/.test(reason) ? 'meaning search: off' : `meaning search: ${state}, ${reason}`;
 }

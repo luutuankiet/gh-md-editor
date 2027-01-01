@@ -50,10 +50,21 @@ same fixture to both, compare JSON) is the only guard; there is no test runner.
 | `GET /api/nodes/:nodeId/exercises` | | `{node, exercises: [ExerciseLink]}` oldest first |
 | `POST /api/links` | `{nodes, host?, exId (16 hex), result: pass\|fail\|open, tries?}` | `{links}` |
 | `GET`/`PUT /api/checkins/:date` | `{energy 1..5, minutesPlanned, minutesDone?, note?, plan?, summary?}` | `{date, checkin}` (`null` when none) |
-| `GET /api/today[?roadmap=]` | | `{date, checkin, streak, suggested}`, at most 3, planned nodes first, then one per roadmap in turn |
+| `GET /api/today[?roadmap=][&all=1]` | | `{date, checkin, streak, focus, suggested}`, at most 3 unless `all=1`; order below |
 | `GET /api/learner?roadmap=[&near=]` | | the full learner view, cut to the subtree under `near` when given |
 | `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node. Built from this server's own exercises and grader passes |
 | `GET /api/activity[?days=1..366][&roadmap=]` | | `{from, to, days: [{d, tries, passes, minutes}], exercises: [{key, topic, tags, nodes, skills, host, path, readme, archived, byDay: {date: [tries, passes]}}]}`; only active days are listed (the page fills gaps); default 84 days; `roadmap` keeps exercises joined to that roadmap, 404 for an unknown one |
+
+**Order of suggestions** (`server/today-ranking.mjs`), the same for `/api/today`,
+`GET /api/learner/brief` and the `brief` command: topics trained by the active focus
+session's unfinished exercises, in the session's order; its other topics; today's plan;
+topics with an open exercise; then one per roadmap in turn. With a session,
+every other topic has `outsideFocus: true`. Matching is by exact skill and topic ids,
+never by meaning, and only this host's lesson cards are read: a session exercise that
+is only on another host counts through the session's `concepts`. `focus` is
+`{id, title, passed, total}`, or null when no session is active or it cannot be read.
+`reason` is a sentence for people, `why` the raw rule. With no server running, or an
+older one, `brief` works out the same order from the files, saved check-in included.
 
 Validator rules (both copies): roadmap id 1 to 40 of `[a-z0-9-]`; every node id
 starts with `<roadmap id>.`; `order` is a finite number; `kind` is milestone,

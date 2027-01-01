@@ -20,7 +20,7 @@ import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
-import { fillRoadmap, nearNodes, nodesOfLesson, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
+import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
 import { readSettingsFile } from './user-settings.mjs';
@@ -106,7 +106,10 @@ async function fromServer(days) {
       }
       // An older server has no activity route: FOCUS is built locally then.
       const activity = await get(`/api/activity?days=${days}`).catch(() => null);
-      return { src: 'server', root: e.root, items: out, activity };
+      // The page's own order. A server older than the ranking sends none: it is worked out here then.
+      const today = await get('/api/today?all=1').catch(() => null);
+      const ranked = today && Object.hasOwn(today, 'focus') ? today.suggested : null;
+      return { src: 'server', root: e.root, items: out, activity, ranked, plan: today?.checkin?.plan };
     } catch { /* try the next server, then the stores */ }
   }
   return null;
@@ -115,6 +118,7 @@ async function fromServer(days) {
 async function fromStore(store, src, exercises) {
   const listed = await store.listRoadmaps();
   const items = [];
+  const checkin = await store.getCheckin(localDay()).catch(() => null);
   // The skill map is always listed; the starter copy alone, with no marks,
   // is not learner data.
   let learner = false;
@@ -123,9 +127,9 @@ async function fromStore(store, src, exercises) {
     if (!roadmap) continue;
     const [progress, links] = await Promise.all([store.getProgress(roadmap.id), store.listLinks({ roadmap: roadmap.id })]);
     if (roadmap.source !== 'builtin' || Object.keys(progress ?? {}).length || links.length) learner = true;
-    items.push({ roadmap, view: fillRoadmap({ roadmap, progress, exercises, links, checkin: null }) });
+    items.push({ roadmap, links, view: fillRoadmap({ roadmap, progress, exercises, links, checkin }) });
   }
-  return learner ? { src, root: process.cwd(), items } : null;
+  return learner ? { src, root: process.cwd(), items, plan: checkin?.plan } : null;
 }
 
 // `_error` says why a file that is there could not be read.
@@ -187,6 +191,16 @@ async function scanCards(root) {
 
 async function readCard(exDir) {
   try { return cleanLesson(JSON.parse(await fs.readFile(path.join(exDir, '.grade', 'lesson.json'), 'utf8'))); } catch { return null; }
+}
+
+// The order /api/today gives, worked out here because no server gave it.
+async function rankHere(data, cards) {
+  const [{ rankSuggestions }, { openFocus }] = await Promise.all([import('./today-ranking.mjs'), import('./focus-cli.mjs')]);
+  // The scanned cards do not say which exercises are done; this list does.
+  const home = await openFocus().then(({ get }) => get('/api/exercises/home?workspace=.')).catch(() => null);
+  const stateOf = new Map((home?.items ?? []).map((i) => [`${i.topic}/${i.name}`, i.state]));
+  const exercises = cards.map((k) => ({ same: k.ref, lesson: k.lesson, state: stateOf.get(k.ref) ?? 'new' }));
+  return rankSuggestions(data.items, exercises, data.session, data.plan);
 }
 
 // ---------- scope ----------
@@ -253,6 +267,10 @@ export function briefData(data, cards, activity, args) {
     if (args.node && byId.has(args.node) && !node) node = nodeBlock(args.node, roadmap, full, cards, nodeTags, data);
   }
 
+  // Both lists hold the same topics; `data.ranked` has them in the page's order, each once.
+  const byTopic = new Map(suggest.map((s) => [s.id, s]));
+  const ranked = (data.ranked ?? []).filter((r) => byTopic.has(r.id)).map((r) => ({ ...byTopic.get(r.id), reason: r.reason, outsideFocus: r.outsideFocus }));
+
   const cardOk = (k) => hasTags(tagsOf(k.lesson?.tags)) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n));
   const near = cards.filter((k) => (match.card(k) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n))) && (!wantTags.length || cardOk(k)));
   const skills = new Set(near.flatMap((k) => k.lesson?.skills ?? []));
@@ -266,7 +284,7 @@ export function briefData(data, cards, activity, args) {
     roadmaps: items.map((i) => i.roadmap.id),
     src: data.src,
     aim,
-    suggest,
+    suggest: data.ranked ? ranked : suggest,
     gaps: [...gaps].map(([id, by]) => ({ id, neededBy: [...by] })),
     near: near.map((k) => ({ ref: k.ref, difficulty: k.lesson?.difficulty ?? null, pattern: k.lesson?.pattern ?? k.lesson?.principle ?? '' })),
     ids: { nodes: [...ids], skills: [...skills] },
@@ -508,7 +526,10 @@ export async function runBrief(argv) {
     exercises: scanned.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
     checkins: {}, days: args.days,
   });
-  if (!args.prompt) await (await import('./focus-cli.mjs')).addSession(data);
+  if (!args.prompt) {
+    await (await import('./focus-cli.mjs')).addSession(data);
+    data.ranked ??= await rankHere(data, scanned);
+  }
   if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }

@@ -25,7 +25,7 @@
 </script>
 
 <section class="session nextup" aria-label="Continue your focus">
-  <div class="tag"><ActionIcon name="focus" />Continue your focus</div>
+  <div class="tag"><ActionIcon name="focus" />{left ? 'Continue your focus' : 'Your focus'}</div>
   <SessionLine {session} {rows} />
   {#if next}
     <div><strong class="big">{next.title}</strong><small>{next.setTitle}. {reason}</small></div>

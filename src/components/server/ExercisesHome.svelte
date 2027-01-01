@@ -442,7 +442,8 @@
     if (todaySession) return null;
     if (resume) return { item: resume, reason: resume.lastActivity ? `You last worked on it ${ago(resume.lastActivity)}.` : 'You started it and have not passed it yet.' };
     if (offers.length) return { item: offers[0].item, reason: reasonOf(offers[0]) };
-    const first = isNew ? home.items.find((i) => i.inWorkspace && groupOf(i) === 'new') : undefined;
+    // The list has the newest files first, so the first of a set is found by its number.
+    const first = isNew ? home.items.filter((i) => i.inWorkspace && groupOf(i) === 'new').sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }))[0] : undefined;
     return first ? { item: first, reason: 'A first exercise to start with.' } : null;
   });
   // The server's reason speaks of a topic. Here the row is an exercise, so the reason names the topic instead.

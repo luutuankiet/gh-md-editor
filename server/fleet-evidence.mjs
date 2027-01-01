@@ -37,7 +37,7 @@ export function createFleetEvidence({ configHome, config, fleet, leaving = async
         }));
       await fs.writeFile(`${file}.${process.pid}`, JSON.stringify({ key, savedAt: new Date().toISOString(), rows }), { mode: 0o600 })
         .then(() => fs.rename(`${file}.${process.pid}`, file)).catch(() => {});
-      return { host: c.host, rows, savedAt: null, error: null };
+      return { host: c.host, rows, readAt: new Date().toISOString(), savedAt: null, error: null };
     } catch (e) {
       const saved = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null);
       const usable = saved?.key === key && Array.isArray(saved.rows);

@@ -1096,7 +1096,8 @@ export function createRoadmaps(deps) {
   // node with node=<id>&prompt=1. null when node= names no node. workspace= is
   // the open folder, which a new exercise is for; without it, no project. The modules
   // are loaded here, not at the top: learner-cli.mjs imports this one.
-  async function apiBrief({ store, host }, q) {
+  // `away`: why the sync service did not answer, when `store` is the local one for that reason.
+  async function apiBrief({ store, host, away = null }, q) {
     const [{ cleanArgs, briefOutput, nameCards, newExercisePlace }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
     const raw = {};
     for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
@@ -1115,7 +1116,9 @@ export function createRoadmaps(deps) {
       const { view, links } = await viewOf(store, host, roadmap, checkin);
       items.push({ roadmap, view, links });
     }
-    const [snap, fleet] = await Promise.all([snapshotItems().catch(() => []), deps.fleetEvidence?.().catch(() => null)]);
+    const [snap, loaded] = await Promise.all([snapshotItems().catch(() => []), deps.fleetEvidence?.().catch(() => null)]);
+    // The other hosts' rows may have been read just before the service went away.
+    const fleet = away && loaded && !loaded.error ? { ...loaded, error: away, savedAt: loaded.readAt } : loaded;
     const own = ownEvidence(snap, host);
     const { exercises, joined } = withFleet(own, fleet);
     const cards = await Promise.all(snap.map(async (i) => ({
@@ -1127,7 +1130,7 @@ export function createRoadmaps(deps) {
       exercises: cards.map((k) => ({ key: `${k.owner}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
       checkins, days: args.days,
     });
-    const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
+    const data = { src: away ? 'local' : 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
     data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, exercises, data.session, checkin?.plan);
     if (openFocus) await nameCards(cards, await openFocus());
@@ -1181,7 +1184,12 @@ export function createRoadmaps(deps) {
     try {
       const conf = await settings();
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));
-      const body = await handler(await storeFor(conf, m === 'POST' && p.endsWith('/progress')));
+      const ask = async () => handler(await storeFor(conf, m === 'POST' && p.endsWith('/progress')));
+      // Without the service, the brief answers from this host's own data, as the command does.
+      const body = await ask().catch((e) => {
+        if (p !== '/api/learner/brief' || !canWait(e)) throw e;
+        return handler({ store: withSkills(local()), host: syncConfig(conf).host, away: e.message });
+      });
       // Open pages show check-ins and marks made elsewhere without a reload.
       if (m !== 'GET') deps.changed?.();
       // The brief's text forms go out as plain text, everything else as JSON.

@@ -69,7 +69,11 @@ docs/                    this catalogue
 
 `scripts/ship.sh` is not executable — always invoke it as `bash scripts/ship.sh`.
 It hard-fails without `--yes` when stdin is not a terminal, and it refuses to
-release unless `releases/vX.Y.Z.md` already exists.
+release unless `releases/vX.Y.Z.md` already exists and shows a screenshot.
+
+**Every release shows its highlights in screenshots, in its release notes.** This
+holds for small releases too. Read [releasing.md](docs/reference/releasing.md)
+before you release.
 
 A release is done when the `publish-npm.yml` run for its tag is green. The new
 version then takes **30 minutes to an hour** to show on the npm registry (the

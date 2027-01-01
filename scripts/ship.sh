@@ -125,11 +125,23 @@ confirm() {
   [[ "$reply" =~ ^[Yy]$ ]] || die "aborted"
 }
 
+# Every release shows its highlights in pictures: see docs/reference/releasing.md.
+check_pictures() {
+  local notes="$1" image images
+  images="$(grep -oE '\]\(img/[^) ]+' "$notes" | cut -c3- || true)"
+  [ -n "$images" ] || die "$notes shows no screenshot. See docs/reference/releasing.md"
+  while IFS= read -r image; do
+    [ -f "releases/$image" ] || die "$notes shows releases/$image, which does not exist"
+  done <<<"$images"
+  ok "release notes show $(grep -c . <<<"$images") screenshot(s)"
+}
+
 # ---------------------------------------------------------------- release --
 release_web() {
   local ver="$1" notes="releases/v$1.md"
   valid_semver "$ver" || die "'$ver' is not a x.y.z version"
   [ -f "$notes" ] || die "write $notes first - it is the release narrative and the index links to it"
+  check_pictures "$notes"
 
   bold "Web app  $(read_version package.json) -> $ver"
   set_version package.json "$ver"

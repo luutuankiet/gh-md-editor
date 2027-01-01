@@ -275,8 +275,8 @@
   }
 
   // `quiet` re-reads the positions after the history changed, without moving
-  // the reader.
-  async function runFind(f: Filter, quiet = false) {
+  // the reader. `stay` starts at the selected commit when that is a match.
+  async function runFind(f: Filter, quiet = false, stay = false) {
     if (!quiet) {
       cancelJump();
       clearFind();
@@ -293,7 +293,7 @@
       findNote = '';
       const keep = d.matches.findIndex((m) => m.sha === current);
       if (quiet) matchAt = keep;
-      else if (d.matches.length) void goMatch(Math.max(0, keep));
+      else if (d.matches.length) void goMatch(stay ? Math.max(0, keep) : 0);
       else if (d.unreachable) {
         findNote = `${short(d.unreachable)} exists, but no branch or tag contains it, so it has no row here.`;
         select(d.unreachable);
@@ -332,7 +332,7 @@
       applied = NO_FILTER;
       seq++;
     }
-    void runFind(f);
+    void runFind(f, false, true);
   }
 
   // ---- Going to a commit that may not be loaded. Lanes are computed from the

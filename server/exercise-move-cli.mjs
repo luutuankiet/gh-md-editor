@@ -26,7 +26,8 @@ const USAGE = `usage:
       says if a name is free for a new exercise, on every synced host
       exit 0: free, 1: taken, 3: cannot tell
   ${COMMAND} show HOST~ID|SET/NAME [--file PATH]
-      prints the README and the task of an exercise on any synced host, which
+      prints the instructions (the README, or without one the comment at the top
+      of the entry file) and the task of an exercise on any synced host, which
       may be off, and lists its other files
       --file PATH  prints only this file, such as main.py or .grade/solution.py
       exit 0: shown, 1: not there, or two have that name, 3: cannot tell`;

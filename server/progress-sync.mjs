@@ -590,7 +590,7 @@ export function createProgressSync(deps) {
     } catch (e) {
       throw relay(e);
     }
-    if (!ex) throw new HttpError(502, 'its answer stopped before the end'); // never shown as an empty exercise
+    if (!ex) throw new HttpError(502, 'the sync service stopped before the end of its answer; try again'); // never shown as an empty exercise
     const good = (f) => f && typeof f.path === 'string' && typeof f.text === 'string';
     let files = Array.isArray(ex?.files) ? ex.files.filter(good).map((f) => ({ path: f.path, text: f.text })) : null;
     const skipped = Array.isArray(ex?.skipped) ? ex.skipped.filter((s) => typeof s?.path === 'string').map((s) => ({ path: s.path, reason: String(s.reason ?? '') })) : [];

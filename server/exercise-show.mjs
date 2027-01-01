@@ -5,9 +5,11 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { collectBlueprint } from './exercise-blueprint.mjs';
+import { topComment } from './exercise-entry.mjs';
 import { ago } from './fleet-hosts.mjs';
 
-const LIMIT_MS = 2_800; // for all requests together
+const LIMIT_MS = 3_200; // for all requests together; the list of hosts uses its saved copy after 3 s
+const MAX_SAVED = 50; // copies kept on this host, the last shown ones
 const KEY_RE = /^([a-z0-9-]{1,40})~([a-f0-9]{16})$/;
 const NAME_RE = /^[^/\s~]+\/[^/\s~]+$/;
 const SHOWN = ['README.md', '.grade/task.md'];
@@ -22,18 +24,29 @@ const within = (promise, ms) => {
 };
 
 // The copies shown before, for when the service is away. One file per exercise
-// and login, in the config folder.
+// and login, in the config folder, for this user only.
 function savedCopies(configHome, c) {
-  const fileOf = (key) => path.join(configHome, 'shown-exercises', `${createHash('sha256').update(JSON.stringify([c.endpoint, c.username, c.password, key])).digest('hex')}.json`);
+  const folder = path.join(configHome, 'shown-exercises');
+  const fileOf = (key) => path.join(folder, `${createHash('sha256').update(JSON.stringify([c.endpoint, c.username, c.password, key])).digest('hex')}.json`);
+  // The oldest go first; a draft left by a stopped run is one of them.
+  async function prune() {
+    const files = await Promise.all((await fs.readdir(folder)).map(async (name) => {
+      const file = path.join(folder, name);
+      return { file, at: (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0 };
+    }));
+    files.sort((a, b) => b.at - a.at);
+    await Promise.all(files.slice(MAX_SAVED).map(({ file }) => fs.rm(file, { force: true })));
+  }
   return {
     read: (key) => fs.readFile(fileOf(key), 'utf8').then(JSON.parse).then((s) => (Array.isArray(s?.copy?.files) ? s : null)).catch(() => null),
     drop: (key) => fs.rm(fileOf(key), { force: true }).catch(() => {}),
     async write(key, copy) {
       const file = fileOf(key);
       const draft = `${file}.${process.pid}`;
-      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+      await fs.mkdir(folder, { recursive: true, mode: 0o700 })
+        .then(() => fs.chmod(folder, 0o700))
         .then(() => fs.writeFile(draft, JSON.stringify({ readAt: new Date().toISOString(), copy }), { mode: 0o600 }))
-        .then(() => fs.rename(draft, file)).catch(() => {});
+        .then(() => fs.rename(draft, file)).then(prune).catch(() => {});
     },
   };
 }
@@ -47,11 +60,16 @@ function render(copy, { file, where, notes }) {
     const why = left ? `${file} is in the exercise, but its text was not stored (${left.reason})` : `no file ${file} in this exercise; it has: ${paths.join(', ') || 'no stored files'}`;
     return { code: 1, out: '', err: [why, ...notes].join('\n') };
   }
-  const shown = SHOWN.map((name) => copy.files.find((f) => f.path === name)).filter(Boolean);
+  const textOf = (name) => copy.files.find((f) => f.path === name)?.text;
+  // As on the page: without a README, the instructions are the comment at the top of the entry file.
+  const entry = copy.entry?.split(path.sep).join('/');
+  const comment = paths.includes('README.md') || !entry ? '' : topComment(textOf(entry), entry);
+  const shown = SHOWN.filter((name) => paths.includes(name)).map((name) => ({ title: name, text: textOf(name) }));
+  if (comment) shown.unshift({ title: `${entry}, the comment at its top`, text: comment });
   const others = paths.filter((p) => !SHOWN.includes(p));
   const out = [`${copy.topic}/${copy.name}  ${copy.key}`, where, ...notes.map((n) => `note: ${n}`)];
-  if (!copy.files.some((f) => f.path === 'README.md')) out.push('note: no README.md in this copy');
-  for (const f of shown) out.push('', `===== ${f.path} =====`, f.text.trimEnd());
+  if (!comment && !paths.includes('README.md')) out.push(`note: no README.md${entry ? `, and no instructions at the top of ${entry}` : ' in this copy'}`);
+  for (const s of shown) out.push('', `===== ${s.title} =====`, s.text.trimEnd());
   if (others.length > 0) out.push('', 'other files (print one with --file PATH):', ...others.map((p) => `  ${p}${isSolution(p) ? '  (solution)' : ''}`));
   if (copy.skipped.length > 0) out.push('', 'files without stored text:', ...copy.skipped.map((s) => `  ${s.path} (${s.reason})`));
   return { code: 0, out: out.join('\n'), err: '' };
@@ -73,11 +91,12 @@ export async function showExercise({ ref, file, syncs, configHome }) {
   async function fromHere(item, notes = []) {
     const { files = [], skipped = [], gone } = await collectBlueprint(item.path, item.entry);
     if (gone) return fail(1, `the folder of ${c.host}~${item.id} is gone`);
-    return render({ key: `${c.host}~${item.id}`, topic: item.topic, name: item.name, files, skipped }, { file, where: `on this host, in ${item.path}`, notes });
+    return render({ key: `${c.host}~${item.id}`, topic: item.topic, name: item.name, entry: item.entry, files, skipped }, { file, where: `on this host, in ${item.path}`, notes });
   }
 
   let [, host, id] = KEY_RE.exec(ref) ?? [];
   const notes = [];
+  let down = null; // why the list did not load: then the service is not asked again
   if (!host) {
     const named = (i) => `${i.topic}/${i.name}` === ref;
     const f = await fleet;
@@ -87,11 +106,12 @@ export async function showExercise({ ref, file, syncs, configHome }) {
     const unopened = here.length === 0 && (f?.mine ?? []).some(named) ? [{ text: 'this host, in a folder that is not open; run the command in that folder' }] : [];
     const there = (here.length + unopened.length + live.length > 0 ? live : rows).map((r) => ({ key: `${r.host}~${r.id}`, text: `${r.host}~${r.id}${r.localDeleted ? ' (deleted there)' : ''}` }));
     const found = [...here, ...unopened, ...there];
-    const unsure = !on ? off : f?.error ? `the sync service did not answer (${f.error}); ${f.rows ? `the list of other hosts was read ${ago(f.savedAt)}` : 'other hosts were not checked'}` : '';
+    const unsure = !on ? off : f?.error ? `could not read the sync service (${f.error}); ${f.rows ? `the list of other hosts was read ${ago(f.savedAt)}` : 'other hosts were not checked'}` : '';
     if (found.length === 0) return on && !f?.error ? fail(1, `no exercise is named ${ref} on any host`) : fail(c.enabled ? 3 : 1, `no exercise named ${ref} found: ${unsure}`);
     if (found.length > 1) return fail(1, [`${ref} is the name of ${found.length} exercises; give one of these as HOST~ID:`, ...found.map((x) => `  ${x.text}`), ...(unsure ? [`note: ${unsure}`] : [])].join('\n'));
     if (!found[0].key) return fail(1, `${ref} is on ${found[0].text}`);
     if (unsure) notes.push(unsure);
+    down = f?.error ?? null;
     if (found[0].item) return fromHere(found[0].item, notes);
     [, host, id] = KEY_RE.exec(found[0].key) ?? [];
     if (!host) return fail(3, `${ref} is listed with an id this version cannot read: ${found[0].key}`);
@@ -103,12 +123,13 @@ export async function showExercise({ ref, file, syncs, configHome }) {
   const saved = savedCopies(configHome, c);
   let copy;
   try {
+    if (down) throw new Error(down);
     copy = await within(syncs[0].storedCopy(host, id, Math.max(left(), 1)), left());
   } catch (e) {
     if (e.code !== 404) {
       const old = await saved.read(key);
-      if (!old) return fail(3, `cannot show ${key}: the sync service did not answer (${e.message}), and no copy of it is saved here`);
-      return render({ ...old.copy, key }, { file, where: `from host ${host}, a copy saved here ${ago(old.readAt)}`, notes: [`the sync service did not answer (${e.message}); this copy was read ${ago(old.readAt)}`] });
+      if (!old) return fail(3, `cannot show ${key}: could not read the sync service (${e.message}), and no copy of it is saved here`);
+      return render({ ...old.copy, key }, { file, where: `from host ${host}, a copy saved here ${ago(old.readAt)}`, notes: [`could not read the sync service (${e.message}); this copy was read ${ago(old.readAt)}`] });
     }
     const f = await fleet;
     if (f.error) return fail(3, `the sync service has no exercise ${key}, and its list of hosts did not load (${f.error})`);

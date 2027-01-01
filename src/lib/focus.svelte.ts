@@ -18,6 +18,8 @@ export type FocusSession = {
   id: string; title: string; source: FocusSource; items: string[];
   createdAt: string; updatedAt: string; endedAt: string | null;
   notes: string; notesAt: string | null;
+  /** When it last stopped being the active one without being finished. The server sets it. */
+  pausedAt?: string;
   // Said by whoever planned it. A session made on a page has none of these; null in a change removes one.
   /** The task it is for. */
   purpose?: string | null;
@@ -477,9 +479,14 @@ export function doneSince(s: FocusSession, rows: FocusRow[]): number | null {
   }
   return since;
 }
-/** The unfinished session, not the active one, that was changed or worked on last. */
+/**
+ * The unfinished session that was paused last. Without one, for sessions paused before
+ * `pausedAt` was kept: the one changed or worked on last, if it was worked on since it was made.
+ */
 export function pausedLast(): FocusSession | null {
   const all = unfinished().filter((s) => s.id !== focus.active);
+  const paused = all.filter((s) => s.pausedAt).sort((a, b) => Date.parse(b.pausedAt!) - Date.parse(a.pausedAt!))[0];
+  if (paused) return paused;
   const rows = rowsOfAll(all);
   // An exercise can be in many sessions, and sorting compares each session many times: read every date once.
   const latest = new Map<FocusRow, number>();

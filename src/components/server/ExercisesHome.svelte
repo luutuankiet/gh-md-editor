@@ -63,7 +63,7 @@
   import { search, inMap, typeInMap, typeWords, followAddress, leaveSearch, hashOf, hashOfRow, itemOf, type SearchRow } from '../../lib/learner-search.svelte';
   import AskAgent from './learn/AskAgent.svelte';
   import { activity, learnStreak, type ActivityDay } from '../../lib/activity.svelte';
-  import { rm, loadToday, refreshOpen, whyWords, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
+  import { rm, loadToday, refreshOpen, nodeName, roadmapName, type TodaySuggestion } from '../../lib/roadmaps.svelte';
 
   import InlineCode from './learn/InlineCode.svelte';
 
@@ -223,6 +223,9 @@
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
     window.addEventListener('gmd:map', todayAgain);
+    // Another server or host sends no event here, so a page that comes back in sight asks again.
+    const seenAgain = () => { if (document.visibilityState === 'visible') todayAgain(); };
+    document.addEventListener('visibilitychange', seenAgain);
     const leaving = (e: Event) => {
       const path = (e as CustomEvent<{ path: string }>).detail.path;
       const top = home.page === 'exercises' ? rowTop(path) : null;
@@ -239,7 +242,7 @@
       // Not the search box on the Map: its one-letter keys would be typed there.
       (home.page === 'search' ? box : root.querySelector<HTMLElement>(home.page === 'map' ? 'h1' : '.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
     });
-    return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('gmd:map', todayAgain); window.removeEventListener('hashchange', fromHash); };
+    return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('gmd:map', todayAgain); document.removeEventListener('visibilitychange', seenAgain); window.removeEventListener('hashchange', fromHash); };
   });
 
   const counts = $derived.by(() => {
@@ -438,17 +441,24 @@
   const main = $derived.by((): { item: HomeExercise; reason: string } | null => {
     if (todaySession) return null;
     if (resume) return { item: resume, reason: resume.lastActivity ? `You last worked on it ${ago(resume.lastActivity)}.` : 'You started it and have not passed it yet.' };
-    if (offers.length) return { item: offers[0].item, reason: reasonOf(offers[0].s) };
+    if (offers.length) return { item: offers[0].item, reason: reasonOf(offers[0]) };
     const first = isNew ? home.items.find((i) => i.inWorkspace && groupOf(i) === 'new') : undefined;
     return first ? { item: first, reason: 'A first exercise to start with.' } : null;
   });
-  const reasonOf = (s: TodaySuggestion) => s.reason ?? `${nodeName(s.roadmap, s.id)}: ${whyWords(s.why).join(', ').toLowerCase()}.`;
+  // The server's reason speaks of a topic. Here the row is an exercise, so the reason names the topic instead.
+  function reasonOf({ s, item }: { s: TodaySuggestion; item: HomeExercise }): string {
+    const topic = nodeName(s.roadmap, s.id);
+    if (s.why.startsWith('review')) return `You passed it before, and a review of ${topic} is due.`;
+    if (rm.today.data?.checkin?.plan?.includes(s.id)) return `${topic} is in your plan for today.`;
+    const state = groupOf(item) === 'progress' ? 'You started it and have not passed it yet.' : 'Not started yet.';
+    return topic.toLowerCase() === titleOf(item.name).toLowerCase() ? state : `${state} It trains ${topic}.`;
+  }
   // At most two, never the main card's exercise, and none without a reason.
   const others = $derived.by(() => {
     const ids = new Set(todaySession?.items);
     const idOf = (i: HomeExercise) => `ex:${i.topic}/${i.name}`;
     const seen = new Set([main?.item ? idOf(main.item) : sessionNext?.id ?? '']);
-    const list: Other[] = offers.map(({ s, item }) => ({ item, reason: reasonOf(s), outside: !!todaySession && (s.outsideFocus ?? !ids.has(idOf(item))) }));
+    const list: Other[] = offers.map(({ s, item }) => ({ item, reason: reasonOf({ s, item }), outside: !!todaySession && (s.outsideFocus ?? !ids.has(idOf(item))) }));
     // Everything in the session that can be opened comes before anything outside it.
     const inSession: Other[] = todayRows.filter((r) => r.here && canBeNext(r)).map((r) => ({ item: r.here!, outside: false,
       reason: r.state !== 'progress' ? 'Also in this session, not started yet.' : r.here!.lastActivity ? `Also in this session. You last worked on it ${ago(r.here!.lastActivity)}.` : 'Also in this session, started and not passed yet.' }));
@@ -886,6 +896,11 @@
     {/if}
     <div class="sr" aria-live="polite">{said}</div>
 
+    {#snippet pausedLine()}
+          {#if paused}<div class="acts muted"><span>Paused focus session: <a href={focusHash(paused.id)}>{paused.title}</a></span>
+            <button type="button" aria-label="Resume {paused.title}" title="Makes this session active and opens its next exercise." onclick={() => void resumePaused(paused.id)}>Resume</button></div>{/if}
+          {#if resumeBlocked}<p role="alert">The browser blocked the new tab. <a href={resumeBlocked.url} target="_blank" rel="noopener">Open {resumeBlocked.title}</a></p>{/if}
+    {/snippet}
     {#if home.page === 'focus'}<SessionPage id={home.focusId} {folder} />{/if}
     {#if home.page === 'sessions'}<FocusPage {folder} />{/if}
     {#if home.page === 'search'}<SearchResults {folder} onDelete={askFromMap} onLeave={() => void focusPage()} onOpenExercise={openItem} onOpen={openHit} onSettings={() => onOpenSettings('search by meaning')} />{/if}
@@ -898,15 +913,14 @@
           <div class="muted">{setTitle(main.item.topicPath, main.item.topic)}. {main.reason}</div>
           <div class="acts">{@render open(main.item, main.item === resume ? 'Continue' : 'Open', 'go')}
             {#if focus.available}<button type="button" onclick={() => goPage('sessions')}>Choose a focus</button>{/if}</div>
-          {#if paused}<div class="acts muted"><span>Paused focus session: <a href={focusHash(paused.id)}>{paused.title}</a></span>
-            <button type="button" aria-label="Resume {paused.title}" title="Makes this session active and opens its next exercise." onclick={() => void resumePaused(paused.id)}>Resume</button></div>{/if}
-          {#if resumeBlocked}<p role="alert">The browser blocked the new tab. <a href={resumeBlocked.url} target="_blank" rel="noopener">Open {resumeBlocked.title}</a></p>{/if}
+          {@render pausedLine()}
         </section>
       <!-- Waits for both answers, so a card for a new learner does not flash up first. -->
       {:else if home.loaded && (rm.today.data || rm.today.error) && (focus.loaded || focus.error)}
         <section class="nextup" aria-label="Do this next">
           <p>{home.items.length ? 'Nothing is waiting for you. Pick a topic on the Map.' : 'No exercises yet. Your coding agent makes them: copy a prompt below, or pick a topic on the Map.'}</p>
           <button type="button" class="go" onclick={() => { goPage('map'); void focusPage(); }}>Open the Map</button>
+          {@render pausedLine()}
         </section>
       {/if}
       <HomeOthers {others} onOpen={openItem} />

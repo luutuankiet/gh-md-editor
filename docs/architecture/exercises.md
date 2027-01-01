@@ -142,7 +142,7 @@ repeats in a chat is the one on the card:
 | `server/exercise-address.mjs` | the address rule, `exerciseQuery` and `remoteHref`. No imports, so `src/lib/exercise-link.ts` uses the same code |
 
 - The address starts with `sync.openUrl`, else with the running server's own address. With
-  neither, the row says `no link:` and why.
+  neither, the row says `no link:` and why. An exercise whose folder was deleted has no link either.
 - An exercise of another host links to that host's `sync.openUrl`. Without one it has no link.
 - `focus select` ends its row with `ex:<set>/<name>`, because `focus create` takes ids. Search
   accepts that id too.

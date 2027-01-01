@@ -344,7 +344,8 @@ async function selectItems(expression, parsed) {
 
 function renderSelect(d, all) {
   const label = (i) => LABEL[i.state](i) + (i.skipped ? ', skipped' : '');
-  const lines = (items) => items.map((i) => exerciseRow({ ...i, state: label(i) }));
+  // The id, not the plain set/name: `focus create` takes ids.
+  const lines = (items) => items.map((i) => exerciseRow({ ...i, ref: i.id, state: label(i) }));
   const { picked, left } = d.counts;
   return [
     ...warnings(d),

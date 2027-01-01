@@ -56,7 +56,7 @@ export function exerciseRows({ get, root, address }) {
 
   // `row` is an exercise of another host, as the sync service sends it.
   async function elsewhere(row) {
-    const base = (await otherHosts()).hosts?.find((h) => h?.host === row.host)?.openUrl;
+    const base = row.localDeleted ? null : (await otherHosts()).hosts?.find((h) => h?.host === row.host)?.openUrl;
     return {
       title: exerciseTitle(row.name),
       setTitle: exerciseTitle(row.topic),
@@ -65,7 +65,7 @@ export function exerciseRows({ get, root, address }) {
       difficulty: row.lesson?.difficulty ?? null,
       host: row.host,
       path: row.path ?? null,
-      ...(base && row.path ? { url: remoteHref(row, base) } : { url: null, urlMissing: `host ${row.host} has not set sync.openUrl` }),
+      ...(base && row.path ? { url: remoteHref(row, base) } : { url: null, urlMissing: row.localDeleted ? 'its folder was deleted' : `host ${row.host} has not set sync.openUrl` }),
       exists: true,
     };
   }

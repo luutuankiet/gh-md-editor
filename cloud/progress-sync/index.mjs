@@ -134,6 +134,17 @@ function cleanExercise(raw, host) {
     if (raw.byHand !== null && typeof raw.byHand !== 'boolean') throw bad('exercise.byHand must be true, false or null');
     doc.byHand = raw.byHand; // done without a grader pass; null when not done
   }
+  // Left out by older clients: a missing field means unknown, never zero passes.
+  if ('passes' in raw) {
+    if (!Array.isArray(raw.passes) || raw.passes.length > 5000 || raw.passes.some((d) => typeof d !== 'string' || d.length > 40)) {
+      throw bad('exercise.passes must be an array of date strings');
+    }
+    doc.passes = raw.passes;
+  }
+  if ('firstTry' in raw) {
+    if (typeof raw.firstTry !== 'boolean') throw bad('exercise.firstTry must be true or false');
+    doc.firstTry = raw.firstTry;
+  }
   if ('restoredFrom' in raw) {
     const from = raw.restoredFrom;
     if (from != null && (typeof from !== 'string' || !RESTORED_FROM_RE.test(from))) {

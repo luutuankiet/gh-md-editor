@@ -255,7 +255,7 @@ export function createProgressSync(deps) {
     const removedBefore = await hostData.lastRemoval().catch(() => '');
     try {
       items = (await snapshotItems()).filter((i) => !i.standIn); // work done for another host goes to its own record
-      const exercisesOut = items.map(({ clientPath, entry, firstTry, byHand, passes, ...e }) => (
+      const exercisesOut = items.map(({ clientPath, entry, byHand, ...e }) => (
         // null, not left out: the service merges, so a reset exercise must clear the old answer.
         { ...e, byHand: e.state === 'done' ? byHand : null }));
       const body = { host: c.host, openUrl: c.openUrl, serverVersion: version, sentAt: new Date().toISOString(), exercises: exercisesOut };

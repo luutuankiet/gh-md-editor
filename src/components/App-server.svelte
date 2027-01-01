@@ -398,11 +398,12 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     { id: 'gmd.panel.shrink', label: 'Shrink Bottom Panel', run: () => { if (layout.showBottom) layout.bottomH = clamp(layout.bottomH - 40, 80, window.innerHeight * 0.8); } },
   ]);
   // Listed in the palette and registered for key bindings, while exercises are on.
-  const HOME_PAGES = [['today', 'Today'], ['exercises', 'All Exercises'], ['map', 'Map'], ['progress', 'Progress'], ['sync', 'Sync']] as const;
+  // The ids of the old Today and Progress pages stay, for key bindings that name them; both open Home.
+  const HOME_PAGES = [['today', 'Home', 'home'], ['exercises', 'All Exercises', 'exercises'], ['map', 'Map', 'map'], ['sessions', 'Focus', 'sessions'], ['progress', 'Full History', 'home'], ['sync', 'Sync', 'sync']] as const;
   const EXERCISE_COMMANDS: { id: string; label: string; hint?: string; run: () => void }[] = [
     { id: 'gmd.exercises.openHome', label: 'Exercises: Open Home', run: () => openExercisesHome() },
     // The page is set first: the home reads the address when it mounts.
-    ...HOME_PAGES.map(([page, name]) => ({ id: `gmd.exercises.${page}`, label: `Exercises: ${name}`, run: () => { goPage(page); openExercisesHome(); } })),
+    ...HOME_PAGES.map(([id, name, page]) => ({ id: `gmd.exercises.${id}`, label: `Exercises: ${name}`, run: () => { if (id === 'progress') home.history = true; goPage(page); openExercisesHome(); } })),
     // The Sync page scrolls to the part asked for; removing still needs its own confirmation there.
     ...HOST_ENTRIES.map(([part, label]) => ({ id: `gmd.exercises.hostData.${part}`, label, run: () => { hostAsk.part = part; goPage('sync'); openExercisesHome(); } })),
     { id: 'gmd.exercises.showInList', label: 'Exercises: Show Current Item in Exercises', run: () => toList(currentId()) },
@@ -1171,7 +1172,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   import { teach, loadSettings, startEvents, confetti, movedPath, settingsReady, exerciseDirOf, exerciseCrumbBase, arrangeExercise } from '../lib/teach.svelte';
   import { currentId, mapInFront, openMove, toList, toMap } from '../lib/place-moves.svelte';
   import { reportUnsaved } from '../lib/stand-in.svelte';
-  import { fleet, enterExercise, enterHome, followHistory, goPage, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
+  import { fleet, enterExercise, enterHome, followHistory, goPage, home, loadHome, pageOfHash, passedAgain, winLine } from '../lib/exercises-home.svelte';
   import { note } from '../lib/clip-card';
   import SearchPanel from './server/SearchPanel.svelte';
   import SearchEditorTab from './server/SearchEditorTab.svelte';

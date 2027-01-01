@@ -3,7 +3,7 @@
   // Every focus session (#view=focus): find, start, rename, copy, finish, delete.
   // Its groups are read from `active` and `endedAt`; no status is stored.
   import { onMount, tick } from 'svelte';
-  import { beginTyping, countOf, deleteFocus, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, undoReopen, workedSince, type FocusSession } from '../../../lib/focus.svelte';
+  import { beginTyping, countOf, deleteFocus, doneSince, duplicateFocus, dropUnsaved, finishFocus, focus, loadFocus, openNext, renameFocus, reopenForLater, saveForLater, rowsOfAll, saveWaiting, undoDelete, undoReopen, workedSince, type FocusSession } from '../../../lib/focus.svelte';
   import { ago, goFocus, home, loadFleet, loadHome, titleOf } from '../../../lib/exercises-home.svelte';
   import { copyFocusLink, focusHash } from '../../../lib/learn-link';
   import { places } from '../../../lib/reveal-item.svelte';
@@ -196,7 +196,7 @@
                           onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(s, true, true); } else if (e.key === 'Escape') { e.stopPropagation(); endRename(s, false, true); } }} />
                       {:else}<a class="open" href={focusHash(s.id)} onclick={(e) => show(e, s.id)}>{s.title}</a>{/if}
                       {#if s.purpose}<small class="note" title={s.purpose}>For: {s.purpose}</small>{/if}
-                      <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}{s.by ? ` · made by ${s.by.name}` : ''}</small>
+                      <small class="dim">{#if !home.loaded}Loading...{:else if !n.total}No exercises on the Map{:else}{n.total - n.left} of {n.total} done{#if doneSince(s, rows.get(s.id)!)} · {doneSince(s, rows.get(s.id)!)} since you made it{/if}{/if} · changed {ago(s.updatedAt > (s.notesAt ?? '') ? s.updatedAt : s.notesAt!)}{s.by ? ` · made by ${s.by.name}` : ''}</small>
                       <!-- always there, so rows keep their height when progress loads and a reload lands on the same row -->
                       <span class="bar" aria-hidden="true"><i style:width="{home.loaded && n.total ? ((n.total - n.left) / n.total) * 100 : 0}%"></i></span>
                       {#if lineOf(s.notes)}<small class="note">{lineOf(s.notes)}</small>{/if}

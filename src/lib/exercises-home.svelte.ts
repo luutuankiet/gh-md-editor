@@ -49,6 +49,8 @@ export const home = $state<{
   // The Exercises page's filter, in every grouping (learn-filter.ts).
   filter: LearnFilter; sort: 'recent' | 'created' | 'name'; hereOnly: boolean;
   page: HomePage; group: HomeGroup; focusId: string;
+  // Home shows its full history: opened there, or by the old address of the Progress page.
+  history: boolean;
   // Lesson cards: compact shows the essentials, full opens every `More`.
   cardDetail: 'compact' | 'full';
   // topic.json per topic folder (`topicPath`), cleaned; absent topics fall back to topicFallback().
@@ -56,10 +58,10 @@ export const home = $state<{
 }>({
   items: [], pastWins: [], partial: false, grader: null, loaded: false, loading: false, error: null,
   filter: emptyFilter(), sort: 'recent', hereOnly: false,
-  page: 'today', group: storedGroup(), focusId: '', cardDetail: storedDetail(), topicMeta: {},
+  page: 'home', history: false, group: storedGroup(), focusId: '', cardDetail: storedDetail(), topicMeta: {},
 });
 
-export type HomePage = 'search' | 'today' | 'exercises' | 'map' | 'progress' | 'sync' | 'focus' | 'sessions';
+export type HomePage = 'search' | 'home' | 'exercises' | 'map' | 'sync' | 'focus' | 'sessions';
 // `focus` is one session (#focus=<id>); `sessions` is the page of all of them.
 export const viewOf = (page: HomePage) => (page === 'sessions' ? 'focus' : page);
 export type HomeGroup = 'tree' | 'topic' | 'state' | 'host' | 'created' | 'updated';
@@ -142,7 +144,7 @@ export function treeHash(at: string | null): string {
 }
 
 // The page an address names, or null when it names none.
-export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; focus?: string; at?: string } | null {
+export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; focus?: string; at?: string; history?: boolean } | null {
   const session = focusOfHash(hash);
   if (session) return { page: 'focus', focus: session };
   if (/^#view=search(&|$)/.test(hash)) return { page: 'search' };
@@ -157,7 +159,10 @@ export function pageOfHash(hash: string): { page: HomePage; group?: HomeGroup; f
   if (hash === '#view=focus') return { page: 'sessions' };
   const view = /^#view=(\w+)$/.exec(hash)?.[1] ?? '';
   if (/^(topic|state|host|created|updated)$/.test(view)) return { page: 'exercises', group: view as HomeGroup };
-  return /^(today|exercises|map|progress|sync)$/.test(view) ? { page: view as HomePage } : null;
+  // Today and Progress were pages of their own: both addresses open Home, the second with its history.
+  if (view === 'today') return { page: 'home' };
+  if (view === 'progress') return { page: 'home', history: true };
+  return /^(home|exercises|map|sync)$/.test(view) ? { page: view as HomePage } : null;
 }
 
 function storedDetail(): 'compact' | 'full' {

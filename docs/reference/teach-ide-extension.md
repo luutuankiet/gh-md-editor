@@ -71,13 +71,15 @@ in `roadmaps/`: they are locks and half-written files.
 | chat pane and its buttons | `src/components/server/ChatPanel.svelte`, `TerminalPanel.svelte`, `TerminalView.svelte` | `extension/src/pane.ts`, `extension/webview/` |
 | chats that outlive the window | `server/tmux-chats.mjs` | `extension/src/tmux.ts`, `extension/src/chats.ts` |
 | grading and its result | `server/index.mjs`, `src/components/server/GradeDialog.svelte` | `extension/src/grade.ts`, `extension/src/result.ts` |
-| which file an exercise opens on, and its instructions | `server/exercise-entry.mjs`, `server/exercise-lesson.mjs` | not there yet: copy both files |
+| which file an exercise opens on, and its instructions | `server/exercise-entry.mjs`, `server/exercise-lesson.mjs` | `extension/src/lib/web/server/exercise-entry.mjs`, `exercise-lesson.mjs` beside it |
 | exercise list | `src/components/server/ExercisesPanel.svelte` | `extension/src/tree.ts`, `extension/src/shared-exercises.ts` |
 | learner brief for the agent that writes an exercise | `server/learner-cli.mjs` | `plugin/skills/teach-ide/scripts/teach.mjs`, `learner-core.mjs` |
 | which folder a new exercise goes to | `server/exercise-place.mjs` | `plugin/skills/teach-ide/scripts/exercise-place.mjs` |
 
 Not in the extension: the progress map view, sync between computers, and search
-by meaning.
+by meaning. Coaching that counts the exercises and passes of every synced computer is
+left out on purpose: it is only on the roadmap there, until someone asks for it
+([teach-ide issue 1](https://github.com/luutuankiet/teach-ide/issues/1)).
 
 How each part works on this side is in
 [exercises](../architecture/exercises.md) and [roadmaps](../architecture/roadmaps.md).

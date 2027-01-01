@@ -52,7 +52,7 @@ same fixture to both, compare JSON) is the only guard; there is no test runner.
 | `GET`/`PUT /api/checkins/:date` | `{energy 1..5, minutesPlanned, minutesDone?, note?, plan?, summary?}` | `{date, checkin}` (`null` when none) |
 | `GET /api/today[?roadmap=][&all=1]` | | `{date, checkin, streak, focus, suggested}`, at most 3 unless `all=1`; order below |
 | `GET /api/learner?roadmap=[&near=]` | | the full learner view, cut to the subtree under `near` when given |
-| `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&host=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node, 400 when `host` names no synced host. Built from this server's own exercises and grader passes |
+| `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&host=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node, 400 when `host` names no synced host. Built from this server's own exercises and grader passes and, with sync on, those of every synced host |
 | `GET /api/activity[?days=1..366][&roadmap=]` | | `{from, to, days: [{d, tries, passes, minutes}], exercises: [{key, topic, tags, nodes, skills, host, path, readme, archived, byDay: {date: [tries, passes]}}]}`; only active days are listed (the page fills gaps); default 84 days; `roadmap` keeps exercises joined to that roadmap, 404 for an unknown one |
 
 **Order of suggestions** (`server/today-ranking.mjs`), the same for `/api/today`,
@@ -260,9 +260,13 @@ prints the same exercise rows as `search`, each followed by its lesson's pattern
 reads lesson cards under `teaching-exercises/<topic>/<NN-slug>/.grade/` below
 the working folder, or below the server's root when a server answered.
 
-**Offline there are no grader passes.** Without a server, lesson cards become
+**With sync off and no server there are no grader passes.** Lesson cards become
 exercises with state new and no passes, so mastery, struggles and aim come from
-manual progress only; the header then carries a `note: offline` line.
+manual progress only; the header then carries a `note: offline` line. With sync on,
+the command counts the passes of every synced host without a server too, and work on
+any of them is learner data even before the first manual mark. A row without `passes`
+or `firstTry` (an older host or sync service) is left out and counted in a note,
+never read as zero passes.
 
 `gh-md-editor brief --skills` prints every id on the learner's skill map with its
 title, indented by level; without learner data it prints the starter.

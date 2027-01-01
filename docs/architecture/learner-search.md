@@ -201,7 +201,7 @@ it holds at least 2,000.
 
 With sync on, roadmaps and the other hosts' exercises come from the sync service, and
 a search must not wait for it. The server keeps the last loaded roadmaps and states in
-`roadmaps-<hash>.json` and the exercises in `exercises-<hash>.json`, in the same
+`roadmaps-<hash>.json` and the exercises in `other-hosts-<hash>.json`, in the same
 folder, mode 600; the hash is of the sync account. A search uses the copies at once
 and starts a refresh when the last one began over 60 s ago.
 

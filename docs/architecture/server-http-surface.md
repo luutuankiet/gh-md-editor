@@ -236,6 +236,22 @@ of first parents. What it draws for a row depends only on that row and the rows
 above it, so loading a page never moves or recolors a row already on screen.
 Facts that a later page may change are marked in `final`.
 
+Columns and colors follow four rules:
+
+- **A freed column rests for 3 rows** (`COLUMN_REST_ROWS`) before a new line may
+  take it. Column 0 belongs to main only.
+- **Color belongs to the line.** A new line avoids the colors beside it. With more
+  than 8 lines side by side colors repeat, but never that of the previous line in
+  the same column.
+- **A curve to a first parent has the commit's own color; a merge curve has the
+  color of the line it takes in**, reserved colors included.
+- **A merge curve into a line not known yet keeps a free color for good.** It is
+  known when the parent is the next commit of main, HEAD's commit merged by main,
+  or a commit that a lane already leads to. The usual unknown case is an older
+  main commit merged into a branch: main's rows in between are not read yet, so
+  nothing says that the commit is on main. `joins` names the real line once its
+  row is loaded, but the curve is not recolored.
+
 All three endpoints take `repo`, and return commits in the `/api/git/log` shape
 plus `at` (commit time in seconds). `truncated` means there is another page.
 

@@ -4,6 +4,7 @@
   // already live in the ref picker, and a graph that also moves HEAD is a graph
   // you cannot click around in freely.
 
+  import PickList, { type PickGroup } from './PickList.svelte';
   import { tick, untrack } from 'svelte';
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { toClipboard } from '../../lib/clipboard';
@@ -17,6 +18,7 @@
 
   let {
     repo = '',
+    root = '',
     viewKey = '',
     goTo = '',
     onGoTo,
@@ -25,6 +27,9 @@
     onOpenAtRef,
   }: {
     repo?: string;
+    // The workspace folder. `repo` is relative to it, so two workspaces can
+    // hold the same one.
+    root?: string;
     // Which tab this graph is hosted in, for the state the tab remembers on
     // its behalf: the open commit, the folders folded under it, and where both
     // scrollers were left.
@@ -54,7 +59,9 @@
   let commits = $state.raw<Commit[]>([]);
   // What the layout needs to know about branches. Fetched with the first page
   // and kept while more rows load, so that no shown row can change color.
-  type Refs = { tips: GraphTip[]; head: string; base: string };
+  // `full` is the name with `refs/heads/` or `refs/remotes/` in front.
+  type Tip = GraphTip & { full: string };
+  type Refs = { tips: Tip[]; head: string; base: string };
   const NO_REFS: Refs = { tips: [], head: '', base: '' };
   let refs = $state.raw<Refs>(NO_REFS);
   let head = $state('');
@@ -70,7 +77,49 @@
   // Derived, so that replacing the tab's `graph` object (a `goTo` request does)
   // does not reload the same repository and drop the loaded rows.
   const repoId = $derived(repo);
+
+  // ---- Which branches the graph shows. No ticked branch means all of them, or
+  // all local ones when `remotes` is off. Names are full (`refs/heads/main`).
+  type Scope = { refs: string[]; remotes: boolean };
+  const ALL: Scope = { refs: [], remotes: true };
+  const scopeKey = $derived(`gmd-graph-branches:${root}:${repoId}`);
+  let scope = $state.raw<Scope>(ALL);
+  let dropNote = $state('');
+  // First commit of the main line in the shown branches, for main line `full`.
+  let mainEntry = $state.raw<{ full: string; sha: string } | null>(null);
+  const scoped = $derived(!!scope.refs.length || !scope.remotes);
+  function readScope(key: string): Scope {
+    try {
+      const s = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const names = Array.isArray(s?.refs) ? s.refs.filter((x: unknown) => typeof x === 'string') : [];
+      return { refs: names, remotes: s?.remotes !== false };
+    } catch {
+      return ALL;
+    }
+  }
+  function saveScope(s: Scope) {
+    scope = s;
+    try {
+      if (!s.refs.length && s.remotes) localStorage.removeItem(scopeKey);
+      else localStorage.setItem(scopeKey, JSON.stringify(s));
+    } catch { /* the filter still works, it is just not remembered */ }
+  }
+  // Before the effect below, which loads with what this one has read.
   $effect(() => {
+    scope = readScope(scopeKey);
+    dropNote = '';
+  });
+  function scopeParams(qs: URLSearchParams): URLSearchParams {
+    for (const ref of scope.refs) qs.append('ref', ref);
+    if (!scope.refs.length && !scope.remotes) qs.set('scope', 'local');
+    return qs;
+  }
+  // Ticked branches go in the body: hundreds of names do not fit in a URL.
+  const askLog = (qs: URLSearchParams, signal?: AbortSignal) =>
+    qs.has('ref') ? fetch('/api/git/log', { method: 'POST', body: qs, signal }) : fetch(`/api/git/log?${qs}`, { signal });
+
+  $effect(() => {
+    scopeKey;
     const r = repoId;
     seq;
     listLoad = load(r);
@@ -197,18 +246,31 @@
     }
     const token = ++loadToken;
     const f = untrack(() => applied);
-    const key = JSON.stringify([r, f]);
+    const names = more ? null : readRefs(r);
+    loading = true;
+    // A remembered branch may be gone, and the server refuses unknown names.
+    if (names && untrack(() => scope.refs.length)) {
+      const { tips } = await names;
+      if (token !== loadToken) return;
+      const have = new Set(tips.map((t) => t.full));
+      const kept = scope.refs.filter((x) => have.has(x));
+      if (tips.length && kept.length < scope.refs.length) {
+        const gone = scope.refs.filter((x) => !have.has(x)).map(shortRef);
+        dropNote = `${gone.join(', ')} no longer ${gone.length === 1 ? 'exists' : 'exist'}. ${kept.length ? 'Showing the other ticked branches.' : 'Showing all branches.'}`;
+        saveScope(kept.length ? { ...scope, refs: kept } : ALL);
+      }
+    }
+    const key = untrack(() => JSON.stringify([r, f, scope]));
     const refresh = !more && key === listKey;
     // A fully loaded list gets room for new commits, so it stays fully loaded.
     const wasCut = untrack(() => truncated);
     const keep = wasCut ? fetched : Math.ceil((fetched + 1) / PAGE) * PAGE;
     const want = more ? fetched + PAGE : refresh ? Math.max(PAGE, keep) : PAGE;
-    const names = more ? null : readRefs(r);
-    loading = true;
     try {
       let at = more ? fetched : 0;
       let d;
       let pin: Commit | null = null;
+      let entry: typeof mainEntry = null;
       const page: Commit[] = [];
       do {
         const qs = new URLSearchParams({ repo: r, limit: String(Math.min(CHUNK, want - at)) });
@@ -217,7 +279,14 @@
         if (f.author) qs.set('author', f.author);
         if (f.path) qs.set('path', f.path);
         if (f.sha && !at) qs.set('sha', f.sha);
-        const res = await fetch(`/api/git/log?${qs}`);
+        untrack(() => scopeParams(qs));
+        let main: string | undefined;
+        if (names && !at && untrack(() => scoped)) {
+          const { tips, base: usual } = await names;
+          main = (tips.find((t) => t.name === pickedBase) ?? tips.find((t) => t.name === usual))?.full;
+          if (main) qs.set('mainline', main);
+        }
+        const res = await askLog(qs);
         d = await res.json();
         // A newer load (another keystroke, a refresh) owns the list now.
         if (token !== loadToken) return;
@@ -228,6 +297,7 @@
           return;
         }
         pin ??= d.shaMatch ?? null;
+        if (main && typeof d.mainEntry === 'string') entry = { full: main, sha: d.mainEntry };
         for (const c of d.commits as Commit[]) page.push(c);
         at += d.commits.length;
       } while (d.truncated && at < want);
@@ -240,6 +310,7 @@
       } else {
         const next = pin ? [pin, ...page.filter((c) => c.sha !== pin.sha)] : page;
         if (newRefs && JSON.stringify(newRefs) !== JSON.stringify(refs)) refs = newRefs;
+        if (JSON.stringify(entry) !== JSON.stringify(mainEntry)) mainEntry = entry;
         if (!refresh || !sameRows(before, next)) {
           const anchor = refresh && rowsEl && rowsEl.scrollTop > 0 ? before[topRow]?.sha : '';
           const past = anchor ? rowsEl!.scrollTop - topRow * ROW_H : 0;
@@ -289,6 +360,8 @@
 
   function applyFilter(f: Filter) {
     applied = f;
+    if (scoped) void runFind(f);
+    else clearFind();
     if (rowsEl) rowsEl.scrollTop = 0;
     seq++;
   }
@@ -306,27 +379,36 @@
   let finding = $state(false);
   let findNote = $state('');
   const matchSet = $derived(new Set(matches?.map((m) => m.sha)));
+  // Matches in branches that are not shown. The search itself covers them all.
+  type Hidden = { sha: string; date: string; subject: string; branch: { name: string; full: string } | null; others: boolean };
+  let hidden = $state.raw<Hidden[]>([]);
+  let hiddenTotal = $state(0);
+  let hiddenOpen = $state(false);
 
   function clearFind() {
     findTurn++;
     findStop.abort();
     findFilter = NO_FILTER;
     matches = null;
+    hidden = [];
+    hiddenTotal = 0;
+    hiddenOpen = false;
     matchAt = -1;
     finding = false;
     findNote = '';
   }
 
-  async function askPositions(f: Filter, signal: AbortSignal) {
+  async function askPositions(f: Filter, signal?: AbortSignal) {
     const qs = new URLSearchParams({ repo, find: '1' });
+    if (scoped && base) qs.set('mainline', base.full);
     if (f.grep) qs.set('grep', f.grep);
     if (f.author) qs.set('author', f.author);
     if (f.path) qs.set('path', f.path);
     if (f.sha) qs.set('sha', f.sha);
-    const res = await fetch(`/api/git/log?${qs}`, { signal });
+    const res = await askLog(scopeParams(qs), signal);
     const d = await res.json();
     if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
-    return d as { matches: Match[]; total: number; unreachable: string };
+    return d as { matches: Match[]; total: number; unreachable: string; hidden: Hidden[]; hiddenTotal: number };
   }
 
   // `quiet` re-reads the positions after the history changed, without moving
@@ -343,9 +425,16 @@
     findStop = new AbortController();
     finding = true;
     try {
+      // The load may drop a branch that is gone.
+      if (scope.refs.length) await listReady();
+      if (turn !== findTurn) return;
       const d = await askPositions(f, findStop.signal);
       if (turn !== findTurn) return;
-      const current = quiet ? matches?.[matchAt]?.sha : selected;
+      hidden = d.hidden;
+      hiddenTotal = d.hiddenTotal;
+      // The Filter mode lists its own matches; it only needs the hidden ones.
+      if (filterMode) return;
+      const current = (quiet && matches?.[matchAt]?.sha) || selected;
       matches = d.matches;
       findNote = '';
       const keep = d.matches.findIndex((m) => m.sha === current);
@@ -462,6 +551,10 @@
       const d = await askPositions({ ...NO_FILTER, sha }, signal);
       if (turn !== jumpTurn) return false;
       index = d.matches[0]?.index;
+      if (index === undefined && d.hidden.length) {
+        void offerBranches(d.hidden[0].sha);
+        return false;
+      }
       if (index === undefined) {
         showToast(d.unreachable ? `No branch or tag contains ${short(sha)}.` : `${short(sha)} was not found.`);
         if (d.unreachable) select(d.unreachable);
@@ -490,7 +583,7 @@
       let more = true;
       while (more && at < want) {
         const qs = new URLSearchParams({ repo, skip: String(at), limit: String(Math.min(CHUNK, want - at)) });
-        const res = await fetch(`/api/git/log?${qs}`, { signal });
+        const res = await askLog(scopeParams(qs), signal);
         const d = await res.json();
         if (turn !== jumpTurn) return false;
         if (token !== loadToken) {
@@ -545,7 +638,8 @@
   $effect(() => {
     seq;
     untrack(() => {
-      if (matches) void runFind(findFilter, true);
+      if (matches || (filterMode && scoped && !isEmpty(applied))) void runFind(filterMode ? applied : findFilter, true);
+      else if (filterMode) clearFind();
     });
   });
 
@@ -567,6 +661,114 @@
     if (!matches) return 0;
     return matches.filter((m) => !rowBySha.has(m.sha)).length;
   });
+
+  // ---- The branch filter's list, and the ways to change it.
+  const shortRef = (full: string) => full.replace(/^refs\/(heads|remotes)\//, '');
+  const headTip = $derived(refs.tips.find((t) => t.kind === 'local' && t.name === refs.head));
+  const tickedRefs = $derived(new Set(scope.refs));
+  // The server keeps `origin/HEAD` out of `tips`: it only points to a branch.
+  const pickable = $derived.by(() => {
+    const rest = branches.filter((t) => t.full !== headTip?.full && t.full !== base?.full);
+    const main = base && base.full !== headTip?.full && base.kind !== 'tag' ? [base] : [];
+    const list = [...(headTip ? [headTip] : []), ...main, ...rest.filter((t) => t.kind === 'local'), ...rest.filter((t) => t.kind === 'remote')];
+    return list.filter((t) => scope.remotes || t.kind === 'local');
+  });
+  const pickGroups = $derived.by((): PickGroup[] => {
+    const item = (t: (typeof pickable)[number]) => ({
+      id: t.full, name: t.name, ticked: tickedRefs.has(t.full),
+      note: t.full === headTip?.full ? 'current' : t.full === base?.full ? 'main line' : '',
+    });
+    const first = pickable.filter((t) => t.full === headTip?.full || t.full === base?.full);
+    const rest = pickable.filter((t) => !first.includes(t));
+    return [
+      { label: '', items: [{ id: '', name: 'Show all', ticked: !scoped }, ...first.map(item)] },
+      { label: 'Local', items: rest.filter((t) => t.kind === 'local').map(item) },
+      { label: 'Remote', items: rest.filter((t) => t.kind === 'remote').map(item) },
+    ];
+  });
+  const hitsText = $derived.by(() => {
+    if (!matches) return 'searching…';
+    if (!matches.length && hiddenTotal) return hidden.length === 1 && hidden[0].branch ? `found in ${hidden[0].branch.name} (hidden)` : 'found in hidden branches only';
+    const count = matches.length && matchAt >= 0 ? `${matchAt + 1} of ${matches.length}` : `${matches.length} ${matches.length === 1 ? 'match' : 'matches'}`;
+    return count + (scoped ? ' in shown branches' : '');
+  });
+  // The Filter mode's empty list is no answer before the hidden part is known.
+  const hiddenOnly = $derived(filterMode && !commits.length && (hiddenTotal > 0 || (scoped && finding)));
+  const shownCount = $derived.by(() => scope.refs.length || branches.filter((t) => t.kind === 'local').length);
+  const scopeLabel = $derived(
+    scope.refs.length ? shortRef(scope.refs[0]) + (scope.refs.length > 1 ? ` + ${scope.refs.length - 1}` : '') : scope.remotes ? 'Show all' : 'Local only',
+  );
+  const headHidden = $derived(!!scope.refs.length && !!headTip && !tickedRefs.has(headTip.full));
+  const quietRef = (full: string) => {
+    const name = full.replace('HEAD -> ', '');
+    if (!scoped || !/^refs\/(heads|remotes)\//.test(name)) return false;
+    return scope.refs.length ? !tickedRefs.has(name) : name.startsWith('refs/remotes/');
+  };
+  let pickOpen = $state(false);
+  let pickBtn = $state<HTMLButtonElement | null>(null);
+  const narrowHead = $derived.by(() => paneW > 0 && paneW < 900);
+
+  // A commit that the shown branches do not hold, and the branches that do.
+  type Offer = { sha: string; branches: { name: string; full: string }[] | null };
+  let offer = $state.raw<Offer | null>(null);
+  let offerAll = $state(false);
+  async function offerBranches(sha: string) {
+    hiddenOpen = false;
+    offerAll = false;
+    offer = { sha, branches: null };
+    let found: Offer['branches'] = [];
+    try {
+      const res = await fetch(`/api/git/contains?${new URLSearchParams({ repo, sha })}`);
+      if (res.ok) found = (await res.json()).branches;
+    } catch { /* `Show all` still works */ }
+    if (offer?.sha === sha) offer = { sha, branches: found };
+  }
+
+  // Keeps `sha` (the selected commit, unless told otherwise) selected and in view.
+  async function changeScope(next: Scope, sha = selected) {
+    cancelJump();
+    offer = null;
+    hiddenOpen = false;
+    dropNote = '';
+    saveScope(next);
+    seq++;
+    if (!sha) return;
+    await listReady();
+    if (rowOf(sha) < 0 && !isEmpty(applied) && !(await listMatch(sha, next))) return;
+    await showCommit(sha, undefined, sha === selected);
+  }
+  // The Filter mode lists matches only, a page at a time: load down to this one,
+  // or say that the shown branches do not hold it.
+  async function listMatch(sha: string, asked: Scope): Promise<boolean> {
+    try {
+      if ((await askPositions(applied)).matches.some((m) => m.sha === sha)) {
+        while (scope === asked && rowOf(sha) < 0 && truncated && !error) await load(repo, true);
+        return scope === asked && rowOf(sha) >= 0;
+      }
+      const held = (await askPositions({ ...NO_FILTER, sha })).matches.length;
+      if (scope === asked && !held) void offerBranches(sha);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e));
+    }
+    return false;
+  }
+  function pickBranch(id: string) {
+    if (!id) return void changeScope(ALL);
+    const ticked = tickedRefs.has(id) ? scope.refs.filter((x) => x !== id) : [...scope.refs, id];
+    void changeScope({ ...scope, refs: ticked });
+  }
+  function setRemotes(on: boolean) {
+    void changeScope({ refs: on ? scope.refs : scope.refs.filter((x) => x.startsWith('refs/heads/')), remotes: on });
+  }
+  function pickCurrentAndBase() {
+    const two = [headTip, base].filter((t) => !!t && t.kind !== 'tag').map((t) => t!.full);
+    if (two.length) void changeScope({ refs: [...new Set(two)], remotes: scope.remotes || two.some((x) => x.startsWith('refs/remotes/')) });
+  }
+  function addBranch(full: string, sha = selected) {
+    // From `Local only` the local branches stay, each by its name.
+    const now = scope.refs.length ? scope.refs : branches.filter((t) => t.kind === 'local').map((t) => t.full);
+    void changeScope({ refs: [...new Set([...now, full])], remotes: scope.remotes || full.startsWith('refs/remotes/') }, sha);
+  }
 
   let searchEl = $state<HTMLInputElement | null>(null);
   function onSearchKey(e: KeyboardEvent) {
@@ -604,10 +806,17 @@
     pickedBase = name;
     if (name === refs.base) localStorage.removeItem(BASE_KEY + repoId);
     else localStorage.setItem(BASE_KEY + repoId, name);
+    // A filtered graph asks the server where the main line comes in.
+    if (scoped) seq++;
   }
+  // Under a filter the tip of main may not be listed, but its history can be.
+  const shownBase = $derived.by(() => {
+    if (!base || !scoped || mainEntry?.full !== base.full) return base;
+    return mainEntry.sha ? { ...base, sha: mainEntry.sha } : undefined;
+  });
 
   const layout = $derived(
-    flat ? null : layoutGraph(commits, { base, head: head ? { name: refs.head || 'HEAD', sha: head } : null, tips: refs.tips, complete: !truncated }),
+    flat ? null : layoutGraph(commits, { base: shownBase, head: head ? { name: refs.head || 'HEAD', sha: head } : null, tips: refs.tips, complete: !truncated }),
   );
   const colorOf = (line: string) => LINE_COLORS[layout?.lines.get(line)?.color ?? MAIN_COLOR];
   // A flat list has no lines, so its dots must not borrow a line's color.
@@ -1218,8 +1427,43 @@
     <!-- "workspace" is not a repository, and a commit count is a claim about
          one that was actually queried. With nothing anchored, neither holds. -->
     <span class="repo">{repo || 'no repository'}</span>
-    {#if repo}<span class="count">{commits.length}{truncated ? '+' : ''} {countNoun}</span>{/if}
+    {#if repo && !hiddenOnly}<span class="count">{commits.length}{truncated ? '+' : ''} {countNoun}</span>{/if}
     {#if loading}<span class="count">loading…</span>{/if}
+    {#if repo && branches.length}
+      {#snippet remoteBox()}
+        <label class="remotes"><input type="checkbox" checked={scope.remotes} onchange={(e) => setRemotes(e.currentTarget.checked)} /> Show remote branches</label>
+      {/snippet}
+      <span class="branchpick">
+        <button
+          type="button"
+          class="btn"
+          class:on={scoped}
+          bind:this={pickBtn}
+          aria-haspopup="listbox"
+          aria-expanded={pickOpen}
+          title={`Choose the branches to show.${scope.refs.length ? `\nShown: ${scope.refs.map(shortRef).join(', ')}` : ''}\nA branch includes all the history below it and every branch merged into it, as in: git log --graph --topo-order main`}
+          onclick={() => { pickOpen = !pickOpen; }}
+        >Branches: <b>{scopeLabel}</b> <i class="codicon codicon-chevron-down" aria-hidden="true"></i></button>
+        {#if pickOpen}
+          <div class="drop">
+            <PickList opener={pickBtn} groups={pickGroups} label="Branches" placeholder="Filter branches…" onpick={pickBranch} onclose={(refocus) => { pickOpen = false; if (refocus) pickBtn?.focus(); }}>
+              {#snippet top()}
+                <div class="shortcuts">
+                  <button type="button" class="btn" onclick={pickCurrentAndBase}>Current + base</button>
+                  <button type="button" class="btn" onclick={() => void changeScope({ refs: [], remotes: false })}>Local only</button>
+                </div>
+              {/snippet}
+              {#snippet bottom()}{#if narrowHead}{@render remoteBox()}{/if}{/snippet}
+            </PickList>
+          </div>
+        {/if}
+      </span>
+      {#if !narrowHead}{@render remoteBox()}{/if}
+      {#if scoped}
+        <span class="count">Showing {shownCount} of {branches.length} branches</span>
+        <button type="button" class="btn" onclick={() => void changeScope(ALL)}>Show all</button>
+      {/if}
+    {/if}
     <span class="search">
       <i class="codicon codicon-search" aria-hidden="true"></i>
       <input
@@ -1239,11 +1483,14 @@
       {/if}
     </span>
     {#if !filterMode && (finding || matches)}
-      <span class="hits" role="status">{!matches ? 'searching…' : matches.length && matchAt >= 0 ? `${matchAt + 1} of ${matches.length}` : `${matches.length} ${matches.length === 1 ? 'match' : 'matches'}`}</span>
+      <span class="hits" role="status">{hitsText}</span>
       <span class="seg">
         <button type="button" class="btn" disabled={!matches?.length} title="Previous match (Shift+Enter)" aria-label="Previous match" onclick={() => stepMatch(-1)}><i class="codicon codicon-arrow-up" aria-hidden="true"></i></button>
         <button type="button" class="btn" disabled={!matches?.length} title="Next match (Enter)" aria-label="Next match" onclick={() => stepMatch(1)}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
       </span>
+    {/if}
+    {#if hiddenTotal}
+      <button type="button" class="btn hiddenhits" aria-expanded={hiddenOpen} title="List the matches in branches that are not shown" onclick={() => { hiddenOpen = !hiddenOpen; if (hiddenOpen) offer = null; }}>{hiddenTotal}{(filterMode ? commits : matches)?.length ? ' more' : ''} in hidden branches</button>
     {/if}
     <span class="seg" role="group" aria-label="Search mode">
       <button type="button" class="btn" disabled={!repo} aria-pressed={!filterMode} title="Keep the whole graph and highlight the matches" onclick={() => setFilterMode(false)}>Highlight</button>
@@ -1261,10 +1508,52 @@
   {#if error}
     <div class="note err">{error}</div>
   {:else if !commits.length && !loading}
-    <div class="note">{isFiltered ? 'No commits match this search.' : 'No commits yet.'}</div>
+    <div class="note">{hiddenOnly ? (hiddenTotal ? 'Found in hidden branches only.' : 'Searching…') : isFiltered ? 'No commits match this search.' : 'No commits yet.'}</div>
   {/if}
 
   {#if findNote}<div class="note" role="status">{findNote}</div>{/if}
+  {#if dropNote}
+    <div class="jump" role="status"><span>{dropNote}</span><button type="button" class="btn" onclick={() => { dropNote = ''; }}>OK</button></div>
+  {/if}
+  {#if headHidden && headTip}
+    <div class="offer">
+      <span>You are on <b>{headTip.name}</b> (hidden)</span>
+      <button type="button" class="btn" onclick={() => addBranch(headTip.full)}>Add it</button>
+    </div>
+  {/if}
+  {#if hiddenOpen && hidden.length}
+    <div class="offer">
+      <span>Matches in branches that are not shown</span>
+      <button type="button" class="btn" onclick={() => void changeScope(ALL)}>Show all</button>
+    </div>
+    <ul class="hiddenlist" aria-label="Matches in hidden branches">
+      {#each hidden as h (h.sha)}
+        <li>
+          <button type="button" class="hit" title="Open its details and list the branches that contain it" onclick={() => { select(h.sha); void offerBranches(h.sha); }}><code>{short(h.sha)}</code><span>{h.subject}</span><small>{h.date}</small></button>
+          {#if h.branch}
+            {@const b = h.branch}
+            {#if h.others}<button type="button" class="btn" title="List every branch that contains this commit" onclick={() => void offerBranches(h.sha)}>Others…</button>{/if}
+            <button type="button" class="btn add" title={`Show ${b.name} too, and go to this commit`} onclick={() => addBranch(b.full, h.sha)}>Add {b.name}</button>
+          {:else}
+            <small>in no branch</small>
+          {/if}
+        </li>
+      {/each}
+      {#if hiddenTotal > hidden.length}<li class="note">The first {hidden.length} of {hiddenTotal}. Show all branches to step through the rest.</li>{/if}
+    </ul>
+  {/if}
+  {#if offer}
+    {@const o = offer}
+    <div class="offer" role="status">
+      <span><code>{short(o.sha)}</code> is not in the shown branches.{o.branches && !o.branches.length ? ' No branch contains it, only a tag, a stash or HEAD.' : ''}</span>
+      {#each (offerAll ? o.branches : o.branches?.slice(0, 5)) ?? [] as b (b.full)}
+        <button type="button" class="btn" title="Show this branch too, and go to the commit" onclick={() => addBranch(b.full, o.sha)}>Add {b.name}</button>
+      {/each}
+      {#if o.branches && o.branches.length > 5 && !offerAll}<button type="button" class="btn" onclick={() => { offerAll = true; }}>{o.branches.length - 5} more contain it…</button>{/if}
+      <button type="button" class="btn" onclick={() => void changeScope(ALL, o.sha)}>Show all</button>
+      <button type="button" class="sclear" title="Dismiss" aria-label="Dismiss" onclick={() => { offer = null; }}><i class="codicon codicon-close" aria-hidden="true"></i></button>
+    </div>
+  {/if}
   {#if jump}
     <div class="jump" role="status">
       {#if jump.ask}
@@ -1358,7 +1647,8 @@
           {#if marked === c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
           {#each c.refs.slice(0, maxBadges) as ref, k (c.fullRefs?.[k] ?? ref)}
             {@const b = badge(ref, c.fullRefs?.[k])}
-            <span class="badge {b.kind}" title={b.text}>{b.text}</span>
+            {@const quiet = quietRef(c.fullRefs?.[k] ?? '')}
+            <span class="badge {b.kind}" class:quiet title={quiet ? `${b.text} (not ticked in the branch filter)` : b.text}>{b.text}</span>
           {/each}
           {#if c.refs.length > maxBadges}
             <span class="badge local more-refs" title={c.refs.slice(maxBadges).join('\n')}>+{c.refs.length - maxBadges}</span>
@@ -1528,7 +1818,7 @@
     flex: none;
   }
   .repo { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .count { color: #8a8a8a; }
+  .count { color: #9d9d9d; }
   .btn {
     margin-left: auto;
     background: #2d2d2d;
@@ -1547,6 +1837,35 @@
   .seg .btn:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
   .seg .btn[aria-pressed='true'] { background: #04395e; color: #fff; }
   .hits { color: #c5c8c6; white-space: nowrap; }
+  .branchpick { position: relative; }
+  .branchpick > .btn { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; white-space: nowrap; }
+  .branchpick > .btn b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .branchpick > .btn .codicon { font-size: 12px; }
+  .branchpick > .btn.on { border-color: #e5c07b; }
+  /* Over the lanes, which have a z-index of their own. */
+  .drop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; }
+  .shortcuts { display: flex; gap: 6px; }
+  .remotes { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+  .remotes input { margin: 0; }
+  .offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 10px;
+    flex: none;
+    padding: 4px 10px;
+    background: #2d2d2d;
+    border-bottom: 1px solid #404040;
+  }
+  .offer .btn { margin-left: 0; }
+  .hiddenlist { flex: none; margin: 0; padding: 4px 0; max-height: 40%; overflow-y: auto; list-style: none; background: #252525; border-bottom: 1px solid #404040; }
+  .hiddenlist li { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
+  .hiddenlist .btn { flex: none; margin-left: 0; }
+  .hiddenlist .add { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hiddenlist .hit { display: flex; flex: 1; min-width: 0; gap: 10px; padding: 2px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .hiddenlist .hit:hover, .hiddenlist .hit:focus-visible { background: #04395e; }
+  .hiddenlist span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hiddenlist small, .hiddenlist code { flex: none; color: #9d9d9d; }
   .jump {
     display: flex;
     flex-wrap: wrap;
@@ -1768,6 +2087,7 @@
   .badge.local { background: #2d2d2d; border-color: #505050; }
   .badge.remote { background: #2d2d2d; border-color: #505050; color: #949494; }
   .badge.tag { background: #3a3020; border-color: #e58520; color: #e58520; }
+  .badge.quiet { background: none; border: 1px dashed #505050; color: #8a8a8a; }
   .detail {
     flex: none;
     border-left: 1px solid #404040;

@@ -207,6 +207,17 @@ The graph tab (`src/components/server/GitGraphTab.svelte`, see
   below the loaded rows is reached by loading every row above it, because lanes
   are computed from the top; past `ASK_ABOVE` rows the graph asks first.
   The points below about flat lists and `shaMatch` are about Filter mode.
+- **`ref` and `scope` choose where the walk starts** (`graphScope()`). `ref` is
+  repeated and takes full names (`refs/heads/main`); `scope=local` is every local
+  branch and HEAD; neither means `--all`. An unknown name gives 400, so none can
+  be read as an option. Names go to git on stdin. The same fields can be sent as
+  a form body with POST, because hundreds of branches do not fit in a URL.
+- **With a scope, `find=1` also returns `hidden` and `hiddenTotal`**: matches that
+  the chosen branches do not hold, as `{sha, date, subject, branch, others}`.
+  `branch` is the one to offer, `others` says that more contain it. The list
+  stops at 1,000; the count does not. `mainline=<full name>` makes that branch
+  the first choice, and on a first page it also returns `mainEntry`, where that
+  branch's first-parent path enters the shown commits (empty when it never does).
 - **Rows carry `fullRefs` beside `refs`**, in the same order (`refs/heads/feature/a`
   for `feature/a`), so a badge goes by ref type and not by a slash in the name.
 - **Another panel's commit is a request to the open graph** (`goTo`), not a new

@@ -1395,6 +1395,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   }
 
   let rootInfo = $state<{ root: string; sep: string; host?: string } | null>(null);
+  // The answer is in, good or bad.
+  let rootAsked = $state(false);
   // Which repository every git segment in the status bar refers to. Owned here
   // rather than in the bar so palette commands can act on the same choice.
   let gitAnchor = $state('');
@@ -1511,7 +1513,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
   const rootReady = fetch('/api/root')
     .then((r) => r.json())
     .then((d) => { rootInfo = d; setServedRoot(String(d.root ?? ''), d.sep ?? '/'); })
-    .catch(() => { /* title bar stays folder-only */ });
+    .catch(() => { /* title bar stays folder-only */ })
+    .finally(() => { rootAsked = true; });
 
   // ---- Session persistence: reopen the same tabs/splits/panels after a
   // browser close or crash. Snapshot lives in localStorage (debounced, plus a
@@ -4083,7 +4086,8 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                       <ExercisesHome {folder} dirtyPaths={groups.flatMap((x) => x.tabs.filter(isDirty).map((t) => t.path))} onDeleted={(paths) => closeTabsUnder(paths, true)} onOpenSettings={(q = 'exercises.graderCommand') => openSettings(q)} />
                     {/if}
                   {:else if at.kind === 'graph' && at.graph}
-                    <GitGraphTab repo={at.graph.repo} goTo={at.graph.goTo} onGoTo={() => { if (at.graph) at.graph = { repo: at.graph.repo }; }} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
+                    <!-- Its stored branch filter is keyed by the workspace folder. -->
+                    {#if rootAsked}<GitGraphTab repo={at.graph.repo} root={rootInfo?.root ?? ''} goTo={at.graph.goTo} onGoTo={() => { if (at.graph) at.graph = { repo: at.graph.repo }; }} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />{/if}
                   {:else if at.kind === 'merge' && at.merge}
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}

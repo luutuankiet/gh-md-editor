@@ -1827,6 +1827,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/diff/compare' && req.method === 'POST') return await apiDiffCompare(req, res);
     if (url.pathname === '/api/diff/apply' && req.method === 'POST') return await apiDiffApply(req, res);
     if (url.pathname === '/api/git/refs' && req.method === 'GET') return await gitReader.run(res, () => apiGitRefs(res, url.searchParams));
+    // POST carries the same fields in the body: hundreds of ticked branches do
+    // not fit in a URL.
+    if (url.pathname === '/api/git/log' && req.method === 'POST') {
+      const form = new URLSearchParams(String(await readBody(req)));
+      return await gitReader.run(res, () => apiGitLog(res, form));
+    }
     if (url.pathname === '/api/git/log' && req.method === 'GET') return await gitReader.run(res, () => apiGitLog(res, url.searchParams));
     if (url.pathname === '/api/git/commit' && req.method === 'GET') return await gitReader.run(res, () => apiGitCommit(res, url.searchParams));
     if (url.pathname === '/api/git/compare' && req.method === 'GET') return await gitReader.run(res, () => apiGitCompare(res, url.searchParams));
@@ -3309,6 +3315,41 @@ async function resolveRef(repoAbs, ref) {
   return t.code === 0 ? t.out.trim() : null;
 }
 
+// Which refs a graph walk starts from: everything (`--all`, the default), every
+// local branch and HEAD (`scope=local`), or the branches named by `ref`, which
+// is repeated. Names must be full and exist, so none can be read as an option or
+// as a revision expression. They travel on stdin, so their number has no limit.
+// `names` holds the same start points one by one, for lists that exclude them.
+async function graphScope(repoAbs, params) {
+  const asked = [...new Set(params.getAll('ref'))];
+  if (!asked.length && params.get('scope') !== 'local') return { args: ['--all'], input: undefined, names: null };
+  const r = await git(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'], repoAbs);
+  if (r.code !== 0) return { error: (r.err || 'git for-each-ref failed').trim() };
+  const known = r.out.split('\n').filter(Boolean);
+  if (asked.length) {
+    const have = new Set(known);
+    const wrong = asked.find((name) => !have.has(name));
+    if (wrong !== undefined) return { error: `unknown branch: ${wrong.slice(0, 200)}` };
+    return { args: ['--stdin'], input: `${asked.join('\n')}\n`, names: asked };
+  }
+  // A branch without commits (`git switch --orphan`) leaves HEAD unresolvable.
+  const head = (await git(['rev-parse', '--verify', '-q', 'HEAD'], repoAbs)).code === 0 ? ['HEAD'] : [];
+  return { args: [...head, '--branches'], input: undefined, names: [...head, ...known.filter((name) => name.startsWith('refs/heads/'))] };
+}
+
+// Where the main line comes into a graph that may not list its tip: the first
+// commit on main's first-parent path that the shown branches hold. Without it
+// shared history would take the color and name of whichever branch is shown.
+async function mainlineEntry(repoAbs, names, mainline) {
+  const known = await git(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'], repoAbs);
+  if (!known.out.split('\n').includes(mainline)) return '';
+  const r = await git(['log', '--first-parent', '--format=%H %P', '--stdin'], repoAbs, [mainline, ...names.map((n) => `^${n}`), ''].join('\n'));
+  if (r.code !== 0) return '';
+  const last = r.out.trim().split('\n').pop();
+  if (last) return last.split(' ')[1] ?? '';
+  return (await git(['rev-parse', '--verify', '-q', mainline], repoAbs)).out.trim();
+}
+
 // The commit DAG, flat. Parents come back as shas rather than a nested shape
 // because the lane layout on the client walks the list top-down anyway, and a
 // tree would have to be flattened again to draw it.
@@ -3342,13 +3383,15 @@ async function apiGitLog(res, params) {
     return sendJson(res, 400, { error: 'filter too long' });
   }
   const filtered = !!(grep || author || pathspec);
-  if (params.get('find') === '1') return apiGitLogFind(res, abs, { grep, author, pathspec, sha: params.get('sha') ?? '' });
+  const scope = await graphScope(abs, params);
+  if (scope.error) return sendJson(res, 400, { error: scope.error });
+  if (params.get('find') === '1') return apiGitLogFind(res, abs, scope, { grep, author, pathspec, sha: params.get('sha') ?? '', mainline: params.get('mainline') ?? '' });
   const SEP = '\x1f';
   const FORMAT = `--format=%H${SEP}%P${SEP}%an${SEP}%ad${SEP}%D${SEP}%s`;
   const r = await git(
     [
       'log',
-      '--all',
+      ...scope.args,
       '--topo-order',
       `--max-count=${limit}`,
       ...(skip ? [`--skip=${skip}`] : []),
@@ -3365,9 +3408,11 @@ async function apiGitLog(res, params) {
       ...(grep ? [`--grep=${grep}`] : []),
       ...(author ? [`--author=${author}`] : []),
       FORMAT,
-      ...(pathspec ? ['--', pathspec] : []),
+      '--',
+      ...(pathspec ? [pathspec] : []),
     ],
     abs,
+    scope.input,
   );
   // A path outside the repository is the user's typo, not a server fault.
   if (r.code !== 0 && filtered && (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code === 0) {
@@ -3407,7 +3452,14 @@ async function apiGitLog(res, params) {
   if (!skip && /^[0-9a-f]{4,40}$/i.test(shaQ)) {
     const one = await git(['log', '-1', '--date=short', '--decorate=full', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
     if (one.code === 0 && one.out.trim()) shaMatch = parse(one.out.trim());
+    // Pinned only if the shown branches hold it; the search reports it otherwise.
+    if (shaMatch && scope.names) {
+      const outside = await git(['rev-list', '--max-count=1', '--stdin'], abs, [shaMatch.sha, ...scope.names.map((n) => `^${n}`), ''].join('\n'));
+      if (outside.code !== 0 || outside.out.trim()) shaMatch = null;
+    }
   }
+  const mainline = params.get('mainline') ?? '';
+  const mainEntry = !skip && scope.names && mainline ? await mainlineEntry(abs, scope.names, mainline) : undefined;
   const head = await git(['rev-parse', 'HEAD'], abs);
   return sendJson(res, 200, {
     commits,
@@ -3416,6 +3468,7 @@ async function apiGitLog(res, params) {
     skip,
     filtered,
     shaMatch,
+    mainEntry,
   });
 }
 
@@ -3431,12 +3484,59 @@ function splitRefs(text) {
   };
 }
 
+// Past this many, the list of hidden matches is cut; the count stays exact.
+const MAX_HIDDEN_MATCHES = 1000;
+
+// Which branch to offer for a commit that the shown branches do not hold.
+// `parentsOf` lists every hidden commit, children first. A descendant of a
+// hidden commit is hidden too, so that list is enough to follow each branch.
+// The offer is the branch whose own first-parent path has the commit: the main
+// line, else the one with the nearest tip. A commit that only came in by a
+// merge gets the first branch that contains it. `others`: more branches do.
+async function hiddenBranches(repoAbs, parentsOf, mainline) {
+  const r = await git(['for-each-ref', '--format=%(refname)%00%(refname:short)%00%(objectname)%00%(symref)', 'refs/heads', 'refs/remotes'], repoAbs);
+  const branches = [];
+  for (const line of r.out.split('\n')) {
+    const [full, name, tip, symref] = line.split('\0');
+    if (full && !symref && parentsOf.has(tip)) branches.push({ full, name, tip });
+  }
+  const main = branches.findIndex((b) => b.full === mainline);
+  if (main > 0) branches.unshift(...branches.splice(main, 1));
+
+  const own = new Map();
+  const first = new Map();
+  const last = new Map();
+  branches.forEach((branch, i) => {
+    if (!first.has(branch.tip)) first.set(branch.tip, i);
+    last.set(branch.tip, i);
+    let steps = branch.full === mainline ? -Infinity : 0;
+    // Once another branch is at least as near, it is for the rest of the path.
+    for (let at = branch.tip; parentsOf.has(at) && !(own.get(at)?.steps <= steps); at = parentsOf.get(at)[0]) {
+      own.set(at, { branch, steps });
+      steps++;
+    }
+  });
+  for (const [commit, parents] of parentsOf) {
+    if (!first.has(commit)) continue;
+    for (const p of parents) {
+      first.set(p, Math.min(first.get(p) ?? Infinity, first.get(commit)));
+      last.set(p, Math.max(last.get(p) ?? -1, last.get(commit)));
+    }
+  }
+  return (commit) => {
+    const best = own.get(commit)?.branch ?? branches[first.get(commit)];
+    return { branch: best ? { full: best.full, name: best.name } : null, others: first.get(commit) !== last.get(commit) };
+  };
+}
+
 // Every match of a graph search with its position in the unfiltered walk that
 // apiGitLog pages through. A sha prefix matches on its own, beside the text
 // search, so pasting a sha finds the commit and any message that mentions it.
-async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
+// The search covers every ref. Matches that the chosen branches do not hold
+// come back apart, in `hidden`, described because the client has no row for them.
+async function apiGitLogFind(res, abs, scope, { grep, author, pathspec, sha, mainline }) {
   const shaQ = /^[0-9a-f]{4,40}$/i.test(sha) ? sha.toLowerCase() : '';
-  const walk = await git(['log', '--all', '--topo-order', '--format=%H'], abs);
+  const walk = await git(['log', ...scope.args, '--topo-order', '--format=%H', '--'], abs, scope.input);
   if (walk.over) {
     return sendJson(res, 400, { error: 'This history is too long to mark matches in (about 400,000 commits). Use Filter instead.' });
   }
@@ -3445,7 +3545,7 @@ async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
     const unborn =
       (await git(['rev-parse', '--git-dir'], abs)).code === 0 &&
       (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code !== 0;
-    if (unborn) return sendJson(res, 200, { matches: [], total: 0, unreachable: '' });
+    if (unborn) return sendJson(res, 200, { matches: [], total: 0, unreachable: '', hidden: [], hiddenTotal: 0 });
     return sendJson(res, 400, { error: (walk.err || 'git log failed').trim() });
   }
   const hits = new Set();
@@ -3475,6 +3575,35 @@ async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
     if (bySha) shaFound = true;
     if (bySha || hits.has(commit)) matches.push({ sha: commit, index });
   });
+  const outside = [];
+  const parentsOf = new Map();
+  if (scope.names && (hits.size || shaQ)) {
+    const rest = await git(['log', '--all', '--topo-order', '--format=%H %P', '--stdin'], abs, `${scope.names.map((n) => `^${n}`).join('\n')}\n`);
+    if (rest.code !== 0) return sendJson(res, 400, { error: rest.over ? 'This history is too long to search in hidden branches.' : (rest.err || 'git log failed').trim() });
+    for (const line of rest.out.split('\n')) {
+      if (!line) continue;
+      const [commit, ...parents] = line.split(' ');
+      parentsOf.set(commit, parents.filter(Boolean));
+      const bySha = !!shaQ && commit.startsWith(shaQ);
+      if (bySha) shaFound = true;
+      if (bySha || hits.has(commit)) outside.push(commit);
+    }
+  }
+  const hiddenTotal = outside.length;
+  const hidden = [];
+  if (hiddenTotal) {
+    const branchOf = await hiddenBranches(abs, parentsOf, mainline);
+    const r = await git(
+      ['log', '--no-walk=unsorted', '--stdin', '--date=short', '--format=%H%x1f%ad%x1f%s'],
+      abs,
+      `${outside.slice(0, MAX_HIDDEN_MATCHES).join('\n')}\n`,
+    );
+    for (const line of r.out.split('\n')) {
+      if (!line) continue;
+      const [id, date, subject] = line.split('\x1f');
+      hidden.push({ sha: id, date, subject, ...branchOf(id) });
+    }
+  }
   // A commit that exists but that no ref reaches (after an amend, say) has no
   // row to go to. Naming it lets the client explain that.
   let unreachable = '';
@@ -3482,7 +3611,7 @@ async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
     const one = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${shaQ}^{commit}`], abs);
     if (one.code === 0) unreachable = one.out.trim();
   }
-  return sendJson(res, 200, { matches, total: order.length, unreachable });
+  return sendJson(res, 200, { matches, total: order.length, unreachable, hidden, hiddenTotal });
 }
 
 // One commit in full: the message body plus what it touched. Two spawns rather
@@ -3558,7 +3687,7 @@ async function apiGitRefs(res, params) {
     // `origin` alone is origin/HEAD's short name — an alias, not a pickable ref.
     if (!name || name === 'origin') continue;
     const kind = full.startsWith('refs/heads/') ? 'local' : full.startsWith('refs/tags/') ? 'tag' : 'remote';
-    details.push({ name, kind, sha, author, when, subject });
+    details.push({ name, full, kind, sha, author, when, subject });
   }
   // Kept beside `details` because the compare picker wants nothing but names.
   const refs = details.map((d) => d.name);
@@ -3797,7 +3926,7 @@ async function apiGitContains(res, params) {
     if (!line) continue;
     const [full, name, symref] = line.split('\0');
     // origin/HEAD is another name for a branch that is listed anyway.
-    if (!symref) branches.push({ name, kind: full.startsWith('refs/heads/') ? 'local' : 'remote' });
+    if (!symref) branches.push({ name, full, kind: full.startsWith('refs/heads/') ? 'local' : 'remote' });
   }
   return sendJson(res, 200, { sha, branches, base, reached });
 }

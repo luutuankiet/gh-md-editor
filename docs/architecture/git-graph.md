@@ -10,12 +10,13 @@ verified: 2027-01-01
 |---|---|
 | `src/lib/git-graph.ts` | columns, lines, colors and line names. Pure functions |
 | `src/lib/git-graph-draw.ts` | layout to SVG path data, and a commit's direct relatives. No DOM |
-| `src/components/server/GitGraphTab.svelte` | loading, search, drawing, sizes, details |
+| `src/components/server/GitGraphTab.svelte` | loading, search, branch filter, drawing, sizes, details |
+| `src/components/server/PickList.svelte` | a searchable list with ticks, groups and keyboard. Knows nothing about branches |
 
 The endpoints, search, paging, keys and compare are described in
 [The server HTTP surface](server-http-surface.md). The tab reads
-`/api/git/log`, `/api/git/refs`, `/api/git/commit` and `/api/git/compare`.
-`/api/git/mainline`, `/api/git/merged` and `/api/git/contains` exist in
+`/api/git/log`, `/api/git/refs`, `/api/git/commit`, `/api/git/compare` and
+`/api/git/contains`. `/api/git/mainline` and `/api/git/merged` exist in
 `server/index.mjs`, but nothing in `src/` calls them.
 
 ## Layout: row N depends on rows 0..N only
@@ -73,7 +74,32 @@ Going to a commit that is not loaded means loading every row above it. The pages
 are collected aside and added once, so Cancel leaves the graph as it was. Above
 `ASK_ABOVE` rows the tab asks first.
 
+## Branch filter
+
+The filter replaces `--all` with the ticked branches, so the graph is the output
+of `git log --graph --topo-order <branches>`. All branches are the default. No
+ticked branch means all of them, or all local ones when remote branches are off.
+
+- **A branch brings everything merged into it.** That is what git lists for it.
+  The badge of a branch that is not ticked is dashed.
+- **Shared history keeps main's color when main is not ticked.** The server sends
+  `mainEntry`, the first commit of main's first-parent path that the shown
+  branches hold, and the layout starts the main line there.
+- **Search covers every branch.** The counter speaks about the shown ones, and
+  matches outside them are listed apart, each with the branch to add.
+- **The filter changes only by a click that says so**: a tick, a shortcut, `Add
+  <branch>` or `Show all`. Going to a hidden commit offers its branches.
+- **A remembered branch that is gone** is dropped with a note before the rows are
+  asked for, because the server refuses unknown names.
+
 ## Rules that break without an error
+
+**The tab waits for `/api/root`** (`rootAsked` in `App-server.svelte`). The
+stored filter is keyed by the workspace folder. Without the wait the graph loads
+every branch first, then loads again.
+
+**`PickList` needs its `opener`.** The press on that button would close the list
+as an outside press, and the click would open it again.
 
 **`.lanebox` and `.lanebar` need their `z-index`.** Both lie over the rows. Each
 row has `contain: strict`, which makes it a layer of its own. Without the
@@ -101,6 +127,7 @@ jump that a refresh overtakes starts again on the new rows.
 |---|---|
 | `gmd-graph-widths` | JSON `{lanes, detail, detailH}` in px: lane width, details width, details height when stacked. One value for all repos. A missing field means automatic |
 | `gmd-graph-base:<repo>` | name of the picked main line. Removed when the pick equals the default branch |
+| `gmd-graph-branches:<root>:<repo>` | JSON `{refs, remotes}`: ticked branches by full name, and whether remote branches show. Removed when everything shows |
 
 The selected commit, search mode (`graphFilter`), folded folders and scroll
 offsets are tab view state, under the tab path `gmd-graph:<repo>`. See

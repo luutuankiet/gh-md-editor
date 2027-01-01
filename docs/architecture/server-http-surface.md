@@ -227,6 +227,34 @@ The graph tab (`src/components/server/GitGraphTab.svelte`) reads one endpoint,
   or "Compare with HEAD" calls `/api/git/compare?mode=direct` and shows the file
   tree there, with a swap button. A file click opens a diff of base and head.
 
+### Lines, main-only and branch comparison
+
+*verified: 2027-01-01*
+
+`src/lib/git-graph.ts` lays out commits and names their lines. A line is a path
+of first parents. What it draws for a row depends only on that row and the rows
+above it, so loading a page never moves or recolors a row already on screen.
+Facts that a later page may change are marked in `final`.
+
+All three endpoints take `repo`, and return commits in the `/api/git/log` shape
+plus `at` (commit time in seconds). `truncated` means there is another page.
+
+- **`/api/git/mainline?base&skip&limit`** is `git log --first-parent <base>`.
+  Send the returned `resolved` sha as `base` for the next page, so a branch that
+  moves in between cannot shift the rows.
+- **`/api/git/merged?sha&skip&limit`** is exactly `git log M^1..M`, so the merge
+  itself is the first entry. An octopus merge returns one list for all its
+  branches; `parents` has their tips. Any other commit gives 400.
+- **`/api/git/contains?sha&base`** returns the `branches` that hold a commit and
+  `reached`, its way into `base`: `direct` (on the first-parent path, which
+  includes fast-forward and squash), `merge` (with the merge commit), `none`, or
+  `unknown` when the history is too large to read. Without `base` it is null.
+- **`/api/git/compare`** also returns `mergeBase`, `unrelated` (no shared
+  history; the files are then a direct diff), and `baseCommits`, what only the
+  base has. Those follow first parents unless `baseLog=all`, so they can be fewer
+  than `behind`. `commitTimes` matches `commits` by index. With `mode=direct`
+  no split point is looked up and these fields stay empty.
+
 ## The general rule
 
 The server owns normalisation. When a filesystem concept has more shapes than the

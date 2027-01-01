@@ -66,8 +66,11 @@
   let detail = $state<Detail | null>(null);
   let detailError = $state('');
 
+  // Derived, so that replacing the tab's `graph` object (a `goTo` request does)
+  // does not reload the same repository and drop the loaded rows.
+  const repoId = $derived(repo);
   $effect(() => {
-    const r = repo;
+    const r = repoId;
     seq;
     listLoad = load(r);
   });

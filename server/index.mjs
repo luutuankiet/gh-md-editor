@@ -1830,6 +1830,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/git/log' && req.method === 'GET') return await gitReader.run(res, () => apiGitLog(res, url.searchParams));
     if (url.pathname === '/api/git/commit' && req.method === 'GET') return await gitReader.run(res, () => apiGitCommit(res, url.searchParams));
     if (url.pathname === '/api/git/compare' && req.method === 'GET') return await gitReader.run(res, () => apiGitCompare(res, url.searchParams));
+    if (url.pathname === '/api/git/mainline' && req.method === 'GET') return await gitReader.run(res, () => apiGitMainline(res, url.searchParams));
+    if (url.pathname === '/api/git/merged' && req.method === 'GET') return await gitReader.run(res, () => apiGitMerged(res, url.searchParams));
+    if (url.pathname === '/api/git/contains' && req.method === 'GET') return await gitReader.run(res, () => apiGitContains(res, url.searchParams));
     if (url.pathname === '/api/git/show' && req.method === 'GET') return await gitReader.run(res, () => apiGitShow(res, url.searchParams));
     if (url.pathname === '/api/git/blame' && req.method === 'GET') return await gitReader.run(res, () => apiGitBlame(res, url.searchParams));
     if (url.pathname === '/api/git/action' && req.method === 'POST') return await apiGitAction(req, res);
@@ -3594,9 +3597,14 @@ async function apiGitCompare(res, params) {
   // the trees head-on instead. The resolved sha is returned so every later
   // call (per-file diff, restore) pins to the SAME tree even if HEAD moves.
   let base = baseSha;
+  // Git exits 1 for "no shared history" and higher for a real failure. Without
+  // a split point the files fall back to a direct diff, so say why.
+  let mergeBase = '';
+  let unrelated = false;
   if (params.get('mode') !== 'direct') {
     const mb = await git(['merge-base', baseSha, headSha || 'HEAD'], abs);
-    if (mb.code === 0) base = mb.out.trim();
+    if (mb.code === 0) base = mergeBase = mb.out.trim();
+    unrelated = mb.code === 1;
   }
   const d = await git(
     ['diff', '--no-color', '-M', '--name-status', '-z', base, ...(headSha ? [headSha] : []), '--'],
@@ -3626,8 +3634,10 @@ async function apiGitCompare(res, params) {
   if (lr.code === 0) [behind, ahead] = lr.out.trim().split(/\s+/).map(Number);
   const MAX_COMMITS = 200;
   const commits = [];
+  // Kept beside `commits`: seconds, to order the two sides against each other.
+  const commitTimes = [];
   const lg = await git(
-    ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%h%x1f%an%x1f%ar%x1f%s', `${baseSha}..${tip}`],
+    ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%h%x1f%an%x1f%ar%x1f%s%x1f%ct', `${baseSha}..${tip}`],
     abs,
   );
   if (lg.code === 0) {
@@ -3635,8 +3645,14 @@ async function apiGitCompare(res, params) {
       if (!line) continue;
       const [sha, short, author, when, subject] = line.split('\x1f');
       commits.push({ sha, short, author, when, subject });
+      commitTimes.push(Number(line.slice(line.lastIndexOf('\x1f') + 1)));
     }
   }
+  // The other side: what only the base has. First parents by default, so one
+  // merged PR is one row; `behind` still counts every commit.
+  const baseOnly = params.get('mode') === 'direct'
+    ? { commits: [], truncated: false }
+    : await graphCommits(abs, [...(params.get('baseLog') === 'all' ? [] : ['--first-parent']), `${tip}..${baseSha}`], 0, MAX_COMMITS);
   // Untracked files never show in a ref diff but ARE part of "my tree vs
   // base", so they are appended with the panel's usual U badge. With an
   // incoming ref pinned they are not part of the comparison at all.
@@ -3656,7 +3672,146 @@ async function apiGitCompare(res, params) {
     behind,
     commits,
     commitsTruncated: ahead > commits.length,
+    commitTimes,
+    mergeBase,
+    unrelated,
+    baseCommits: baseOnly.commits,
+    baseCommitsTruncated: baseOnly.truncated,
   });
+}
+
+// Like resolveRef, but commits only: a log cannot start from a tree.
+async function resolveCommit(repoAbs, ref) {
+  if (typeof ref !== 'string' || !ref || ref.startsWith('-') || ref.includes('\0')) return null;
+  const r = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], repoAbs);
+  return r.code === 0 ? r.out.trim() : null;
+}
+
+// A page of commits in the shape /api/git/log uses, plus `at`, the commit time
+// in seconds. `range` holds options and resolved shas, never raw input. Asks for
+// one commit too many, so `truncated` is exact.
+async function graphCommits(repoAbs, range, skip, limit) {
+  const r = await git(
+    [
+      'log',
+      '--topo-order',
+      `--max-count=${limit + 1}`,
+      `--skip=${skip}`,
+      '--date=short',
+      '--format=%H%x1f%P%x1f%an%x1f%ad%x1f%ct%x1f%D%x1f%s',
+      ...range,
+      '--',
+    ],
+    repoAbs,
+  );
+  if (r.code !== 0) return { commits: [], truncated: false, error: r.err || 'git log failed' };
+  const commits = [];
+  for (const line of r.out.split('\n')) {
+    if (!line) continue;
+    const [sha, parents, author, date, at, refs, ...subject] = line.split('\x1f');
+    commits.push({
+      sha,
+      parents: parents.split(' ').filter(Boolean),
+      author,
+      date,
+      at: Number(at),
+      refs: refs.split(', ').filter(Boolean),
+      subject: subject.join('\x1f'),
+    });
+  }
+  return { commits: commits.slice(0, limit), truncated: commits.length > limit };
+}
+
+function pageOf(params, fallback) {
+  const whole = (name, otherwise) => {
+    const n = Math.floor(Number(params.get(name) || otherwise));
+    return Number.isSafeInteger(n) ? n : otherwise;
+  };
+  return { limit: Math.min(2000, Math.max(1, whole('limit', fallback))), skip: Math.max(0, whole('skip', 0)) };
+}
+
+// "Main line only": the first-parent path of ONE ref. Together with --all,
+// --first-parent would still start from every branch.
+async function apiGitMainline(res, params) {
+  const abs = resolveSafe(params.get('repo') ?? '.');
+  if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
+  const resolved = await resolveCommit(abs, params.get('base'));
+  if (!resolved) return sendJson(res, 400, { error: 'unknown ref' });
+  const { skip, limit } = pageOf(params, 400);
+  const { commits, truncated, error } = await graphCommits(abs, ['--first-parent', resolved], skip, limit);
+  if (error) return sendJson(res, 500, { error });
+  return sendJson(res, 200, { base: params.get('base'), resolved, commits, skip, truncated });
+}
+
+// What a merge brought in: exactly `git log M^1..M`, so M itself is the first
+// entry. An octopus merge gives one list for all its branches together.
+async function apiGitMerged(res, params) {
+  const abs = resolveSafe(params.get('repo') ?? '.');
+  if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
+  const asked = params.get('sha') ?? '';
+  if (!/^[0-9a-f]{4,40}$/i.test(asked)) return sendJson(res, 400, { error: 'bad sha' });
+  const sha = await resolveCommit(abs, asked);
+  if (!sha) return sendJson(res, 400, { error: 'unknown commit' });
+  const p = await git(['show', '-s', '--format=%P', sha], abs);
+  if (p.code !== 0) return sendJson(res, 500, { error: p.err || 'git show failed' });
+  const parents = p.out.trim().split(' ').filter(Boolean);
+  if (parents.length < 2) return sendJson(res, 400, { error: 'not a merge commit' });
+  const { skip, limit } = pageOf(params, 200);
+  const range = `${parents[0]}..${sha}`;
+  const [count, page] = await Promise.all([
+    git(['rev-list', '--count', range, '--'], abs),
+    graphCommits(abs, [range], skip, limit),
+  ]);
+  if (page.error || count.code !== 0) return sendJson(res, 500, { error: page.error || count.err || 'git rev-list failed' });
+  return sendJson(res, 200, { sha, parents, total: Number(count.out), commits: page.commits, skip, truncated: page.truncated });
+}
+
+// Which branches hold a commit, and how it reached the base branch.
+async function apiGitContains(res, params) {
+  const abs = resolveSafe(params.get('repo') ?? '.');
+  if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
+  const asked = params.get('sha') ?? '';
+  if (!/^[0-9a-f]{4,40}$/i.test(asked)) return sendJson(res, 400, { error: 'bad sha' });
+  const sha = await resolveCommit(abs, asked);
+  if (!sha) return sendJson(res, 400, { error: 'unknown commit' });
+  const base = params.get('base') ?? '';
+  const baseSha = base ? await resolveCommit(abs, base) : '';
+  if (base && !baseSha) return sendJson(res, 400, { error: 'unknown ref' });
+  const [b, reached] = await Promise.all([
+    git(['for-each-ref', `--contains=${sha}`, '--format=%(refname)%00%(refname:short)%00%(symref)', 'refs/heads', 'refs/remotes'], abs),
+    baseSha ? reachedThrough(abs, sha, baseSha) : null,
+  ]);
+  if (b.code !== 0) return sendJson(res, 500, { error: b.err || 'git for-each-ref failed' });
+  const branches = [];
+  for (const line of b.out.split('\n')) {
+    if (!line) continue;
+    const [full, name, symref] = line.split('\0');
+    // origin/HEAD is another name for a branch that is listed anyway.
+    if (!symref) branches.push({ name, kind: full.startsWith('refs/heads/') ? 'local' : 'remote' });
+  }
+  return sendJson(res, 200, { sha, branches, base, reached });
+}
+
+// `--ancestry-path` leaves only commits that descend from `sha`. Following
+// first parents down from the base inside that set, the last one is the commit
+// that brought `sha` in. If its own first parent is `sha`, nothing merged it:
+// it was made on the base branch, or fast-forwarded or squashed onto it.
+async function reachedThrough(repoAbs, sha, baseSha) {
+  if (sha === baseSha) return { how: 'direct', merge: null };
+  const r = await git(['log', '--ancestry-path', '--format=%H %P', `${sha}..${baseSha}`, '--'], repoAbs);
+  // A history past git()'s output limit: say "unknown", not "not reached".
+  if (r.code !== 0) return { how: 'unknown', merge: null };
+  const firstParent = new Map();
+  for (const line of r.out.split('\n')) {
+    const [commit, parent] = line.split(' ');
+    if (commit) firstParent.set(commit, parent);
+  }
+  if (!firstParent.has(baseSha)) return { how: 'none', merge: null };
+  let at = baseSha;
+  while (firstParent.has(firstParent.get(at))) at = firstParent.get(at);
+  if (firstParent.get(at) === sha) return { how: 'direct', merge: null };
+  const { commits } = await graphCommits(repoAbs, [at], 0, 1);
+  return commits.length ? { how: 'merge', merge: commits[0] } : { how: 'unknown', merge: null };
 }
 
 // One file's content as git has it, for the editor's inline change gutter and

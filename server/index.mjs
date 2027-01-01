@@ -2679,7 +2679,7 @@ async function apiEditLines(req, res) {
 //   POST /api/diff/compare         {leftPath, rightPath|rightText} → same hunks
 //   POST /api/diff/apply           apply one compare hunk onto either side
 //   GET  /api/git/refs?repo=       branch/tag names for the compare picker
-//   GET  /api/git/log?repo=&limit=&skip=&grep=&author=&path=&sha=
+//   GET  /api/git/log?repo=&limit=&skip=&grep=&author=&path=&sha=&find=
 //                                  commit DAG across all refs, for the graph
 //   GET  /api/git/commit?repo=&sha= one commit's metadata + changed files
 //   GET  /api/git/compare?repo=&base=&mode=   changed files vs a base ref
@@ -3313,6 +3313,10 @@ async function resolveRef(repoAbs, ref) {
 // `--topo-order` rather than date order: a graph whose edges cross backwards in
 // time is unreadable, and commit dates are attacker- and rebase-controlled
 // anyway. `--all` so branches nobody has checked out still show up.
+//
+// With `find=1` it answers a different question: not the commits, but where the
+// matches sit in the unfiltered walk, so the client can keep the whole graph on
+// screen and highlight them.
 async function apiGitLog(res, params) {
   const abs = resolveSafe(params.get('repo') ?? '.');
   if (!abs) return sendJson(res, 400, { error: 'repo escapes root' });
@@ -3335,6 +3339,7 @@ async function apiGitLog(res, params) {
     return sendJson(res, 400, { error: 'filter too long' });
   }
   const filtered = !!(grep || author || pathspec);
+  if (params.get('find') === '1') return apiGitLogFind(res, abs, { grep, author, pathspec, sha: params.get('sha') ?? '' });
   const SEP = '\x1f';
   const FORMAT = `--format=%H${SEP}%P${SEP}%an${SEP}%ad${SEP}%D${SEP}%s`;
   const r = await git(
@@ -3345,6 +3350,9 @@ async function apiGitLog(res, params) {
       `--max-count=${limit}`,
       ...(skip ? [`--skip=${skip}`] : []),
       '--date=short',
+      // Full ref names: `%D` alone prints a local `feature/a` and a remote
+      // `origin/a` in the same form.
+      '--decorate=full',
       // With a path, `--parents` makes %P the REWRITTEN parents (the nearest
       // ancestor that also touched the path), which keeps the lanes connected.
       // A message or author match rewrites nothing, so those results come back
@@ -3377,6 +3385,7 @@ async function apiGitLog(res, params) {
   }
   const parse = (line) => {
     const [sha, parents, author, date, refs, subject] = line.split(SEP);
+    const fullRefs = refs ? refs.split(', ').filter(Boolean) : [];
     return {
       sha,
       parents: parents ? parents.split(' ').filter(Boolean) : [],
@@ -3384,7 +3393,10 @@ async function apiGitLog(res, params) {
       date,
       // `%D` is "HEAD -> main, origin/main, tag: v1" — split here so the client
       // renders badges instead of re-parsing a display string.
-      refs: refs ? refs.split(', ').filter(Boolean) : [],
+      // `fullRefs` is the same list, same order, with the `refs/heads/` and
+      // `refs/remotes/` prefixes that say which kind each one is.
+      refs: fullRefs.map((ref) => ref.replace(/^(HEAD -> |tag: )?refs\/(?:heads|remotes|tags)\//, '$1')),
+      fullRefs,
       subject,
     };
   };
@@ -3396,7 +3408,7 @@ async function apiGitLog(res, params) {
   let shaMatch = null;
   const shaQ = params.get('sha') ?? '';
   if (!skip && /^[0-9a-f]{4,40}$/i.test(shaQ)) {
-    const one = await git(['log', '-1', '--date=short', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
+    const one = await git(['log', '-1', '--date=short', '--decorate=full', FORMAT, '--end-of-options', `${shaQ}^{commit}`], abs);
     if (one.code === 0 && one.out.trim()) shaMatch = parse(one.out.trim());
   }
   const head = await git(['rev-parse', 'HEAD'], abs);
@@ -3408,6 +3420,57 @@ async function apiGitLog(res, params) {
     filtered,
     shaMatch,
   });
+}
+
+// Every match of a graph search with its position in the unfiltered walk that
+// apiGitLog pages through. A sha prefix matches on its own, beside the text
+// search, so pasting a sha finds the commit and any message that mentions it.
+async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
+  const shaQ = /^[0-9a-f]{4,40}$/i.test(sha) ? sha.toLowerCase() : '';
+  const walk = await git(['log', '--all', '--topo-order', '--format=%H'], abs);
+  if (walk.code !== 0) {
+    // Same as the page walk: a repository without commits is not an error.
+    const unborn =
+      (await git(['rev-parse', '--git-dir'], abs)).code === 0 &&
+      (await git(['rev-parse', '--verify', '-q', 'HEAD'], abs)).code !== 0;
+    if (unborn) return sendJson(res, 200, { matches: [], total: 0, unreachable: '' });
+    return sendJson(res, 400, { error: (walk.err || 'git log failed').trim() });
+  }
+  const hits = new Set();
+  if (grep || author || pathspec) {
+    // No `--parents` here: it adds merges that only connect the matches, and
+    // the full graph already has its own lines.
+    const found = await git(
+      [
+        'log',
+        '--all',
+        '--format=%H',
+        ...(grep || author ? ['--fixed-strings', '--regexp-ignore-case'] : []),
+        ...(grep ? [`--grep=${grep}`] : []),
+        ...(author ? [`--author=${author}`] : []),
+        ...(pathspec ? ['--', pathspec] : []),
+      ],
+      abs,
+    );
+    if (found.code !== 0) return sendJson(res, 400, { error: (found.err || 'git log failed').trim() });
+    for (const line of found.out.split('\n')) if (line) hits.add(line);
+  }
+  const order = walk.out.split('\n').filter(Boolean);
+  const matches = [];
+  let shaFound = false;
+  order.forEach((commit, index) => {
+    const bySha = !!shaQ && commit.startsWith(shaQ);
+    if (bySha) shaFound = true;
+    if (bySha || hits.has(commit)) matches.push({ sha: commit, index });
+  });
+  // A commit that exists but that no ref reaches (after an amend, say) has no
+  // row to go to. Naming it lets the client explain that.
+  let unreachable = '';
+  if (shaQ && !shaFound) {
+    const one = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${shaQ}^{commit}`], abs);
+    if (one.code === 0) unreachable = one.out.trim();
+  }
+  return sendJson(res, 200, { matches, total: order.length, unreachable });
 }
 
 // One commit in full: the message body plus what it touched. Two spawns rather

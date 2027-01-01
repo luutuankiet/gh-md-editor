@@ -8,10 +8,10 @@
   type Status = { state: 'off' | 'waiting' | 'building' | 'ready' | 'unavailable'; reason?: string; done?: number; total?: number; needsKey?: boolean };
   type Saved = Record<string, unknown>;
 
-  const WORDS = 'search by meaning learnersearch endpoint model api key embeddings exercises roadmaps skills';
+  const WORDS = 'search by meaning learnersearch endpoint model api key embeddings exercises roadmaps skills other computers hosts sync vectors';
   const show = $derived(query.trim().toLowerCase().split(/\s+/).every((w) => WORDS.includes(w)));
 
-  let form = $state({ enabled: true, endpoint: '', model: '', apiKey: '' });
+  let form = $state({ enabled: true, endpoint: '', model: '', apiKey: '', otherHosts: false });
   // The values last filled in: a reload must not replace what is being typed.
   let filled = $state('');
   let saved = $state<Saved>({});
@@ -23,6 +23,14 @@
   const originOf = (address: string) => { try { return new URL(address.trim()).origin; } catch { return ''; } };
   const moved = $derived(!!saved['learnerSearch.apiKeySet'] && !form.apiKey && !!saved['learnerSearch.endpoint'] && !!form.endpoint.trim() && originOf(form.endpoint) !== originOf(String(saved['learnerSearch.endpoint'])));
 
+  const syncReady = $derived(saved['sync.enabled'] === true && !!saved['sync.endpoint'] && !!saved['sync.username'] && !!saved['sync.passwordSet']);
+  // What the switch for other computers still needs, in the order to fix it.
+  const lacking = $derived([
+    ...(form.enabled ? [] : ['search by meaning is switched off above']),
+    ...(form.endpoint.trim() ? [] : ['no endpoint is set above']),
+    ...(syncReady ? [] : ['sync is not set up on the Sync page']),
+  ]);
+
   async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(path, init);
     const body = await res.json().catch(() => ({}));
@@ -33,7 +41,7 @@
     const typing = unsaved;
     saved = s;
     if (typing) return;
-    form = { enabled: s['learnerSearch.enabled'] !== false, endpoint: String(s['learnerSearch.endpoint'] ?? ''), model: String(s['learnerSearch.model'] ?? ''), apiKey: '' };
+    form = { enabled: s['learnerSearch.enabled'] !== false, endpoint: String(s['learnerSearch.endpoint'] ?? ''), model: String(s['learnerSearch.model'] ?? ''), apiKey: '', otherHosts: s['learnerSearch.otherHosts'] === true };
     filled = JSON.stringify(form);
   }
   async function look() {
@@ -56,6 +64,7 @@
   const save = () => act(async () => {
     const s = await write({
       'learnerSearch.enabled': form.enabled, 'learnerSearch.endpoint': form.endpoint.trim(), 'learnerSearch.model': form.model.trim() || null,
+      'learnerSearch.otherHosts': form.otherHosts,
       ...(form.apiKey.trim() ? { 'learnerSearch.apiKey': form.apiKey.trim() } : {}),
     });
     filled = '';
@@ -94,7 +103,13 @@
     <label>Model<input bind:value={form.model} spellcheck="false" /></label>
     <label>API key<input type="password" bind:value={form.apiKey} autocomplete="new-password" placeholder={saved['learnerSearch.apiKeySet'] ? 'saved' : 'not set'} /></label>
     {#if moved}<p class="warn">This is another address. The saved key will not be sent there: enter the key again.</p>{/if}
-    <div class="row">
+    <label class="row"><input type="checkbox" bind:checked={form.otherHosts} aria-describedby="ss-other" /> Also search exercises on my other computers by meaning</label>
+    <div id="ss-other" class="about">
+      <p>Needs sync and an endpoint. Sends the vectors of this computer's exercises (numbers made from their titles and descriptions, never the text) to your sync service{syncReady ? ` at ${saved['sync.endpoint']}` : ''}, and reads those of your other computers there. Switch it on, with the same model, on each computer you want to find.</p>
+      <p>Someone who can read that service and has the same model can check whether a text they guess matches. Switching this off deletes this computer's vectors there. Do that before you switch sync off, or they stay.</p>
+      {#if form.otherHosts && lacking.length}<p class="warn">Not working yet: {lacking.join(', and ')}. Until then nothing new is sent, and search by meaning does not find exercises on your other computers.</p>{/if}
+    </div>
+    <div class="row acts">
       <button type="submit" disabled={busy || !unsaved}>Save</button>
       <button type="button" disabled={busy || unsaved || !saved['learnerSearch.endpoint'] || !!problem} onclick={() => void test()}>Test</button>
       {#if saved['learnerSearch.apiKeySet']}<button type="button" disabled={busy} onclick={() => void removeKey()}>Remove key</button>{/if}
@@ -106,6 +121,8 @@
 <style>
   h2 { font-size: 18px; font-weight: 500; margin: 24px 0 8px; }
   .ss { display: grid; gap: 8px; max-width: 640px; } p { margin: 0; color: var(--dim, #a0a0a0); } .state { color: var(--fg); } .warn { color: var(--fg); border-left: 3px solid var(--accent, #58a6ff); padding-left: 8px; }
+  .acts { flex-wrap: wrap; }
+  .about { display: grid; gap: 8px; padding-left: 22px; }
   label { display: flex; flex-direction: column; gap: 3px; } .row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
   input:not([type=checkbox]) { font: inherit; background: var(--ctl, #2a2c2e); color: var(--fg); border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 4px 8px; }
   button { font: inherit; background: var(--ctl, #2a2c2e); color: inherit; border: 1px solid var(--edge, #757a80); border-radius: 4px; padding: 3px 10px; cursor: pointer; }

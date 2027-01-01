@@ -1055,6 +1055,15 @@
     }
     return out;
   });
+  // The cue bar and the details open below the list: keep the commit just selected above them.
+  $effect(() => {
+    if (!selected) return;
+    tick().then(() => {
+      if (!rowsEl || selIndex < 0) return;
+      const under = (selIndex + 1) * ROW_H - rowsEl.scrollTop - rowsEl.clientHeight;
+      if (under > 0) rowsEl.scrollTop += under;
+    });
+  });
   let detailEl = $state<HTMLElement | null>(null);
 
   function trackScroll(el: HTMLElement | null, field: 'px' | 'aux') {
@@ -1229,6 +1238,7 @@
       class="rows"
       class:tight
       class:tiny
+      class:barred={lanesCut}
       style="--lanes: {lanesW}px"
       bind:this={rowsEl}
       bind:clientWidth={rowsW}
@@ -1316,6 +1326,15 @@
       onpointerdown={(e) => drag(e, 'x', lanesW, 1, 'lanes')}
       ondblclick={() => saveWidths({ ...widths, lanes: undefined })}
     ></div>
+    {#if matches?.length}
+      <div class="marks" aria-hidden="true">
+        {#each marks as at (at)}<i style="top: {at}%"></i>{/each}
+        {#if currentMark >= 0}<i class="now" style="top: {currentMark}%"></i>{/if}
+        {#if olderMatches}<b title="{olderMatches} older, not loaded yet">▾</b>{/if}
+      </div>
+    {/if}
+
+    </div>
     {#snippet cues(list: Relative[])}
       {#each list.slice(0, MAX_CUES) as r (r.sha)}
         <button type="button" class="cue" title="Show {r.tag}{r.role} {short(r.sha)}; the selection stays" onclick={() => follow(r.sha)}>{cueText(r)}</button>
@@ -1323,8 +1342,8 @@
       {#if list.length > MAX_CUES}<span class="cue">and {list.length - MAX_CUES} more</span>{/if}
     {/snippet}
     {#if selIndex >= 0}
-      <div class="cues up">{@render cues(above)}</div>
-      <div class="cues down">
+      <div class="cues">
+        {@render cues(above)}
         {@render cues(below)}
         {#each unloaded.slice(0, MAX_CUES) as r (r.sha)}
           {#if truncated && !isFiltered}
@@ -1336,15 +1355,6 @@
         {#if isFiltered}<span class="cue">children outside the filter are not shown</span>{/if}
       </div>
     {/if}
-    {#if matches?.length}
-      <div class="marks" aria-hidden="true">
-        {#each marks as at (at)}<i style="top: {at}%"></i>{/each}
-        {#if currentMark >= 0}<i class="now" style="top: {currentMark}%"></i>{/if}
-        {#if olderMatches}<b title="{olderMatches} older, not loaded yet">▾</b>{/if}
-      </div>
-    {/if}
-
-    </div>
     </div>
 
     {#if selected}
@@ -1633,16 +1643,16 @@
   .away.left { right: auto; left: 0; }
   .lanebar { position: absolute; left: 0; bottom: 0; overflow: auto hidden; scrollbar-width: thin; }
   .lanebar > div { height: 1px; }
+  .rows.barred { padding-bottom: 12px; } /* the last row scrolls clear of the lane bar */
   .grip { z-index: 2; touch-action: none; }
   .grip:hover, .grip:active { background: #0e639c; }
   .lanegrip { position: absolute; top: 0; bottom: 0; width: 5px; cursor: col-resize; }
   .detailgrip { flex: none; width: 5px; cursor: col-resize; }
   .stacked .detailgrip { width: auto; height: 5px; cursor: row-resize; }
-  .cues { position: absolute; z-index: 1; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; pointer-events: none; }
-  .cues.up { top: 4px; }
-  .cues.down { bottom: 4px; }
-  .cue { padding: 1px 7px; border: 1px solid #6a6a6a; border-radius: 9px; background: #333; color: #e4e4e4; font: inherit; font-size: 11px; }
-  button.cue { pointer-events: auto; cursor: pointer; }
+  /* A bar of its own, always there while a commit is selected: over the rows it hid subjects. */
+  .cues { flex: none; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-top: 1px solid #333; background: #232323; overflow: auto hidden; scrollbar-width: none; }
+  .cue { flex: none; white-space: nowrap; padding: 1px 7px; border: 1px solid #6a6a6a; border-radius: 9px; background: #333; color: #e4e4e4; font: inherit; font-size: 11px; }
+  button.cue { cursor: pointer; }
   button.cue:hover { background: #0e639c; }
   /* Outlined, not filled: the row background belongs to search and selection. */
   .rel { flex: 0 1 auto; min-width: 46px; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border: 1px solid #c5c8c6; border-radius: 8px; background: #1e1e1e; color: #e4e4e4; font-size: 11px; }

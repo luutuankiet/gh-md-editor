@@ -27,6 +27,8 @@ import { entryFile } from './exercise-entry.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
 import { readSettingsFile } from './user-settings.mjs';
 import { exerciseRow, exerciseRows } from './exercise-rows.mjs';
+import { roadmapItems } from './learner-search.mjs';
+import { buildIndex, rank } from './learner-search-rank.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
 // Matches the design doc's size script (chars / 3.6), so --budget means the same tokens there and here.
@@ -260,6 +262,18 @@ function matcher(topic) {
   return { node, card };
 }
 
+const TOPIC_MATCHES = 3;
+const TOPIC_CLOSE = 0.6; // a topic counts when it scores this share of the best one
+
+// For a phrase nothing contains: the closest topics by the search ranking, best first.
+// A topic that shares only filler words or a guessed spelling is not a match.
+function topicsBySearch(phrase, roadmaps) {
+  const topics = roadmaps.flatMap((roadmap) => roadmapItems({ roadmap, states: {} })).filter((i) => i.open.type === 'node');
+  const found = rank(buildIndex(topics), phrase).filter((r) => r.sure > 0);
+  const best = Math.max(0, ...found.map((r) => r.score));
+  return [...new Set(found.filter((r) => r.score >= TOPIC_CLOSE * best).map((r) => r.item.open.node))].slice(0, TOPIC_MATCHES);
+}
+
 // ---------- brief data (shared by the CLI and GET /api/learner/brief) ----------
 
 const CAP_FOCUS = 6;
@@ -275,7 +289,13 @@ export function briefData(data, cards, activity, args) {
   const items = data.items.filter((it) => !want || want.has(it.roadmap.id));
   const wantTags = args.tag ? args.tag.split(',').map((t) => t.trim()).filter(Boolean) : [];
   const hasTags = (tags) => wantTags.every((t) => tags.includes(t));
-  const match = matcher(args.topic);
+  let match = matcher(args.topic);
+  let topicMatch = [];
+  if (args.topic && !cards.some(match.card) && !items.some((it) => it.roadmap.nodes.some(match.node))) {
+    topicMatch = topicsBySearch(args.topic, items.map((it) => it.roadmap));
+    const chosen = new Set(topicMatch);
+    match = { node: (n) => chosen.has(n.id), card: (k) => items.some((it) => nodesOfLesson(k.lesson, it.roadmap).some((id) => chosen.has(id))) };
+  }
   const suggest = [];
   const gaps = new Map();
   const ids = new Set();
@@ -329,6 +349,7 @@ export function briefData(data, cards, activity, args) {
     scope: [args.topic && `topic:${args.topic}`, args.near && `near:${args.near}`, wantTags.length && `tag:${wantTags.join(',')}`, args.node && `node:${args.node}`].filter(Boolean).join(',') || 'all',
     roadmaps: items.map((i) => i.roadmap.id),
     src: data.src,
+    ...(topicMatch.length && { topicMatch }),
     ...(data.fleetNotes && { fleetNotes: data.fleetNotes }),
     aim,
     suggest: data.ranked ? ranked : suggest,
@@ -426,6 +447,7 @@ export function renderBrief(b, args) {
     `glyphs: + done ~ learning . new - skip ? claimed | r=readiness`,
     // Grader passes live only in a running server's exercise state.
     ...(b.src === 'server' || b.fleetNotes ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
+    ...(b.topicMatch ? [`topic matched by search: ${b.topicMatch.join(', ')}`] : []),
     ...(b.fleetNotes ?? []),
     b.aim ? `aim: ${b.aim.difficulty} (first-try ${Math.round((b.aim.firstTry ?? 0) * 100)}% over last ${b.aim.recent})` : 'aim: core (no graded exercises yet)',
   ];

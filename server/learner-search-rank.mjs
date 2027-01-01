@@ -162,7 +162,8 @@ const byRank = (x, y) => y.focused - x.focused || y.strong - x.strong || y.score
 // focused item, or scored close to the best focused one; with no focused item every row
 // is strong. Strong rows come first, then the score decides. `words` are the typed
 // words the item itself holds; `matched` are those words as the item spells them; `reason` is its strongest field match, null when only
-// a link brought it in; `via` is then the linked item that matched.
+// a link brought it in; `via` is then the linked item that matched. `sure` counts the
+// typed words that carry meaning and that the item holds without a guessed spelling.
 export function rank(index, query) {
   const { items, fields, vocabulary, known, neighbours, groups } = index;
   const own = items.map(() => ({ score: 0, words: new Set(), short: new Set(), matched: new Set(), reason: null, best: 0 }));
@@ -240,7 +241,7 @@ export function rank(index, query) {
     if (!score) return;
     const via = !row.score && link ? { item: items[link.doc], relation: link.relation, forward: link.forward } : null;
     const strong = focused[doc] || neighbours[doc].some((near) => focused[near.doc]);
-    out.push({ item: items[doc], score, full: holdsAll[doc] && !guesses, focused: focused[doc], strong, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
+    out.push({ item: items[doc], score, full: holdsAll[doc] && !guesses, focused: focused[doc], strong, sure: content.filter((word) => row.words.has(word) && !guessed.has(word)).length, words: [...row.words], matched: [...row.matched], reason: row.reason, via });
   });
   const best = Math.max(0, ...out.filter((row) => row.focused).map((row) => row.score));
   for (const row of out) row.strong ||= row.score >= CLOSE_SCORE * best;

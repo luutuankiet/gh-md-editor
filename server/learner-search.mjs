@@ -108,7 +108,7 @@ function remoteItem(row) {
   };
 }
 
-function roadmapItems({ roadmap, states }) {
+export function roadmapItems({ roadmap, states }) {
   const titles = new Map(roadmap.nodes.map((n) => [n.id, n.title]));
   const whole = {
     id: `roadmap:${roadmap.id}`, title: roadmap.title ?? roadmap.id, kind: 'roadmap', place: 'Roadmaps', state: null,

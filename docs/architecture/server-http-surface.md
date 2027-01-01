@@ -196,8 +196,9 @@ to `'.'`.
 
 *verified: 2027-01-01*
 
-The graph tab (`src/components/server/GitGraphTab.svelte`) reads one endpoint,
-`/api/git/log` (`apiGitLog()` in `server/index.mjs`).
+The graph tab (`src/components/server/GitGraphTab.svelte`, see
+[Git graph tab](git-graph.md)) gets its rows and search from `/api/git/log`
+(`apiGitLog()` in `server/index.mjs`).
 
 - **Highlight is the default and never changes the list.** It asks
   `/api/git/log?find=1` with the same filters and gets `{matches: [{sha, index}],

@@ -1,7 +1,7 @@
 ---
 title: Branch compare panel (server mode)
 covers: how the compare sidebar picks its default base, the filterable ref pickers, the commits-in-range list and how a commit opens in the graph tab, and how renames travel from the file list to the diff tab
-verified: 2026-12-12
+verified: 2027-01-01
 ---
 
 # Branch compare panel (server mode)
@@ -46,12 +46,10 @@ ahead), and `commits` from `git log <base>..<tip>` capped at 200, with
 ref itself, not the merge base, so `behind` says how far the base moved since
 the fork. `<tip>` is the incoming ref, or `HEAD` for the working tree.
 
-Clicking a commit calls `openCommit()` in `App-server.svelte`. The graph tab
-reads its selected commit from tab view state once, when it is created, so
-`openCommit()` writes the sha with `patchTabView('gmd-graph:<repo>', { sha })`,
-opens the graph, and bumps `graph.nonce` on the tab. The graph mount is wrapped
-in `{#key at.graph.nonce}`, so an already-open graph is re-created and picks up
-the new selection.
+Clicking a commit calls `openCommit()` in `App-server.svelte`. It opens the graph
+and sets `goTo` on the tab's `graph` object. The graph goes to that commit itself
+and clears the request, so an open graph keeps the rows it has loaded. See
+[Git graph tab](git-graph.md).
 
 ## Renames
 

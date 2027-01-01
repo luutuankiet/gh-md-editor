@@ -84,7 +84,7 @@ let asked = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let loadingTimer: ReturnType<typeof setTimeout> | undefined;
 let stop: AbortController | undefined;
-let from: { page: HomePage; group: HomeGroup } = { page: 'today', group: 'topic' };
+let from: { page: HomePage; group: HomeGroup } = { page: 'home', group: 'topic' };
 
 class Refused extends Error {}
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {

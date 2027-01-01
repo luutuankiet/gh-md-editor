@@ -1140,6 +1140,8 @@ export function createRoadmaps(deps) {
       const conf = await settings();
       if (!conf['exercises.enabled']) throw new HttpError(403, offReason(conf, 'exercises.enabled'));
       const body = await handler(await storeFor(conf, m === 'POST' && p.endsWith('/progress')));
+      // Open pages show check-ins and marks made elsewhere without a reload.
+      if (m !== 'GET') deps.changed?.();
       // The brief's text forms go out as plain text, everything else as JSON.
       if (body && typeof body[PLAIN] === 'string') {
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });

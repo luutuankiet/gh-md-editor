@@ -9,8 +9,8 @@ export type RoadmapSummary = {
   id: string; title: string; source: string; version: number; updatedAt: string;
   nodes: number; progress: { done: number; learning: number; skip: number };
 };
-export type TodaySuggestion = { roadmap: string; id: string; why: string; difficulty: Level; open: ExerciseLink[] };
-export type Today = { date: string; checkin: CheckIn | null; streak: number; suggested: TodaySuggestion[] };
+export type TodaySuggestion = { roadmap: string; id: string; why: string; difficulty: Level; open: ExerciseLink[]; /** One short sentence. */ reason?: string; /** Not part of the active focus session. */ outsideFocus?: boolean };
+export type Today = { date: string; checkin: CheckIn | null; streak: number; suggested: TodaySuggestion[]; focus?: { id: string; title: string; passed: number; total: number } | null };
 export type Load<T> = { data: T | null; loading: boolean; error: string | null };
 
 const empty = <T>(): Load<T> => ({ data: null, loading: false, error: null });

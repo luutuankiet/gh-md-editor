@@ -25,7 +25,7 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `server/learner-cli.mjs` | `gh-md-editor search` ([learner search](learner-search.md)) and `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
 | `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
 | `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `practicePrompt(topic)`, `reviewPrompt()`, `ASKS`; plain JS with no imports, shared by the page, the brief route and the CLI |
-| `server/package.json` | lists `roadmaps.mjs`, `roadmap-copy.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
+| `server/package.json` | lists `roadmaps.mjs`, `roadmap-copy.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-rows.mjs`, `exercise-address.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
 
 **The fill exists twice.** `server/index.mjs` and its siblings ship to npm
 unbundled and cannot import TypeScript, so `server/roadmaps.mjs` carries a hand
@@ -136,7 +136,7 @@ roadmaps. It goes one way: nothing in the folder is ever sent to the service.
 - **When.** After every good answer and every save. Two seconds after a list, a
   catch-up fetches roadmaps that are missing, changed or edited here, and the
   marks, links and check-ins never fetched so far. Links added on another computer
-  arrive when that roadmap is opened or changes; check-ins, when Today is opened.
+  arrive when that roadmap is opened or changes; check-ins, when Home is opened.
 - **Never in the way.** No request waits for these writes. A failure gives one log
   line until a write works again.
 - **What it wrote.** `<config home>/roadmaps-copy/state.json` holds the account and
@@ -229,6 +229,9 @@ always says what was cut. Exit 3 means no learner data.
 SESSION, above SUGGEST, is the active focus session: progress, next item, the first 280 characters
 of its notes and what is left. It is there only when a session is active or could not be read. The
 row with the progress and the next item survives any `--budget`, and so does an INCOMPLETE row.
+Each exercise left is a title that links to it, then its id, state and host (the link rule is in
+[exercise rows](exercises.md#the-row-and-the-link-agents-get)). While a session is active, a SUGGEST
+row it does not cover says `OUTSIDE the focus session`.
 In the JSON it is `session`, with the full notes. `addSession` in `server/focus-cli.mjs` builds it
 for the command and for `GET /api/learner/brief`. FOCUS is something else: recent activity.
 
@@ -248,6 +251,7 @@ under `$GH_MD_EDITOR_HOME`, else `~/.cache/gh-md-editor`), then the sync
 service when sync is fully configured, then the local roadmap folder. The server is
 the one whose folder holds the working folder, nearest first; if none does, any
 running server. NEAR
+prints the same exercise rows as `search`, each followed by its lesson's pattern. It
 reads lesson cards under `teaching-exercises/<topic>/<NN-slug>/.grade/` below
 the working folder, or below the server's root when a server answered.
 
@@ -315,11 +319,13 @@ the rest of the page uses.
   `RoadmapsView.svelte` in `src/components/server/roadmaps/`; one open roadmap is
   `MapRoute.svelte` in `src/components/server/learn/`. The addresses are
   `#view=roadmaps` and `#roadmap=<id>&node=<id>`.
-- The Today page reads `/api/today`. Its first suggestion is "Do this next", drawn by
-  `ExercisesHome.svelte` with a matching exercise when there is one and a button that
-  opens the topic on the Map. `TodayPanel.svelte`, in the same folder as
-  `RoadmapsView.svelte`, shows the check-in and the other suggestions: ready topics and
-  due reviews. An open roadmap shows only its own "Next on this roadmap".
+- Home reads `/api/today`. Its main card, drawn by `ExercisesHome.svelte`, is an exercise; without an active
+  session or an exercise in progress it is one for the first suggested topic that has an open exercise.
+  `TodayPanel.svelte`, in the same folder as `RoadmapsView.svelte`, shows the check-in there. On the Map it
+  also lists the suggested topics, and a click opens the topic. An open roadmap shows only its own "Next on
+  this roadmap".
+- Every successful request that changes something here sends the `map` event, so an open Home or Map shows a
+  check-in an agent saved without a reload.
 - Agents and the brief CLI call the routes too.
 
 The pages and their addresses are described in [exercises](exercises.md).

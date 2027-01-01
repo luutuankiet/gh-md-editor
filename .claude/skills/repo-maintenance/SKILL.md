@@ -43,6 +43,7 @@ Simply true, and expensive to re-derive.
 
 | page | summary | verified |
 |---|---|---|
+| [Releasing](../../../docs/reference/releasing.md) | the screenshots a release of the web IDE needs, where they go and how they are checked | 2027-01-01 |
 | [Stack choices and the numbers behind them](../../../docs/reference/stack-choices.md) | what each layer is, and the measured evidence that picked it over the obvious alternative | 2026-08-20 |
 | [What the teach-ide extension shares with this repo](../../../docs/reference/teach-ide-extension.md) | which files and data formats the VS Code extension teach-ide copied from here, and what to update there when one of them changes | 2027-01-01 |
 | [Terminal key chords and their byte sequences](../../../docs/reference/terminal-key-chords.md) | the escape sequences the integrated terminal sends for line-editing chords, and the prior art they come from | 2026-08-20 |

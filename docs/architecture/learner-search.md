@@ -90,6 +90,18 @@ Singular and plural always find each other, reported as `how: prefix`.
 title. `src/lib/exercises-home.svelte.ts` re-exports it as `titleOf`, so the home
 and the search always agree.
 
+**An exercise's name comes first.** `typedName` and `nameMatchOf` in
+`server/learner-search-rank.mjs` decide whether the query is a name: the title, the
+folder name, `set/NN-name`, a path, a pasted exercise link, or the `ex:` id that
+`brief` and `focus` print. Case, hyphens and a missing number do not matter.
+
+| field | what it says |
+|---|---|
+| `nameMatch` (answer and row) | the query names an item; those rows come first and are never `weaker` |
+| `nameBy` (row) | `title` or `folder`; the page shows the folder name only for `folder` |
+| `outsideFilter` (row) | the `kind` filter leaves this row out, and it is shown because its name matches |
+| `noSuchName` (answer) | the query looks like a folder name and nothing has it. Null while this host's exercises are missing or something is still loading |
+
 How the page shows these fields is in
 [the search page](exercises.md#the-search-page).
 
@@ -131,8 +143,9 @@ key. `reason` is always one of our own sentences.
 ## Search for agents
 
 `gh-md-editor search <words> [--kind a,b] [--limit N] [--budget N] [--json]` prints
-one line per hit: kind, state, then an exercise's path, or a title, its place and
-an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`,
+one line per hit. An exercise gets the row described in
+[exercise rows](exercises.md#the-row-and-the-link-agents-get). Any other hit gets its
+kind, state, title, place and an id for `brief --node`, then open prerequisites. Kinds are `exercise`, `topic`,
 `milestone`, `roadmap` and `skill`. A folder called `search` is served with
 `gh-md-editor ./search`.
 
@@ -144,7 +157,7 @@ an id for `brief --node`; then open prerequisites. Kinds are `exercise`, `topic`
   only and never sends the items.
 - **Extra lines:** `weaker matches:` stands before the first weaker hit, and the
   best hit can end in `| next <path> <state>`.
-- **Size:** `--budget` (default 300) counts tokens as chars / 3.6, `--limit`
+- **Size:** `--budget` (default 600) counts tokens as chars / 3.6, `--limit`
   defaults to 10, and the text says how many hits were left out. Anything but a
   whole number from 1 up is bad usage (400 on the route).
 - **Other hosts:** their exercises are found with or without a running server, from

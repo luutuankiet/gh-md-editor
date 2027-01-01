@@ -67,6 +67,7 @@ function sessionProblem(id, s) {
   if (!isExerciseIds(s.items)) return `\`items\` must be at most ${MAX_ITEMS} ids like ex:<folder>/<name>`;
   if (!isTime(s.createdAt) || !isTime(s.updatedAt)) return '`createdAt` and `updatedAt` must be ISO times';
   if (s.endedAt !== null && !isTime(s.endedAt)) return '`endedAt` must be an ISO time or null';
+  if (s.pausedAt !== undefined && !isTime(s.pausedAt)) return '`pausedAt` must be an ISO time';
   return planProblem(s) ?? notesProblem(s);
 }
 
@@ -535,6 +536,9 @@ export function createLearnerSync({ configHome, settings, offReason, sendJson, r
       if (active !== undefined && active !== null && !Object.hasOwn(all, active)) throw new HttpError(400, '`active` must be the id of a saved session, or null');
       // An active session that this change deletes is closed with it.
       const chosen = active !== undefined ? active : sessions[base.active] === null ? null : base.active;
+      // Home offers a paused session again, also one nobody worked on. `updatedAt` stays: pausing edits nothing.
+      const left = base.active !== chosen && base.active !== null ? all[base.active] : null;
+      if (left && !left.endedAt) all[base.active] = { ...left, pausedAt: new Date().toISOString() };
       const focus = { ...base, sessions: all, active: chosen };
       if (canon(focus) !== canon(base)) await save(file, JSON.stringify(focus, null, 2) + '\n');
       await markOwn('focus'); // the event below tells of an outside change too

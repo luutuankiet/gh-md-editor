@@ -1,7 +1,7 @@
 ---
 title: The Map (server mode)
 covers: where the Map's data, layout, canvas, side panels, addresses, keys and saved settings live; how the one tree from domain down to exercise is formed from written links, counted links and guesses; the guesses file, how to install it, and what happens to a broken one
-verified: 2026-12-30
+verified: 2027-01-01
 ---
 
 # The Map (server mode)
@@ -166,7 +166,7 @@ is picked or the page is left.
   Going from one to the other keeps the first `beforeFocus`, so off leads back to the view from before both.
   `showRoute` ends it.
 - List: `startOnlyPicks` in `ExercisesHome.svelte` puts the filter, the day, the session and the linked
-  roadmap aside in `parked`, and `endOnlyPicks` gives them back. A pick on Progress or a new link ends it
+  roadmap aside in `parked`, and `endOnlyPicks` gives them back. A pick in the full history on Home or a new link ends it
   without giving them back. `onlyPicked` narrows the outline and stays apart from `treeKeep`, which decides
   what a tick on a parent takes.
 
@@ -293,8 +293,10 @@ refuse when none runs, and never make a session active. For the commands that re
   2 for a bad argument or a link to something else, 3 when exercises are off.
 
 `gh-md-editor focus select '<expression>' [--all] [--json]` lists the exercises an expression names,
-for example `+git,state:new --exclude merge`. It creates no session and writes nothing. `focus select --help`
-lists the whole syntax:
+for example `+git,state:new --exclude merge`. It creates no session and writes nothing. Each exercise
+is the row `search` prints ([exercise rows](exercises.md#the-row-and-the-link-agents-get)), ending in its
+`ex:` id. The JSON rows carry the same fields, and `linkNote` says when a link may not open.
+`focus select --help` lists the whole syntax:
 
 - `server/select-syntax.mjs` parses and evaluates. It has no imports and uses no browser or node APIs, so
   the page can share it. `selectIndex` in `src/lib/select-index.ts` turns the Map's graph into what it

@@ -33,6 +33,7 @@
     "exercise-lesson.mjs",
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
+    "fleet-evidence.mjs",
     "roadmaps.mjs",
     "today-ranking.mjs",
     "roadmap-copy.mjs",

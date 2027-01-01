@@ -16,7 +16,7 @@ export function focusOf(loaded) {
 function focusTopics(roadmap, exercises, loaded) {
   const out = new Map();
   if (!loaded?.session) return out;
-  const byId = new Map(exercises.map((ex) => [`ex:${ex.same}`, ex]));
+  const byId = new Map(exercises.map((ex) => [`ex:${ex.ref ?? ex.same}`, ex]));
   const items = loaded.items.map((item) => ({ item, nodes: nodesOfLesson(byId.get(item.id)?.lesson, roadmap) }));
   const add = (node, title) => { if (!out.has(node)) out.set(node, { at: out.size, title }); };
   for (const { item, nodes } of items) if (LEFT.includes(item.state)) for (const node of nodes) add(node, byId.get(item.id).lesson?.title ?? item.title);

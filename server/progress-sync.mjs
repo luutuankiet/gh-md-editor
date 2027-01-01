@@ -30,6 +30,7 @@ import { IS_DEMO, pool } from './exercise-scan.mjs';
 import { folderForNew, homeFolder, linkPackages, loadMoves, placeOf, projectFromPath, repoOf, writeRoot } from './exercise-place.mjs';
 import { createStandInReturn } from './stand-in-return.mjs';
 import { remoteHref } from './exercise-address.mjs';
+import { createFleetEvidence } from './fleet-evidence.mjs';
 
 const PUSH_DELAY = 10_000;       // after a change, so a burst of changes sends one snapshot
 const SAVE_DELAY = 60_000;       // after the last save of a file inside an exercise
@@ -226,7 +227,7 @@ export function createProgressSync(deps) {
       return standIns.identify({
         id: ids.get(i.dir), topic: i.topic, name: i.name, state: i.state ?? 'new',
         updatedAt: i.lastActivity ?? created, finishedDates: day ? [day] : [], attempts: i.tries ?? 0, lesson: i.lesson ?? null,
-        firstTry: i.firstTry === true, byHand: i.byHand === true, passes: Array.isArray(i.passes) ? i.passes : [],
+        firstTry: i.firstTry === true, byHand: i.byHand === true, passes: Array.isArray(i.passes) ? i.passes : [], restoredFrom: await readRestored(real),
       }, real);
     })).filter(Boolean));
     return load.evidence;
@@ -488,6 +489,12 @@ export function createProgressSync(deps) {
       },
     };
   }
+
+  // For the learner judgements: the other hosts' exercises with their grader passes.
+  const fleetEvidence = createFleetEvidence({
+    configHome, fleet, leaving: () => hostData.cleanupIds(),
+    config: async () => { const c = configOf(await settings()); return c.enabled && !configProblem(c) ? c : null; },
+  });
 
   async function apiSettingsGet() {
     const c = configOf(await settings());
@@ -763,5 +770,5 @@ export function createProgressSync(deps) {
   // The service as learner-sync.mjs uses it, so the login and its checks live here only.
   const service = { call, async config() { const c = configOf(await settings()); return { ...c, problem: c.enabled ? configProblem(c) : null }; } };
 
-  return { route, changed, saved, start, pushNow, snapshotItems, fleetSource, loadItems, service, standIns };
+  return { route, changed, saved, start, pushNow, snapshotItems, fleetSource, fleetEvidence, loadItems, service, standIns };
 }

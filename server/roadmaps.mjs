@@ -28,6 +28,7 @@
 // The computation below is a twin of src/lib/roadmap-fill.ts (the server
 // ships unbundled and cannot import TypeScript): change both.
 // index.mjs passes in what it owns; this file never imports it.
+import { withFleet } from './fleet-evidence.mjs';
 import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -803,13 +804,22 @@ export function createRoadmaps(deps) {
   }
 
   // This host's exercises as evidence: key, state, tries, last activity, the
-  // cleaned lesson card (which keeps `nodes`), and the grader passes.
+  // cleaned lesson card (which keeps `nodes`), and the grader passes. With sync
+  // on, the other hosts' exercises come before them.
   async function localEvidence(host, load = null) {
-    const items = await ((load && deps.loadItems?.(load)) || readItems()).catch(() => []);
+    const [items, fleet] = await Promise.all([
+      ((load && deps.loadItems?.(load)) || readItems()).catch(() => []),
+      deps.fleetEvidence?.().catch(() => null),
+    ]);
+    return withFleet(ownEvidence(items, host), fleet).exercises;
+  }
+
+  function ownEvidence(items, host) {
     return items.map((i) => ({
       key: `${i.host ?? host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
       finishedDates: i.finishedDates ?? [],
       passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
+      restoredFrom: i.restoredFrom ?? null,
     }));
   }
 

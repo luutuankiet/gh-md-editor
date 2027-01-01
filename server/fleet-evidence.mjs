@@ -28,6 +28,8 @@ export function createFleetEvidence({ configHome, config, fleet, leaving = async
     const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${LIMIT_MS / 1000} s`)), LIMIT_MS); });
     try {
       const f = await Promise.race([fleet(c), limit]);
+      // Cut off half way: unknown, never an empty list, which would also replace the saved one.
+      if (!Array.isArray(f?.exercises)) throw new Error('the answer stopped before the end');
       const gone = await leaving().catch(() => new Set());
       const address = new Map((f?.hosts ?? []).map((h) => [h?.host, h?.openUrl]));
       const rows = (f?.exercises ?? [])

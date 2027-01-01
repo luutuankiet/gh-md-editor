@@ -62,6 +62,8 @@ export interface TabViewState {
   // reader did, and the pane it opens is the whole reason the tab was left.
   sha?: string;
   folds?: string[];
+  // Graph search mode. Absent means highlight, the default.
+  graphFilter?: boolean;
   // Whether the merge tab shows the common ancestor as a third pane between
   // Incoming and Current. Off by default, as in VS Code: the changed-line tint
   // on each side already says what moved relative to it.

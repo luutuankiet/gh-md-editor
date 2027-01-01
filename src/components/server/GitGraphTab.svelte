@@ -4,18 +4,20 @@
   // already live in the ref picker, and a graph that also moves HEAD is a graph
   // you cannot click around in freely.
 
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { fileIconUrl, folderIconUrl } from '../../lib/file-icons';
   import { toClipboard } from '../../lib/clipboard';
   import { patchTabView, tabViewOf } from '../../lib/tab-view-state.svelte';
 
-  type Commit = { sha: string; parents: string[]; author: string; date: string; refs: string[]; subject: string };
+  type Commit = { sha: string; parents: string[]; author: string; date: string; refs: string[]; fullRefs?: string[]; subject: string };
   type FileChange = { status: string; path: string; from?: string };
   type Detail = { sha: string; author: string; email: string; date: string; parents: string[]; subject: string; body: string; files: FileChange[] };
 
   let {
     repo = '',
     viewKey = '',
+    goTo = '',
+    onGoTo,
     onOpenDiff,
     onOpenFile,
     onOpenAtRef,
@@ -28,6 +30,10 @@
     onOpenFile: (repo: string, path: string) => void;
     onOpenAtRef: (repo: string, path: string, sha: string, label: string) => void;
     viewKey?: string;
+    // A commit another panel asks this graph to show. `onGoTo` takes the
+    // request off the tab, so it runs once and can be asked again.
+    goTo?: string;
+    onGoTo?: () => void;
   } = $props();
 
   // What this tab remembered from last time. Read once, at construction: the
@@ -63,7 +69,7 @@
   $effect(() => {
     const r = repo;
     seq;
-    void load(r);
+    listLoad = load(r);
   });
 
   // The remembered commit is re-fetched rather than stored: a body and a file
@@ -100,6 +106,17 @@
   // top but is not part of that walk, so it must not shift the next `skip`.
   let fetched = 0;
   let loadToken = 0;
+  // The newest load of the first page, for code that needs the list in place.
+  let listLoad: Promise<void> = Promise.resolve();
+  async function listReady() {
+    await tick();
+    let seen;
+    do {
+      seen = listLoad;
+      await seen;
+    } while (seen !== listLoad);
+    await tick();
+  }
 
   // The search box's grammar: `message:` `author:` `path:` prefixes, values
   // optionally quoted, and anything else is message text. A bare hex word is
@@ -126,8 +143,16 @@
     return f;
   }
 
+  const NO_FILTER: Filter = { grep: '', author: '', path: '', sha: '' };
+  const isEmpty = (f: Filter) => !(f.grep || f.author || f.path || f.sha);
+  const sameFilter = (a: Filter, b: Filter) => JSON.stringify(a) === JSON.stringify(b);
+
   let query = $state('');
-  let applied = $state<Filter>({ grep: '', author: '', path: '', sha: '' });
+  // Two ways to search. Highlight (the default) marks the matches in the full
+  // graph and never touches `commits`; Filter replaces the list with the
+  // matches, and `applied` is what it asked for.
+  let filterMode = $state(remembered?.graphFilter ?? false);
+  let applied = $state<Filter>(NO_FILTER);
   const isFiltered = $derived(!!(applied.grep || applied.author || applied.path));
   // A message or author match has no parent rewriting, so lanes would only
   // draw lines to commits that are not in the list. Draw a flat list instead.
@@ -199,25 +224,287 @@
     clearTimeout(searchTimer);
     const run = () => {
       const next = parseQuery(query);
-      if (JSON.stringify(next) === JSON.stringify(untrack(() => applied))) return;
-      applied = next;
-      if (rowsEl) rowsEl.scrollTop = 0;
-      seq++;
+      if (!filterMode) {
+        if (!sameFilter(next, findFilter)) void runFind(next);
+        return;
+      }
+      if (sameFilter(next, untrack(() => applied))) return;
+      applyFilter(next);
     };
     if (now) run();
     else searchTimer = setTimeout(run, 350);
   }
   $effect(() => () => clearTimeout(searchTimer));
 
+  function applyFilter(f: Filter) {
+    applied = f;
+    if (rowsEl) rowsEl.scrollTop = 0;
+    seq++;
+  }
+
+  // ---- Highlight mode. The server answers with each match's position in the
+  // unfiltered walk; the rows and lanes are left exactly as they are.
+  type Match = { sha: string; index: number };
+  let findFilter: Filter = NO_FILTER;
+  let findTurn = 0;
+  let matches = $state.raw<Match[] | null>(null);
+  let matchAt = $state(-1);
+  let finding = $state(false);
+  let findNote = $state('');
+  const matchSet = $derived(new Set(matches?.map((m) => m.sha)));
+
+  function clearFind() {
+    findTurn++;
+    findFilter = NO_FILTER;
+    matches = null;
+    matchAt = -1;
+    finding = false;
+    findNote = '';
+  }
+
+  async function askPositions(f: Filter) {
+    const qs = new URLSearchParams({ repo, find: '1' });
+    if (f.grep) qs.set('grep', f.grep);
+    if (f.author) qs.set('author', f.author);
+    if (f.path) qs.set('path', f.path);
+    if (f.sha) qs.set('sha', f.sha);
+    const res = await fetch(`/api/git/log?${qs}`);
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+    return d as { matches: Match[]; total: number; unreachable: string };
+  }
+
+  // `quiet` re-reads the positions after the history changed, without moving
+  // the reader.
+  async function runFind(f: Filter, quiet = false) {
+    if (!quiet) {
+      cancelJump();
+      clearFind();
+      findFilter = f;
+    }
+    if (isEmpty(f) || !repo) return;
+    const turn = ++findTurn;
+    finding = true;
+    try {
+      const d = await askPositions(f);
+      if (turn !== findTurn) return;
+      const current = quiet ? matches?.[matchAt]?.sha : selected;
+      matches = d.matches;
+      findNote = '';
+      const keep = d.matches.findIndex((m) => m.sha === current);
+      if (quiet) matchAt = keep;
+      else if (d.matches.length) void goMatch(Math.max(0, keep));
+      else if (d.unreachable) {
+        findNote = `${short(d.unreachable)} exists, but no branch or tag contains it, so it has no row here.`;
+        select(d.unreachable);
+      }
+    } catch (e) {
+      if (turn !== findTurn) return;
+      matches = null;
+      findNote = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (turn === findTurn) finding = false;
+    }
+  }
+
+  async function goMatch(i: number) {
+    if (!matches?.length) return;
+    const k = (i + matches.length) % matches.length;
+    const turn = findTurn;
+    const m = matches[k];
+    if ((await showCommit(m.sha, m.index)) && turn === findTurn) matchAt = k;
+  }
+  const stepMatch = (d: number) => void goMatch(matchAt < 0 ? 0 : matchAt + d);
+
+  function setFilterMode(on: boolean) {
+    if (on === filterMode) return;
+    clearTimeout(searchTimer);
+    cancelJump();
+    clearFind();
+    filterMode = on;
+    patchTabView(viewKey, { graphFilter: on || undefined });
+    const f = parseQuery(query);
+    if (on) {
+      if (!isEmpty(f)) applyFilter(f);
+      return;
+    }
+    if (!isEmpty(applied)) {
+      applied = NO_FILTER;
+      seq++;
+    }
+    void runFind(f);
+  }
+
+  // ---- Going to a commit that may not be loaded. Lanes are computed from the
+  // top, so everything above the commit has to be loaded first. The pages are
+  // collected on the side and put in the list once: cancelling leaves the
+  // graph untouched, and the rows are drawn one time, not once per page.
+  const ASK_ABOVE = 5000;
+  const CHUNK = 2000;
+  type Jump = { sha: string; rows: number; done: number; ask: boolean };
+  let jump = $state<Jump | null>(null);
+  let jumpTurn = 0;
+  let answerAsk: ((go: boolean) => void) | null = null;
+
+  function cancelJump() {
+    jumpTurn++;
+    answerAsk?.(false);
+    answerAsk = null;
+    jump = null;
+  }
+  $effect(() => cancelJump);
+
+  const rowOf = (sha: string) => graph.rows.findIndex((r) => r.c.sha === sha);
+
+  async function showCommit(sha: string, index?: number): Promise<boolean> {
+    cancelJump();
+    const turn = jumpTurn;
+    await listReady();
+    if (turn !== jumpTurn) return false;
+    if (rowOf(sha) < 0) {
+      try {
+        if (!(await loadDownTo(sha, index, turn))) return false;
+      } catch (e) {
+        if (turn === jumpTurn) {
+          jump = null;
+          showToast(e instanceof Error ? e.message : String(e));
+        }
+        return false;
+      }
+      await tick();
+      if (turn !== jumpTurn) return false;
+    }
+    const i = rowOf(sha);
+    if (i < 0) {
+      showToast(`${short(sha)} is no longer in the history.`);
+      return false;
+    }
+    select(sha);
+    centre(i);
+    return true;
+  }
+
+  async function loadDownTo(sha: string, index: number | undefined, turn: number): Promise<boolean> {
+    if (index === undefined) {
+      const d = await askPositions({ ...NO_FILTER, sha });
+      if (turn !== jumpTurn) return false;
+      index = d.matches[0]?.index;
+      if (index === undefined) {
+        showToast(d.unreachable ? `No branch or tag contains ${short(sha)}.` : `${short(sha)} was not found.`);
+        if (d.unreachable) select(d.unreachable);
+        return false;
+      }
+    }
+    // Some rows past the commit, so that it can sit mid-view.
+    const want = Math.ceil((index + 40) / PAGE) * PAGE;
+    jump = { sha, rows: want, done: fetched, ask: want > ASK_ABOVE };
+    if (jump.ask) {
+      const go = await new Promise<boolean>((resolve) => { answerAsk = resolve; });
+      if (!go || turn !== jumpTurn) return false;
+      jump = { ...jump, ask: false };
+    }
+    // Takes the list over: a page still on its way is dropped, and a refresh
+    // that starts meanwhile drops this.
+    const token = ++loadToken;
+    loading = true;
+    try {
+      const seen = new Set(commits.map((c) => c.sha));
+      const added: Commit[] = [];
+      let at = fetched;
+      let more = true;
+      while (more && at < want) {
+        const qs = new URLSearchParams({ repo, skip: String(at), limit: String(Math.min(CHUNK, want - at)) });
+        const res = await fetch(`/api/git/log?${qs}`);
+        const d = await res.json();
+        if (turn !== jumpTurn) return false;
+        if (token !== loadToken) {
+          jump = null;
+          return false;
+        }
+        if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+        for (const c of d.commits as Commit[]) {
+          if (seen.has(c.sha)) continue;
+          seen.add(c.sha);
+          added.push(c);
+        }
+        at += d.commits.length;
+        more = !!d.truncated;
+        jump = { sha, rows: want, done: at, ask: false };
+      }
+      commits = [...commits, ...added];
+      fetched = at;
+      truncated = more;
+      jump = null;
+      return true;
+    } finally {
+      if (token === loadToken) loading = false;
+    }
+  }
+
+  // Requests from outside the search: another panel's commit, or HEAD. A
+  // filtered list that lacks the commit gives way to the full graph.
+  async function goToCommit(sha: string) {
+    await listReady();
+    if (filterMode && rowOf(sha) < 0 && !isEmpty(applied)) {
+      clearTimeout(searchTimer);
+      query = '';
+      applied = NO_FILTER;
+      seq++;
+    }
+    await showCommit(sha);
+  }
+  $effect(() => {
+    const sha = goTo;
+    if (!sha || !repo) return;
+    untrack(() => {
+      // The remembered scroll offset must not land after this one.
+      rowsPlaced = true;
+      onGoTo?.();
+      void goToCommit(sha);
+    });
+  });
+
+  // After a commit, a fetch or Refresh the positions are stale.
+  $effect(() => {
+    seq;
+    untrack(() => {
+      if (matches) void runFind(findFilter, true);
+    });
+  });
+
+  // Where the matches sit along the scrolled height, one mark per half percent
+  // at most so that a common word does not draw thousands of them.
+  const marks = $derived.by(() => {
+    const spots = new Set<number>();
+    if (!matches?.length) return spots;
+    graph.rows.forEach((r, i) => {
+      if (matchSet.has(r.c.sha)) spots.add(Math.round((i / graph.rows.length) * 200) / 2);
+    });
+    return spots;
+  });
+  const currentMark = $derived.by(() => {
+    const i = matches && matchAt >= 0 ? rowOf(matches[matchAt].sha) : -1;
+    return i < 0 ? -1 : (i / graph.rows.length) * 100;
+  });
+  const olderMatches = $derived.by(() => {
+    if (!matches) return 0;
+    const loaded = new Set(commits.map((c) => c.sha));
+    return matches.filter((m) => !loaded.has(m.sha)).length;
+  });
+
   let searchEl = $state<HTMLInputElement | null>(null);
   function onSearchKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      applyQuery(true);
+      // Enter applies what was just typed; once that is applied it steps.
+      if (filterMode || !sameFilter(parseQuery(query), findFilter)) applyQuery(true);
+      else if (jump?.ask) answerAsk?.(true);
+      else if (!jump) stepMatch(e.shiftKey ? -1 : 1);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (query) {
+      if (jump) cancelJump();
+      else if (query) {
         query = '';
         applyQuery(true);
       } else {
@@ -317,12 +604,13 @@
     return [...by].map(([lane, d]) => ({ lane, d, stroke: color(lane) }));
   });
 
-  function badge(r: string): { text: string; kind: string } {
+  function badge(r: string, full = r): { text: string; kind: string } {
     if (r.startsWith('HEAD -> ')) return { text: r.slice(8), kind: 'head' };
     if (r === 'HEAD') return { text: 'HEAD', kind: 'head' };
     if (r.startsWith('tag: ')) return { text: r.slice(5), kind: 'tag' };
-    if (r.includes('/')) return { text: r, kind: 'remote' };
-    return { text: r, kind: 'local' };
+    // By type, not by looking for a slash: `feature/a` is a local branch. Refs
+    // that are neither (`refs/stash`) keep the quiet style.
+    return { text: r, kind: full.startsWith('refs/heads/') ? 'local' : 'remote' };
   }
 
   // Two quick clicks can be answered in the other order; the last click wins.
@@ -376,6 +664,10 @@
     else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
   }
 
+  function centre(i: number) {
+    if (rowsEl) rowsEl.scrollTop = i * ROW_H + ROW_H / 2 - rowsEl.clientHeight / 2;
+  }
+
   function selectAt(i: number) {
     const n = graph.rows.length;
     if (!n) return;
@@ -387,9 +679,10 @@
   }
 
   function jumpToHead() {
-    const i = graph.rows.findIndex((r) => r.c.sha === head);
+    const i = rowOf(head);
     if (i >= 0) selectAt(i);
-    else showToast(head ? 'HEAD is not in the loaded commits.' : 'No HEAD.');
+    else if (head) void goToCommit(head);
+    else showToast('No HEAD.');
   }
 
   function onListKey(e: KeyboardEvent) {
@@ -413,6 +706,7 @@
         break;
       case 'Escape':
         if (menu) menu = null;
+        else if (jump) cancelJump();
         else if (cmp) cmp = null;
         else if (selected) closeDetail();
         else handled = false;
@@ -656,6 +950,9 @@
   // write is debounced because a scroll fires per frame and this one ends up
   // in localStorage.
   let rowsEl = $state<HTMLElement | null>(null);
+  // Room left for text beside the lanes. Too little, and author and date go.
+  let rowsW = $state(0);
+  const tight = $derived(rowsW > 0 && rowsW - graphW < 480);
   let detailEl = $state<HTMLElement | null>(null);
 
   function trackScroll(el: HTMLElement | null, field: 'px' | 'aux') {
@@ -742,7 +1039,7 @@
   {/each}
 {/snippet}
 
-<div class="graph">
+<div class="graph" class:finding={!!matches?.length}>
   <header class="ghead">
     <!-- "workspace" is not a repository, and a commit count is a claim about
          one that was actually queried. With nothing anchored, neither holds. -->
@@ -758,7 +1055,7 @@
         spellcheck="false"
         disabled={!repo}
         placeholder="Search: text or sha, message:, author:, path:"
-        title={'Plain text matches the message or a sha prefix. Prefixes: message:  author:  path:  (quote values with spaces). Press / in the list to focus, Esc to clear.'}
+        title={'Plain text matches the message or a sha prefix. Prefixes: message:  author:  path:  (quote values with spaces). Enter and Shift+Enter step through the matches. Press / in the list to focus, Esc to clear.'}
         aria-label="Search commits"
         oninput={() => applyQuery()}
         onkeydown={onSearchKey}
@@ -766,6 +1063,17 @@
       {#if query}
         <button type="button" class="sclear" title="Clear search (Esc)" aria-label="Clear search" onclick={() => { query = ''; applyQuery(true); searchEl?.focus(); }}><i class="codicon codicon-close" aria-hidden="true"></i></button>
       {/if}
+    </span>
+    {#if !filterMode && (finding || matches)}
+      <span class="hits" role="status">{!matches ? 'searching…' : matches.length && matchAt >= 0 ? `${matchAt + 1} of ${matches.length}` : `${matches.length} ${matches.length === 1 ? 'match' : 'matches'}`}</span>
+      <span class="seg">
+        <button type="button" class="btn" disabled={!matches?.length} title="Previous match (Shift+Enter)" aria-label="Previous match" onclick={() => stepMatch(-1)}><i class="codicon codicon-arrow-up" aria-hidden="true"></i></button>
+        <button type="button" class="btn" disabled={!matches?.length} title="Next match (Enter)" aria-label="Next match" onclick={() => stepMatch(1)}><i class="codicon codicon-arrow-down" aria-hidden="true"></i></button>
+      </span>
+    {/if}
+    <span class="seg" role="group" aria-label="Search mode">
+      <button type="button" class="btn" disabled={!repo} aria-pressed={!filterMode} title="Keep the whole graph and highlight the matches" onclick={() => setFilterMode(false)}>Highlight</button>
+      <button type="button" class="btn" disabled={!repo} aria-pressed={filterMode} title="List only the matches" onclick={() => setFilterMode(true)}>Filter</button>
     </span>
     {#if marked}
       <button type="button" class="markpill" title="Commit selected for compare: click to clear" onclick={() => { marked = ''; }}>
@@ -782,11 +1090,26 @@
     <div class="note">{isFiltered ? 'No commits match this search.' : 'No commits yet.'}</div>
   {/if}
 
+  {#if findNote}<div class="note" role="status">{findNote}</div>{/if}
+  {#if jump}
+    <div class="jump" role="status">
+      {#if jump.ask}
+        <span>{short(jump.sha)} is far down: reaching it loads {jump.rows.toLocaleString('en')} rows, which can make the graph slow.</span>
+        <button type="button" class="btn" onclick={() => answerAsk?.(true)}>Load them</button>
+      {:else}
+        <span>Loading to match… {jump.done.toLocaleString('en')} of {jump.rows.toLocaleString('en')} rows</span>
+      {/if}
+      <button type="button" class="btn" onclick={cancelJump}>Cancel</button>
+    </div>
+  {/if}
+
   <div class="body">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       class="rows"
+      class:tight
       bind:this={rowsEl}
+      bind:clientWidth={rowsW}
       tabindex="0"
       role="listbox"
       aria-label="Commits"
@@ -819,14 +1142,16 @@
           tabindex="-1"
           class:sel={selected === r.c.sha}
           class:marked={marked === r.c.sha}
+          class:match={matchSet.has(r.c.sha)}
+          title={`${r.c.subject}\n${r.c.author}, ${r.c.date}`}
           style="padding-left: {graphW}px"
           onclick={() => { select(r.c.sha); rowsEl?.focus(); }}
           oncontextmenu={(e) => { select(r.c.sha); openMenu(e, r.c.sha); }}
         >
           {#if marked === r.c.sha}<span class="badge base" title="Selected for compare">base</span>{/if}
-          {#each r.c.refs as ref (ref)}
-            {@const b = badge(ref)}
-            <span class="badge {b.kind}">{b.text}</span>
+          {#each r.c.refs as ref, k (r.c.fullRefs?.[k] ?? ref)}
+            {@const b = badge(ref, r.c.fullRefs?.[k])}
+            <span class="badge {b.kind}" title={b.text}>{b.text}</span>
           {/each}
           <span class="subject">{r.c.subject}</span>
           <span class="author">{r.c.author}</span>
@@ -843,6 +1168,13 @@
         <div class="note">End of history: {commits.length} {countNoun}.</div>
       {/if}
     </div>
+    {#if matches?.length}
+      <div class="marks" aria-hidden="true">
+        {#each marks as at (at)}<i style="top: {at}%"></i>{/each}
+        {#if currentMark >= 0}<i class="now" style="top: {currentMark}%"></i>{/if}
+        {#if olderMatches}<b title="{olderMatches} older, not loaded yet">▾</b>{/if}
+      </div>
+    {/if}
 
     {#if selected}
       <aside class="detail" bind:this={detailEl}>
@@ -933,13 +1265,14 @@
   .ghead {
     display: flex;
     align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 5px 10px;
     padding: 5px 10px;
     border-bottom: 1px solid #404040;
     background: #252525;
     flex: none;
   }
-  .repo { font-weight: 600; }
+  .repo { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .count { color: #8a8a8a; }
   .btn {
     margin-left: auto;
@@ -952,6 +1285,31 @@
   }
   .btn:hover { background: #3a3a3a; }
   .ghead .btn { margin-left: 0; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  .seg { display: inline-flex; }
+  .seg .btn { border-radius: 0; }
+  .seg .btn:first-child { border-radius: 3px 0 0 3px; }
+  .seg .btn:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
+  .seg .btn[aria-pressed='true'] { background: #04395e; color: #fff; }
+  .hits { color: #c5c8c6; white-space: nowrap; }
+  .jump {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 10px;
+    flex: none;
+    padding: 5px 10px;
+    background: #04395e;
+  }
+  .jump .btn { margin-left: 0; }
+  /* Matches stand out by a bar as well as by colour; the rest only dims. */
+  .finding .row:not(.match):not(.sel) > * { opacity: 0.55; }
+  .row.match { background: #3a3420; box-shadow: inset 3px 0 0 #e5c07b; }
+  .row.match.sel { background: #5a4a1c; }
+  .marks { position: relative; flex: none; width: 8px; background: #252525; overflow: hidden; }
+  .marks i { position: absolute; left: 1px; right: 1px; height: 2px; background: #e5c07b; }
+  .marks i.now { height: 4px; background: #fff; }
+  .marks b { position: absolute; bottom: 0; left: 0; font-size: 9px; line-height: 1; color: #e5c07b; }
   .search {
     margin-left: auto;
     display: flex;
@@ -988,6 +1346,7 @@
     cursor: pointer;
   }
   .rows:focus { outline: none; }
+  .rows:focus-visible { outline: 1px solid #4aa3df; outline-offset: -1px; }
   .rows:focus-visible .row.sel { outline: 1px solid #0e639c; outline-offset: -1px; }
   .row.marked { box-shadow: inset 2px 0 0 #c586c0; }
   .badge.base { background: #3a2a3a; border-color: #c586c0; color: #c586c0; }
@@ -1071,7 +1430,10 @@
   }
   .row:hover { background: #2a2a2a; }
   .row.sel { background: #37373d; }
-  .subject { overflow: hidden; text-overflow: ellipsis; }
+  .subject { min-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  .tight .author, .tight .date { display: none; }
+  .tight .sha { margin-left: auto; }
+  .tight .badge { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .author, .date, .sha { color: #8a8a8a; flex: none; }
   .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   /* Author and date sit at the right edge, so the subject owns the slack. */
@@ -1089,7 +1451,7 @@
   .badge.tag { background: #3a3020; border-color: #e58520; color: #e58520; }
   .detail {
     flex: none;
-    width: 340px;
+    width: min(340px, 50%);
     border-left: 1px solid #404040;
     background: #232323;
     overflow: auto;

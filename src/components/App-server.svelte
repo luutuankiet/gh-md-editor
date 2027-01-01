@@ -82,8 +82,8 @@
     // and the working copy it writes back.
     merge?: { repo: string; path: string };
     // Present on kind === 'graph' tabs: which repository's history to draw.
-    // nonce re-creates an open graph so it re-reads its remembered commit.
-    graph?: { repo: string; nonce?: number };
+    // goTo is a commit the graph should go to; the graph clears it on arrival.
+    graph?: { repo: string; goTo?: string };
     // Present on kind === 'search' tabs (search editor): the query only. The
     // results are re-run from it on every mount, never stored.
     search?: SearchOpts;
@@ -1546,7 +1546,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
           // knew how to rebuild one and was never given the field to do it
           // with, so it fell through to the branch that looks the tab's path up
           // on disk — and dropped the tab on every reload when that missed.
-          graph: t.graph,
+          graph: t.graph && { repo: t.graph.repo },
           // A search editor's query. Without it the restore below falls through
           // to the on-disk lookup of `gmd-search:<n>` and drops the tab.
           search: t.search,
@@ -2640,15 +2640,15 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
     }
   }
 
-  // The graph restores its selection from tab view state once, at creation,
-  // so a commit picked elsewhere is written there first and an already-open
-  // graph is re-created (nonce, keyed in the template) to pick it up.
+  // A commit picked elsewhere is handed to the graph as a request. An open
+  // graph goes there itself, so the rows it has loaded stay loaded.
   function openCommit(repo: string, sha: string) {
-    patchTabView(`gmd-graph:${repo}`, { sha });
     openGraph(repo);
     for (const g of groups) {
       const t = g.tabs.find((x) => x.path === `gmd-graph:${repo}`);
-      if (t?.graph) t.graph = { ...t.graph, nonce: (t.graph.nonce ?? 0) + 1 };
+      if (!t?.graph) continue;
+      t.graph = { repo, goTo: sha };
+      return;
     }
   }
 
@@ -4083,9 +4083,7 @@ import { registerCommands, runCommand, hasRunner, isRecording, domContext, resol
                       <ExercisesHome {folder} dirtyPaths={groups.flatMap((x) => x.tabs.filter(isDirty).map((t) => t.path))} onDeleted={(paths) => closeTabsUnder(paths, true)} onOpenSettings={(q = 'exercises.graderCommand') => openSettings(q)} />
                     {/if}
                   {:else if at.kind === 'graph' && at.graph}
-                    {#key at.graph.nonce}
-                      <GitGraphTab repo={at.graph.repo} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
-                    {/key}
+                    <GitGraphTab repo={at.graph.repo} goTo={at.graph.goTo} onGoTo={() => { if (at.graph) at.graph = { repo: at.graph.repo }; }} viewKey={at.path} onOpenDiff={openDiff} onOpenFile={openRepoFile} onOpenAtRef={openFileAtRef} />
                   {:else if at.kind === 'merge' && at.merge}
                     <MergeTab repo={at.merge.repo} path={at.merge.path} viewKey={at.path} onclose={() => closeTab(g, at.path, true)} />
                   {:else if at.kind === 'md'}

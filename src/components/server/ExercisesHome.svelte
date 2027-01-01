@@ -1124,7 +1124,7 @@
   .only { margin: 0 0 10px; } .only select { max-width: 320px; padding: 4px 8px; font: inherit; color: inherit; background: var(--ctl); border: 1px solid var(--edge); border-radius: 4px; }
   .nodays :global(.tile.days) { display: none; }
   .nextup { border: 1px solid var(--accent); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .nextup.calm { border-color: var(--line); } .nextup .go, .nextup .gap { margin-top: 6px; } .nextup .alt { margin-top: 10px; }
-  .nextup .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; } .daynote { color: var(--dim); }
+  .nextup .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; } .nextup .acts .go { margin-top: 0; } .daynote { color: var(--dim); }
   .daypill { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
   .said { position: sticky; top: var(--menu-h, 48px); z-index: 5; padding: 6px 0; background: var(--bg); } /* the list scrolls to the item, so the line stays in view */
   .card { border: 1px solid var(--line); border-radius: 6px; padding: 14px; margin: 16px 0; overflow-wrap: anywhere; } .card > :global(.lineage) { margin: 8px 0 10px; }

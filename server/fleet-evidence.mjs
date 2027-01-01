@@ -7,6 +7,7 @@ import path from 'node:path';
 import { cleanLesson } from './exercise-lesson.mjs';
 import { remoteHref } from './exercise-address.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
+import { hostFacts } from './fleet-hosts.mjs';
 
 const LIMIT_MS = 3_000;     // a command waits this long, then uses the saved copy
 const REUSE_MS = 30_000;    // also after a failure, so one request never waits twice
@@ -14,7 +15,7 @@ const FILE = 'fleet-evidence.json';
 
 // deps: configHome(), config() → the sync settings or null when sync is off,
 // fleet(config) → GET /v1/fleet, leaving() → ids of this host being removed.
-// load() → null with sync off, else {host, rows, savedAt, error}: `rows` is null
+// load() → null with sync off, else {host, hosts, rows, savedAt, error}: `rows` is null
 // when there is nothing to use, `savedAt` is set when they come from the saved copy.
 // `mine` names this host's own live exercises; they are not in `rows`, because
 // the callers count this host from its folders.
@@ -38,13 +39,14 @@ export function createFleetEvidence({ configHome, config, fleet, leaving = async
           byHand: e.byHand === true, ...(Array.isArray(e.passes) && { passes: e.passes }), ...(typeof e.firstTry === 'boolean' && { firstTry: e.firstTry }),
         }));
       const mine = (f?.exercises ?? []).filter((e) => e?.host === c.host && e.id && e.localDeleted !== true && !gone.has(e.id)).map(({ topic, name }) => ({ topic, name }));
-      await fs.writeFile(`${file}.${process.pid}`, JSON.stringify({ key, savedAt: new Date().toISOString(), rows, mine }), { mode: 0o600 })
+      const hosts = (f?.hosts ?? []).filter((h) => h?.host).map(({ host, lastSeenAt }) => ({ host, lastSeenAt: lastSeenAt ?? null }));
+      await fs.writeFile(`${file}.${process.pid}`, JSON.stringify({ key, savedAt: new Date().toISOString(), hosts, rows, mine }), { mode: 0o600 })
         .then(() => fs.rename(`${file}.${process.pid}`, file)).catch(() => {});
-      return { host: c.host, rows, mine, readAt: new Date().toISOString(), savedAt: null, error: null };
+      return { host: c.host, hosts, rows, mine, readAt: new Date().toISOString(), savedAt: null, error: null };
     } catch (e) {
       const saved = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null);
       const usable = saved?.key === key && Array.isArray(saved.rows);
-      return { host: c.host, rows: usable ? saved.rows : null, mine: usable ? saved.mine ?? [] : [], savedAt: usable ? saved.savedAt : null, error: String(e?.message ?? e) };
+      return { host: c.host, hosts: usable ? saved.hosts ?? null : null, rows: usable ? saved.rows : null, mine: usable ? saved.mine ?? [] : [], savedAt: usable ? saved.savedAt : null, error: String(e?.message ?? e) };
     } finally {
       clearTimeout(timer);
     }
@@ -170,13 +172,31 @@ export function fleetActivity(joined, { from, to }, ownPasses, dayOf) {
 }
 
 // Puts the other hosts into what `brief` shows: cards for NEAR, passes for FOCUS,
-// and the notes. Call it after nameCards(): these cards have no folder here.
-export function addFleet({ data, cards, activity }, own, loaded, joined, dayOf) {
+// the notes and the host list. Call it after nameCards(): these cards have no folder
+// here. `only` names one host: `data.hostCards` then holds its cards, and FOCUS its
+// activity; `cards` keeps every host's, because topics are judged on all of them.
+export function addFleet({ data, cards, activity }, own, loaded, joined, dayOf, only = '') {
   if (!joined) return;
+  data.fleet = hostFacts({ host: loaded.host, hosts: loaded.hosts, rows: loaded.rows, readAt: loaded.savedAt ?? loaded.readAt ?? null, error: loaded.error });
+  data.fleetNotes = fleetNotes(loaded, joined);
+  if (only) {
+    const elsewhere = only !== loaded.host;
+    // Work done here for another host is in this host's cards, under its owner's name.
+    const made = elsewhere ? cards.filter((k) => k.owner === only) : [...cards];
+    const have = new Set(made.map((k) => k.id));
+    const theirs = elsewhere ? (loaded.rows ?? []).filter((r) => r.host === only && !r.localDeleted && !have.has(r.id)) : [];
+    const there = fleetCards(theirs.map((r) => ({ ...r, ref: `${r.topic}/${r.name}` })), exerciseTitle);
+    data.hostCards = [...made, ...there];
+    cards.push(...fleetCards(joined.elsewhere, exerciseTitle));
+    if (elsewhere) {
+      const passed = { exercises: joined.exercises.filter((r) => r.key.startsWith(`${only}~`)) };
+      activity.exercises = [...activity.exercises.filter((x) => x.key?.startsWith(`${only}~`)), ...fleetActivity(passed, activity, [], dayOf)];
+    }
+    return;
+  }
   cards.push(...fleetCards(joined.elsewhere, exerciseTitle));
   const ownPasses = own.flatMap((r) => r.passes.map((p) => `${joined.sameOf.get(r.key)}|${p}`));
   activity.exercises = [...activity.exercises, ...fleetActivity(joined, activity, ownPasses, dayOf)];
-  data.fleetNotes = fleetNotes(loaded, joined);
 }
 
 // own: this host's evidence rows. → all rows to judge by, this host's last; the

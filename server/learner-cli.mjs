@@ -22,6 +22,7 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost, ownEvidence, dayOfPass, withWait, BRIEF_WAIT } from './roadmaps.mjs';
 import { withFleet, addFleet } from './fleet-evidence.mjs';
+import { hostFacts, hostsLine, unknownHost } from './fleet-hosts.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { entryFile } from './exercise-entry.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -51,7 +52,7 @@ const BOOL_FLAGS = new Set(['json', 'prompt', 'skills']);
 
 // Also used by GET /api/learner/brief with the query's values.
 export function cleanArgs(raw) {
-  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '', node: '', tag: '', days: 14, json: false, prompt: false, skills: false, ...raw };
+  const out = { topic: '', near: '', roadmap: '', budget: 1500, check: '', node: '', tag: '', host: '', days: 14, json: false, prompt: false, skills: false, ...raw };
   out.budget = Number(out.budget) || 1500;
   const days = Number(out.days);
   out.days = Number.isInteger(days) && days >= 1 ? Math.min(days, MAX_DAYS) : 14;
@@ -60,12 +61,13 @@ export function cleanArgs(raw) {
 
 function parseArgs(argv) {
   const out = {};
-  const known = new Set(['topic', 'near', 'roadmap', 'budget', 'check', 'node', 'tag', 'days', ...BOOL_FLAGS]);
+  const known = new Set(['topic', 'near', 'roadmap', 'budget', 'check', 'node', 'tag', 'host', 'days', ...BOOL_FLAGS]);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
     if (!known.has(key)) throw new Error(`unknown flag ${argv[i]}`);
     out[key] = BOOL_FLAGS.has(key) ? true : (argv[++i] ?? '');
   }
+  if (Object.hasOwn(out, 'host') && !out.host) throw new Error('--host needs a host name');
   if (out.prompt && !out.node) throw new Error('--prompt needs --node <id>');
   return cleanArgs(out);
 }
@@ -296,6 +298,7 @@ export function briefData(data, cards, activity, args) {
     const chosen = new Set(topicMatch);
     match = { node: (n) => chosen.has(n.id), card: (k) => items.some((it) => nodesOfLesson(k.lesson, it.roadmap).some((id) => chosen.has(id))) };
   }
+  const listed = data.hostCards ?? cards; // with --host, that host's only
   const suggest = [];
   const gaps = new Map();
   const ids = new Set();
@@ -330,7 +333,7 @@ export function briefData(data, cards, activity, args) {
         ids.add(p);
       }
     }
-    if (args.node && byId.has(args.node) && !node) node = nodeBlock(args.node, roadmap, full, cards, nodeTags, data);
+    if (args.node && byId.has(args.node) && !node) node = nodeBlock(args.node, roadmap, full, cards, nodeTags, data, listed);
   }
 
   // Both lists hold the same topics; `data.ranked` has them in the page's order, each once.
@@ -338,10 +341,10 @@ export function briefData(data, cards, activity, args) {
   const ranked = (data.ranked ?? []).filter((r) => byTopic.has(r.id)).map((r) => ({ ...byTopic.get(r.id), reason: r.reason, outsideFocus: r.outsideFocus }));
 
   const cardOk = (k) => hasTags(tagsOf(k.lesson?.tags)) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n));
-  const near = cards.filter((k) => (match.card(k) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n))) && (!wantTags.length || cardOk(k)));
+  const near = listed.filter((k) => (match.card(k) || (k.lesson?.nodes ?? []).some((n) => scopeIds.has(n))) && (!wantTags.length || cardOk(k)));
   const skills = new Set(near.flatMap((k) => k.lesson?.skills ?? []));
   const tagCount = new Map();
-  for (const k of cards) for (const t of tagsOf(k.lesson?.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+  for (const k of listed) for (const t of tagsOf(k.lesson?.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
   for (const { roadmap } of items) for (const n of roadmap.nodes) for (const t of tagsOf(n.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
 
   return {
@@ -351,6 +354,8 @@ export function briefData(data, cards, activity, args) {
     src: data.src,
     ...(topicMatch.length && { topicMatch }),
     ...(data.fleetNotes && { fleetNotes: data.fleetNotes }),
+    ...(data.fleet && { fleet: data.fleet }),
+    ...(args.host && { host: args.host }),
     aim,
     suggest: data.ranked ? ranked : suggest,
     gaps: [...gaps].map(([id, by]) => ({ id, neededBy: [...by] })),
@@ -376,13 +381,13 @@ export async function newExercisePlace(folder, settings) {
 }
 
 // One node's evidence and what the "build an exercise" prompt needs.
-function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
+function nodeBlock(id, roadmap, full, cards, nodeTags, data, listed = cards) {
   const byId = new Map(roadmap.nodes.map((n) => [n.id, n]));
   const state = new Map(full.nodes.map((n) => [n.id, n]));
   const own = byId.get(id);
   const ev = state.get(id)?.evidence ?? {};
   const toNeighbour = neighbour(byId, state);
-  const joined = cards.filter((k) => nodesOfLesson(k.lesson, roadmap).includes(id));
+  const joined = listed.filter((k) => nodesOfLesson(k.lesson, roadmap).includes(id));
   const anyDir = cards.map((k) => k.dir).find((d) => d && d.includes('/teaching-exercises/'));
   const folder = data.newFolder ?? (data.root ? path.join(data.root, 'teaching-exercises') : anyDir ? anyDir.slice(0, anyDir.indexOf('/teaching-exercises/') + 19) : null);
   return {
@@ -448,6 +453,7 @@ export function renderBrief(b, args) {
     // Grader passes live only in a running server's exercise state.
     ...(b.src === 'server' || b.fleetNotes ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
     ...(b.topicMatch ? [`topic matched by search: ${b.topicMatch.join(', ')}`] : []),
+    ...(b.fleet ? [hostsLine(b.fleet, b.host && `NEAR, FOCUS, TAGS and NODE exercises: ${b.host} only; the rest counts every host`)] : []),
     ...(b.fleetNotes ?? []),
     b.aim ? `aim: ${b.aim.difficulty} (first-try ${Math.round((b.aim.firstTry ?? 0) * 100)}% over last ${b.aim.recent})` : 'aim: core (no graded exercises yet)',
   ];
@@ -606,6 +612,8 @@ export async function runBrief(argv) {
   const scanned = data.root && data.root !== root ? await scanCards(data.root) : cards;
   for (const k of scanned) k.host ??= host;
   const fleet = await sync?.fleet;
+  const wrong = unknownHost(args.host, fleet && hostFacts({ ...fleet, readAt: null }), host);
+  if (wrong) { console.error(wrong); return 2; }
   const own = fleet ? await sync.own(data.root ?? root, scanned) : [];
   const { exercises, joined } = withFleet(own, fleet);
   // Without a server answer, FOCUS reads the scanned cards' attempts directly.
@@ -618,7 +626,7 @@ export async function runBrief(argv) {
     data.ranked ??= await rankHere(data, scanned, fleet && exercises);
   }
   await nameCards(scanned, await linkSource(serversToAsk().servers.find((e) => data.src === 'server' && e.root === data.root)));
-  addFleet({ data, cards: scanned, activity }, own, fleet, joined, dayOfPass);
+  addFleet({ data, cards: scanned, activity }, own, fleet, joined, dayOfPass, args.host);
   if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }

@@ -16,8 +16,8 @@
 //   PUT  /api/checkins/:date              {energy, minutesPlanned, minutesDone?, note?, plan?, summary?} → {date, checkin}
 //   GET  /api/today[?roadmap=][&all=1]    → {date, checkin, streak, focus: {id, title, passed, total} | null, suggested: [{roadmap, id, why, reason, outsideFocus, open: [ExerciseLink]}]}
 //   GET  /api/learner?roadmap=[&near=][&include=origin] → the learner view (src/lib/roadmap-fill.ts)
-//   GET  /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=] → the `brief` text;
-//        format=json → its JSON; node=<id>&prompt=1 → the exercise-build prompt (text); 404 for an unknown node
+//   GET  /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&host=&days=&budget=] → the `brief` text;
+//        format=json → its JSON; node=<id>&prompt=1 → the exercise-build prompt (text); 404 for an unknown node, 400 for an unknown host
 //
 // Local store: <config>/roadmaps/ with roadmap-<id>.json, progress-<id>.json,
 // links.json (key `node~host~exId` → link) and checkins.json (date → check-in).
@@ -30,6 +30,7 @@
 // index.mjs passes in what it owns; this file never imports it.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { withFleet, addFleet } from './fleet-evidence.mjs';
+import { hostFacts, unknownHost } from './fleet-hosts.mjs';
 import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1100,7 +1101,7 @@ export function createRoadmaps(deps) {
   async function apiBrief({ store, host, away = null }, q) {
     const [{ cleanArgs, briefOutput, nameCards, newExercisePlace }, { buildActivity, readmeOf }] = await Promise.all([import('./learner-cli.mjs'), import('./activity.mjs')]);
     const raw = {};
-    for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
+    for (const k of ['topic', 'near', 'roadmap', 'tag', 'node', 'host', 'days', 'budget']) if (q.get(k)) raw[k] = q.get(k);
     const args = cleanArgs({ ...raw, json: q.get('format') === 'json', prompt: q.get('prompt') === '1' });
     let workspace = null;
     if (q.get('workspace')) {
@@ -1119,6 +1120,8 @@ export function createRoadmaps(deps) {
     const [snap, loaded] = await Promise.all([snapshotItems().catch(() => []), deps.fleetEvidence?.().catch(() => null)]);
     // The other hosts' rows may have been read just before the service went away.
     const fleet = away && loaded && !loaded.error ? { ...loaded, error: away, savedAt: loaded.readAt } : loaded;
+    const wrong = unknownHost(args.host, fleet && hostFacts({ ...fleet, readAt: null }), host);
+    need(!wrong, wrong);
     const own = ownEvidence(snap, host);
     const { exercises, joined } = withFleet(own, fleet);
     const cards = await Promise.all(snap.map(async (i) => ({
@@ -1134,7 +1137,7 @@ export function createRoadmaps(deps) {
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
     data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, exercises, data.session, checkin?.plan);
     if (openFocus) await nameCards(cards, await openFocus());
-    addFleet({ data, cards, activity }, own, fleet, joined, dayOfPass);
+    addFleet({ data, cards, activity }, own, fleet, joined, dayOfPass, args.host);
     return briefOutput(data, cards, activity, args);
   }
 

@@ -1622,7 +1622,7 @@
     height: 18px;
   }
   /* The lanes are scenery: every click belongs to the row behind them. */
-  .lanebox { position: absolute; top: 0; left: 0; width: var(--lanes); overflow: hidden; pointer-events: none; }
+  .lanebox { position: absolute; top: 0; left: 0; width: var(--lanes); overflow: hidden; pointer-events: none; contain: strict; }
   .lanes { position: absolute; top: 0; }
   .ring { fill: none; stroke-width: 1.5; }
   .headring { stroke: #c5c8c6; }
@@ -1652,6 +1652,7 @@
   .tiny .badge:nth-of-type(n + 4) { display: none; }
   .tiny .row { gap: 4px; }
   .row {
+    contain: strict; /* fixed size: a tag on one row must not lay out the other thousands */
     display: flex;
     align-items: center;
     gap: 8px;

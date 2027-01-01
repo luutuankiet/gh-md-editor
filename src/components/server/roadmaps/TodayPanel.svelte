@@ -1,9 +1,12 @@
 <script lang="ts">
   // The daily check-in on Home: one line that folds open to energy and minutes.
+  // The Map passes `onPick` and gets the suggested topics too; Home shows its own exercises instead.
   // It says only what they change: energy 1 or 2 keeps suggestions at core level or easier; minutes are only kept.
-  import { rm, loadToday, saveCheckin, today } from '../../../lib/roadmaps.svelte';
+  import { rm, loadToday, saveCheckin, today, nodeName, roadmapName, whyWords, type TodaySuggestion } from '../../../lib/roadmaps.svelte';
 
   const ENERGY_WORDS = ['', 'very low', 'low', 'okay', 'good', 'high'];
+
+  let { onPick }: { onPick?: (s: TodaySuggestion) => void } = $props();
 
   let editing = $state(false);
   let energy = $state(3);
@@ -12,6 +15,10 @@
   let saveError = $state<string | null>(null);
 
   const t = $derived(rm.today.data);
+  const isReview = (s: TodaySuggestion) => s.why.startsWith('review');
+  const topics = $derived(onPick ? (t?.suggested ?? []) : []);
+  const lists = $derived([['Suggested topics', topics.filter((s) => !isReview(s))], ['Due for review', topics.filter(isReview)]] as const);
+
   function edit() {
     if (t?.checkin) { energy = t.checkin.energy; minutes = t.checkin.minutesPlanned || 30; }
     editing = true;
@@ -63,6 +70,25 @@
     {:else}
       <p class="muted">No plan for today. <button type="button" class="link" onclick={edit}>Set your energy and minutes</button></p>
     {/if}
+    {#if onPick && !topics.length}<p class="muted">No topic to suggest now.</p>{/if}
+    {#each lists as [head, list] (head)}
+      {#if list.length}
+        <div class="muted sub">{head}</div>
+        <ul class="steps">
+          {#each list as s (s.roadmap + s.id)}
+            <li>
+              <button type="button" class="step" onclick={() => onPick?.(s)} aria-label="Open {nodeName(s.roadmap, s.id)}, {whyWords(s.why).join(', ')}, level {s.difficulty}">
+                <span class="title">{nodeName(s.roadmap, s.id)}</span>
+                <span class="muted">{roadmapName(s.roadmap)}</span>
+                {#each whyWords(s.why) as w (w)}<span class="pill soft">{w}</span>{/each}
+                <span class="pill">Level: {s.difficulty}</span>
+                {#if s.open.length}<span class="pill open" title="A linked exercise is open">exercise open</span>{/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/each}
   {/if}
 </section>
 
@@ -76,6 +102,13 @@
   fieldset { border: 0; padding: 0; margin: 0; display: flex; align-items: center; gap: 6px; }
   legend { float: left; margin-right: 6px; padding: 0; }
   .en.on { background: var(--accent, #3794ff); color: var(--accent-fg, #fff); font-weight: 700; outline: 2px solid var(--accent, #3794ff); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .step { width: 100%; padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; text-align: left; }
+  .step .title { font-weight: 600; overflow-wrap: anywhere; }
+  .sub { margin: 8px 0 4px; }
+  .pill { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border, #8884); }
+  .pill.open { border-color: var(--accent, #3794ff); }
+  .pill.soft { border-style: dashed; }
   .link { background: none; border: 0; padding: 0; color: var(--accent, #3794ff); text-decoration: underline; cursor: pointer; }
   .bad { color: var(--danger, #f14c4c); }
 </style>

@@ -570,7 +570,7 @@
             onback={backToList} onrefresh={() => void openRoadmap(rm.openId)}
             onclose={() => { pickSide('route'); void openRoadmap(null); }}>
             {#snippet prompts()}<PromptButtons node={null} coach={{ id: open.roadmap.id, title: open.roadmap.title, roadmap: { id: open.roadmap.id, title: open.roadmap.title } }} />{/snippet}
-            {#snippet checkin()}<TodayPanel />{/snippet}
+            {#snippet checkin()}<TodayPanel onPick={(s) => void openRoadmap(s.roadmap).then(() => openNode(s.id)).then(() => show(s.id))} />{/snippet}
             {#snippet details(id: string)}
               {@const node = open.roadmap.nodes.find((n) => n.id === id)}
               {#if node}<NodeDrawer {node} learner={learner.get(id)} look={lookOf(learner.get(id), new Set(open.view.frontier ?? []), !open.roadmap.nodes.some((x) => x.parent === id))} nodeTitle={(n) => open.roadmap.nodes.find((x) => x.id === n)?.title ?? n} {onOpenExercise} onClose={() => void openNode(null)} />{/if}

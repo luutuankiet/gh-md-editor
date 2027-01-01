@@ -28,7 +28,7 @@
   import { hostAsk, HOST_ENTRIES } from '../../lib/host-data.svelte';
   import ArchivedExercises from './ArchivedExercises.svelte';
   import { copyExerciseLink } from '../../lib/exercise-link';
-  import { finished, focus, loadFocus, pausedLast, rowsOf, todayNext, unfinished } from '../../lib/focus.svelte';
+  import { canBeNext, finished, focus, loadFocus, openNext, pausedLast, rowsOf, todayNext, unfinished } from '../../lib/focus.svelte';
   import HomeOthers, { type Other } from './learn/HomeOthers.svelte';
   import HomeProgress from './learn/HomeProgress.svelte';
   import SessionToday from './learn/SessionToday.svelte';
@@ -183,7 +183,11 @@
     if (root && left && now !== null) root.scrollTop += now - left.top;
   }
   // Marks made on a roadmap count as soon as these pages show; the old answer stays up while it loads.
-  $effect(() => { if (home.page === 'home') untrack(() => void loadToday()); });
+  // The suggestions follow the active session, so a change of it asks again too.
+  $effect(() => {
+    void (focus.active && focus.sessions[focus.active]?.updatedAt);
+    if (home.page === 'home') untrack(() => void loadToday());
+  });
 
   // The old address of Progress: Home with the history open and in view, once its rows are there.
   async function showHistory() {
@@ -195,7 +199,9 @@
 
   onMount(() => {
     // A grader run changes the rows, the squares and the open topic's numbers together.
-    const on = () => { void loadHome(folder); void loadFleet(); void activity.load(84); void refreshOpen(); refreshMaps(); };
+    // A check-in or a mark made elsewhere sends `gmd:map`.
+    const todayAgain = () => { if (home.page === 'home' || home.page === 'map') void loadToday(); };
+    const on = () => { todayAgain(); void loadHome(folder); void loadFleet(); void activity.load(84); void refreshOpen(); refreshMaps(); };
     void loadFleet();
     void activity.load(84);
     if (rm.openId) void refreshOpen();
@@ -216,6 +222,7 @@
     window.addEventListener('keydown', slash, true);
     window.addEventListener('hashchange', fromHash);
     window.addEventListener('gmd:exercises', on);
+    window.addEventListener('gmd:map', todayAgain);
     const leaving = (e: Event) => {
       const path = (e as CustomEvent<{ path: string }>).detail.path;
       const top = home.page === 'exercises' ? rowTop(path) : null;
@@ -232,7 +239,7 @@
       // Not the search box on the Map: its one-letter keys would be typed there.
       (home.page === 'search' ? box : root.querySelector<HTMLElement>(home.page === 'map' ? 'h1' : '.nextup .go, main input[type=search], h1'))?.focus({ preventScroll: true });
     });
-    return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('hashchange', fromHash); };
+    return () => { window.removeEventListener('keydown', slash, true); window.removeEventListener('gmd:open-exercise', leaving); window.removeEventListener('gmd:exercises', on); window.removeEventListener('gmd:map', todayAgain); window.removeEventListener('hashchange', fromHash); };
   });
 
   const counts = $derived.by(() => {
@@ -421,6 +428,9 @@
   const todaySession = $derived(onHome ? activeSession : null);
   const paused = $derived(onHome && !activeSession && home.loaded ? pausedLast() : null);
   const todayRows = $derived(todaySession ? rowsOf(todaySession) : []);
+  // Resume makes the paused session active and opens its next exercise; the browser can refuse the new tab.
+  let resumeBlocked = $state<{ url: string; title: string } | null>(null);
+  async function resumePaused(id: string) { resumeBlocked = await openNext(id, () => home.page === 'home'); }
   const sessionNext = $derived(todaySession ? todayNext(todaySession.id, todayRows) : null);
   const nextExercise = $derived(offers[0]?.item);
   const isNew = $derived(!home.items.some((i) => i.state === 'done' || groupOf(i) === 'progress'));
@@ -439,6 +449,11 @@
     const idOf = (i: HomeExercise) => `ex:${i.topic}/${i.name}`;
     const seen = new Set([main?.item ? idOf(main.item) : sessionNext?.id ?? '']);
     const list: Other[] = offers.map(({ s, item }) => ({ item, reason: reasonOf(s), outside: !!todaySession && (s.outsideFocus ?? !ids.has(idOf(item))) }));
+    // Everything in the session that can be opened comes before anything outside it.
+    const inSession: Other[] = todayRows.filter((r) => r.here && canBeNext(r)).map((r) => ({ item: r.here!, outside: false,
+      reason: r.state !== 'progress' ? 'Also in this session, not started yet.' : r.here!.lastActivity ? `Also in this session. You last worked on it ${ago(r.here!.lastActivity)}.` : 'Also in this session, started and not passed yet.' }));
+    const firstOutside = list.findIndex((o) => o.outside);
+    list.splice(firstOutside < 0 ? list.length : firstOutside, 0, ...inSession);
     if (resume?.lastActivity) list.push({ item: resume, reason: `You last worked on it ${ago(resume.lastActivity)}.`, outside: !!todaySession && !ids.has(idOf(resume)) });
     return list.filter(({ item }) => !seen.has(idOf(item)) && seen.add(idOf(item))).slice(0, 2);
   });
@@ -883,7 +898,9 @@
           <div class="muted">{setTitle(main.item.topicPath, main.item.topic)}. {main.reason}</div>
           <div class="acts">{@render open(main.item, main.item === resume ? 'Continue' : 'Open', 'go')}
             {#if focus.available}<button type="button" onclick={() => goPage('sessions')}>Choose a focus</button>{/if}</div>
-          {#if paused}<div class="muted">Paused focus session: <a href={focusHash(paused.id)}>{paused.title}</a></div>{/if}
+          {#if paused}<div class="acts muted"><span>Paused focus session: <a href={focusHash(paused.id)}>{paused.title}</a></span>
+            <button type="button" aria-label="Resume {paused.title}" title="Makes this session active and opens its next exercise." onclick={() => void resumePaused(paused.id)}>Resume</button></div>{/if}
+          {#if resumeBlocked}<p role="alert">The browser blocked the new tab. <a href={resumeBlocked.url} target="_blank" rel="noopener">Open {resumeBlocked.title}</a></p>{/if}
         </section>
       <!-- Waits for both answers, so a card for a new learner does not flash up first. -->
       {:else if home.loaded && (rm.today.data || rm.today.error) && (focus.loaded || focus.error)}

@@ -8,6 +8,7 @@ verified: 2027-01-01
 
 One search over exercises, roadmap topics and skills, answered by two GET routes.
 With sync on, keyword search also covers the exercises of the other synced hosts.
+Meaning search covers them only with [its own setting](#meaning-search-on-the-other-hosts), off by default.
 Both take `q` (cut at 300 characters) and an optional `kind`, and answer 403 while
 `exercises.enabled` is off.
 
@@ -38,6 +39,8 @@ Two more routes serve the Settings section, under the same 403 rule:
 | `server/learner-search.mjs` | both routes, collecting items, links and prerequisites between them, the saved copies, cleaning text before it is sent, the meaning cut-off |
 | `server/learner-search-rank.mjs` | keyword ranking and `ALIAS_GROUPS`; pure functions, no files, no network |
 | `server/learner-search-embed.mjs` | the embeddings client, retries, the vector cache, the per-model table `MODELS` |
+| `server/learner-search-fleet.mjs` | meaning search on the other hosts: sending this host's vectors, deleting them, reading and matching the others' |
+| `cloud/progress-sync/vectors.mjs` | the sync service's side of it (1.8.0 or newer) |
 | `server/learner-search-key.mjs` | which address the saved API key may be sent to |
 | `src/components/server/SearchSettings.svelte` | the "Search by meaning" section of the Settings tab |
 | `server/learner-search-text.mjs` | the short text form for agents: joining both answers, the size budget |
@@ -140,6 +143,32 @@ key changes.
 The service's own error text is never shown or logged, because it can repeat the
 key. `reason` is always one of our own sentences.
 
+## Meaning search on the other hosts
+
+`learnerSearch.otherHosts`, off by default. It needs sync, meaning search and a sync
+service of 1.8.0 or newer. Each host makes the vectors of its own exercises and sends
+them to the sync service. The searching host reads them and compares them with the query
+on its own machine. Every host that should be found needs the setting, and the same model.
+
+- **Sending** follows a good sync upload, and only when something changed. An exercise
+  made here for another host is left out. With an older service nothing is sent.
+- **Reading:** the list first, then only the hosts that changed. The saved copy is
+  `other-hosts-vectors-<hash>.json`, refreshed like [the others](#the-saved-copies).
+- **Deleted exercises** are not found: a vector counts only while the sync service still
+  lists its exercise.
+- **Cut-off:** for a model without a `minScore`, the mean is taken over the local and the
+  other hosts' scores together.
+- **`notCovering`** names each host left out and why: it sent nothing, uses another model
+  or vector size, or could not be read. The text form says `not covering beta`, and the
+  search page says it below the results. The learning map's own search does not say it.
+- **Switched off:** the next sync deletes this host's vectors from the service.
+  `vectors-sent-*.json` in the cache folder records that there is something to delete; without
+  that file nothing is asked.
+
+**Switch this setting off before you switch sync off.** With sync off nothing can be
+deleted, so the vectors stay on the service. They also stay when the cache folder is
+cleared first. Removing the host from the sync service always deletes them.
+
 ## Search for agents
 
 `gh-md-editor search <words> [--kind a,b] [--host name] [--limit N] [--budget N] [--json]` prints
@@ -235,8 +264,15 @@ endpoint and nowhere else:
 
 Readme text, code, tags, item ids and progress are not sent. Nor is any text of an
 exercise on another host, because `scrubber()` does not know that host's project
-names; so meaning search finds this host's exercises only. Opening the search
-box may be enough to send the items, because an empty `q` starts the build.
+names. Opening the search
+box may be enough to send the items, because an empty `q` starts the build. With
+`learnerSearch.otherHosts` on, a sync upload starts it too.
+
+**With `learnerSearch.otherHosts` on, the sync service also gets** the model name, the
+vector size, the text format and, for each exercise of this host, its id, its vector and a hash of the cleaned
+text. It never gets the text or the query. The hash is keyed with the sync login, so it
+confirms no guess. A vector can: someone who reads the service and has the same model
+can check whether a text they guess matches.
 
 `scrubber()` first removes or replaces URLs, email addresses, IPv4 addresses,
 file paths, names of common file types, and project names. A project name is the
@@ -258,6 +294,7 @@ Read only from the user's `settings.json`, never from a workspace.
 | `learnerSearch.endpoint` | empty | base URL of the service; empty means off |
 | `learnerSearch.model` | `gemini-embedding-2` | sent as `model`; also picks the row in `MODELS` |
 | `learnerSearch.apiKey` | empty | sent as a bearer token; the page only gets `learnerSearch.apiKeySet` |
+| `learnerSearch.otherHosts` | `false` | `true` shares exercise vectors through the sync service, see [above](#meaning-search-on-the-other-hosts) |
 | `learnerSearch.minScore` | `null` | overrides the cut-off |
 | `learnerSearch.dimensions` | `null` | overrides the vector size |
 

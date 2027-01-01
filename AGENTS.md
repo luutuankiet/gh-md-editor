@@ -26,7 +26,8 @@ Both modes plus a VS Code extension build from one source tree.
   (progress and learning data, a text copy of each exercise, its attempts with
   the grader's messages, and work done here for an exercise of another computer),
   and meaning search, which sends item text and the typed query to the
-  embeddings endpoint you set. No telemetry.
+  embeddings endpoint you set. With both on, a third setting, also off, shares
+  exercise vectors (numbers, never the text) through that sync service. No telemetry.
 - **Three deliverables, three independent version numbers** — web app (root
   `package.json`), npm server (`server/package.json`), extension
   (`vscode/package.json`).

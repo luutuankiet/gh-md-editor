@@ -52,7 +52,7 @@ same fixture to both, compare JSON) is the only guard; there is no test runner.
 | `GET`/`PUT /api/checkins/:date` | `{energy 1..5, minutesPlanned, minutesDone?, note?, plan?, summary?}` | `{date, checkin}` (`null` when none) |
 | `GET /api/today[?roadmap=][&all=1]` | | `{date, checkin, streak, focus, suggested}`, at most 3 unless `all=1`; order below |
 | `GET /api/learner?roadmap=[&near=]` | | the full learner view, cut to the subtree under `near` when given |
-| `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node. Built from this server's own exercises and grader passes |
+| `GET /api/learner/brief[?topic=&near=&roadmap=&tag=&node=&host=&days=&budget=]` | | the `brief` text as `text/plain`; `format=json` gives its JSON; `node=<id>&prompt=1` gives `exercisePrompt` for that node as text; 404 `{error}` when `node` names no node, 400 when `host` names no synced host. Built from this server's own exercises and grader passes |
 | `GET /api/activity[?days=1..366][&roadmap=]` | | `{from, to, days: [{d, tries, passes, minutes}], exercises: [{key, topic, tags, nodes, skills, host, path, readme, archived, byDay: {date: [tries, passes]}}]}`; only active days are listed (the page fills gaps); default 84 days; `roadmap` keeps exercises joined to that roadmap, 404 for an unknown one |
 
 **Order of suggestions** (`server/today-ranking.mjs`), the same for `/api/today`,
@@ -216,7 +216,7 @@ exercises that share both folder names are therefore read as copies.
 
 ## The brief CLI
 
-`gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--tag a,b] [--node id] [--days N] [--json] [--prompt] [--budget N]`
+`gh-md-editor brief [--topic t] [--near node] [--roadmap a,b] [--tag a,b] [--node id] [--host name] [--days N] [--json] [--prompt] [--budget N]`
 prints a plain-text brief for an agent about to write an exercise: a header,
 an `aim:` line, then SUGGEST, GAPS (prereqs of an in-scope frontier or
 struggle node that are not done or skipped and have no pass, so claimed counts
@@ -245,6 +245,11 @@ node, its prerequisites, what it leads to, its exercises and the folder to write
 in); exit 2 when no roadmap has that id. `--json` prints the same data as JSON;
 `--node <id> --prompt` prints `exercisePrompt` for it. The route
 `GET /api/learner/brief` answers the same three forms from a running server.
+
+With sync on, a `hosts:` line (`fleet` in the JSON) names every synced host with its last
+report; a running host reports every 15 minutes, so an old time means a silent host.
+`--host name` narrows NEAR, FOCUS, TAGS and the exercises under NODE to that host. The
+aim, SUGGEST and GAPS still count every host. An unknown name exits 2.
 
 **Data, first that answers:** a live server on this host (the daemon registry
 under `$GH_MD_EDITOR_HOME`, else `~/.cache/gh-md-editor`), then the sync

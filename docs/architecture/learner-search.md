@@ -142,7 +142,7 @@ key. `reason` is always one of our own sentences.
 
 ## Search for agents
 
-`gh-md-editor search <words> [--kind a,b] [--limit N] [--budget N] [--json]` prints
+`gh-md-editor search <words> [--kind a,b] [--host name] [--limit N] [--budget N] [--json]` prints
 one line per hit. An exercise gets the row described in
 [exercise rows](exercises.md#the-row-and-the-link-agents-get). Any other hit gets its
 kind, state, title, place and an id for `brief --node`, then open prerequisites. Kinds are `exercise`, `topic`,
@@ -164,11 +164,20 @@ kind, state, title, place and an id for `brief --node`, then open prerequisites.
   the saved copy. Such a line ends in `on host alpha` and the address there. The text
   says so when they may be missing, or out of date: the last refresh failed or the
   copy is over 5 minutes old.
-- **Waiting:** meaning hits get 1.5 s. Only when there is no saved copy yet does the
-  command wait for the sync service, up to 3 s.
-- **Exit codes:** 0 with or without hits, 2 bad usage, 3 `exercises.enabled` off.
+- **The `hosts:` line** (`server/fleet-hosts.mjs`) names every synced host with its last
+  report, and says when the sync service did not answer. `--json` has it as `fleet`.
+  With sync off there is no line and no key. A running server too old to send the list
+  is named as the reason.
+- **`--host name`** shows only exercises on that host, because nothing else belongs to
+  one. An exercise made here for another host is on both.
+- **Waiting:** meaning hits get 1.5 s. The command waits up to 3 s for the sync service,
+  also when there is a saved copy to refresh. The two routes do not wait for a refresh.
+- **Saved copy:** `other-hosts-<hash>.json`. Until it exists, the `exercises-<hash>.json`
+  of an older version is read; it has no report times.
+- **Exit codes:** 0 with or without hits, 2 bad usage or an unknown host, 3 `exercises.enabled` off.
 
-`GET /api/learner-search?q=&format=text[&kind=&limit=&budget=]` answers the same text.
+`GET /api/learner-search?q=&format=text[&kind=&host=&limit=&budget=]` answers the same text;
+an unknown `host` gets 400.
 
 ## The vector cache
 

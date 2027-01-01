@@ -122,7 +122,8 @@ async function fromServer(days, sync) {
   return null;
 }
 
-async function fromStore(store, src, exercises) {
+// null when the store holds nothing of the learner's, unless `needed`.
+async function fromStore(store, src, exercises, needed = false) {
   const listed = await store.listRoadmaps();
   const items = [];
   const checkin = await store.getCheckin(localDay()).catch(() => null);
@@ -136,7 +137,7 @@ async function fromStore(store, src, exercises) {
     if (roadmap.source !== 'builtin' || Object.keys(progress ?? {}).length || links.length) learner = true;
     items.push({ roadmap, links, view: fillRoadmap({ roadmap, progress, exercises, links, checkin }) });
   }
-  return learner ? { src, root: process.cwd(), items, plan: checkin?.plan } : null;
+  return learner || needed ? { src, root: process.cwd(), items, plan: checkin?.plan } : null;
 }
 
 // `_error` says why a file that is there could not be read.
@@ -174,11 +175,12 @@ async function loadData(cards, days, sync = null) {
   const c = syncConfig(conf);
   const host = c.host || defaultHost();
   const exercises = sync ? withFleet(await sync.own(process.cwd(), cards), await sync.fleet).exercises : cards.map((k) => newRow(host, k));
+  if ((await sync?.fleet)?.error) sync.away = true; // one wait is enough
   if (!sync?.away && c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint)) {
     const cloud = await withWait(BRIEF_WAIT, () => fromStore(withSkills(cloudStore(c)), 'cloud', exercises)).catch(() => null);
     if (cloud) return cloud;
   }
-  return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises).catch(() => null);
+  return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises, !!sync?.away && exercises.length > 0).catch(() => null);
 }
 
 // Lesson cards under `root` and in the exercise home: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.

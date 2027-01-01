@@ -75,19 +75,22 @@ export function cleanLesson(raw) {
   return { version: Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : 1, ...lesson };
 }
 
-// → the cleaned lesson of the exercise folder `exAbs`, or null.
-export async function readLesson(exAbs) {
+// → lesson.json as written, or null: not cleaned, so for server use only.
+export async function readLessonFile(exAbs) {
   try {
     const file = path.join(exAbs, '.grade', 'lesson.json');
     const st = await fs.lstat(file);
     if (!st.isFile() || st.size > MAX_FILE) return null;
     const buf = await fs.readFile(file);
     if (buf.length > MAX_FILE) return null;
-    return cleanLesson(JSON.parse(buf.toString('utf8')));
+    return JSON.parse(buf.toString('utf8'));
   } catch {
     return null;
   }
 }
+
+// → the cleaned lesson of the exercise folder `exAbs`, or null.
+export const readLesson = async (exAbs) => cleanLesson(await readLessonFile(exAbs));
 
 // A parsed `teaching-exercises/<topic>/topic.json` → the fields that pass, or
 // null when none does. Same rules as a lesson card: a bad field is dropped.

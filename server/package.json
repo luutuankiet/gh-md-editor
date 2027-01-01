@@ -29,6 +29,7 @@
     "exercise-delete.mjs",
     "exercise-ignore.mjs",
     "exercise-host-data.mjs",
+    "exercise-entry.mjs",
     "exercise-lesson.mjs",
     "exercise-blueprint.mjs",
     "progress-sync.mjs",

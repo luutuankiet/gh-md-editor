@@ -1,6 +1,6 @@
 <script lang="ts">
   // Reads the saved copy of an archived exercise: file list on the left (README
-  // first, .grade/ files under their own heading), the picked file's text on the
+  // or entry file first, .grade/ files under their own heading), the picked file's text on the
   // right, and what the copy left out at the bottom. Read only.
   import { onMount } from 'svelte';
   import { readBlueprint, sortFiles, type Blueprint, type BlueprintFile } from '../../lib/blueprints';
@@ -12,7 +12,7 @@
   let error = $state<string | null>(null);
   let current = $state<string | null>(null);
 
-  const files = $derived(bp ? sortFiles(bp.files) : []);
+  const files = $derived(bp ? sortFiles(bp) : []);
   const mine = $derived(files.filter((f) => !f.path.startsWith('.grade/')));
   const grade = $derived(files.filter((f) => f.path.startsWith('.grade/')));
   const shown = $derived(files.find((f) => f.path === current) ?? null);
@@ -20,7 +20,7 @@
 
   onMount(() => {
     dialog.showModal();
-    readBlueprint(host, id).then((b) => { bp = b; current = sortFiles(b.files)[0]?.path ?? null; }, (e) => { error = String(e?.message ?? e); });
+    readBlueprint(host, id).then((b) => { bp = b; current = sortFiles(b)[0]?.path ?? null; }, (e) => { error = String(e?.message ?? e); });
   });
 </script>
 

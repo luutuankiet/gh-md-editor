@@ -7,7 +7,7 @@ import { currentWorkspace } from './lsp-control.svelte';
 export type BlueprintFile = { path: string; text: string };
 export type Blueprint = {
   host: string; id: string; name: string; topic: string; path: string;
-  files: BlueprintFile[]; skipped: { path: string; reason: string }[]; legacy: boolean; partial: boolean;
+  files: BlueprintFile[]; entry: string | null; skipped: { path: string; reason: string }[]; legacy: boolean; partial: boolean;
   canStartFresh: boolean;   // its starting files were kept too
 };
 
@@ -38,9 +38,11 @@ export async function forgetBlueprint(host: string, id: string): Promise<void> {
   await call('/api/sync/forget', { host, id });
 }
 
-// README first, then the learner's files, then .grade/ ones; alphabetical inside each.
-export function sortFiles(files: BlueprintFile[]): BlueprintFile[] {
-  const rank = (p: string) => (p === 'README.md' ? 0 : p.startsWith('.grade/') ? 2 : 1);
+// What to read first (the README, without one the entry file), then the
+// learner's files, then .grade/ ones; alphabetical inside each.
+export function sortFiles({ files, entry }: Pick<Blueprint, 'files' | 'entry'>): BlueprintFile[] {
+  const first = files.some((f) => f.path === 'README.md') ? 'README.md' : entry;
+  const rank = (p: string) => (p === first ? 0 : p.startsWith('.grade/') ? 2 : 1);
   return [...files].sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
 }
 

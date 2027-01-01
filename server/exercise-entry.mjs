@@ -12,9 +12,10 @@ import { readLessonFile } from './exercise-lesson.mjs';
 
 // In order: `entry` in .grade/lesson.json, the README's `Entrypoint: <path>`
 // line, ex.*, the first visible file. `find` gives the path of a named file
-// inside the folder, or null for one that is not there or is outside.
+// inside the folder, or null for one that is not there or is outside. An
+// `entry` that is a link to a file outside the folder is not used either.
 async function pick(names, lesson, readme, find) {
-  const named = typeof lesson?.entry === 'string' && !path.isAbsolute(lesson.entry) ? await find(lesson.entry) : null;
+  const named = typeof lesson?.entry === 'string' && !path.isAbsolute(lesson.entry) ? await find(lesson.entry, true) : null;
   if (named) return named;
   const line = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme)?.[1];
   const fromReadme = line ? await find(line) : null;
@@ -26,11 +27,13 @@ async function pick(names, lesson, readme, find) {
 }
 
 export async function entryFile(exAbs, ents) {
+  exAbs = path.resolve(exAbs);
   ents ??= await fs.readdir(exAbs, { withFileTypes: true }).catch(() => []);
   const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8').catch(() => '');
-  return pick(ents.filter((e) => e.isFile()).map((e) => e.name), await readLessonFile(exAbs), readme, async (rel) => {
+  return pick(ents.filter((e) => e.isFile()).map((e) => e.name), await readLessonFile(exAbs), readme, async (rel, followLinks) => {
     const abs = path.resolve(exAbs, rel);
     if (!abs.startsWith(exAbs + path.sep) || !(await fs.stat(abs).catch(() => null))?.isFile()) return null;
+    if (followLinks && !(await fs.realpath(abs)).startsWith((await fs.realpath(exAbs)) + path.sep)) return null;
     return path.relative(exAbs, abs);
   });
 }

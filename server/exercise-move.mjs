@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EX_ROOT, EX_SKIP, IS_DEMO, createScanner, datedRoots, inDemoSpace, pool } from './exercise-scan.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
-import { exerciseEntrypoint } from './exercises.mjs';
+import { entryFile } from './exercise-entry.mjs';
 import { climbingPaths } from './exercise-move-paths.mjs';
 import {
   checkHome, idsOf, journalDir, linkPackages, loadMoves, lockFile, mirrorOf, movedFile, movesDir, placeOf, repointPackages,
@@ -135,7 +135,7 @@ async function exercisesIn(set) {
     if (!e.isDirectory() || e.name.startsWith('.') || EX_SKIP.has(e.name)) continue;
     const abs = path.join(set, e.name);
     const inside = await fs.readdir(abs, { withFileTypes: true });
-    if (inside.some((f) => f.name === '.grade') || (!e.name.startsWith('_') && await exerciseEntrypoint(abs, inside))) names.push(e.name);
+    if (inside.some((f) => f.name === '.grade') || (!e.name.startsWith('_') && await entryFile(abs, inside))) names.push(e.name);
   }
   return names.sort();
 }

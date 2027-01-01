@@ -205,7 +205,8 @@ import { customServers, customView } from './lsp-custom.mjs';
 import { ignoredBeside, offerFolder, placedExercise, placedMirror, programFolders, projectTy, rememberedFolder, startFolder, underTySettings } from './lsp-exercises.mjs';
 import { homeFolder } from './exercise-place.mjs';
 import { lspRecord, lspUnrecord, lspDropPidfile, lspSweepOrphans, lspPruneCaches, pdeathsigWrap, jdtlsDirs, jdtlsRoot, duBytes, sharedCaches } from './lsp-lifecycle.mjs';
-import { createExercises, exerciseDirOf, exerciseEntrypoint } from './exercises.mjs';
+import { createExercises, exerciseDirOf } from './exercises.mjs';
+import { entryFile } from './exercise-entry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist', 'web');
@@ -4867,7 +4868,7 @@ const SETTINGS_DEFAULTS = {
 const DEFAULT_GRADER_PROMPT = `You are grading a small coding exercise. The current directory is the exercise folder.
 1. Read .grade/task.md: it states the challenge and how to run the exercise.
 2. If .grade/check.py exists, run it (python3 .grade/check.py). Exit 0 means the facts pass. Treat it as evidence; you may overrule it if you give a reason.
-3. Read the student's ex.* file and run it as task.md says.
+3. Read the student's file and run it as task.md says. It is the one "entry" names in .grade/lesson.json, else ex.*.
 4. Grade against the intent of the task, not exact wording. .grade/solution.* is a reference only.
 Be kind and brief. On a pass, congratulate and add one short tailored tip. On a miss, say "Almost there" and give exactly one hint, never the full answer, never the word "wrong".
 Do not edit any file.
@@ -7894,8 +7895,7 @@ const lspScriptStopped = new Set();
 const lspScriptKey = (workspaceAbs, folderAbs) => `${workspaceAbs}\0${folderAbs}`;
 
 async function lspScriptEntrypoint(exAbs) {
-  const ents = await fs.readdir(exAbs, { withFileTypes: true }).catch(() => []);
-  const entry = await exerciseEntrypoint(exAbs, ents);
+  const entry = await entryFile(exAbs);
   return entry && /\.py$/i.test(entry) ? entry : null;
 }
 

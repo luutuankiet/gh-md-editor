@@ -22,6 +22,7 @@ import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
 import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
+import { entryFile } from './exercise-entry.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
 import { readSettingsFile } from './user-settings.mjs';
 import { exerciseRow, exerciseRows } from './exercise-rows.mjs';
@@ -483,6 +484,8 @@ async function check(dir, data) {
   }
   const unknown = (lesson.nodes ?? []).filter((n) => !known.has(n) && (data || n.startsWith('skills.')));
   if (unknown.length) problems.push(`nodes not in any roadmap: ${unknown.join(' ')}`);
+  const entry = raw?.entry;
+  if (entry !== undefined && (typeof entry !== 'string' || await entryFile(dir) !== path.normalize(entry))) problems.push(`entry is not a file inside the exercise: ${typeof entry === 'string' ? entry : JSON.stringify(entry)}`);
   const nodes = lesson.nodes ?? [];
   const summary = `${nodes.length} node${nodes.length === 1 ? '' : 's'}${nodes.length ? ` (${nodes.join(' ')})` : ''}, ${(lesson.skills ?? []).length} skill, difficulty ${lesson.difficulty ?? 'unset'}${data ? '' : ', nodes outside skills unchecked (no learner data)'}`;
   return problems.length ? { code: 1, line: `fail lesson.json: ${problems.join('; ')}` } : { code: 0, line: `ok lesson.json: ${summary}` };

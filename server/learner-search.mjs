@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readmeOf } from './activity.mjs';
+import { topComment } from './exercise-entry.mjs';
 import { readTopicMeta } from './exercise-lesson.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
 import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf, looksLikeName, nameMatchOf, typedName } from './learner-search-rank.mjs';
@@ -76,13 +76,16 @@ const SENT_FIELDS = ['topic', 'summary', 'principle', 'pattern', 'task', 'blurb'
 async function exerciseItem(ex, id, topicTitle) {
   const lesson = ex.lesson ?? {};
   const code = ex.entry ? path.join(ex.path, ex.entry) : null;
-  const readme = await readmeOf(ex.path, null);
+  const source = await readText(code);
+  const readme = await readText(path.join(ex.path, 'README.md'));
+  // Without a README the instructions are the comment at the top of the entry file.
+  const comment = readme || !code ? '' : topComment(source, code);
   return {
     id, title: ex.name, displayTitle: exerciseTitle(ex.name), summary: plainText(ex.summary || lesson.pattern) || null, kind: 'exercise', place: ex.topic, displayPlace: topicTitle || exerciseTitle(ex.topic), state: ex.state,
     open: { type: 'exercise', path: ex.clientPath, entry: ex.entry },
     fields: {
       topic: ex.topic, topicTitle, summary: ex.summary, principle: lesson.principle, pattern: lesson.pattern,
-      tags: list(lesson.tags), readme: await readText(readme), code: await readText(code),
+      tags: list(lesson.tags), readme: readme || comment, code: comment ? '' : source,
     },
     refs: [['topic', lesson.nodes], ['skill', lesson.skills], ['buildsOn', lesson.buildsOn], ['prerequisite', lesson.prerequisites]],
   };
@@ -144,11 +147,13 @@ function resolveLinks(items) {
 
 // --- why a result matched ----------------------------------------------------
 
-// Markdown as one line of plain words; fenced code is dropped. The length limits keep
+// Markdown as one line of plain words; code is dropped, in a fence or behind the
+// `│` that marks it inside a comment. The length limits keep
 // a long line of unclosed brackets or stars from taking seconds.
 function plainText(markdown) {
   return String(markdown ?? '')
     .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, ' ')
+    .replace(/^[ \t]*│.*$/gm, ' ')
     .replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, ' ')
     .replace(/<\/?[a-z][^<>\n]*>/gi, ' ')
     .replace(/!\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')

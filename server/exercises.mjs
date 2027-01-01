@@ -17,6 +17,7 @@ import { EX_ROOT, createScanner, pool, withinScope } from './exercise-scan.mjs';
 import { attemptLog, byTime, newEid, parseAttempts } from './exercise-attempts.mjs';
 import { createRecords } from './exercise-records.mjs';
 import { deleteOwnedChat, ownedChatFile } from './exercise-chats.mjs';
+import { entryFile } from './exercise-entry.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { Refusal, checkDeletable, measure, removeEmptyParents, sweepLeftovers, takeAway } from './exercise-delete.mjs';
 import { readLesson, readTopicMeta } from './exercise-lesson.mjs';
@@ -77,26 +78,10 @@ function chatsOf(attempts) {
   return [...byId.values()].reverse();
 }
 
-// The file an exercise opens on: the README's `Entrypoint: <path>` line, else
-// ex.*, else the first visible file. A README path that escapes the folder or
-// does not exist is ignored.
-export async function exerciseEntrypoint(exAbs, ents) {
-  const readme = await fs.readFile(path.join(exAbs, 'README.md'), 'utf8').catch(() => '');
-  const m = /^Entrypoint:\s*(.+?)\s*$/m.exec(readme);
-  if (m) {
-    const abs = path.resolve(exAbs, m[1]);
-    if (abs.startsWith(exAbs + path.sep) && (await fs.stat(abs).catch(() => null))?.isFile()) return path.relative(exAbs, abs);
-  }
-  const ex = ents.find((e) => e.isFile() && /^ex\./.test(e.name));
-  if (ex) return ex.name;
-  const files = ents.filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort();
-  return files.find((n) => n !== 'README.md') ?? files[0] ?? null;
-}
-
 async function readExercise(exAbs) {
   const ents = await fs.readdir(exAbs, { withFileTypes: true }).catch(() => null);
   if (!ents) return null;
-  const entry = await exerciseEntrypoint(exAbs, ents);
+  const entry = await entryFile(exAbs, ents);
   if (!entry && !ents.some((e) => e.isDirectory() && e.name === '.grade')) return null;
   const attempts = await readAttempts(exAbs);
   const chats = chatsOf(attempts);

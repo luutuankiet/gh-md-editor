@@ -19,6 +19,7 @@
 // is the lesson card's own list, not the join.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { entryFile } from './exercise-entry.mjs';
 import { nodesOfLesson } from './roadmaps.mjs';
 
 export const MAX_DAYS = 366;
@@ -106,7 +107,8 @@ export async function buildActivity({ exercises, checkins, days, roadmap = null,
 export async function readmeOf(dir, entry) {
   const readme = path.join(dir, 'README.md');
   if (await fs.stat(readme).then((s) => s.isFile(), () => false)) return readme;
-  return entry ? path.join(dir, entry) : null;
+  const file = entry ?? await entryFile(dir);
+  return file ? path.join(dir, file) : null;
 }
 
 // `days` from a query string: 1 to 366, default 84.

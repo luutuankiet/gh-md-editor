@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { collectBlueprint, freshFiles, isPartial, readRestored, restoreBlueprint } from './exercise-blueprint.mjs';
 import { attemptLogOf } from './exercises.mjs';
+import { entryIn } from './exercise-entry.mjs';
 import { createHostData } from './exercise-host-data.mjs';
 import { createStandIns } from './stand-ins.mjs';
 import { IS_DEMO, pool } from './exercise-scan.mjs';
@@ -592,7 +593,7 @@ export function createProgressSync(deps) {
     return {
       host, id,
       name: String(ex?.name ?? id), topic: String(ex?.topic ?? ''), path: String(ex?.path ?? ''),
-      files, skipped, legacy, partial: isPartial(skipped, legacy),
+      files, entry: await entryIn(files), skipped, legacy, partial: isPartial(skipped, legacy),
       // An older service does not say when the copy was saved; the last activity is the nearest it has.
       savedAt: ex?.blueprintSavedAt ?? ex?.updatedAt ?? null, hash: ex?.blueprintHash ?? null,
     };

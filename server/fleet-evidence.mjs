@@ -16,6 +16,8 @@ const FILE = 'fleet-evidence.json';
 // fleet(config) → GET /v1/fleet, leaving() → ids of this host being removed.
 // load() → null with sync off, else {host, rows, savedAt, error}: `rows` is null
 // when there is nothing to use, `savedAt` is set when they come from the saved copy.
+// `mine` names this host's own live exercises; they are not in `rows`, because
+// the callers count this host from its folders.
 export function createFleetEvidence({ configHome, config, fleet, leaving = async () => new Set() }) {
   let last = null; // { key, at, answer }
 
@@ -35,13 +37,14 @@ export function createFleetEvidence({ configHome, config, fleet, leaving = async
           path: e.path ?? null, url: !e.localDeleted && e.path && address.get(e.host) ? remoteHref(e, address.get(e.host)) : null,
           byHand: e.byHand === true, ...(Array.isArray(e.passes) && { passes: e.passes }), ...(typeof e.firstTry === 'boolean' && { firstTry: e.firstTry }),
         }));
-      await fs.writeFile(`${file}.${process.pid}`, JSON.stringify({ key, savedAt: new Date().toISOString(), rows }), { mode: 0o600 })
+      const mine = (f?.exercises ?? []).filter((e) => e?.host === c.host && e.id && e.localDeleted !== true && !gone.has(e.id)).map(({ topic, name }) => ({ topic, name }));
+      await fs.writeFile(`${file}.${process.pid}`, JSON.stringify({ key, savedAt: new Date().toISOString(), rows, mine }), { mode: 0o600 })
         .then(() => fs.rename(`${file}.${process.pid}`, file)).catch(() => {});
-      return { host: c.host, rows, readAt: new Date().toISOString(), savedAt: null, error: null };
+      return { host: c.host, rows, mine, readAt: new Date().toISOString(), savedAt: null, error: null };
     } catch (e) {
       const saved = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null);
       const usable = saved?.key === key && Array.isArray(saved.rows);
-      return { host: c.host, rows: usable ? saved.rows : null, savedAt: usable ? saved.savedAt : null, error: String(e?.message ?? e) };
+      return { host: c.host, rows: usable ? saved.rows : null, mine: usable ? saved.mine ?? [] : [], savedAt: usable ? saved.savedAt : null, error: String(e?.message ?? e) };
     } finally {
       clearTimeout(timer);
     }

@@ -199,6 +199,7 @@ async function free(argv, { settings }) {
   const taken = new Map(); // host → deleted there; an exercise that is still there wins
   const add = (host, deleted) => taken.set(host, deleted && (taken.get(host) ?? true));
   for (const i of here) add('this host', i.missing === true);
+  if ((fleet?.mine ?? []).some(named)) add('this host', false); // in a folder that is not open now
   for (const r of (fleet?.rows ?? []).filter(named)) add(r.host === fleet.host ? 'this host' : `host ${r.host}`, r.localDeleted);
 
   const problem = fleet ? fleet.error && `the sync service did not answer (${fleet.error})` : settings['sync.enabled'] === true && 'the sync settings are not complete';

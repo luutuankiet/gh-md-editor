@@ -16,3 +16,6 @@ export const doneKind = (byHand?: boolean | null): 'passed' | 'marked' | 'done' 
 export const SET_MEANS = 'An exercise set is a folder of exercises made together.';
 /** Why picking a group did not take everything under it. */
 export const LEFT_OUT_WORDS = 'done, skipped or archived';
+
+/** The one wording of the streak. Empty below two days: there is nothing to keep or to lose. */
+export const streakWords = (days: number) => (days > 1 ? `${days} days in a row` : '');

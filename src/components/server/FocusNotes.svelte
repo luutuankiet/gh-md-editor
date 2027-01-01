@@ -131,7 +131,7 @@
   async function close() { open = false; void save(); await tick(); fold?.focus(); }
 </script>
 
-<div class="fsec notes" class:asking={conflict || why}>
+<div class="fsec notes" class:closed={!open && !text} class:asking={conflict || why}>
   {#if !open && !text}
     <div><button type="button" class="fb" bind:this={fold} use:tip={'Write anything you want to remember for this session. It saves by itself.'} onclick={edit}>Add a note</button></div>
   {:else}
@@ -167,6 +167,8 @@
   /* In a short panel the block scrolls: the choices and Retry stay in sight, and the box gives way first.
      Three classes, to win over the panel's own `.fsec > .ftext`. */
   .notes > * { flex-shrink: 0; }
+  /* Only the button: it must not be squeezed, or it is cut in half. */
+  .notes.closed:not(.asking) { flex-shrink: 0; }
   .notes.fsec.asking > textarea.ftext { flex: 0 1 auto; min-height: calc(2lh + 10px); }
   .notes > .act { position: sticky; bottom: 0; background: #1e1e1e; }
   .notes .head { padding: 0; }

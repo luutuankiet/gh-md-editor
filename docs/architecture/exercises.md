@@ -51,7 +51,7 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/lib/leads-to.svelte.ts` | `lineageOf`, `stepOf`, `holdersOf`, `exerciseItem`, `countOf`, `needAllMaps`, `refreshMaps` | the loaded maps, and the names, states and counts the lineage shows |
 | `src/lib/reveal-item.svelte.ts` | `revealItem`, `reveal` | goes to any exercise, topic, skill or roadmap item |
 | `src/components/server/learn/Lineage.svelte` | | draws where an item sits; each step goes there |
-| `src/components/server/ExerciseProgress.svelte` | | draws them on the Progress page |
+| `src/components/server/ExerciseProgress.svelte` | | draws them in Home's full history |
 | `server/prompt-copy.mjs` | `copyPrompt` | reads what is typed in a chat's prompt |
 | `src/lib/clip-card.ts` | `offerCopy`, `note` | the card in the bottom-right corner |
 | `src/components/server/ExercisesPanel.svelte` | `openExercise` | the sidebar view, opening and resuming, reporting open files |
@@ -59,15 +59,17 @@ is `new`, any `pass` or `manual-complete` is `done`, anything else is `attempted
 | `src/components/server/FocusSessionPanel.svelte` | | the sidebar in a focus session: the queue, `Next`, rename |
 | `src/components/server/learn/FocusPage.svelte` | `make`, `focusRow`, `remove` | the page of all focus sessions: find, make, rename, finish, delete |
 | `src/components/server/learn/SessionPage.svelte` | `start`, `place`, `take` | the page of one focus session: its menu, and the order of its exercises |
-| `src/components/server/learn/SessionToday.svelte` | `go` | the session card on Today: the active session with `Next`, or the one paused last with `Resume` |
-| `src/components/server/learn/SessionLine.svelte` | | one session as its name, `5 of 12 done` and a bar, on Today and Progress |
+| `src/components/server/learn/SessionToday.svelte` | `go` | the main card on Home while a session is active, with `Continue` |
+| `src/components/server/learn/HomeOthers.svelte` | | at most two other exercises on Home, each with a reason |
+| `src/components/server/learn/HomeProgress.svelte` | | this week in one line on Home, and the full history folded under it |
+| `src/components/server/learn/SessionLine.svelte` | | one session as its name, `5 of 12 done` and a bar, on Home |
 | `src/lib/learn-link.ts` | `focusLink`, `focusOfHash`, `copyFocusLink` | the address of a focus session: building, reading and copying it |
 | `src/components/server/learn/LinkField.svelte` | | the link, selected, when the browser refuses to copy |
 | `src/components/server/FocusNotes.svelte` | `save`, `choose` | the notes of a session: drafts, saving, the three choices |
 | `src/lib/focus.svelte.ts` | `startFocus`, `saveNotes` | the browser's copy of the sessions and every change to them |
 | `src/components/server/ExercisesHome.svelte` | | the home tab: the menu and its pages |
 | `src/components/server/SyncSettings.svelte` | | the Sync page: the cloud sync form, its status and last push |
-| `src/components/server/roadmaps/TodayPanel.svelte` | | today's study plan on the Today page: check-in, ready topics, due reviews |
+| `src/components/server/roadmaps/TodayPanel.svelte` | | the check-in on Home; on the Map also the suggested topics |
 | `src/components/server/ExerciseRowMenu.svelte`, `DeleteExercisesDialog.svelte` | | a row's menu; the preview and confirmation of a delete |
 | `src/components/server/GradeDialog.svelte` | `run`, `trouble`, `openNextRow`, `startChat` | the Check solution dialog: Passed, Not yet or No result, with one main button. After a pass that button is the next exercise of the active session (`nextAfter` in `src/lib/focus.svelte.ts`), `Finish session`, or `See what is next`. No result is never recorded as a try |
 | `src/components/server/ChatPanel.svelte` | | the Chat view: the list of live chats above, the one on screen below. The list follows the `chats` topic; what a chat prints has a socket of its own |
@@ -227,20 +229,28 @@ the active session with its notes.
 - `GET /api/exercises` says `opened` for an exercise with saved open files. The set view shows it
   as `In progress`, as a session does.
 
-### Sessions on Today and Progress
+### Focus sessions on Home
 
-`ExercisesHome.svelte` picks what both pages show; the rules are in `src/lib/focus.svelte.ts`.
+`ExercisesHome.svelte` picks what Home shows; the rules are in `src/lib/focus.svelte.ts`.
 
-- Today shows the active session, else `pausedLast`: of the sessions that count as paused, the one changed or
-  worked on last. Planned sessions never show there.
-- `Next` on the card is `todayNext`: the left panel's own `panelNext`, or the exercise the panel is on when that
-  is the only one left. The panel and the card must use the same rule, or they offer different exercises.
-- The cards below leave out the exercise the session card offers (`inCard`), and `WorkingOn` is hidden on Today
-  while the card shows the active session.
-- Progress lists every unfinished session and those finished in the last 14 days. `doneSince` counts exercises
-  first finished after `createdAt`. It returns null when a date is missing, or is only the bare day the session
-  was made on, and the page then leaves the count out.
-- `Show` on Progress narrows the activity squares, topics and tags to one session (`onlySession`). A click there opens
+- One main card. With an active session it is `SessionToday.svelte`. Without one it is the exercise in progress
+  worked on last, else one for today's first suggested topic that has an open exercise, and the card also offers the
+  paused session as `Resume`. `HomeOthers.svelte` adds at most two other exercises, each with one reason.
+  During a session, one that is not in it says "Outside your focus".
+- `Continue` on the session card is `todayNext`: the left panel's own `panelNext`, or the exercise the panel is
+  on when that is the only one left. The panel and the card must use the same rule, or they offer different
+  exercises.
+- `Resume` offers `pausedLast`: the session with the newest `pausedAt`. The server writes that time when an
+  unfinished session stops being active, also when another one replaces it, and leaves `updatedAt` alone.
+  Sessions paused before the server kept it have none: then it is the one changed or worked on last, if it was
+  worked on since it was made. A session that was never active is not offered.
+- The progress strip (`HomeProgress.svelte`) is always there; `Show full history` adds the rest under it. The
+  history lists every unfinished session and those finished in the last 14 days.
+- Home asks for today's plan again on the `map` event, which every saved roadmap, check-in or focus change
+  sends, on the `exercises` event after a grade, and when its browser tab comes back into view.
+- `doneSince` counts exercises first finished after `createdAt`. It returns null when a date is missing, or is
+  only the bare day the session was made on, and the page then leaves the count out.
+- `Show` in the history narrows the activity squares, topics and tags to one session (`onlySession`). A click there opens
   Exercises for that session (`listSession`), with `Clear`. Neither is stored. Study minutes belong to a day,
   not to an exercise, so one session's squares have none.
 - `rowsOfAll` reads the exercise lists once for many sessions. `pausedLast` goes through every unfinished
@@ -366,12 +376,11 @@ The home tab is a menu of pages. The menu stays at the top while the page scroll
 | page | address | what it shows |
 |---|---|---|
 | Search | `#view=search&q=<words>` | results for the box in the menu; it has no menu button |
-| Today | `#view=today` | the streak, the active or paused focus session, "Do this next", "Pick back up", today's study plan, "Ask your agent" |
+| Home | `#view=home`, `#view=today`, `#view=progress` | one main card with the next exercise, at most two others, the check-in, this week's progress, "Ask your agent". The full history is folded: totals, badges, focus sessions, the activity squares, and the topics and tags practised most in the last 14 days. `#view=progress` opens it with the history open |
 | Exercises | `#view=exercises` | search and filters, then the exercises by map, topic, state, host, created or updated date; archived copies at the bottom, except by host |
 | Map | `#view=map`, `#item=<id>`, `#skill=<id>`, `#roadmap=<id>&node=<id>` | the whole tree, with the roadmaps and the skills list as side panels ([the Map](learning-map.md)); `#view=roadmaps` and `#view=skills` open those panels |
-| Focus sessions | `#view=focus` | all sessions: active, paused, planned, finished; the left panel's `Switch session` opens it |
-| One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus sessions |
-| Progress | `#view=progress` | streak, totals, badges, focus sessions, the activity squares, and the topics and tags practised most in the last 14 days |
+| Focus | `#view=focus` | all sessions: active, paused, planned, finished; the left panel's `Switch session` opens it |
+| One focus session | `#focus=<id>` | its progress, notes and exercises; the menu marks Focus |
 | Sync | `#view=sync` | the cloud sync form; Test is disabled until changes are saved |
 
 Opening `#focus=<id>` only shows the session. The active session is one value shared by
@@ -379,7 +388,7 @@ every synced host, so it changes on `Start` or `Continue`, never on load and not
 otherwise a reload or a restored tab would switch it everywhere. The address holds the
 id, so a rename keeps it working, and `focusLink` leaves the query out, so a copied
 link never carries a token. An unknown id says so and never shows another session.
-`Reopen` on the session page and the Focus sessions page clears `endedAt` and leaves `active`
+`Reopen` on the session page and the Focus page clears `endedAt` and leaves `active`
 alone. `ReopenedLine.svelte` then offers `Undo` (puts the first `endedAt` back) and `Continue`.
 The left panel's own `Reopen` still makes the session active.
 The left panel follows `focus.active` through an effect in `ExercisesPanel.svelte`; only a
@@ -421,7 +430,7 @@ row back at its old place on screen. A filter does not change whether a topic co
 finished.
 
 `pageOfHash` turns an address into a page. `MapView.svelte` reads the
-item, skill or roadmap in it itself, and rewrites the address as the reader moves on the Map. The tab opens on Today, and coming back to it in the same window
+item, skill or roadmap in it itself, and rewrites the address as the reader moves on the Map. The tab opens on Home, and coming back to it in the same window
 keeps the last page. On a page load, a `#view=` address brings the home to the front only
 when no home tab was restored. `#skill=` and `#roadmap=` do so on a fresh link even with
 one restored, but not on a reload. So a reload with the home open never pulls the reader
@@ -460,7 +469,7 @@ offset is `--menu-h` plus `--said-h`, so a row's `scroll-margin-top` must includ
 
 In these lists `ExerciseRow.svelte` gets `fold`. `compact` is a row of at most two lines, with the
 rest behind its arrow; `full` shows the rest too, held to a set height by `Bounded.svelte`. Without
-`fold` (Today, the skill map, the roadmap drawer) the row keeps its older, taller markup.
+`fold` (the skill map, the roadmap drawer) the row keeps its older, taller markup.
 A reveal (`revealItem`) lands in By map if that view is on, else in By set, or in By host for a row
 of another host; the other views are never a target.
 
@@ -469,8 +478,8 @@ roadmap. It marks the item itself, and a click on any other step goes there. The
 text has its full path and, for a skill or roadmap item, the description, the state and
 "n of m exercises done". An item with no skill or roadmap says "Not linked to a skill or
 roadmap yet". `ExerciseRow` draws it, so every list has it except on rows whose folder is
-gone. Topic headers, search results, the skill panel, the roadmap item drawer and "Pick back
-up" on Today draw it too.
+gone. Topic headers, search results, the skill panel and the roadmap item drawer draw
+it too.
 
 `src/lib/lineage.ts` works out the links from plain data. A link is `explicit` when somebody
 wrote it, and `guess` when it follows from two written ones. Guesses are dashed and say
@@ -495,13 +504,13 @@ or the restored scroll wins. A search result and "Do this next" still open their
 themselves. The palette command `gmd.exercises.reveal` does this for the exercise of the
 active tab only, and shows a message when that tab is not part of one.
 
-Picking a topic or a tag on Progress clears the other filters, sets that one (a topic
+Picking a topic or a tag in Home's full history clears the other filters, sets that one (a topic
 becomes the search text) and opens Exercises by topic. When no listed exercise matches, the
-reader stays on Progress and a line says so. Picking a day in the activity squares opens Exercises with only the
+reader stays on Home and a line says so. Picking a day in the activity squares opens Exercises with only the
 exercises tried that day, and a Clear button; By host ignores the day. The match is on the real folder: `path`
 in `/api/activity` equals `dir` in the exercises list (`path` in that list is the form
 the page opens files with, which is not always the full path). When no listed exercise matches the day, the reader stays on
-Progress and a line says why: nothing practised on this host that day, or the exercises are
+Home and a line says why: nothing practised on this host that day, or the exercises are
 no longer in the list.
 
 ### The search page

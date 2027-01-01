@@ -136,7 +136,7 @@ roadmaps. It goes one way: nothing in the folder is ever sent to the service.
 - **When.** After every good answer and every save. Two seconds after a list, a
   catch-up fetches roadmaps that are missing, changed or edited here, and the
   marks, links and check-ins never fetched so far. Links added on another computer
-  arrive when that roadmap is opened or changes; check-ins, when Today is opened.
+  arrive when that roadmap is opened or changes; check-ins, when Home is opened.
 - **Never in the way.** No request waits for these writes. A failure gives one log
   line until a write works again.
 - **What it wrote.** `<config home>/roadmaps-copy/state.json` holds the account and
@@ -318,11 +318,13 @@ the rest of the page uses.
   `RoadmapsView.svelte` in `src/components/server/roadmaps/`; one open roadmap is
   `MapRoute.svelte` in `src/components/server/learn/`. The addresses are
   `#view=roadmaps` and `#roadmap=<id>&node=<id>`.
-- The Today page reads `/api/today`. Its first suggestion is "Do this next", drawn by
-  `ExercisesHome.svelte` with a matching exercise when there is one and a button that
-  opens the topic on the Map. `TodayPanel.svelte`, in the same folder as
-  `RoadmapsView.svelte`, shows the check-in and the other suggestions: ready topics and
-  due reviews. An open roadmap shows only its own "Next on this roadmap".
+- Home reads `/api/today`. Its main card, drawn by `ExercisesHome.svelte`, is an exercise; without an active
+  session or an exercise in progress it is one for the first suggested topic that has an open exercise.
+  `TodayPanel.svelte`, in the same folder as `RoadmapsView.svelte`, shows the check-in there. On the Map it
+  also lists the suggested topics, and a click opens the topic. An open roadmap shows only its own "Next on
+  this roadmap".
+- Every successful request that changes something here sends the `map` event, so an open Home or Map shows a
+  check-in an agent saved without a reload.
 - Agents and the brief CLI call the routes too.
 
 The pages and their addresses are described in [exercises](exercises.md).

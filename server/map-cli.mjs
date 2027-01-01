@@ -83,12 +83,12 @@ async function openMap() {
   const { servers, elsewhere } = serversToAsk();
   for (const e of servers) {
     const get = askServer(e);
-    try { return { get, map: await get('/api/map'), root: e.root, from: 'server', elsewhere }; } catch (err) {
+    try { return { get, map: await get('/api/map'), root: e.root, from: 'server', elsewhere, server: e }; } catch (err) {
       if (err.status === 403) throw await refused(err.message);
     }
   }
   const get = await askHere();
-  try { return { get, map: await get('/api/map'), root: process.cwd(), from: 'local', elsewhere: false }; } catch (err) {
+  try { return { get, map: await get('/api/map'), root: process.cwd(), from: 'local', elsewhere: false, server: null }; } catch (err) {
     throw err.status === 403 ? await refused(err.message) : fail(err.message, 1);
   }
 }
@@ -111,7 +111,7 @@ async function brokenTopics(home) {
 // Everything the Map draws from, plus `missing`: what did not load. The Map
 // shows the same failures as a notice, because the rest looks complete.
 export async function loadMap() {
-  const { get, map, root, from, elsewhere } = await openMap();
+  const { get, map, root, from, elsewhere, server } = await openMap();
   const missing = [];
   const lost = (source, what, why) => missing.push({ source, what, why: String(why) });
 
@@ -138,7 +138,7 @@ export async function loadMap() {
   });
   // The level seen over the most exercises, as `brief` picks it.
   const aim = roadmaps.reduce((best, r) => ((r.aim?.recent ?? 0) > (best?.recent ?? 0) ? r.aim : best), null);
-  return { get, root, from, elsewhere, missing, aim, struggles: roadmaps.flatMap((r) => r.struggles ?? []), hasLevel: roadmaps.every((r) => r.aim && r.struggles), guesses: map.guesses ?? null, build, UNPLACED_ID };
+  return { get, root, from, elsewhere, server, otherHosts: fleet.exercises ?? [], missing, aim, struggles: roadmaps.flatMap((r) => r.struggles ?? []), hasLevel: roadmaps.every((r) => r.aim && r.struggles), guesses: map.guesses ?? null, build, UNPLACED_ID };
 }
 
 export function warnings({ missing, elsewhere, root }) {

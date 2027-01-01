@@ -5,7 +5,7 @@ import { addressOf, listServers } from './daemon.mjs';
 import { configHome, jsonOnStdout, readSettings, serversToAsk } from './learner-cli.mjs';
 import { readFocusFile, SESSION_ID } from './learner-sync.mjs';
 import { askHere, askServer, fail, loadMap, placement, refused, warnings } from './map-cli.mjs';
-import { exerciseRows } from './exercise-rows.mjs';
+import { exerciseRow, exerciseRows } from './exercise-rows.mjs';
 import { titleLink } from './exercise-address.mjs';
 import { defaultHost } from './progress-sync.mjs';
 import { directMatches, parse, readback, select, SelectError } from './select-syntax.mjs';
@@ -323,17 +323,28 @@ async function selectItems(expression, parsed) {
     for (const line of warnings(data)) console.error(line);  // the name may be in what did not load
     throw e;
   }
-  const rows = (ids) => ids.map((id) => selectRow(graph, index, id));
+  const given = await addressFor(data.server);
+  const named = exerciseRows({ get: data.get, root, address: given.address });
+  // The Map's state says more than the card's (who marked it done), so it stays.
+  const rows = (ids) => Promise.all(ids.map(async (id) => {
+    const row = selectRow(graph, index, id);
+    const [topic, name] = id.slice('ex:'.length).split('/');
+    const fields = row.host === null && row.path
+      ? await named.here(path.resolve(root, row.path))
+      : await named.elsewhere(data.otherHosts.find((e) => e.host === row.host && e.path === row.path) ?? { topic, name, host: row.host });
+    const { title, setTitle, ref, difficulty, url, urlMissing } = fields;
+    return { ...row, title, setTitle, ref, difficulty: difficulty ?? graph.node(id).difficulty ?? null, url, ...(url ? {} : { urlMissing }) };
+  }));
   return {
     root, from, elsewhere, missing, expression, readback: readback(parsed, index), notes,
     didYouMean: near && { title: near.label, write: near.insert },
-    counts: { picked: picked.length, left: left.length }, picked: rows(picked), left: rows(left),
+    counts: { picked: picked.length, left: left.length }, picked: await rows(picked), left: await rows(left), linkNote: linkNote(given),
   };
 }
 
 function renderSelect(d, all) {
   const label = (i) => LABEL[i.state](i) + (i.skipped ? ', skipped' : '');
-  const lines = (items) => items.map((i, n) => [n + 1, i.id, oneLine(i.title), label(i), i.path ?? ''].join('\t').trimEnd());
+  const lines = (items) => items.map((i) => exerciseRow({ ...i, state: label(i) }));
   const { picked, left } = d.counts;
   return [
     ...warnings(d),
@@ -344,6 +355,7 @@ function renderSelect(d, all) {
     ...lines(d.picked),
     ...(left ? [`left out, finished, archived or skipped: ${left}${all ? '' : ' (--all lists them)'}`] : []),
     ...(all ? lines(d.left) : []),
+    ...(d.linkNote && (picked || (all && left)) ? [`links: ${d.linkNote}`] : []),
   ].join('\n');
 }
 

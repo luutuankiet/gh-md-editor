@@ -180,7 +180,7 @@
       <p class="notice">{names(search.found.stale)} come from the last saved copy and may be out of date.</p>
     {/if}
 
-    {#if search.found?.noSuchName}<p class="unnamed">No exercise is named "{search.found.noSuchName}". If an agent suggested it, it may not be made yet.</p>{/if}
+    {#if search.found?.noSuchName}<p class="notice">No exercise is named "{search.found.noSuchName}". If an agent suggested it, it may not be made yet.</p>{/if}
     {#if search.lead}{@render near()}{/if}
     {#if best}
       <section data-group="best">

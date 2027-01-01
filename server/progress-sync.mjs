@@ -149,16 +149,22 @@ export function createProgressSync(deps) {
     const headers = { accept: 'application/json' };
     if (auth) headers.authorization = `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
+    // Our own timer, held until the body is read: AbortSignal.timeout did not always end an
+    // answer that stalled half way, and every later push waited behind it.
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(new DOMException('too slow', 'TimeoutError')), timeout);
+    timer.unref();
     let res;
+    let data;
     try {
       res = await fetch(`${c.endpoint}${route}`, {
-        method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout), redirect: 'error',
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: limit.signal, redirect: 'error',
       });
+      heard?.(res.headers.get('date'));
+      data = await res.json().catch(() => null);
     } catch (e) {
       throw new ServiceError(0, e?.name === 'TimeoutError' ? `no answer in ${timeout / 1000} s` : `cannot reach the service: ${e?.cause?.code ?? e?.message ?? e}`);
-    }
-    heard?.(res.headers.get('date'));
-    const data = await res.json().catch(() => null);
+    } finally { clearTimeout(timer); }
     if (res.status === 401) throw new ServiceError(401, 'the service refused the username or password');
     if (!res.ok) throw new ServiceError(res.status, `the service answered ${res.status}${data?.error ? `: ${data.error}` : ''}`);
     return data;

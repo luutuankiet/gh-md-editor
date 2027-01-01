@@ -509,7 +509,7 @@ async function loadFleet(user) {
       .collection('exercises')
       .select('host', 'id', 'path', 'topic', 'name', 'summary', 'state', 'createdAt', 'updatedAt',
         'lastOpenedAt', 'finishedDates', 'attempts', 'seenAt', 'localDeleted',
-        'lesson', 'restoredFrom', 'byHand', 'blueprintBytes', 'blueprintFiles', 'blueprintSavedAt')
+        'lesson', 'restoredFrom', 'byHand', 'passes', 'firstTry', 'blueprintBytes', 'blueprintFiles', 'blueprintSavedAt')
       .get(),
     standIns.list(user),
   ]);

@@ -17,3 +17,8 @@ export function buildIndex(items: SearchItem[], aliasGroups?: string[][]): Searc
 export function rank(index: SearchIndex, query: string): RankedRow[];
 export function hasFullMatch(ranked: RankedRow[]): boolean;
 export function groupOrder(ranked: RankedRow[]): string[];
+/** The name in what was typed: no quotes, no `ex:`, and for a pasted link the exercise it opens. */
+export function typedName(query: string): string;
+/** How `name` names the item, or null when it does not. */
+export function nameMatchOf(item: SearchItem, name: string): 'title' | 'folder' | null;
+export function looksLikeName(name: string): boolean;

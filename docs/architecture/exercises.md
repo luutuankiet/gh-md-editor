@@ -1,7 +1,7 @@
 ---
 title: Exercises, grading and chat (server mode)
 covers: which files find teaching-exercises folders, remember what was open, delete an exercise safely, grade a solution, and draw the Exercises sidebar, the Exercises home tab (its page menu and page addresses, lesson cards, skills list, archived copies with restore) and the Chat view of the right panel; the settings that turn them on; how folders are ignored and this host's cloud rows removed; how an exercise is done on another computer while its own is down, and how that work is merged back; and the rules a change must not break
-verified: 2026-12-31
+verified: 2027-01-01
 ---
 
 # Exercises, grading and chat (server mode)
@@ -128,6 +128,24 @@ Every "Copy link" (home tab row, sidebar row, explorer, and the palette command
 `gmd.exercises.copyLink`) builds the same `?folder=&exercise=` address through
 `src/lib/exercise-link.ts`, which the sidebar opens on load. An exercise under a
 dated `tmp/` folder is named by its full path, since another day may reuse the name.
+
+### The row and the link agents get
+
+`brief`, `search` and `focus select` print an exercise as one row, so the name an agent
+repeats in a chat is the one on the card:
+
+`[One per class](<url>) | Read the types | not started | intro | read-the-types/03-one-per-class`
+
+| file | what it owns |
+|---|---|
+| `server/exercise-rows.mjs` | the row and its JSON fields: `title`, `setTitle`, `ref`, `state`, `difficulty`, `host`, `path`, `url`, and `urlMissing` with the reason when `url` is null |
+| `server/exercise-address.mjs` | the address rule, `exerciseQuery` and `remoteHref`. No imports, so `src/lib/exercise-link.ts` uses the same code |
+
+- The address starts with `sync.openUrl`, else with the running server's own address. With
+  neither, the row says `no link:` and why.
+- An exercise of another host links to that host's `sync.openUrl`. Without one it has no link.
+- `focus select` ends its row with `ex:<set>/<name>`, because `focus create` takes ids. Search
+  accepts that id too.
 
 ### Hide done in the list
 

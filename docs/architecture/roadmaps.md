@@ -1,7 +1,7 @@
 ---
 title: Personal roadmaps (server mode)
 covers: where roadmaps, progress, exercise links and daily check-ins live; the local routes and their shapes, including PATCH ops; skill map marks (the `skills` progress route, null to clear, reading them back); the local folder store versus the sync service store; the copy of cloud roadmaps kept on this computer and where edits are set aside; how the learner view (claimed, mastery, review boxes, rusty, readiness, aim, suggestions) is computed and why it exists twice; the brief CLI and route, its flags and its offline limit; the activity route; topic.json; the shared agent prompts and which skill each names; known gaps
-verified: 2026-12-30
+verified: 2027-01-01
 ---
 
 # Personal roadmaps (server mode)
@@ -25,7 +25,7 @@ Every route needs `exercises.enabled`; with it off they answer 403.
 | `server/learner-cli.mjs` | `gh-md-editor search` ([learner search](learner-search.md)) and `gh-md-editor brief`: the plain-text learner brief and `--check`; dispatched by a dynamic import at the top of `index.mjs` |
 | `server/activity.mjs` | `GET /api/activity`: per-day tries, passes and check-in minutes over a window, and per-exercise rows; mounted by `index.mjs` next to the roadmap routes |
 | `server/exercise-prompt.mjs` (+ `.d.mts`) | the agent prompts the page copies: `exercisePrompt(node)`, `coachPrompt(node or null)`, `practicePrompt(topic)`, `reviewPrompt()`, `ASKS`; plain JS with no imports, shared by the page, the brief route and the CLI |
-| `server/package.json` | lists `roadmaps.mjs`, `roadmap-copy.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
+| `server/package.json` | lists `roadmaps.mjs`, `roadmap-copy.mjs`, `learner-cli.mjs`, `activity.mjs`, `exercise-rows.mjs`, `exercise-address.mjs`, `exercise-prompt.mjs` and `exercise-prompt.d.mts` in `files`, so they ship |
 
 **The fill exists twice.** `server/index.mjs` and its siblings ship to npm
 unbundled and cannot import TypeScript, so `server/roadmaps.mjs` carries a hand
@@ -229,6 +229,9 @@ always says what was cut. Exit 3 means no learner data.
 SESSION, above SUGGEST, is the active focus session: progress, next item, the first 280 characters
 of its notes and what is left. It is there only when a session is active or could not be read. The
 row with the progress and the next item survives any `--budget`, and so does an INCOMPLETE row.
+Each exercise left is a title that links to it, then its id, state and host (the link rule is in
+[exercise rows](exercises.md#the-row-and-the-link-agents-get)). While a session is active, a SUGGEST
+row it does not cover says `OUTSIDE the focus session`.
 In the JSON it is `session`, with the full notes. `addSession` in `server/focus-cli.mjs` builds it
 for the command and for `GET /api/learner/brief`. FOCUS is something else: recent activity.
 
@@ -248,6 +251,7 @@ under `$GH_MD_EDITOR_HOME`, else `~/.cache/gh-md-editor`), then the sync
 service when sync is fully configured, then the local roadmap folder. The server is
 the one whose folder holds the working folder, nearest first; if none does, any
 running server. NEAR
+prints the same exercise rows as `search`, each followed by its lesson's pattern. It
 reads lesson cards under `teaching-exercises/<topic>/<NN-slug>/.grade/` below
 the working folder, or below the server's root when a server answered.
 

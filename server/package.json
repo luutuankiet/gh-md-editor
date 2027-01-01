@@ -33,6 +33,7 @@
     "exercise-blueprint.mjs",
     "progress-sync.mjs",
     "roadmaps.mjs",
+    "today-ranking.mjs",
     "roadmap-copy.mjs",
     "map-data.mjs",
     "learner-sync.mjs",

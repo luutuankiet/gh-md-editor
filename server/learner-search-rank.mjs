@@ -260,3 +260,50 @@ export function groupOrder(ranked) {
   return [...best].sort(([a, x], [b, y]) => byRank(x, y) || (b === 'exercises') - (a === 'exercises'))
     .map(([group]) => group);
 }
+
+// ---------- a name, as opposed to words
+
+// The name in what was typed: without quotes or backticks, and for a pasted
+// exercise link the exercise it opens, with its project folder when it has one.
+export function typedName(query) {
+  const text = query.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  const params = /^\S*\?\S*$/.test(text) ? new URLSearchParams(text.slice(text.indexOf('?') + 1).split('#')[0]) : null;
+  const linked = params?.get('exercise');
+  if (!linked) return text;
+  const folder = params.get('folder');
+  return folder && linked.split('/').length === 2 ? `${folder}/teaching-exercises/${linked}` : linked;
+}
+
+// One folder name or title: [its number or null, its words].
+function namePart(part) {
+  const [, number, words] = /^(?:(\d+) )?(.*)$/.exec(part.toLowerCase().replace(/[-_\s]+/g, ' ').trim());
+  return [number ? Number(number) : null, words];
+}
+const nameParts = (name) => String(name ?? '').split('/').filter(Boolean).map(namePart);
+// A number counts only when both sides have one.
+const samePart = ([n, words], [m, other]) => words === other && (n === null || m === null || n === m);
+const samePath = (a, b) => a.length === b.length && a.every((part, i) => samePart(part, b[i]));
+const endsWith = (long, short) => samePath(long.slice(-short.length), short);
+
+// How `name` names this item: 'title', 'folder', or null when it does not.
+export function nameMatchOf(item, name) {
+  const typed = nameParts(name);
+  if (!typed.length) return null;
+  if (item.kind !== 'exercise') return [item.title, item.displayTitle].some((t) => t && samePath(nameParts(t), typed)) ? 'title' : null;
+  const spaced = !/[-_/]|^\d/.test(name);
+  // A title shows no number, so a typed one is checked against the folder's.
+  const [number] = typed.at(-1);
+  const [own] = namePart(item.title);
+  if (number !== null && own !== null && number !== own) return null;
+  const titles = [[item.displayTitle], [item.displayPlace, item.displayTitle]];
+  if (titles.some((t) => samePath(t.flatMap(nameParts), typed))) return spaced ? 'title' : 'folder';
+  const folder = nameParts(`${item.place}/${item.title}`);
+  if (typed.length <= 2) return endsWith(folder, typed) ? 'folder' : null;
+  // Another host's row carries no path, so its set and folder decide.
+  if (item.remote) return endsWith(typed, folder) ? 'folder' : null;
+  const at = nameParts(item.open.path);
+  return endsWith(at, typed) || (at.length > 2 && endsWith(typed, at)) ? 'folder' : null;
+}
+
+// A folder name or path typed on its own, such as `set/02-name`.
+export const looksLikeName = (name) => /^[^\s?]*[\p{L}\p{N}][-_/][\p{L}\p{N}][^\s?]*$/u.test(name);

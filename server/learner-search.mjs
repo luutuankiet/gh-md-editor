@@ -8,7 +8,7 @@ import path from 'node:path';
 import { readmeOf } from './activity.mjs';
 import { readTopicMeta } from './exercise-lesson.mjs';
 import { exerciseTitle } from './exercise-prompt.mjs';
-import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf } from './learner-search-rank.mjs';
+import { ALIAS_GROUPS, buildIndex, groupOrder, hasFullMatch, rank, wordsOf, looksLikeName, nameMatchOf, typedName } from './learner-search-rank.mjs';
 import { createEmbedder, endpointProblem, modelProfile, testService } from './learner-search-embed.mjs';
 import { askBoth, cleanSearchArgs, renderSearch } from './learner-search-text.mjs';
 
@@ -295,13 +295,30 @@ export function createLearnerSearch({ root, cacheHome, settings, offReason, send
 
   async function keyword(query, kinds = [], limit = KEYWORD_LIMIT) {
     const { items, index, missing, stale, old, loading, refreshing } = await data();
-    const ranked = (query ? rank(index, query) : []).filter((row) => !kinds.length || kinds.includes(row.item.kind));
-    const exactMatch = hasFullMatch(ranked);
+    const inKinds = (item) => !kinds.length || kinds.includes(item.kind);
+    const found = query ? rank(index, query) : [];
+    // An item named by the query comes first, also when the filter would hide it.
+    const name = typedName(query);
+    const named = new Map(items.map((item) => [item, nameMatchOf(item, name)]).filter(([, by]) => by));
+    const byName = [
+      ...found.filter((row) => named.has(row.item)),
+      ...[...named.keys()].filter((item) => !found.some((row) => row.item === item))
+        .map((item) => ({ item, words: [], matched: [], score: 0, focused: 0, strong: true, named: true })),
+    ].sort((a, b) => inKinds(b.item) - inKinds(a.item));
+    const ranked = [...byName, ...found.filter((row) => !named.has(row.item) && inKinds(row.item))];
+    const nameMatch = byName.length > 0;
+    const exactMatch = nameMatch || hasFullMatch(ranked);
+    // Not said while exercises are still missing: it could be one of those.
+    const noSuchName = !nameMatch && !loading && !missing.includes('exercises') && looksLikeName(name) ? name.split('/').slice(-2).join('/') : null;
     const top = ranked.slice(0, limit);
     return {
       query,
-      results: top.map((row) => ({ ...shown(row.item, whyKeyword(row)), weaker: exactMatch && !row.strong })),
-      exactMatch, missing, stale, old, loading, refreshing,
+      results: top.map((row) => ({
+        ...shown(row.item, row.named ? { field: 'title', how: 'exact', words: [], matched: [] } : whyKeyword(row)),
+        weaker: exactMatch && !row.strong && !named.has(row.item),
+        nameMatch: named.has(row.item), nameBy: named.get(row.item) ?? null, outsideFilter: !inKinds(row.item),
+      })),
+      nameMatch, noSuchName, exactMatch, missing, stale, old, loading, refreshing,
       total: ranked.length,
       groupOrder: groupOrder(top),
       next: top.length ? nextAfter(top[0], items) : null,

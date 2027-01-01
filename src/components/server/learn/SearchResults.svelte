@@ -43,7 +43,7 @@
   const next = $derived(best && best.id === search.found?.results[0].id ? search.found.next : null);
   const meaning = $derived(search.meaning);
   const count = $derived(rows.length + (search.lead ? meaning?.results.length ?? 0 : 0));
-  const title = $derived(search.found?.exactMatch ? 'Best match' : meaning?.none && meaning.state !== 'building' ? 'Nothing matched closely. Nearest results' : 'No exact match. Closest results');
+  const title = $derived(search.found?.nameMatch ? 'Best match' : search.found?.exactMatch ? 'Contains all these words' : meaning?.none && meaning.state !== 'building' ? 'Nothing matched closely. Nearest results' : 'No exact match. Closest results');
   const capped = $derived((search.found?.total ?? 0) > (search.found?.results.length ?? 0));
   const nameOf = (item: { title: string; displayTitle?: string }) => item.displayTitle ?? item.title;
   const names = (keys: string[]) => keys.map((k) => MISSING[k] ?? k).join(' and ');
@@ -127,6 +127,8 @@
       <span class="state" class:done={look === DONE}>{#if look}<span class="codicon codicon-{look.icon}"></span> {look.word}{/if}</span>
       <span class="text">
       <span class="name" title={row.open.type === 'exercise' ? `Folder: ${row.open.path}` : undefined}>{@render marked(nameOf(row), row.why)}{#if to.away}<span title={row.open.type === 'remote' ? `Opens on ${row.open.host} in a new tab` : 'Opens its workspace in a new tab'}> ↗</span>{/if}<FocusFlag ids={exercisesOf(row)} counted={row.open.type !== 'exercise'} /></span>
+      {#if row.nameBy === 'folder'}<span class="summary">Folder: {row.place}/{row.title}</span>{/if}
+      {#if row.outsideFilter}<span class="summary">Shown because its name matches; your filter leaves it out.</span>{/if}
       {#if row.summary}<span class="summary">{#if row.why.field === 'summary'}{@render marked(row.summary, row.why)}{:else}{row.summary}{/if}</span>{/if}
       <span class="line sub"><span class="place">{row.displayPlace ?? row.place}{#if row.open.type === 'remote'}{' '}· on host {row.open.host}{/if}</span><span class="why">{@render why(row)}</span></span>
       {#if ready}<span class="line sub needs">{ready}</span>{/if}
@@ -178,6 +180,7 @@
       <p class="notice">{names(search.found.stale)} come from the last saved copy and may be out of date.</p>
     {/if}
 
+    {#if search.found?.noSuchName}<p class="unnamed">No exercise is named "{search.found.noSuchName}". If an agent suggested it, it may not be made yet.</p>{/if}
     {#if search.lead}{@render near()}{/if}
     {#if best}
       <section data-group="best">

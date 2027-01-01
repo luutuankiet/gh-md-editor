@@ -77,8 +77,9 @@ export function renderSearch({ keyword, meaning }, { limit, budget }, root = '',
     const total = new Set([...wordHits, ...meaning.results].map((r) => r.id)).size;
     const left = total - words.length - close.length;
     const first = !wordHits.length ? `no word match for "${query}"`
-      : `"${query}": ${keyword.exactMatch ? 'best first' : 'weak, no item has every word; closest first'}`;
+      : `"${query}": ${keyword.nameMatch ? 'best match first' : keyword.exactMatch ? 'contains all these words, best first' : 'no exact match, closest first'}`;
     return [
+      keyword.noSuchName ? `No exercise is named "${oneLine(keyword.noSuchName, MAX_TITLE)}". If an agent suggested it, it may not be made yet.` : '',
       elsewhere ? `${first} | no server for this folder, searched ${root}` : root && [...words, ...close].some((r) => r.open.type === 'exercise') ? `${first} | paths under ${root}` : first,
       ...words.flatMap((r, i) => [...(i === firstWeaker ? ['weaker matches:'] : []), `${rowOf(r)}${i ? '' : next}`]),
       ...(close.length ? ['close in meaning:', ...close.map(rowOf)] : []),

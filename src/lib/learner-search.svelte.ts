@@ -17,12 +17,13 @@ type SearchItem = {
   displayPlace?: string;
   open: { type: 'exercise'; path: string; entry?: string | null } | { type: 'remote'; host: string; id: string; url: string | null } | { type: 'roadmap'; roadmap: string } | { type: 'node'; roadmap: string; node: string };
 };
-export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean };
+export type SearchRow = SearchItem & { place: string; summary?: string | null; needs?: SearchItem[]; why: SearchWhy; weaker?: boolean; nameMatch?: boolean; nameBy?: 'title' | 'folder' | null; outsideFilter?: boolean };
 type GroupName = 'exercises' | 'topics' | 'skills';
 // `loading`: something from the sync service is still on its way, so a later answer may hold more.
 // `refreshing`: a saved copy was searched and a newer one is on its way. What that brought: `late`.
 // `total` counts the matches before the server's cap. `next` is an exercise to go on with after the best match.
-type Keyword = { results: SearchRow[]; exactMatch: boolean; missing: string[]; stale: string[]; loading?: boolean; refreshing?: boolean; late?: { more: number; stale: string[] }; total: number; groupOrder: GroupName[]; next: SearchItem | null };
+// `nameMatch`: the first row is named by the query. `noSuchName`: the folder name typed, when nothing has it.
+type Keyword = { results: SearchRow[]; exactMatch: boolean; nameMatch?: boolean; noSuchName?: string | null; missing: string[]; stale: string[]; loading?: boolean; refreshing?: boolean; late?: { more: number; stale: string[] }; total: number; groupOrder: GroupName[]; next: SearchItem | null };
 type Meaning = { state: 'off' | 'building' | 'unavailable' | 'ready'; reason?: string; done?: number; total?: number; results: SearchRow[] };
 
 export const search = $state<{

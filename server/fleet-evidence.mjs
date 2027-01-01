@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { cleanLesson } from './exercise-lesson.mjs';
 import { remoteHref } from './exercise-address.mjs';
+import { exerciseTitle } from './exercise-prompt.mjs';
 
 const LIMIT_MS = 3_000;     // a command waits this long, then uses the saved copy
 const REUSE_MS = 30_000;    // also after a failure, so one request never waits twice
@@ -163,6 +164,16 @@ export function fleetActivity(joined, { from, to }, ownPasses, dayOf) {
     const l = r.lesson ?? {};
     return [{ key: r.key, topic: r.ref.split('/')[0], tags: l.tags ?? [], nodes: l.nodes ?? [], skills: l.skills ?? [], host: r.key.split('~')[0], elsewhere: true, path: null, readme: null, archived: false, byDay }];
   });
+}
+
+// Puts the other hosts into what `brief` shows: cards for NEAR, passes for FOCUS,
+// and the notes. Call it after nameCards(): these cards have no folder here.
+export function addFleet({ data, cards, activity }, own, loaded, joined, dayOf) {
+  if (!joined) return;
+  cards.push(...fleetCards(joined.elsewhere, exerciseTitle));
+  const ownPasses = own.flatMap((r) => r.passes.map((p) => `${joined.sameOf.get(r.key)}|${p}`));
+  activity.exercises = [...activity.exercises, ...fleetActivity(joined, activity, ownPasses, dayOf)];
+  data.fleetNotes = fleetNotes(loaded, joined);
 }
 
 // own: this host's evidence rows. → all rows to judge by, this host's last; the

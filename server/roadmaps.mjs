@@ -28,7 +28,8 @@
 // The computation below is a twin of src/lib/roadmap-fill.ts (the server
 // ships unbundled and cannot import TypeScript): change both.
 // index.mjs passes in what it owns; this file never imports it.
-import { withFleet } from './fleet-evidence.mjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { withFleet, addFleet } from './fleet-evidence.mjs';
 import { promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,16 @@ import { locked } from './map-data.mjs';
 import { createRoadmapCopy, roadmapsLock } from './roadmap-copy.mjs';
 
 const TIMEOUT = 10_000;
+export const BRIEF_WAIT = 3_000; // the same for `brief`, which has local data to fall back on
+
+// Inside run(), a call to the sync service waits at most `ms`, and after one call
+// with no answer the next ones fail at once. So a dead service costs `ms` in total.
+const waits = new AsyncLocalStorage();
+export async function withWait(ms, run) {
+  const wait = { ms, away: false, over: false };
+  // `over`: work the run left behind, such as the delayed copy, has the normal limit.
+  try { return await waits.run(wait, run); } finally { wait.over = true; }
+}
 const ID_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 const ROADMAP_ID_RE = /^[a-z0-9-]{1,40}$/;
 const HOST_RE = /^[a-z0-9-]{1,40}$/;
@@ -598,16 +609,33 @@ function linkMatches(l, f) {
   return true;
 }
 
+// This host's snapshot items as evidence rows.
+export function ownEvidence(items, host) {
+  return items.map((i) => ({
+    key: `${i.host ?? host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
+    finishedDates: i.finishedDates ?? [],
+    passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
+    restoredFrom: i.restoredFrom ?? null,
+  }));
+}
+
+// The local day of a pass, or null.
+export const dayOfPass = (at) => (Number.isNaN(Date.parse(at)) ? null : localDay(new Date(at)));
+
 // The sync service's /v1 routes, same calls as the local store.
 function cloudStore(c) {
   async function call(method, route, body) {
     const headers = { accept: 'application/json', authorization: `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res;
+    const wait = waits.getStore()?.over === false ? waits.getStore() : null;
+    if (wait?.away) throw new HttpError(502, 'the sync service did not answer the call before this one');
+    const limit = Math.min(TIMEOUT, wait?.ms ?? TIMEOUT);
     try {
-      res = await fetch(`${c.endpoint}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT), redirect: 'error' });
+      res = await fetch(`${c.endpoint}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(limit), redirect: 'error' });
     } catch (e) {
-      throw new HttpError(502, e?.name === 'TimeoutError' ? `the sync service gave no answer in ${TIMEOUT / 1000} s` : `cannot reach the sync service: ${e?.cause?.code ?? e?.message ?? e}`);
+      if (wait) wait.away = true;
+      throw new HttpError(502, e?.name === 'TimeoutError' ? `the sync service gave no answer in ${limit / 1000} s` : `cannot reach the sync service: ${e?.cause?.code ?? e?.message ?? e}`);
     }
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
@@ -814,14 +842,6 @@ export function createRoadmaps(deps) {
     return withFleet(ownEvidence(items, host), fleet).exercises;
   }
 
-  function ownEvidence(items, host) {
-    return items.map((i) => ({
-      key: `${i.host ?? host}~${i.id}`, same: `${i.topic}/${i.name}`, state: i.state ?? 'new', tries: i.attempts ?? 0, at: i.updatedAt ?? null, lesson: i.lesson ?? null,
-      finishedDates: i.finishedDates ?? [],
-      passes: Array.isArray(i.passes) ? i.passes : [], byHand: i.byHand === true, firstTry: i.firstTry === true,
-      restoredFrom: i.restoredFrom ?? null,
-    }));
-  }
 
   async function viewOf(store, host, roadmap, checkin, load = null) {
     const [progress, links, exercises] = await Promise.all([store.getProgress(roadmap.id), store.listLinks({ roadmap: roadmap.id }), localEvidence(host, load)]);
@@ -1095,7 +1115,9 @@ export function createRoadmaps(deps) {
       const { view, links } = await viewOf(store, host, roadmap, checkin);
       items.push({ roadmap, view, links });
     }
-    const snap = await snapshotItems().catch(() => []);
+    const [snap, fleet] = await Promise.all([snapshotItems().catch(() => []), deps.fleetEvidence?.().catch(() => null)]);
+    const own = ownEvidence(snap, host);
+    const { exercises, joined } = withFleet(own, fleet);
     const cards = await Promise.all(snap.map(async (i) => ({
       id: i.id, owner: i.host ?? host, ref: `${i.topic}/${i.name ?? path.basename(i.path)}`, topic: i.topic, lesson: i.lesson ?? null,
       dir: i.path, host, readme: await readmeOf(i.path, i.entry), archived: false,
@@ -1107,8 +1129,9 @@ export function createRoadmaps(deps) {
     });
     const data = { src: 'server', root: null, items, ...(args.node ? await newExercisePlace(workspace, await settings()) : {}) };
     if (openFocus && !args.prompt) await (await import('./focus-cli.mjs')).addSession(data, openFocus);
-    data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, await localEvidence(host), data.session, checkin?.plan);
+    data.ranked = (await import('./today-ranking.mjs')).rankSuggestions(items, exercises, data.session, checkin?.plan);
     if (openFocus) await nameCards(cards, await openFocus());
+    addFleet({ data, cards, activity }, own, fleet, joined, dayOfPass);
     return briefOutput(data, cards, activity, args);
   }
 
@@ -1123,7 +1146,16 @@ export function createRoadmaps(deps) {
 
   // → true when the request was one of the routes above. Like sync, every
   // route needs exercises.enabled: roadmaps live on the exercises home tab.
+  // `wait` (ms) is the longest a read may wait for the sync service; `brief` sends it.
   async function route(req, res, url) {
+    const ms = url.pathname === '/api/learner/brief' ? BRIEF_WAIT : Number(url.searchParams.get('wait'));
+    if (req.method !== 'GET' || !(ms > 0)) return answer(req, res, url);
+    // The other hosts' rows have their own limit: ask now, so the two waits overlap.
+    void settings().then((conf) => conf['exercises.enabled'] && deps.fleetEvidence?.()).catch(() => {});
+    return withWait(ms, () => answer(req, res, url));
+  }
+
+  async function answer(req, res, url) {
     const p = url.pathname;
     const m = req.method;
     let handler = null;

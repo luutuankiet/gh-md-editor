@@ -20,7 +20,8 @@ import { listServers } from './daemon.mjs';
 import { cleanLesson, cleanTopic } from './exercise-lesson.mjs';
 import { ignoredFolders, isIgnored } from './exercise-ignore.mjs';
 import { folderForNew, homeFolder, idsOf, loadMoves, placeOf, repoOf } from './exercise-place.mjs';
-import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost } from './roadmaps.mjs';
+import { fillRoadmap, nearNodes, nodesOfLesson, localDay, localStore, cloudStore, withSkills, skillsRoadmap, syncConfig, usableEndpoint, defaultHost, ownEvidence, dayOfPass, withWait, BRIEF_WAIT } from './roadmaps.mjs';
+import { withFleet, addFleet } from './fleet-evidence.mjs';
 import { buildActivity, readmeOf, MAX_DAYS } from './activity.mjs';
 import { entryFile } from './exercise-entry.mjs';
 import { exercisePrompt } from './exercise-prompt.mjs';
@@ -91,15 +92,18 @@ export function serversToAsk(folder = process.cwd()) {
   return { servers: around.length ? around : servers, elsewhere: !around.length };
 }
 
-async function fromServer(days) {
+// `sync`: {away}, or null with sync off. `away` is set when a server could not reach the service.
+async function fromServer(days, sync) {
   for (const e of serversToAsk().servers) {
-    const q = e.auth ? `token=${encodeURIComponent(e.auth)}` : '';
+    const q = [e.auth && `token=${encodeURIComponent(e.auth)}`, sync && `wait=${BRIEF_WAIT}`].filter(Boolean).join('&');
     const get = async (p) => {
       const res = await fetch(`${e.base}${p}${p.includes('?') ? '&' : '?'}${q}`, { signal: AbortSignal.timeout(5000) });
+      if (sync && res.status === 502) sync.away = true;
       if (!res.ok) throw new Error(`${p} answered ${res.status}`);
       return res.json();
     };
     try {
+      if (sync?.away) return null; // the next server asks the same service
       const { roadmaps } = await get('/api/roadmaps');
       const out = [];
       for (const r of roadmaps) {
@@ -138,15 +142,40 @@ async function fromStore(store, src, exercises) {
 // `_error` says why a file that is there could not be read.
 export const readSettings = () => readSettingsFile(path.join(configHome(), 'settings.json'));
 
-async function loadData(cards, days) {
-  const server = await fromServer(days);
+// The sync modules in this process, or null with sync off. `own(root, cards)` gives
+// this host's evidence rows; a card the exercise list lacks counts as new.
+async function syncHere(host) {
+  const settings = await readSettings();
+  const c = syncConfig(settings);
+  if (settings._error || !settings['exercises.enabled'] || !(c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint))) return null;
+  const [{ createExercises }, { createProgressSync }] = await Promise.all([import('./exercises.mjs'), import('./progress-sync.mjs')]);
+  const open = (root) => {
+    const inside = (abs) => (abs.startsWith(root + path.sep) ? path.relative(root, abs) : abs);
+    const deps = { root, configHome, settings: async () => settings, resolveSafe: (p) => path.resolve(root, p), toClientPath: inside, chatTerminals: () => [], refreshChats: async () => {} };
+    return createProgressSync({ ...deps, exercises: createExercises(deps) });
+  };
+  return {
+    away: false,
+    fleet: open(process.cwd()).fleetEvidence().catch(() => null), // asked at once, so its wait overlaps the others
+    async own(root, cards) {
+      const rows = ownEvidence(await open(root).snapshotItems().catch(() => []), host);
+      const have = new Set(rows.map((r) => r.key));
+      return [...rows, ...cards.filter((k) => !have.has(`${host}~${k.id}`)).map((k) => ({ ...newRow(host, k), same: k.ref }))];
+    },
+  };
+}
+
+const newRow = (host, k) => ({ key: `${host}~${k.id}`, state: 'new', tries: 0, at: null, lesson: k.lesson, finishedDates: [], passes: [], byHand: false, firstTry: false });
+
+async function loadData(cards, days, sync = null) {
+  const server = await fromServer(days, sync);
   if (server) return server;
   const conf = await readSettings();
   const c = syncConfig(conf);
   const host = c.host || defaultHost();
-  const exercises = cards.map((k) => ({ key: `${host}~${k.id}`, state: 'new', tries: 0, at: null, lesson: k.lesson, finishedDates: [], passes: [], byHand: false, firstTry: false }));
-  if (c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint)) {
-    const cloud = await fromStore(withSkills(cloudStore(c)), 'cloud', exercises).catch(() => null);
+  const exercises = sync ? withFleet(await sync.own(process.cwd(), cards), await sync.fleet).exercises : cards.map((k) => newRow(host, k));
+  if (!sync?.away && c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint)) {
+    const cloud = await withWait(BRIEF_WAIT, () => fromStore(withSkills(cloudStore(c)), 'cloud', exercises)).catch(() => null);
     if (cloud) return cloud;
   }
   return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises).catch(() => null);
@@ -197,8 +226,9 @@ async function readCard(exDir) {
 }
 
 // The order /api/today gives, worked out here because no server gave it.
-async function rankHere(data, cards) {
+async function rankHere(data, cards, evidence) {
   const [{ rankSuggestions }, { openFocus }] = await Promise.all([import('./today-ranking.mjs'), import('./focus-cli.mjs')]);
+  if (evidence) return rankSuggestions(data.items, evidence, data.session, data.plan);
   // The scanned cards do not say which exercises are done; this list does.
   const home = await openFocus().then(({ get }) => get('/api/exercises/home?workspace=.')).catch(() => null);
   const stateOf = new Map((home?.items ?? []).map((i) => [`${i.topic}/${i.name}`, i.state]));
@@ -293,6 +323,7 @@ export function briefData(data, cards, activity, args) {
     scope: [args.topic && `topic:${args.topic}`, args.near && `near:${args.near}`, wantTags.length && `tag:${wantTags.join(',')}`, args.node && `node:${args.node}`].filter(Boolean).join(',') || 'all',
     roadmaps: items.map((i) => i.roadmap.id),
     src: data.src,
+    ...(data.fleetNotes && { fleetNotes: data.fleetNotes }),
     aim,
     suggest: data.ranked ? ranked : suggest,
     gaps: [...gaps].map(([id, by]) => ({ id, neededBy: [...by] })),
@@ -353,13 +384,14 @@ function nodeBlock(id, roadmap, full, cards, nodeTags, data) {
 function focusRows(activity, items, cards, nodeTags, hasTags, scoped) {
   if (!activity?.exercises?.length) return [];
   const byKey = new Map();
-  const bump = (kind, id, tries, passes, last, tags) => {
+  const bump = (kind, id, tries, passes, last, tags, host) => {
     const k = `${kind}|${id}`;
-    const row = byKey.get(k) ?? { kind, id, tries: 0, passes: 0, last: '', tags: new Set() };
+    const row = byKey.get(k) ?? { kind, id, tries: 0, passes: 0, last: '', tags: new Set(), hosts: new Set() };
     row.tries += tries;
     row.passes += passes;
     if (last > row.last) row.last = last;
     for (const t of tags) row.tags.add(t);
+    if (host) row.hosts.add(host);
     byKey.set(k, row);
   };
   for (const ex of activity.exercises) {
@@ -369,12 +401,13 @@ function focusRows(activity, items, cards, nodeTags, hasTags, scoped) {
     const passes = dates.reduce((s, d) => s + ex.byDay[d][1], 0);
     const last = dates[dates.length - 1] ?? '';
     const tags = tagsOf(ex.tags);
-    bump('topic', ex.topic, tries, passes, last, tags);
-    for (const t of tags) bump('tag', t, tries, passes, last, []);
-    for (const { roadmap } of items) for (const id of nodesOfLesson(ex, roadmap)) bump('node', id, tries, passes, last, nodeTags.get(id) ?? []);
+    const from = ex.elsewhere ? ex.host : null;
+    bump('topic', ex.topic, tries, passes, last, tags, from);
+    for (const t of tags) bump('tag', t, tries, passes, last, [], from);
+    for (const { roadmap } of items) for (const id of nodesOfLesson(ex, roadmap)) bump('node', id, tries, passes, last, nodeTags.get(id) ?? [], from);
   }
   return [...byKey.values()]
-    .map((r) => ({ ...r, tags: [...r.tags], focus: r.tries + 2 * r.passes }))
+    .map(({ hosts, ...r }) => ({ ...r, tags: [...r.tags], ...(hosts.size && { hosts: [...hosts] }), focus: r.tries + 2 * r.passes }))
     .sort((a, b) => b.focus - a.focus || b.last.localeCompare(a.last));
 }
 
@@ -386,7 +419,8 @@ export function renderBrief(b, args) {
     `BRIEF ${b.date} scope=${b.scope} roadmaps=${b.roadmaps.join(',') || 'none'} src=${b.src} budget=${args.budget}`,
     `glyphs: + done ~ learning . new - skip ? claimed | r=readiness`,
     // Grader passes live only in a running server's exercise state.
-    ...(b.src === 'server' ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
+    ...(b.src === 'server' || b.fleetNotes ? [] : ['note: offline, no grader passes; mastery, struggles and aim come from manual progress only']),
+    ...(b.fleetNotes ?? []),
     b.aim ? `aim: ${b.aim.difficulty} (first-try ${Math.round((b.aim.firstTry ?? 0) * 100)}% over last ${b.aim.recent})` : 'aim: core (no graded exercises yet)',
   ];
   const sections = [];
@@ -405,10 +439,10 @@ export function renderBrief(b, args) {
   if (b.sessionRows) sections.push({ name: 'SESSION', ...b.sessionRows, cap: CAP_SESSION });
   sections.push(
     { name: 'SUGGEST', title: 'SUGGEST (pick 2-4; aim = level for the next exercise)', rows: b.suggest.map((s) => `${s.id} ${GLYPH[s.state] ?? '.'} r${s.readiness} aim:${s.difficulty}${s.outsideFocus ? ' OUTSIDE the focus session' : ''} why: ${[s.reason, s.why].filter(Boolean).join(' ')}`), cap: CAPS.suggest, floor: 3 },
-    { name: 'FOCUS', title: `FOCUS (last ${b.focusDays} days; focus = tries + 2 x passes)`, rows: b.focus.map((f) => `${f.kind} ${f.id} tries ${f.tries} pass ${f.passes} last ${f.last}${f.tags.length ? ` tags ${f.tags.join(',')}` : ''}`), cap: CAP_FOCUS, floor: 3 },
+    { name: 'FOCUS', title: `FOCUS (last ${b.focusDays} days; focus = tries + 2 x passes)`, rows: b.focus.map((f) => `${f.kind} ${f.id} tries ${f.tries} pass ${f.passes} last ${f.last}${f.tags.length ? ` tags ${f.tags.join(',')}` : ''}${f.hosts ? ` | also on host ${f.hosts.join(', ')}` : ''}`), cap: CAP_FOCUS, floor: 3 },
     { name: 'TAGS', title: 'TAGS (reuse these before inventing new ones)', rows: [b.tags.map(([t, c]) => `${t} ${c}`).join(', ') || '(none yet)'], cap: 1 },
     { name: 'GAPS', title: 'GAPS (prereq under a frontier node or a struggle, no pass yet)', rows: b.gaps.map((g) => `${g.id}  needed by ${g.neededBy.join(', ')}`), cap: CAPS.gaps },
-    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: b.near.map((k) => `${exerciseRow(k)} | ${k.pattern.slice(0, 50)}`), cap: CAPS.near, least: NEAR_LEAST },
+    { name: 'NEAR', title: 'NEAR (existing exercises in scope; do not duplicate)', rows: b.near.map((k) => `${exerciseRow(k)} | ${k.pattern.slice(0, 50)}${k.elsewhere ? ` | on host ${k.host}` : ''}`), cap: CAPS.near, least: NEAR_LEAST },
     { name: 'IDS', title: 'IDS for lesson.json', rows: [`nodes: ${b.ids.nodes.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`, `skills: ${b.ids.skills.slice(0, CAPS.ids).join(' ') || '(none in scope)'}`], cap: 2 },
   );
   return fit(head, sections, args.budget);
@@ -523,7 +557,9 @@ export async function runBrief(argv) {
   const print = args.json && !args.check && !args.skills && !args.prompt ? jsonOnStdout() : console.log;
   const root = process.cwd();
   const cards = args.check || args.skills ? [] : await scanCards(root);
-  const data = await loadData(cards, args.days);
+  const host = syncConfig(await readSettings()).host || defaultHost();
+  const sync = args.check || args.skills ? null : await syncHere(host);
+  const data = await loadData(cards, args.days, sync);
   if (args.check) {
     const dir = path.resolve(args.check);
     const r = await check(dir, data);
@@ -540,8 +576,10 @@ export async function runBrief(argv) {
   if (!data) { console.log('no learner data (no server, no sync, no local store)'); return 3; }
   // A running server's own root holds the exercises it already counts.
   const scanned = data.root && data.root !== root ? await scanCards(data.root) : cards;
-  const host = syncConfig(await readSettings()).host || defaultHost();
   for (const k of scanned) k.host ??= host;
+  const fleet = await sync?.fleet;
+  const own = fleet ? await sync.own(data.root ?? root, scanned) : [];
+  const { exercises, joined } = withFleet(own, fleet);
   // Without a server answer, FOCUS reads the scanned cards' attempts directly.
   const activity = data.activity ?? await buildActivity({
     exercises: scanned.map((k) => ({ key: `${host}~${k.id}`, topic: k.topic, lesson: k.lesson, dir: k.dir, host, readme: k.readme })),
@@ -549,9 +587,10 @@ export async function runBrief(argv) {
   });
   if (!args.prompt) {
     await (await import('./focus-cli.mjs')).addSession(data);
-    data.ranked ??= await rankHere(data, scanned);
+    data.ranked ??= await rankHere(data, scanned, fleet && exercises);
   }
   await nameCards(scanned, await linkSource(serversToAsk().servers.find((e) => data.src === 'server' && e.root === data.root)));
+  addFleet({ data, cards: scanned, activity }, own, fleet, joined, dayOfPass);
   if (args.node) Object.assign(data, await newExercisePlace(root, await readSettings()));
   const out = briefOutput(data, scanned, activity, args);
   if (!out) { console.error(`no node ${args.node} in ${args.roadmap || 'any roadmap'}`); return 2; }

@@ -90,6 +90,11 @@ repository does, so the loaded rows stay. The effects that restore the
 remembered commit and handle `goTo` read `repo` too; their own guards stop them
 from doing work twice.
 
+**A refresh must keep the loaded rows.** `gmd:git-changed` also fires when any
+file is saved, so an open graph refreshes all day. `load()` then reads as many
+rows as were loaded and swaps them once, or not at all when nothing changed. A
+jump that a refresh overtakes starts again on the new rows.
+
 ## Stored in the browser
 
 | `localStorage` key | holds |

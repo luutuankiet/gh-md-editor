@@ -226,8 +226,9 @@ The graph tab (`src/components/server/GitGraphTab.svelte`, see
   what it fetched and sends it as `skip`, and `--topo-order --all` over the same
   refs returns the same order, so pages join. Scrolling near the end, walking
   off it with the keyboard, or the "Load 400 more" row fetches the next page,
-  and the lanes are recomputed over the whole list. A `loadToken` drops a
-  response that a newer search or refresh has replaced.
+  and the lanes are recomputed over the whole list. A refresh re-reads every
+  loaded row. A `loadToken` drops a response that a newer search or refresh has
+  replaced.
 - **Keyboard: the list is one tab stop.** Rows are `tabindex="-1"` and the
   `.rows` listbox owns the keys: arrows, Page Up/Down, Home/End move the
   selection; Enter opens details, and on an open commit the first file's diff;

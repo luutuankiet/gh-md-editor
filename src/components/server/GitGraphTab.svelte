@@ -110,6 +110,8 @@
   // top but is not part of that walk, so it must not shift the next `skip`.
   let fetched = 0;
   let loadToken = 0;
+  // What the loaded rows were asked for. Asking the same again is a refresh.
+  let listKey = '';
   // The newest load of the first page, for code that needs the list in place.
   let listLoad: Promise<void> = Promise.resolve();
   async function listReady() {
@@ -176,6 +178,12 @@
     }
   }
 
+  const sameRows = (a: Commit[], b: Commit[]) =>
+    a.length === b.length && a.every((c, i) => c.sha === b[i].sha && `${c.refs}` === `${b[i].refs}` && `${c.parents}` === `${b[i].parents}`);
+
+  // Any saved file ends up here, because the event also covers the working tree.
+  // So a refresh reads as many rows as were loaded, swaps them once, and leaves
+  // the list alone when nothing in it changed.
   async function load(r: string, more = false) {
     // An empty repo id resolves server-side to the served root, which answers
     // with the workspace's own name and no commits — a graph that looks like a
@@ -189,35 +197,62 @@
     }
     const token = ++loadToken;
     const f = untrack(() => applied);
-    const qs = new URLSearchParams({ repo: r, limit: String(PAGE) });
-    if (more) qs.set('skip', String(fetched));
-    if (f.grep) qs.set('grep', f.grep);
-    if (f.author) qs.set('author', f.author);
-    if (f.path) qs.set('path', f.path);
-    if (f.sha && !more) qs.set('sha', f.sha);
+    const key = JSON.stringify([r, f]);
+    const refresh = !more && key === listKey;
+    // A fully loaded list gets room for new commits, so it stays fully loaded.
+    const wasCut = untrack(() => truncated);
+    const keep = wasCut ? fetched : Math.ceil((fetched + 1) / PAGE) * PAGE;
+    const want = more ? fetched + PAGE : refresh ? Math.max(PAGE, keep) : PAGE;
+    const names = more ? null : readRefs(r);
     loading = true;
     try {
-      const [res, names] = await Promise.all([fetch(`/api/git/log?${qs}`), more ? null : readRefs(r)]);
-      const d = await res.json();
-      // A newer load (another keystroke, a refresh) owns the list now.
+      let at = more ? fetched : 0;
+      let d;
+      let pin: Commit | null = null;
+      const page: Commit[] = [];
+      do {
+        const qs = new URLSearchParams({ repo: r, limit: String(Math.min(CHUNK, want - at)) });
+        if (at) qs.set('skip', String(at));
+        if (f.grep) qs.set('grep', f.grep);
+        if (f.author) qs.set('author', f.author);
+        if (f.path) qs.set('path', f.path);
+        if (f.sha && !at) qs.set('sha', f.sha);
+        const res = await fetch(`/api/git/log?${qs}`);
+        d = await res.json();
+        // A newer load (another keystroke, a refresh) owns the list now.
+        if (token !== loadToken) return;
+        if (!res.ok) {
+          error = d.error ?? `HTTP ${res.status}`;
+          if (!more) commits = [];
+          truncated = false;
+          return;
+        }
+        pin ??= d.shaMatch ?? null;
+        for (const c of d.commits as Commit[]) page.push(c);
+        at += d.commits.length;
+      } while (d.truncated && at < want);
+      const newRefs = await names;
       if (token !== loadToken) return;
-      if (!res.ok) {
-        error = d.error ?? `HTTP ${res.status}`;
-        if (!more) commits = [];
-        truncated = false;
-        return;
-      }
-      const page: Commit[] = d.commits ?? [];
+      const before = commits;
       if (more) {
-        const seen = new Set(untrack(() => commits).map((c) => c.sha));
-        commits = [...untrack(() => commits), ...page.filter((c) => !seen.has(c.sha))];
-        fetched += page.length;
+        const seen = new Set(before.map((c) => c.sha));
+        commits = [...before, ...page.filter((c) => !seen.has(c.sha))];
       } else {
-        const pin: Commit | null = d.shaMatch ?? null;
-        commits = pin ? [pin, ...page.filter((c) => c.sha !== pin.sha)] : page;
-        fetched = page.length;
-        if (names) refs = names;
+        const next = pin ? [pin, ...page.filter((c) => c.sha !== pin.sha)] : page;
+        if (newRefs && JSON.stringify(newRefs) !== JSON.stringify(refs)) refs = newRefs;
+        if (!refresh || !sameRows(before, next)) {
+          const anchor = refresh && rowsEl && rowsEl.scrollTop > 0 ? before[topRow]?.sha : '';
+          const past = anchor ? rowsEl!.scrollTop - topRow * ROW_H : 0;
+          commits = next;
+          // New commits come in on top; the rows being read stay in place.
+          if (anchor) void tick().then(() => {
+            const i = rowOf(anchor);
+            if (rowsEl && i >= 0) rowsEl.scrollTop = i * ROW_H + past;
+          });
+        }
+        listKey = key;
       }
+      fetched = at;
       head = d.head ?? '';
       truncated = !!d.truncated;
       error = '';
@@ -263,6 +298,9 @@
   type Match = { sha: string; index: number };
   let findFilter: Filter = NO_FILTER;
   let findTurn = 0;
+  // The server stops git when the request is dropped, so drop the outdated ones.
+  let findStop = new AbortController();
+  $effect(() => () => findStop.abort());
   let matches = $state.raw<Match[] | null>(null);
   let matchAt = $state(-1);
   let finding = $state(false);
@@ -271,6 +309,7 @@
 
   function clearFind() {
     findTurn++;
+    findStop.abort();
     findFilter = NO_FILTER;
     matches = null;
     matchAt = -1;
@@ -278,13 +317,13 @@
     findNote = '';
   }
 
-  async function askPositions(f: Filter) {
+  async function askPositions(f: Filter, signal: AbortSignal) {
     const qs = new URLSearchParams({ repo, find: '1' });
     if (f.grep) qs.set('grep', f.grep);
     if (f.author) qs.set('author', f.author);
     if (f.path) qs.set('path', f.path);
     if (f.sha) qs.set('sha', f.sha);
-    const res = await fetch(`/api/git/log?${qs}`);
+    const res = await fetch(`/api/git/log?${qs}`, { signal });
     const d = await res.json();
     if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
     return d as { matches: Match[]; total: number; unreachable: string };
@@ -300,16 +339,22 @@
     }
     if (isEmpty(f) || !repo) return;
     const turn = ++findTurn;
+    findStop.abort();
+    findStop = new AbortController();
     finding = true;
     try {
-      const d = await askPositions(f);
+      const d = await askPositions(f, findStop.signal);
       if (turn !== findTurn) return;
       const current = quiet ? matches?.[matchAt]?.sha : selected;
       matches = d.matches;
       findNote = '';
       const keep = d.matches.findIndex((m) => m.sha === current);
       if (quiet) matchAt = keep;
-      else if (d.matches.length) void goMatch(stay ? Math.max(0, keep) : 0);
+      else if (d.matches.length) {
+        // A newer commit may only mention a pasted sha, as a revert does.
+        const pasted = f.sha ? d.matches.findIndex((m) => m.sha.startsWith(f.sha.toLowerCase())) : -1;
+        void goMatch(Math.max(0, stay && keep >= 0 ? keep : pasted));
+      }
       else if (d.unreachable) {
         findNote = `${short(d.unreachable)} exists, but no branch or tag contains it, so it has no row here.`;
         select(d.unreachable);
@@ -317,6 +362,7 @@
     } catch (e) {
       if (turn !== findTurn) return;
       matches = null;
+      findFilter = NO_FILTER; // so that Enter tries again
       findNote = e instanceof Error ? e.message : String(e);
     } finally {
       if (turn === findTurn) finding = false;
@@ -326,9 +372,12 @@
   async function goMatch(i: number) {
     if (!matches?.length) return;
     const k = (i + matches.length) % matches.length;
-    const turn = findTurn;
+    const f = findFilter;
     const m = matches[k];
-    if ((await showCommit(m.sha, m.index)) && turn === findTurn) matchAt = k;
+    // A refresh meanwhile may have moved the match; a new search ends this one.
+    if ((await showCommit(m.sha, m.index)) && f === findFilter && matches) {
+      matchAt = matches.findIndex((x) => x.sha === m.sha);
+    }
   }
   const stepMatch = (d: number) => void goMatch(matchAt < 0 ? 0 : matchAt + d);
 
@@ -363,10 +412,13 @@
   type Jump = { sha: string; rows: number; done: number; ask: boolean };
   let jump = $state<Jump | null>(null);
   let jumpTurn = 0;
+  let jumpStop = new AbortController();
   let answerAsk: ((go: boolean) => void) | null = null;
 
   function cancelJump() {
     jumpTurn++;
+    jumpStop.abort();
+    jumpStop = new AbortController();
     answerAsk?.(false);
     answerAsk = null;
     jump = null;
@@ -404,9 +456,10 @@
     return true;
   }
 
-  async function loadDownTo(sha: string, index: number | undefined, turn: number): Promise<boolean> {
+  async function loadDownTo(sha: string, index: number | undefined, turn: number, agreed = false): Promise<boolean> {
+    const { signal } = jumpStop;
     if (index === undefined) {
-      const d = await askPositions({ ...NO_FILTER, sha });
+      const d = await askPositions({ ...NO_FILTER, sha }, signal);
       if (turn !== jumpTurn) return false;
       index = d.matches[0]?.index;
       if (index === undefined) {
@@ -417,14 +470,17 @@
     }
     // Some rows past the commit, so that it can sit mid-view.
     const want = Math.ceil((index + 40) / PAGE) * PAGE;
-    jump = { sha, rows: want, done: fetched, ask: want > ASK_ABOVE };
+    jump = { sha, rows: want, done: fetched, ask: want > ASK_ABOVE && !agreed };
     if (jump.ask) {
       const go = await new Promise<boolean>((resolve) => { answerAsk = resolve; });
       if (!go || turn !== jumpTurn) return false;
       jump = { ...jump, ask: false };
     }
-    // Takes the list over: a page still on its way is dropped, and a refresh
-    // that starts meanwhile drops this.
+    // A refresh may have started since; its rows are the ones to add to.
+    await listReady();
+    if (turn !== jumpTurn) return false;
+    // Takes the list over: a page still on its way is dropped. A refresh that
+    // starts meanwhile goes first, and this starts again on its rows.
     const token = ++loadToken;
     loading = true;
     try {
@@ -434,12 +490,13 @@
       let more = true;
       while (more && at < want) {
         const qs = new URLSearchParams({ repo, skip: String(at), limit: String(Math.min(CHUNK, want - at)) });
-        const res = await fetch(`/api/git/log?${qs}`);
+        const res = await fetch(`/api/git/log?${qs}`, { signal });
         const d = await res.json();
         if (turn !== jumpTurn) return false;
         if (token !== loadToken) {
-          jump = null;
-          return false;
+          await listReady();
+          if (turn !== jumpTurn) return false;
+          return await loadDownTo(sha, undefined, turn, true);
         }
         if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
         for (const c of d.commits as Commit[]) {
@@ -567,7 +624,11 @@
 
   // ---- Direct parents and children of the selected commit.
   const selIndex = $derived(rowOf(selected));
-  const relatives = $derived(selIndex < 0 ? [] : relativesOf(commits, rowBySha, selIndex));
+  const relatives = $derived.by(() => {
+    const found = selIndex < 0 ? [] : relativesOf(commits, rowBySha, selIndex);
+    // In a path filter these are the nearest commits that touched the path.
+    return applied.path ? found.map((r) => ({ ...r, tag: r.kind === 'parent' ? 'older' : 'newer', role: ', same path' })) : found;
+  });
   const relativeBySha = $derived(new Map(relatives.filter((r) => r.row >= 0).map((r) => [r.sha, r])));
   const relativeEdges = $derived.by(() => {
     if (!layout || selIndex < 0) return [];
@@ -602,7 +663,7 @@
     };
     const current = layout.lines.get(CURRENT_LINE);
     const list = [];
-    if (base && inView(MAIN_LINE)) list.push({ id: MAIN_LINE, name: base.name, note: current || !head ? '' : 'you are here', color: LINE_COLORS[MAIN_COLOR] });
+    if (base && inView(MAIN_LINE)) list.push({ id: MAIN_LINE, name: base.name, note: headRow >= 0 && layout.rows[headRow].line === MAIN_LINE ? 'you are here' : '', color: LINE_COLORS[MAIN_COLOR] });
     if (current && inView(CURRENT_LINE)) list.push({ id: CURRENT_LINE, name: refs.head || 'HEAD', note: 'current branch', color: LINE_COLORS[CURRENT_COLOR] });
     return list;
   });
@@ -1662,7 +1723,7 @@
   button.cue:hover { background: #0e639c; }
   /* Outlined, not filled: the row background belongs to search and selection. */
   .rel { flex: 0 1 auto; min-width: 46px; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border: 1px solid #c5c8c6; border-radius: 8px; background: #1e1e1e; color: #e4e4e4; font-size: 11px; }
-  .rel.child { border-style: dashed; }
+  .rel.child { flex: none; min-width: 0; border-style: dashed; }
   .finding .row:not(.match):not(.sel) > .rel { opacity: 1; }
   .tiny .rel .role, .tiny .sha { display: none; }
   .more-refs { flex: none; }

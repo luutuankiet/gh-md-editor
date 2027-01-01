@@ -3388,18 +3388,12 @@ async function apiGitLog(res, params) {
   }
   const parse = (line) => {
     const [sha, parents, author, date, refs, subject] = line.split(SEP);
-    const fullRefs = refs ? refs.split(', ').filter(Boolean) : [];
     return {
       sha,
       parents: parents ? parents.split(' ').filter(Boolean) : [],
       author,
       date,
-      // `%D` is "HEAD -> main, origin/main, tag: v1" — split here so the client
-      // renders badges instead of re-parsing a display string.
-      // `fullRefs` is the same list, same order, with the `refs/heads/` and
-      // `refs/remotes/` prefixes that say which kind each one is.
-      refs: fullRefs.map((ref) => ref.replace(/^(HEAD -> |tag: )?refs\/(?:heads|remotes|tags)\//, '$1')),
-      fullRefs,
+      ...splitRefs(refs),
       subject,
     };
   };
@@ -3425,12 +3419,27 @@ async function apiGitLog(res, params) {
   });
 }
 
+// `%D` is "HEAD -> main, origin/main, tag: v1": split here so the client
+// renders badges instead of re-parsing a display string. Needs
+// `--decorate=full`. `fullRefs` is the same list, same order, with the
+// `refs/heads/` and `refs/remotes/` prefixes that say which kind each one is.
+function splitRefs(text) {
+  const fullRefs = text ? text.split(', ').filter(Boolean) : [];
+  return {
+    refs: fullRefs.map((ref) => ref.replace(/^(HEAD -> |tag: )?refs\/(?:heads|remotes|tags)\//, '$1')),
+    fullRefs,
+  };
+}
+
 // Every match of a graph search with its position in the unfiltered walk that
 // apiGitLog pages through. A sha prefix matches on its own, beside the text
 // search, so pasting a sha finds the commit and any message that mentions it.
 async function apiGitLogFind(res, abs, { grep, author, pathspec, sha }) {
   const shaQ = /^[0-9a-f]{4,40}$/i.test(sha) ? sha.toLowerCase() : '';
   const walk = await git(['log', '--all', '--topo-order', '--format=%H'], abs);
+  if (walk.over) {
+    return sendJson(res, 400, { error: 'This history is too long to mark matches in (about 400,000 commits). Use Filter instead.' });
+  }
   if (walk.code !== 0) {
     // Same as the page walk: a repository without commits is not an error.
     const unborn =
@@ -3698,6 +3707,7 @@ async function graphCommits(repoAbs, range, skip, limit) {
       `--max-count=${limit + 1}`,
       `--skip=${skip}`,
       '--date=short',
+      '--decorate=full',
       '--format=%H%x1f%P%x1f%an%x1f%ad%x1f%ct%x1f%D%x1f%s',
       ...range,
       '--',
@@ -3715,7 +3725,7 @@ async function graphCommits(repoAbs, range, skip, limit) {
       author,
       date,
       at: Number(at),
-      refs: refs.split(', ').filter(Boolean),
+      ...splitRefs(refs),
       subject: subject.join('\x1f'),
     });
   }

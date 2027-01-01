@@ -188,11 +188,13 @@ async function loadData(cards, days, sync = null) {
   const host = c.host || defaultHost();
   const exercises = sync ? withFleet(await sync.own(process.cwd(), cards), await sync.fleet).exercises : cards.map((k) => newRow(host, k));
   if ((await sync?.fleet)?.error) sync.away = true; // one wait is enough
+  // Work on any synced host is learner data, also before the first manual mark.
+  const worked = !!sync && exercises.some((e) => e.state !== 'new' || e.passes?.length > 0);
   if (!sync?.away && c.enabled && c.endpoint && c.username && c.password && usableEndpoint(c.endpoint)) {
-    const cloud = await withWait(BRIEF_WAIT, () => fromStore(withSkills(cloudStore(c)), 'cloud', exercises)).catch(() => null);
+    const cloud = await withWait(BRIEF_WAIT, () => fromStore(withSkills(cloudStore(c)), 'cloud', exercises, worked)).catch(() => null);
     if (cloud) return cloud;
   }
-  return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises, !!sync?.away && exercises.length > 0).catch(() => null);
+  return fromStore(withSkills(localStore(path.join(configHome(), 'roadmaps'))), 'local', exercises, worked || (!!sync?.away && exercises.length > 0)).catch(() => null);
 }
 
 // Lesson cards under `root` and in the exercise home: teaching-exercises/<topic>/<NN-slug>/.grade/lesson.json.
